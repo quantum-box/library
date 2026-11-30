@@ -265,10 +265,18 @@ impl RelationSchema {
                 },
             };
 
+        let forward_cardinality = command
+            .forward_cardinality
+            .unwrap_or(*current.forward_cardinality());
+        if forward_cardinality != RelationCardinality::One
+            && source_property.to_property()?.property_type().is_parent()
+        {
+            return Err(errors::Error::invalid(
+                "a Parent Property accepts at most one page",
+            ));
+        }
         let definition = current.reconfigure(
-            command
-                .forward_cardinality
-                .unwrap_or(*current.forward_cardinality()),
+            forward_cardinality,
             command
                 .reverse_cardinality
                 .unwrap_or(*current.reverse_cardinality()),

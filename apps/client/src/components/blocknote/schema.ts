@@ -3,6 +3,7 @@ import { createDiagramCodeBlockSpec } from './codeBlock'
 import { userMention } from './mention'
 import { htmlPreviewBlock } from './htmlPreviewBlock'
 import { createRecordImageBlockSpec } from './imageBlock'
+import { paragraphBlock } from './paragraphBlock'
 
 /**
  * The schema every record body editor mounts. One schema, not per-format
@@ -16,6 +17,7 @@ import { createRecordImageBlockSpec } from './imageBlock'
 export const recordBodySchema = BlockNoteSchema.create().extend({
   inlineContentSpecs: { userMention },
   blockSpecs: {
+    paragraph: paragraphBlock,
     image: createRecordImageBlockSpec(),
     htmlPreview: htmlPreviewBlock(),
     // Add highlighting, a language picker, and diagram previews while

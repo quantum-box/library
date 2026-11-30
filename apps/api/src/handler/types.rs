@@ -505,6 +505,13 @@ pub fn convert_property_value(
                 // the rich text family. Must stay above the `html` fallback
                 // below, which stringifies any unrecognized object.
                 PropertyDataValueInputData::Select(option_id.to_string())
+            } else if let Some(ids) =
+                obj.get("relation").and_then(|value| {
+                    serde_json::from_value::<Vec<String>>(value.clone())
+                        .ok()
+                })
+            {
+                PropertyDataValueInputData::Relation(ids)
             } else {
                 // TODO: add English comment
                 PropertyDataValueInputData::Html(

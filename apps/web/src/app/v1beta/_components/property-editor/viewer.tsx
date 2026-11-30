@@ -59,6 +59,7 @@ export const PropertyViewer = ({
 								</div>
 							)
 						}
+						case PropertyType.Parent:
 						case PropertyType.Relation: {
 							const relationVal = propertyData.find(y => x.id === y.propertyId)!
 								.value as RelationValueForEditorFragment

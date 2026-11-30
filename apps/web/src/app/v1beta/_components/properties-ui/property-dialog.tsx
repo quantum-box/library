@@ -329,6 +329,11 @@ export function PropertyDialog({
 											<SelectItem value={PropertyType.Relation}>
 												{PropertyType.Relation}
 											</SelectItem>
+											{(!editingProperty || editingProperty.typ === PropertyType.Parent) && (
+												<SelectItem value={PropertyType.Parent}>
+													{PropertyType.Parent}
+												</SelectItem>
+											)}
 											<SelectItem value={PropertyType.Location}>
 												{PropertyType.Location}
 											</SelectItem>

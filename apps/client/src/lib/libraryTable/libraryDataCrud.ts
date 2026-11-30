@@ -427,6 +427,8 @@ function restPropertyValue(property: LibraryProperty, value: LibraryPropertyData
       // The tagged object is load-bearing: a bare string would reach the
       // API's String input arm and be rejected against a RichText property.
       return { richText: value.richText ?? '' }
+    case 'Parent':
+      return { relation: value.dataIds ?? [] }
     case 'MultiSelect':
       return value.optionIds ?? []
     case 'Boolean':

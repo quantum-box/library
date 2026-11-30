@@ -215,6 +215,24 @@ impl PropertySchema {
         proposed.push(property.clone());
         super::validate_computed_schema(&proposed)?;
         let relation_definition = match property.property_type() {
+            PropertyType::Relation(relation) if relation.parent => {
+                if &relation.database_id != command.database_id() {
+                    return Err(errors::Error::invalid(
+                        "a Parent Property must target its own Database",
+                    ));
+                }
+                Some(RelationDefinition::new(
+                    &RelationId::default(),
+                    command.tenant_id(),
+                    command.database_id(),
+                    property.id(),
+                    command.database_id(),
+                    crate::RelationCardinality::One,
+                    crate::RelationCardinality::Many,
+                    None,
+                    crate::RelationOnDelete::Nullify,
+                )?)
+            }
             PropertyType::Relation(relation_type) => {
                 Some(RelationDefinition::legacy_default(
                     &RelationId::default(),
@@ -340,6 +358,49 @@ mod tests {
             *relation_definition.on_target_delete(),
             RelationOnDelete::Restrict
         );
+    }
+
+    #[test]
+    fn parent_uses_a_single_self_relation() {
+        let tenant_id = TenantId::default();
+        let database_id = DatabaseId::default();
+        let parent = PropertyType::Relation(TypeRelation::parent(
+            database_id.clone(),
+        ));
+        let command = AddPropertyCommand::new(
+            &tenant_id,
+            &database_id,
+            "parent",
+            &parent,
+        );
+        let (property, relation) =
+            PropertySchema::plan_addition(&[], &command)
+                .expect("parent property")
+                .into_parts();
+        let relation = relation.expect("parent relation");
+        assert_eq!(relation.target_database_id(), &database_id);
+        assert_eq!(
+            *relation.forward_cardinality(),
+            RelationCardinality::One
+        );
+        assert_eq!(
+            *relation.reverse_cardinality(),
+            RelationCardinality::Many
+        );
+
+        let round_trip = PropertyType::from_meta(
+            "RELATION",
+            property.raw_config().unwrap(),
+        )
+        .unwrap();
+        assert!(round_trip.is_parent());
+        let foreign = AddPropertyCommand::new(
+            &tenant_id,
+            &DatabaseId::default(),
+            "parent",
+            &parent,
+        );
+        assert!(PropertySchema::plan_addition(&[], &foreign).is_err());
     }
 
     #[test]

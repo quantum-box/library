@@ -121,6 +121,7 @@ export const convertPropertyData = (
 						},
 					} satisfies PropertyDataInputData
 				}
+				case PropertyType.Parent:
 				case PropertyType.Relation:
 					return {
 						propertyId: x.propertyId,

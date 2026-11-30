@@ -190,7 +190,7 @@ impl ImportMarkdownFromGitHubInputPort for ImportMarkdownFromGitHub {
                     repo_username: input.repo_username.clone(),
                     property_display_name: None,
                     property_name: "ext_github".to_string(),
-                    property_type: db::PropertyType::String,
+                    property_type: db::PropertyType::String.into(),
                 })
                 .await?;
             prop.id().to_string()
@@ -237,7 +237,7 @@ impl ImportMarkdownFromGitHubInputPort for ImportMarkdownFromGitHub {
                     repo_username: input.repo_username.clone(),
                     property_display_name: Some(content_display_name),
                     property_name: content_property_key,
-                    property_type: db::PropertyType::RichText,
+                    property_type: db::PropertyType::RichText.into(),
                 })
                 .await?;
             (prop.id().to_string(), true)
@@ -341,7 +341,7 @@ impl ImportMarkdownFromGitHubInputPort for ImportMarkdownFromGitHub {
                         repo_username: input.repo_username.clone(),
                         property_display_name: Some(display_name),
                         property_name: property_key,
-                        property_type: prop_type,
+                        property_type: prop_type.into(),
                     })
                     .await?;
                 prop.id().to_string()

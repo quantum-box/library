@@ -190,4 +190,37 @@ describe('LibraryPropertyEditableCell', () => {
       { propertyId: relationProperty.id, value: { dataIds: ['data-2'] } },
     ])
   })
+
+  it('replaces the parent when choosing another page and excludes the page itself', async () => {
+    const property: LibraryProperty = {
+      id: 'parent',
+      name: 'Parent page',
+      typ: 'Parent',
+      meta: { databaseId: 'db_pages' },
+    }
+    const items = [
+      { id: 'child', name: 'Current page' },
+      { id: 'old', name: 'Old parent' },
+      { id: 'new', name: 'New parent' },
+    ]
+    const onCommit = vi.fn()
+    render(<LibraryPropertyEditableCell
+      item={{ id: 'child', name: 'Current page', propertyData: [{ propertyId: 'parent', value: { dataIds: ['old'] } }] }}
+      property={property}
+      activation="single"
+      relationLoader={{
+        loadSelected: vi.fn().mockResolvedValue([items[1]]),
+        loadPage: vi.fn().mockResolvedValue({ items, hasMore: false, repositoryLabel: 'Pages' }),
+      }}
+      onCommit={onCommit}
+    />)
+
+    fireEvent.click(screen.getByTestId('library-relation-cell-parent'))
+    const options = within(await screen.findByTestId('library-relation-options'))
+    fireEvent.click(await options.findByText('New parent'))
+    expect(options.queryByText('Current page')).not.toBeInTheDocument()
+    expect(options.getByRole('button', { name: /Old parent/ })).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onCommit.mock.calls[0][0].propertyData).toEqual([{ propertyId: 'parent', value: { dataIds: ['new'] } }])
+  })
 })

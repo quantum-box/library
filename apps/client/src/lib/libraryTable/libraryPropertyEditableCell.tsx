@@ -162,7 +162,7 @@ export function LibraryPropertyEditableCell({
   const [editing, setEditing] = useState(false)
   const currentValue = getLibraryDataPropertyValue(item, property.id)
 
-  if (property.typ === 'Relation') {
+  if (property.typ === 'Parent' || property.typ === 'Relation') {
     const databaseId = property.meta?.databaseId
     if (!databaseId || !relationLoader) {
       return <LibraryPropertyCell item={item} property={property} />
@@ -173,6 +173,7 @@ export function LibraryPropertyEditableCell({
         propertyId={property.id}
         databaseId={databaseId}
         value={currentValue?.dataIds ?? []}
+        childPageId={property.typ === 'Parent' ? item.id : undefined}
         disabled={disabled}
         activation={activation}
         loader={relationLoader}

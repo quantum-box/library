@@ -18,6 +18,7 @@ export function LibraryRelationEditor({
   propertyId,
   databaseId,
   value,
+  childPageId,
   disabled,
   activation,
   loader,
@@ -27,6 +28,7 @@ export function LibraryRelationEditor({
   propertyId: string
   databaseId: string
   value: readonly string[]
+  childPageId?: string
   disabled?: boolean
   activation: 'single' | 'double'
   loader: LibraryRelationRecordLoader
@@ -108,12 +110,10 @@ export function LibraryRelationEditor({
   }
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  const filteredOptions = useMemo(() => {
-    if (!normalizedQuery) return options
-    return options.filter((option) =>
-      `${option.name} ${option.id}`.toLocaleLowerCase().includes(normalizedQuery)
-    )
-  }, [normalizedQuery, options])
+  const filteredOptions = useMemo(() => options.filter((option) =>
+    option.id !== childPageId &&
+    (!normalizedQuery || `${option.name} ${option.id}`.toLocaleLowerCase().includes(normalizedQuery))
+  ), [childPageId, normalizedQuery, options])
 
   const selectedOptions = canonicalValue.map((id) =>
     options.find((option) => option.id === id) ?? { id, name: id, unavailable: true }
@@ -123,7 +123,7 @@ export function LibraryRelationEditor({
     ? canonicalValue.length > 1
       ? t('relationPicker.summaryMore', { name: firstLabel, count: canonicalValue.length - 1 })
       : firstLabel
-    : t('relationPicker.empty')
+    : t(childPageId ? 'workflow.noParent' : 'relationPicker.empty')
 
   const save = () => {
     setSaving(true)
@@ -196,7 +196,7 @@ export function LibraryRelationEditor({
                   onClick={() => setSelected((current) =>
                     current.includes(option.id)
                       ? current.filter((id) => id !== option.id)
-                      : [...current, option.id]
+                      : childPageId ? [option.id] : [...current, option.id]
                   )}
                 >
                   <span className={`flex size-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-primary bg-primary text-primary-foreground' : 'border-border-strong'}`}>
@@ -222,11 +222,16 @@ export function LibraryRelationEditor({
           ) : null}
 
           <DialogFooter>
+            {childPageId && selected.length > 0 && (
+              <Button type="button" onClick={() => setSelected([])} disabled={saving}>
+                {t('workflow.noParent')}
+              </Button>
+            )}
             <Button type="button" onClick={() => setOpen(false)} disabled={saving}>
               {t('common.cancel')}
             </Button>
             <Button type="button" variant="primary" onClick={save} disabled={loading || Boolean(pageError) || selectedLoadFailed || saving}>
-              {t('relationPicker.save', { count: selected.length })}
+              {childPageId ? t('common.save') : t('relationPicker.save', { count: selected.length })}
             </Button>
           </DialogFooter>
         </DialogContent>

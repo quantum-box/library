@@ -35,6 +35,10 @@ pub enum PropertyType {
 }
 
 impl PropertyType {
+    pub fn is_parent(&self) -> bool {
+        matches!(self, Self::Relation(relation) if relation.parent)
+    }
+
     pub fn from_meta(
         typ: &str,
         meta: serde_json::Value,
@@ -125,9 +129,27 @@ pub struct SelectItem {
     name: Text,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, new)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TypeRelation {
     pub database_id: DatabaseId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parent: bool,
+}
+
+impl TypeRelation {
+    pub fn new(database_id: DatabaseId) -> Self {
+        Self {
+            database_id,
+            parent: false,
+        }
+    }
+
+    pub fn parent(database_id: DatabaseId) -> Self {
+        Self {
+            database_id,
+            parent: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Getters, Default, Serialize, Deserialize, new)]

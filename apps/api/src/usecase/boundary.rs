@@ -660,7 +660,19 @@ pub struct AddPropertyInputData<'a> {
     pub repo_username: String,
     pub property_display_name: Option<String>,
     pub property_name: String,
-    pub property_type: database_manager::domain::PropertyType,
+    pub property_type: AddPropertyType,
+}
+
+#[derive(Debug, Clone)]
+pub enum AddPropertyType {
+    Defined(database_manager::domain::PropertyType),
+    Parent,
+}
+
+impl From<database_manager::domain::PropertyType> for AddPropertyType {
+    fn from(property_type: database_manager::domain::PropertyType) -> Self {
+        Self::Defined(property_type)
+    }
 }
 
 /// TODO: add English documentation

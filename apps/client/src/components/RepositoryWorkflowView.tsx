@@ -58,11 +58,18 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
 
   const changeRelation = async (propertyId: string, source: string, destination: string, remove: boolean) => {
     const property = table?.properties.find((candidate) => candidate.id === propertyId)
-    if (!property || property.typ !== 'Relation' || (!property.meta?.databaseId || property.meta.databaseId !== databaseIdForRelations)) throw new Error('Invalid relation')
+    if (!property || (property.typ !== 'Relation' && property.typ !== 'Parent') ||
+      !property.meta?.databaseId || property.meta.databaseId !== databaseIdForRelations) {
+      throw new Error('Invalid relation')
+    }
+    const isParent = property.typ === 'Parent'
+    const [recordId, targetId] = isParent ? [destination, source] : [source, destination]
     // Read the latest record, then patch only this Relation. Never resubmit preview bodies.
-    const { item } = await fetchLibraryDataDetail(source, target)
+    const { item } = await fetchLibraryDataDetail(recordId, target)
     const previous = item.propertyData.find((entry) => entry.propertyId === propertyId)?.value.dataIds ?? []
-    const dataIds = remove ? previous.filter((id) => id !== destination) : [...new Set([...previous, destination])]
+    if (remove && !previous.includes(targetId)) return
+    const dataIds = remove ? previous.filter((id) => id !== targetId)
+      : isParent ? [targetId] : [...new Set([...previous, targetId])]
     const saved = await updateLibraryData(target, [property], {
       ...item, propertyData: [{ propertyId, value: { dataIds, databaseId: property.meta.databaseId } }],
     })
@@ -75,13 +82,15 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
     if (!table) throw new Error('Repository is not loaded')
     setCreationError(false)
     const property = table.properties.find((candidate) => candidate.id === relationPropertyId)
-    // Source → target follows the Relation's stored direction: parent references child.
-    const item = await addLibraryData(target, table.properties, { name })
+    const parent = parentId && property?.typ === 'Parent'
+      ? [{ propertyId: property.id, value: { dataIds: [parentId] } }]
+      : undefined
+    const item = await addLibraryData(target, table.properties, { name, ...(parent ? { propertyData: parent } : {}) })
     if (active.current) {
       setTable((current) => current ? { ...current, items: [...current.items, item] } : current)
       onRecordSaved(asRecord(item))
     }
-    if (parentId && property) {
+    if (parentId && property?.typ === 'Relation') {
       try { await changeRelation(property.id, parentId, item.id, false) }
       catch {
         // The created record is retained and visible; only its connection failed.

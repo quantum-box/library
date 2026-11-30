@@ -202,6 +202,71 @@ impl DataRepositoryImpl {
         Ok(())
     }
 
+    pub(super) async fn validate_parent_change(
+        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
+        data_id: &DataId,
+        fields: &[FieldRow],
+        change: &PropertyValueChange,
+    ) -> errors::Result<()> {
+        let PropertyValueChange::Set { property, value } = change else {
+            return Ok(());
+        };
+        if !property.property_type().is_parent() {
+            return Ok(());
+        }
+        let (property, field_num) =
+            self.persisted_property(fields, property)?;
+        let PropertyDataValue::Relation(_, targets) = value.value() else {
+            return Err(errors::Error::invalid(
+                "invalid Parent Property value",
+            ));
+        };
+        let Some(mut ancestor) = targets.first().cloned() else {
+            return Ok(());
+        };
+        // The caller holds the Database row lock, so simultaneous moves
+        // validate against one another's committed ancestry.
+        let sql = format!(
+            "SELECT value{field_num} FROM data \
+             WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE"
+        );
+        let mut visited = HashSet::from([data_id.clone()]);
+        let mut direct_parent = true;
+        loop {
+            if !visited.insert(ancestor.clone()) {
+                return Err(errors::Error::invalid(
+                    "a Parent Property cannot create a page cycle",
+                ));
+            }
+            let row = sqlx::query_scalar::<_, Option<String>>(&sql)
+                .bind(property.tenant_id().to_string())
+                .bind(property.database_id().to_string())
+                .bind(ancestor.to_string())
+                .fetch_optional(&mut **transaction)
+                .await?;
+            if row.is_none() && direct_parent {
+                return Err(errors::Error::not_found(
+                    "parent page not found",
+                ));
+            }
+            let Some(stored) = row.flatten() else {
+                return Ok(());
+            };
+            let parent = PropertyData::from_storage(&property, stored)?;
+            let Some(PropertyDataValue::Relation(_, targets)) =
+                parent.value()
+            else {
+                return Ok(());
+            };
+            let Some(next) = targets.first() else {
+                return Ok(());
+            };
+            ancestor = next.clone();
+            direct_parent = false;
+        }
+    }
+
     pub(super) async fn apply_change(
         &self,
         transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
@@ -366,6 +431,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             return Err(errors::Error::not_found("resource not found"));
         }
         for change in &command.changes {
+            self.validate_parent_change(
+                &mut transaction,
+                record.id(),
+                &fields,
+                change,
+            )
+            .await?;
             self.apply_change(&mut transaction, record, &fields, change)
                 .await?;
         }
@@ -447,6 +519,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             ));
         }
         for change in &command.changes {
+            self.validate_parent_change(
+                &mut transaction,
+                record.id(),
+                &fields,
+                change,
+            )
+            .await?;
             self.apply_change(&mut transaction, record, &fields, change)
                 .await?;
         }
