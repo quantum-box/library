@@ -1687,10 +1687,7 @@ export type Property = {
   name: Scalars['String']['output'];
   propertyNum: Scalars['Int']['output'];
   tenantId: Scalars['String']['output'];
-  /**
-   * STRING, INTEGER, HTML, MARKDOWN, RELATION, SELECT, MULTI_SELECT, ID,
-   * LOCATION, DATE, IMAGE, RICH_TEXT, BOOLEAN
-   */
+  /** Type used to configure and edit this Property. */
   typ: PropertyType;
 };
 
@@ -1779,6 +1776,8 @@ export enum PropertyType {
   Location = 'LOCATION',
   Markdown = 'MARKDOWN',
   MultiSelect = 'MULTI_SELECT',
+  /** An optional parent page in the same repository. */
+  Parent = 'PARENT',
   Quantity = 'QUANTITY',
   Relation = 'RELATION',
   RichText = 'RICH_TEXT',

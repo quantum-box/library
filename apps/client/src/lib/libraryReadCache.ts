@@ -142,6 +142,19 @@ function detailKey(target: ReadCacheRepository, dataId: string): string {
   return `${tableKey(target)}:${dataId}`
 }
 
+const dataNameListeners = new Map<string, Set<(name: string) => void>>()
+
+export function subscribeToDataName(target: ReadCacheRepository, dataId: string, listener: (name: string) => void) {
+  const key = detailKey(target, dataId)
+  const listeners = dataNameListeners.get(key) ?? new Set()
+  dataNameListeners.set(key, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) dataNameListeners.delete(key)
+  }
+}
+
 /**
  * Store without waiting and without failing.
  *
@@ -299,6 +312,9 @@ async function rememberDataDetailNow(
     DETAILS_COLLECTION,
     [...ids].map((dataId) => ({ recordId: detailKey(target, dataId), value }))
   )
+  for (const listener of dataNameListeners.get(detailKey(target, detail.item.id)) ?? []) {
+    listener(detail.item.name)
+  }
   if (detailsRememberedThisSession++ % DETAILS_TRIM_CHECK_EVERY === 0 && autoTrim) {
     void trimDetails()
   }

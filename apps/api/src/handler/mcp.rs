@@ -1803,7 +1803,16 @@ async fn create_property(
         .await
         .map_err(tool_execution_error)?;
     let property_type =
-        property_type_from_value(&args.property_type, args.meta)?;
+        if args.property_type.trim().eq_ignore_ascii_case("parent") {
+            if !args.meta.is_null() {
+                return Err(invalid_tool_arg(
+                    "a Parent Property always targets its own repository",
+                ));
+            }
+            crate::usecase::AddPropertyType::Parent
+        } else {
+            property_type_from_value(&args.property_type, args.meta)?.into()
+        };
     let input = AddPropertyInputData {
         executor: &executor,
         multi_tenancy: &library_org,
@@ -2405,8 +2414,13 @@ fn property_to_mcp(property: &Property) -> McpProperty {
         id: property.id().to_string(),
         name: property.name().to_string(),
         display_name: property.display_name().to_string(),
-        property_type: property.property_type().to_string(),
+        property_type: super::property::property_type_name(
+            property.property_type(),
+        ),
         meta: match property.property_type() {
+            PropertyType::Relation(relation) if relation.parent => {
+                property.property_type().get_meta().ok()
+            }
             database_manager::domain::PropertyType::Date(_)
             | database_manager::domain::PropertyType::Decimal(_)
             | database_manager::domain::PropertyType::Quantity(_)
@@ -2764,12 +2778,12 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             json!({
                 "name": "create_property",
                 "description": "Create a repository Property. name is its stable API key; display_name is its user-facing label. Date properties accept date settings in meta.",
-                "inputSchema": property_write_schema(["org", "repo", "name", "property_type"])
+                "inputSchema": property_write_schema(["org", "repo", "name", "property_type"], true)
             }),
             json!({
                 "name": "update_property",
                 "description": "Update a repository Property key, display name, type, or metadata. A Date property's date-only/date-time mode is fixed at creation.",
-                "inputSchema": property_write_schema(["org", "repo", "property_id"])
+                "inputSchema": property_write_schema(["org", "repo", "property_id"], false)
             }),
             json!({
                 "name": "delete_property",
@@ -3328,8 +3342,33 @@ fn data_write_schema<const N: usize>(required: [&str; N]) -> Value {
     })
 }
 
-fn property_write_schema<const N: usize>(required: [&str; N]) -> Value {
+fn property_write_schema<const N: usize>(
+    required: [&str; N],
+    create: bool,
+) -> Value {
     let required = required.to_vec();
+    let mut types = vec![
+        "string",
+        "integer",
+        "html",
+        "markdown",
+        "relation",
+        "select",
+        "multi_select",
+        "id",
+        "location",
+        "date",
+        "image",
+        "rich_text",
+        "decimal",
+        "quantity",
+        "formula",
+        "rollup",
+        "boolean",
+    ];
+    if create {
+        types.push("parent");
+    }
     json!({
         "type": "object",
         "properties": {
@@ -3351,22 +3390,7 @@ fn property_write_schema<const N: usize>(required: [&str; N]) -> Value {
             },
             "property_type": {
                 "type": "string",
-                "enum": [
-                    "string",
-                    "integer",
-                    "html",
-                    "markdown",
-                    "relation",
-                    "select",
-                    "multi_select",
-                    "id",
-                    "location",
-                    "date",
-                    "image",
-                    "rich_text",
-                                "decimal", "quantity", "formula", "rollup",
-                    "boolean"
-                ]
+                "enum": types
             },
             "meta": {}
         },

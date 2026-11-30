@@ -20,6 +20,7 @@ export const propertyTypeChoices: Array<{
   { value: 'SELECT', labelKey: 'propertyType.select', detailKey: 'propertyType.select.detail' },
   { value: 'MULTI_SELECT', labelKey: 'propertyType.multiSelect', detailKey: 'propertyType.multiSelect.detail' },
   { value: 'RELATION', labelKey: 'propertyType.relation', detailKey: 'propertyType.relation.detail' },
+  { value: 'PARENT', labelKey: 'propertyType.parent', detailKey: 'propertyType.parent.detail' },
   { value: 'LOCATION', labelKey: 'propertyType.location', detailKey: 'propertyType.location.detail' },
   { value: 'IMAGE', labelKey: 'propertyType.image', detailKey: 'propertyType.image.detail' },
   { value: 'ID', labelKey: 'propertyType.id', detailKey: 'propertyType.id.detail' },
@@ -37,8 +38,10 @@ export function isLegacyPropertyType(type: string): boolean {
 }
 
 export function availablePropertyTypeChoices(currentType: string | undefined) {
+  if (currentType === 'PARENT') return propertyTypeChoices.filter((choice) => choice.value === currentType)
   return propertyTypeChoices.filter(
-    (choice) => !isLegacyPropertyType(choice.value) || choice.value === currentType,
+    (choice) => (!currentType || choice.value !== 'PARENT') &&
+      (!isLegacyPropertyType(choice.value) || choice.value === currentType),
   )
 }
 

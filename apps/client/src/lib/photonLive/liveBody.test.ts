@@ -180,6 +180,41 @@ describe('LiveBodySession', () => {
     vi.useRealTimers()
   })
 
+  it('reports a failed fallback save after waiting for an unavailable room', async () => {
+    const h = harness()
+    const includesLink = (body: string) => body.includes('child-link')
+    h.session.start()
+    h.setRestResult(false)
+    const failed = h.session.commitAndWait('Base child-link', includesLink)
+    expect(h.rest).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(failed).resolves.toBe(false)
+    expect(h.rest).toEqual(['Base child-link'])
+
+    h.setRestResult(true)
+    const retried = h.session.commitAndWait('Base child-link and later edits', includesLink)
+    await expect(retried).resolves.toBe(true)
+    expect(h.rest).toEqual(['Base child-link', 'Base child-link and later edits'])
+    h.session.destroy()
+  })
+
+  it('waits for a room checkpoint that contains the change', async () => {
+    const h = harness()
+    h.session.start()
+    h.rooms[0].ready()
+    const settled = vi.fn()
+    const saved = h.session.commitAndWait('Base child-link', (body) => body.includes('child-link'))
+    void saved.then(settled)
+    h.type('Base child-link and later edits')
+    await Promise.resolve()
+    expect(settled).not.toHaveBeenCalled()
+
+    h.rooms[0].ack()
+    await expect(saved).resolves.toBe(true)
+    h.session.destroy()
+  })
+
   it('joins a room that answers before anything is typed, without writing to it', () => {
     const h = harness()
     h.session.start()

@@ -2655,6 +2655,29 @@ impl VersionedRecordCreationUnitOfWork for DataRepositoryImpl {
             }
         }
 
+        for change in &planned {
+            match self
+                .validate_parent_change(
+                    &mut transaction,
+                    command.data_id(),
+                    &schema.fields,
+                    &change.change,
+                )
+                .await
+            {
+                Ok(()) => {}
+                Err(error) if error.is_bad_request() => {
+                    return Self::reject_create(
+                        transaction,
+                        command,
+                        RecordRejectionCode::InvalidPropertyValue,
+                    )
+                    .await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+
         let occurred_at = Utc::now();
         let record = Data::new(
             command.data_id(),
@@ -3142,9 +3165,29 @@ impl VersionedRecordMutationUnitOfWork for DataRepositoryImpl {
         // domain rejection can be committed without a savepoint or partial
         // legacy/canonical mutation.
         for planned in &planned {
+            match self
+                .validate_parent_change(
+                    &mut transaction,
+                    command.data_id(),
+                    &fields,
+                    &planned.change,
+                )
+                .await
+            {
+                Ok(()) => {}
+                Err(error) if error.is_bad_request() => {
+                    return Self::reject(
+                        transaction,
+                        command,
+                        RecordRejectionCode::InvalidPropertyValue,
+                    )
+                    .await;
+                }
+                Err(error) => return Err(error),
+            }
             if let Err(error) = Self::ensure_existing_canonical_is_writable(
                 &mut transaction,
-                &current,
+                current.id(),
                 &planned.property,
             )
             .await

@@ -302,20 +302,31 @@ export function WorkflowView({
     hasLocalCanvasChanges.current = true
     setSettings((current) => ({ ...current, ...patch }))
   }, [])
-  const relationProperties = properties.filter((property) => property.typ === 'Relation' && repositoryId && property.meta?.databaseId === repositoryId)
+  const relationProperties = properties.filter((property) =>
+    (property.typ === 'Relation' || property.typ === 'Parent') && repositoryId && property.meta?.databaseId === repositoryId)
   const relationProperty = relationProperties.find((property) => property.id === settings.relationPropertyId)
   const relationEdges = useMemo<Edge[]>(() => {
     if (!relationProperty) return []
-    return nodes.flatMap((source) => {
-      const item = items.find((candidate) => candidate.id === source.data.recordId)
+    const nodesByRecord = new Map<string, WorkflowRecordNode[]>()
+    for (const node of nodes) {
+      const matches = nodesByRecord.get(node.data.recordId) ?? []
+      matches.push(node)
+      nodesByRecord.set(node.data.recordId, matches)
+    }
+    const itemsById = new Map(items.map((item) => [item.id, item]))
+    return nodes.flatMap((node) => {
+      const item = itemsById.get(node.data.recordId)
       const ids = item && getLibraryDataPropertyValue(item, relationProperty.id)?.dataIds
-      return nodes.filter((target) => ids?.includes(target.data.recordId)).map((target) => ({
-        id: `relation:${relationProperty.id}:${source.id}:${target.id}`,
-        source: source.id, target: target.id, type: 'smoothstep',
-        label: relationProperty.displayName || relationProperty.name,
-        data: { relation: true, sourceRecordId: source.data.recordId, targetRecordId: target.data.recordId },
-        style: { stroke: 'var(--accent)' },
-      }))
+      return [...new Set(ids)].flatMap((id) => nodesByRecord.get(id) ?? []).map((linked) => {
+        const [source, target] = relationProperty.typ === 'Parent' ? [linked, node] : [node, linked]
+        return {
+          id: `relation:${relationProperty.id}:${source.id}:${target.id}`,
+          source: source.id, target: target.id, type: 'smoothstep',
+          label: relationProperty.displayName || relationProperty.name,
+          data: { relation: true, sourceRecordId: source.data.recordId, targetRecordId: target.data.recordId },
+          style: { stroke: 'var(--accent)' },
+        }
+      })
     })
   }, [items, nodes, relationProperty])
   const allEdges = useMemo(() => [...edges, ...relationEdges], [edges, relationEdges])
@@ -723,8 +734,9 @@ export function WorkflowView({
   }
   const handleConnect = (connection: Connection) => {
     if (busy || !connection.source || !connection.target) return
-    const cyclic = wouldCreateCycle(allEdges, connection.source, connection.target)
-    if (connection.source === connection.target || (selectedTemplateId === 'tree' && cyclic)) {
+    const cycleEdges = relationProperty?.typ === 'Parent' ? relationEdges : allEdges
+    const cyclic = wouldCreateCycle(cycleEdges, connection.source, connection.target)
+    if (connection.source === connection.target || ((selectedTemplateId === 'tree' || relationProperty?.typ === 'Parent') && cyclic)) {
       setOperationError(t('workflow.cycleRejected'))
       return
     }
@@ -968,7 +980,13 @@ export function WorkflowView({
                     ? 'bg-accent text-white'
                     : 'bg-surface-hover text-muted hover:text-foreground'
                 }`}
-                onClick={() => setSelectedTemplateId(template.id)}
+                onClick={() => {
+                  setSelectedTemplateId(template.id)
+                  if (template.id === 'tree' && !relationProperty) {
+                    const parent = relationProperties.find((property) => property.typ === 'Parent')
+                    if (parent) changeSettings({ relationPropertyId: parent.id })
+                  }
+                }}
               >
                 {t(template.labelKey)}
               </button>

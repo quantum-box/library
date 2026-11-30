@@ -245,6 +245,8 @@ pub enum PropertyType {
     Html,
     Markdown,
     Relation,
+    /// An optional parent page in the same repository.
+    Parent,
     Select,
     MultiSelect,
     Id,
@@ -268,8 +270,7 @@ pub struct Property {
     pub name: String,
     /// Human-readable label shown in the user interface.
     pub display_name: String,
-    /// STRING, INTEGER, HTML, MARKDOWN, RELATION, SELECT, MULTI_SELECT, ID,
-    /// LOCATION, DATE, IMAGE, RICH_TEXT, BOOLEAN
+    /// Type used to configure and edit this Property.
     pub typ: PropertyType,
     /// TODO: add English documentation
     pub meta: Option<PropertyTypeMeta>,
@@ -280,7 +281,11 @@ pub struct Property {
 impl From<database_manager::domain::Property> for Property {
     fn from(value: database_manager::domain::Property) -> Self {
         // Check if property has meta_json, return it as JsonType
-        let meta = if let Some(json) = value.meta_json() {
+        let meta = if let Some(json) = value
+            .meta_json()
+            .as_ref()
+            .filter(|_| !value.property_type().is_parent())
+        {
             Some(PropertyTypeMeta::Json(JsonType { json: json.clone() }))
         } else {
             match value.property_type() {
@@ -392,6 +397,11 @@ impl From<database_manager::domain::PropertyType> for PropertyType {
             database_manager::domain::PropertyType::Html => Self::Html,
             database_manager::domain::PropertyType::Markdown => {
                 Self::Markdown
+            }
+            database_manager::domain::PropertyType::Relation(r)
+                if r.parent =>
+            {
+                Self::Parent
             }
             database_manager::domain::PropertyType::Relation(_) => {
                 Self::Relation

@@ -327,6 +327,22 @@ describe('WorkflowView', () => {
     expect(edge).toBeInTheDocument()
   })
 
+  it('draws a Parent page relation from the parent to the child', async () => {
+    const parent = record('one', 'Parent page')
+    const child = record('two', 'Child page')
+    workflowMocks.canvas = {
+      databaseId: 'tree', selectedTemplateId: 'business-flow',
+      nodes: [parent, child].map((item) => ({ id: `node-${item.id}`, recordId: item.id, templateId: 'business-flow', position: { x: 0, y: 0 } })),
+      edges: [], updatedAt: '',
+    }
+    render(<WorkflowView databaseId="tree" records={[parent, child]} repositoryId="repo"
+      properties={[{ id: 'parent', name: 'Parent page', typ: 'Parent', meta: { databaseId: 'repo' } }]}
+      items={[{ id: child.id, name: child.title, propertyData: [{ propertyId: 'parent', value: { dataIds: [parent.id] } }] }]} />)
+    await screen.findByTestId('mock-workflow-node-node-one')
+    fireEvent.click(screen.getByTestId('workflow-template-tree'))
+    expect(await screen.findByTestId('mock-workflow-edge-relation:parent:node-one:node-two')).toBeInTheDocument()
+  })
+
   it('removes a node only from the view', async () => {
     const first = record('one', 'First')
     workflowMocks.canvas = {

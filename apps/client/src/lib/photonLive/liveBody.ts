@@ -128,6 +128,11 @@ interface Candidate {
 
 type Degrade = 'conflict' | 'error' | 'stall'
 
+interface PendingBodySave {
+  includesChange(body: string): boolean
+  resolve(saved: boolean): void
+}
+
 /**
  * Carries one record body between the editor, its rooms and the ordinary
  * body save, for the lifetime of one editor mount.
@@ -159,6 +164,7 @@ export class LiveBodySession {
   private commitRestImpl: CommitRest
   private checkpointOutlivingPageImpl: LiveBodySessionOptions['checkpointOutlivingPage']
   private readonly listeners = new Set<(view: LiveBodyView) => void>()
+  private readonly pendingBodySaves = new Set<PendingBodySave>()
   private port: LiveBodyEditorPort | null = null
   private mode: LiveBodyMode = 'joining'
   private started = false
@@ -259,6 +265,7 @@ export class LiveBodySession {
     if (this.disposed) return
     this.disposed = true
     this.started = false
+    this.settleBodySaves(null, false)
     for (const timer of ['releaseTimer', 'retryTimer', 'stallTimer', 'graceTimer'] as const) {
       this.clearTimer(timer)
     }
@@ -344,6 +351,28 @@ export class LiveBodySession {
         return
       case 'unavailable':
         this.commitRest(body, options)
+    }
+  }
+
+  /** Wait until a specific change is saved by a room or the ordinary body save. */
+  commitAndWait(body: string, includesChange: (body: string) => boolean): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false)
+    if (this.durable !== null && includesChange(this.durable)) {
+      this.commit(body)
+      return Promise.resolve(true)
+    }
+    const saved = new Promise<boolean>((resolve) => {
+      this.pendingBodySaves.add({ includesChange, resolve })
+    })
+    this.commit(body)
+    return saved
+  }
+
+  private settleBodySaves(body: string | null, saved: boolean): void {
+    for (const pending of this.pendingBodySaves) {
+      if (body !== null && !pending.includesChange(body)) continue
+      this.pendingBodySaves.delete(pending)
+      pending.resolve(saved)
     }
   }
 
@@ -551,6 +580,7 @@ export class LiveBodySession {
     this.mode = 'conflict'
     this.canonicalConflict = false
     this.graceExpired = false
+    this.settleBodySaves(null, false)
   }
 
   private commitRest(body: string, options?: { keepalive?: boolean }): void {
@@ -574,8 +604,13 @@ export class LiveBodySession {
         if (saved !== false && seq > this.durableRestSeq) {
           this.durable = body
           this.durableRestSeq = seq
+          this.settleBodySaves(body, true)
+        } else if (saved === false && seq === this.restSeq) {
+          this.settleBodySaves(body, false)
         }
-      }, () => undefined)
+      }, () => {
+        if (seq === this.restSeq) this.settleBodySaves(body, false)
+      })
       .finally(() => {
         this.restInFlight -= 1
         if (this.restSeq === seq) {
@@ -695,6 +730,7 @@ export class LiveBodySession {
       // A save this room acknowledged: the room works, and this is durable.
       this.durable = this.lastQueued
       this.durableRestSeq = this.restSeq
+      this.settleBodySaves(this.lastQueued, true)
       this.checkpointErrors = 0
       this.permanentFailures = 0
       this.retryDelay = this.timing.retryBaseMs
@@ -869,6 +905,7 @@ export class LiveBodySession {
       // version, just because a page was opened.
       this.durable = onScreen
       this.durableRestSeq = this.restSeq
+      this.settleBodySaves(onScreen, true)
       this.lastQueued = null
     } else if (!this.same(onScreen, this.durable)) {
       this.queueCheckpoint(onScreen)

@@ -437,6 +437,11 @@ impl Property {
                     RELATION_TARGET_DATABASE_IMMUTABLE
                 ));
             }
+            if self.property_type.is_parent() != property_type.is_parent() {
+                return Err(errors::Error::invalid(
+                    "a Parent Property cannot change type",
+                ));
+            }
             if let (PropertyType::Id(current), PropertyType::Id(requested)) =
                 (&self.property_type, property_type)
                 && current.auto_generate != requested.auto_generate

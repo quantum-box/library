@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Badge, Button } from '@tachyon-sdk/native-ui'
+import { Button } from '@tachyon-sdk/native-ui'
 import {
   ArrowLeft,
   Check,
@@ -15,10 +15,12 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import { appKitConfig } from '../app/kitConfig'
+import type { DatabaseRecord } from '../data/mock'
 import {
   RecordApiError,
   canDeleteLibraryData,
   fetchLibraryDataDetail,
+  fetchLibraryDataName,
   fetchLibraryRepoTableData,
   libraryDataToRecord,
   type LibraryDataItem,
@@ -29,6 +31,7 @@ import {
   peekDataDetail,
   readDataDetail,
   rememberDataDetail,
+  subscribeToDataName,
   type CachedDataDetail,
 } from '../lib/libraryReadCache'
 import {
@@ -47,6 +50,7 @@ import { getLibraryDataPropertyValue, propertyValueEditText } from '../lib/libra
 import { mergeLibraryDataProperty } from '../lib/libraryTable/libraryPropertyInput'
 import { LibraryPropertyEditableCell } from '../lib/libraryTable/libraryPropertyEditableCell'
 import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
+import { createLibraryChildData, loadLibraryDataAncestors, selectLibraryDataParent } from '../lib/libraryTable/childData'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
 import { useDocumentTitle } from '../lib/ui/useDocumentTitle'
@@ -55,8 +59,10 @@ import type { FileAttachment } from './files/types'
 import { FileChip } from './files/FileChip'
 import { FilePreviewModal } from './files/FilePreviewModal'
 import { DataEditorOfflineIndicator } from './DataEditorOfflineIndicator'
+import { DataEditorHeader } from './DataEditorHeader'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
 import { RecordBodyEditor } from './RecordBodyEditor'
+import { PageTitle } from './PageTitle'
 import { ShareLinkDialog } from './ShareLinkDialog'
 import { useI18n, t as translate, type I18nContextValue } from '../i18n'
 
@@ -73,6 +79,8 @@ interface DataEditorPageProps {
   /** Open with the title selected, as a record that was just created does. */
   autoFocusTitle?: boolean
   onBack: () => void
+  onOpenData?: (dataId: string) => void | Promise<void>
+  onChildCreated?: (record: DatabaseRecord) => void
 }
 
 function formatEditorDate(value: string | undefined, i18n: I18nContextValue) {
@@ -87,102 +95,10 @@ function formatEditorDate(value: string | undefined, i18n: I18nContextValue) {
   )
 }
 
-function PageTitle({
-  value,
-  disabled = false,
-  onCommit,
-  autoFocus = false,
-  onContinue,
-}: {
-  value: string
-  disabled?: boolean
-  onCommit: (value: string) => void
-  autoFocus?: boolean
-  /** Enter moves on to whatever comes after the title. */
-  onContinue?: () => void
-}) {
-  const { t } = useI18n()
-  const [editing, setEditing] = useState(autoFocus)
-  const [draft, setDraft] = useState(value)
-  const inputRef = useRef<HTMLInputElement>(null)
-  /**
-   * Set once this edit has been committed or abandoned. Enter moves focus to
-   * the body before the input unmounts, and the blur that causes must not
-   * save the title a second time.
-   */
-  const settledRef = useRef(false)
-
-  // Also when it stops being disabled: a record opened for its title can be
-  // drawn from memory first, read-only, and the input only exists once the
-  // record is confirmed.
-  useEffect(() => {
-    if (!editing || disabled) return
-    settledRef.current = false
-    inputRef.current?.focus()
-    inputRef.current?.select()
-  }, [disabled, editing])
-
-  const commit = () => {
-    if (settledRef.current) return
-    settledRef.current = true
-    const next = draft.trim()
-    setEditing(false)
-    if (next && next !== value) onCommit(next)
-    else setDraft(value)
-  }
-
-  if (disabled) {
-    return (
-      <h1
-        data-testid="data-editor-title"
-        className="-mx-1 px-1 text-3xl font-semibold tracking-tight md:text-4xl"
-      >
-        {value}
-      </h1>
-    )
-  }
-
-  if (editing) {
-    return (
-      <input
-        ref={inputRef}
-        data-testid="data-editor-title-input"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          // Enter also confirms an IME conversion; that one is not the
-          // reader finishing the title.
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            commit()
-            onContinue?.()
-          }
-          if (event.key === 'Escape') {
-            settledRef.current = true
-            setDraft(value)
-            setEditing(false)
-          }
-        }}
-        className="w-full border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-foreground outline-none ring-0 md:text-4xl"
-      />
-    )
-  }
-
-  return (
-    <h1
-      data-testid="data-editor-title"
-      className="-mx-1 cursor-text rounded px-1 text-3xl font-semibold tracking-tight hover:bg-muted/60 md:text-4xl"
-      onClick={() => {
-        setDraft(value)
-        setEditing(true)
-      }}
-      title={t('dataEditor.clickToRename')}
-    >
-      {value}
-    </h1>
-  )
+function repositoryDataId(href: string | null | undefined, dataPath: string) {
+  if (!href?.startsWith(dataPath)) return
+  const id = href.slice(dataPath.length)
+  return /^[A-Za-z0-9_-]+$/.test(id) ? id : undefined
 }
 
 /**
@@ -209,6 +125,8 @@ function RecordPage({
   databaseId,
   autoFocusTitle = false,
   onBack,
+  onOpenData,
+  onChildCreated,
 }: DataEditorPageProps) {
   const relationLoader = useMemo(
     () => createLibraryRelationRecordLoader(),
@@ -270,6 +188,70 @@ function RecordPage({
     () => ({ org, repo, operatorId, repoName: repoLabel }),
     [operatorId, org, repo, repoLabel],
   )
+  const dataPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/data/`
+  const currentId = item?.id
+  const parent = item ? selectLibraryDataParent(item, properties) : undefined
+  const parentId = parent?.id
+  const parentPropertyId = parent?.propertyId
+  const [ancestorTrail, setAncestorTrail] = useState<{
+    parentId: string
+    propertyId: string
+    pages: Pick<LibraryDataItem, 'id' | 'name'>[]
+  }>()
+  useEffect(() => {
+    if (!currentId || !parentId || !parentPropertyId) return
+    const request = new AbortController()
+    void loadLibraryDataAncestors(repoTarget, currentId, parentId, parentPropertyId, request.signal).then((pages) => {
+      if (!request.signal.aborted) setAncestorTrail({ parentId, propertyId: parentPropertyId, pages })
+    })
+    return () => request.abort()
+  }, [currentId, parentId, parentPropertyId, repoTarget])
+  const ancestors = ancestorTrail && ancestorTrail.parentId === parentId && ancestorTrail.propertyId === parentPropertyId
+    ? ancestorTrail.pages
+    : []
+
+  const watchChildPageTitle = useCallback((href: string, display: (name: string) => void) => {
+    const childId = repositoryDataId(href, dataPath)
+    if (!childId) return
+    const cached = peekDataDetail(cacheTarget, childId)
+    if (cached?.item.name) display(cached.item.name)
+    let active = true
+    let receivedSavedName = false
+    const unsubscribe = subscribeToDataName(cacheTarget, childId, (name) => {
+      receivedSavedName = true
+      if (name) display(name)
+    })
+    void fetchLibraryDataName(childId, repoTarget).then((name) => {
+      if (active && !receivedSavedName && name) display(name)
+    }).catch(() => {
+      // Keep the last known title when the record cannot be read.
+    })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [cacheTarget, dataPath, repoTarget])
+
+  const createChildPage = async (childId: string, name: string) => {
+    const parent = itemRef.current
+    if (!parent) throw new Error(t('route.recordLoadFailed'))
+    const child = await createLibraryChildData(repoTarget, parent.id, childId, name)
+    propertiesRef.current = child.properties
+    setProperties(child.properties)
+    try {
+      onChildCreated?.(libraryDataToRecord(child.item, child.properties, repoLabel ?? repo, {
+        orgUsername: org,
+        repoUsername: repo,
+        operatorId,
+      }))
+    } catch (error) {
+      console.warn('Could not refresh the Data list after creation', error)
+    }
+    void rememberDataDetail(cacheTarget, child.item.id, child).catch((error) => {
+      console.warn('Could not cache the created Data', error)
+    })
+    return { name: child.item.name, href: `${dataPath}${encodeURIComponent(child.item.id)}` }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -411,10 +393,10 @@ function RecordPage({
    */
   const persistItem = useCallback((
     next: LibraryDataItem,
-    carriesBody = false,
-    options?: { keepalive?: boolean },
+    options?: { carriesBody?: boolean; keepalive?: boolean; editedPropertyId?: string },
   ): Promise<boolean> => {
-    const bodyProperty = getBodyProperty(propertiesRef.current)
+    const properties = propertiesRef.current
+    const bodyProperty = getBodyProperty(properties)
     const liveBodyConfigured = Boolean(
       appKitConfig.dataLive.baseUrl &&
       bodyProperty &&
@@ -427,15 +409,17 @@ function RecordPage({
     // the room is still carrying it or has already handed it back. Replaying
     // it from a title or property save would overwrite their work, so a save
     // that is not about the body simply leaves the body alone.
-    const protectsLiveBody = liveBodyConfigured && !carriesBody
-    const durableNext = protectsLiveBody && bodyProperty
-      ? {
-        ...next,
-        propertyData: next.propertyData.filter(
-          (entry) => entry.propertyId !== bodyProperty.id,
-        ),
-      }
-      : next
+    const protectsLiveBody = liveBodyConfigured && !options?.carriesBody
+    // Another page can remove a Parent while this editor still displays its
+    // old value. Send Parent only when the user edits that property.
+    const excluded = new Set(properties
+      .filter((property) => property.typ === 'Parent' && property.id !== options?.editedPropertyId)
+      .map((property) => property.id))
+    if (protectsLiveBody && bodyProperty) excluded.add(bodyProperty.id)
+    const durableNext = {
+      ...next,
+      propertyData: next.propertyData.filter((entry) => !excluded.has(entry.propertyId)),
+    }
     const revision = ++revisionRef.current
     itemRef.current = next
     setItem(next)
@@ -443,11 +427,9 @@ function RecordPage({
     setSaveError(null)
 
     // A save made as the page is hidden or unloads starts now rather than
-    // behind network work the page may not outlive. It may overtake the queue
-    // because a save carrying the body is built from the whole record as last
-    // known, so it holds every earlier save's change too; one leaving the body
-    // out does not.
-    const urgent = carriesBody && Boolean(options?.keepalive)
+    // behind network work the page may not outlive. Keep earlier writes in
+    // the queue whenever the urgent save leaves a property out.
+    const urgent = Boolean(options?.carriesBody && options.keepalive)
     return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, options)
       .then(async (saved) => {
         if (saved.recordVersion) ownVersionsRef.current.add(saved.recordVersion)
@@ -486,7 +468,7 @@ function RecordPage({
           setSaveError(error instanceof Error ? error.message : translate('dataEditor.saveFailed'))
         }
         return false
-      }), { urgent })
+      }), { urgent, supersedes: excluded.size === 0 })
   }, [cacheTarget, dataId, repoTarget, saveQueue])
 
   /**
@@ -616,6 +598,16 @@ function RecordPage({
       ref={bodyRef}
       className={artifact ? 'flex min-h-0 flex-1 flex-col' : 'mt-6'}
       aria-labelledby="data-page-body"
+      onClickCapture={(event) => {
+        if (!onOpenData || event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+          !(event.target instanceof Element)) return
+        const childId = repositoryDataId(event.target.closest('a[href]')?.getAttribute('href'), dataPath)
+        if (!childId) return
+        event.preventDefault()
+        event.stopPropagation()
+        void onOpenData(childId)
+      }}
     >
     <h2 id="data-page-body" className="sr-only">{t('detail.body')}</h2>
     {bodyProperty && !bodyKnown ? (
@@ -636,6 +628,9 @@ function RecordPage({
     editable={confirmed}
     surface={artifact ? 'fill' : 'page'}
     imageTarget={{ org, repo, operatorId }}
+    onCreateChildPage={confirmed && bodyProperty.typ === 'RichText' ? createChildPage : undefined}
+    watchChildPageTitle={bodyProperty.typ === 'RichText' ? watchChildPageTitle : undefined}
+    childPageParentPath={bodyProperty.typ === 'RichText' ? [org, repoLabel ?? repo, item.name].join(' / ') : undefined}
     onLiveOfflineChange={handleLiveOfflineChange}
     liveTarget={
     confirmed &&
@@ -657,7 +652,7 @@ function RecordPage({
     current,
     bodyProperty.id,
     bodyPropertyValue(bodyProperty, value),
-    ), true, options)
+    ), { ...options, carriesBody: true })
     }}
     />
     ) : (
@@ -699,7 +694,7 @@ function RecordPage({
     disabled={!confirmed}
     activation="single"
     relationLoader={relationLoader}
-    onCommit={(next) => persistItem(next)}
+    onCommit={(next) => persistItem(next, { editedPropertyId: property.id })}
     />
     </div>
     )) : (
@@ -777,40 +772,15 @@ function RecordPage({
         />
       ) : null}
 
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-        <Button
-          data-testid="data-editor-back"
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          onClick={onBack}
-          aria-label={t('detail.backToData')}
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-        </Button>
-        <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-1 text-sm">
-          <Link
-            to="/organizations/$organization"
-            params={{ organization: org }}
-            className="max-w-28 truncate text-muted-foreground no-underline hover:text-foreground"
-          >
-            {org}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <Link
-            to="/$organization/$repository"
-            params={{ organization: org, repository: repo }}
-            className="max-w-36 truncate text-muted-foreground no-underline hover:text-foreground"
-          >
-            {repo}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <span className="truncate font-mono text-xs font-medium">{item.id}</span>
-        </div>
-        <Badge variant="outline" className="hidden sm:inline-flex">
-          {t('repository.tab.data')}
-        </Badge>
+      <DataEditorHeader
+        organization={<Link to="/organizations/$organization" params={{ organization: org }}>{org}</Link>}
+        repository={<Link to="/$organization/$repository" params={{ organization: org, repository: repo }}>{repo}</Link>}
+        item={item}
+        dataPath={dataPath}
+        ancestors={ancestors}
+        onBack={onBack}
+        onOpenData={onOpenData}
+      >
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <DataEditorOfflineIndicator offline={liveOffline} />
           <span
@@ -856,7 +826,7 @@ function RecordPage({
             </Button>
           ) : null}
         </div>
-      </header>
+      </DataEditorHeader>
 
       {loadError ? (
         <div

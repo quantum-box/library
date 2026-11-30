@@ -1,11 +1,13 @@
 use chrono::Utc;
 use database_manager::domain::{
-    CreateRecordCommand, Data, DataId, PropertyType, PropertyValueCommand,
-    RecordUnitOfWork, RelationDefinitionRepository, TypeRelation,
+    CreateRecordCommand, Data, DataId, DataRepository, PropertyType,
+    PropertyValueCommand, RecordUnitOfWork, RelationDefinitionRepository,
+    TypeRelation,
 };
 use database_manager::interface_adapter::gateway::{
     data_repository::DataRepositoryImpl, RelationDefinitionRepositoryImpl,
 };
+use database_manager::property_value_rollout::PropertyValueStorageMode;
 use database_manager::{
     AddDataInputData, AddPropertyInputData, CreateDatabaseInputData,
     DeleteDataInputData, GetDataInputData, PropertyDataInputData,
@@ -13,6 +15,163 @@ use database_manager::{
 };
 use tachyon_sdk::auth;
 use value_object::{DatabaseUrl, TenantId};
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn parent_page_moves_and_deletion_keep_the_hierarchy_consistent(
+) -> anyhow::Result<()> {
+    let dsn = std::env::var("DEV_DATABASE_URL")?
+        .parse::<DatabaseUrl>()?
+        .use_database("tachyon_apps_database_manager");
+    let db = persistence::Db::new(&dsn.to_string()).await;
+    sqlx::migrate!("./migrations")
+        .run(db.pool().as_ref())
+        .await?;
+    let app = database_manager::factory_client_with_property_value_mode(
+        dsn,
+        PropertyValueStorageMode::DualWriteLegacyRead,
+    )
+    .await?;
+    let tenant_id = TenantId::default();
+    let executor = &auth::Executor::SystemUser;
+    let multi_tenancy =
+        &auth::MultiTenancy::new_operator(tenant_id.clone());
+    let database = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: None,
+            name: "Pages",
+        })
+        .await?;
+    let parent = app
+        .add_property()
+        .execute(AddPropertyInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: database.id(),
+            name: "parent",
+            display_name: None,
+            property_type: PropertyType::Relation(TypeRelation::parent(
+                database.id().clone(),
+            )),
+        })
+        .await?;
+    let parent_value = |targets| PropertyDataInputData {
+        property_id: parent.id().clone(),
+        value: PropertyValueCommand::Relation(targets),
+    };
+    let create = |name, property_data| {
+        app.add_data_usecase().execute(AddDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: database.id(),
+            name,
+            property_data,
+        })
+    };
+    let root = create("Root", vec![]).await?;
+    let child =
+        create("Child", vec![parent_value(vec![root.id().clone()])])
+            .await?;
+    let leaf = create("Leaf", vec![parent_value(vec![child.id().clone()])])
+        .await?;
+    let move_page = |data_id, targets| UpdateDataInputData {
+        executor,
+        multi_tenancy,
+        tenant_id: &tenant_id,
+        database_id: database.id(),
+        data_id,
+        name: "Moved",
+        data: vec![parent_value(targets)],
+    };
+    let update = app.update_data_usecase();
+    for proposed in [
+        move_page(root.id(), vec![root.id().clone()]),
+        move_page(root.id(), vec![leaf.id().clone()]),
+        move_page(leaf.id(), vec![root.id().clone(), child.id().clone()]),
+    ] {
+        assert!(update
+            .execute(proposed)
+            .await
+            .unwrap_err()
+            .is_bad_request());
+    }
+
+    update.execute(move_page(child.id(), vec![])).await?;
+    update
+        .execute(move_page(root.id(), vec![leaf.id().clone()]))
+        .await?;
+    let data_repo = DataRepositoryImpl::new(db.clone());
+    let child_after = data_repo
+        .find_by_id(child.id(), database.id(), &tenant_id)
+        .await?
+        .unwrap();
+    assert!(child_after
+        .get_property_data(parent.id())
+        .and_then(|value| value.value().as_ref())
+        .is_none());
+    let first = create("First", vec![]).await?;
+    let second = create("Second", vec![]).await?;
+    let (left, right) = tokio::join!(
+        update.execute(move_page(first.id(), vec![second.id().clone()])),
+        update.execute(move_page(second.id(), vec![first.id().clone()])),
+    );
+    let error = match (left, right) {
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) => error,
+        result => panic!("expected exactly one accepted move: {result:?}"),
+    };
+    assert!(error.is_bad_request());
+
+    app.delete_data_usecase()
+        .execute(&DeleteDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id.to_string(),
+            database_id: &database.id().to_string(),
+            data_id: &child.id().to_string(),
+        })
+        .await?;
+    assert!(data_repo
+        .find_by_id(child.id(), database.id(), &tenant_id)
+        .await?
+        .is_none());
+    let leaf_after = data_repo
+        .find_by_id(leaf.id(), database.id(), &tenant_id)
+        .await?
+        .unwrap();
+    assert!(leaf_after
+        .get_property_data(parent.id())
+        .and_then(|value| value.value().as_ref())
+        .is_none());
+    assert_eq!(
+        *leaf_after.record_version(),
+        leaf.record_version().checked_increment()?
+    );
+    let canonical_parent_count = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM property_values WHERE tenant_id = ? \
+         AND database_id = ? AND data_id = ? AND property_id = ?",
+    )
+    .bind(tenant_id.to_string())
+    .bind(database.id().to_string())
+    .bind(leaf.id().to_string())
+    .bind(parent.id().to_string())
+    .fetch_one(db.pool().as_ref())
+    .await?;
+    assert_eq!(canonical_parent_count, 0);
+    update
+        .execute(UpdateDataInputData {
+            name: "Child can still be edited",
+            data: vec![],
+            ..move_page(leaf.id(), vec![])
+        })
+        .await?;
+    Ok(())
+}
 
 fn assert_generic_not_found(error: errors::Error) {
     assert!(error.is_not_found());

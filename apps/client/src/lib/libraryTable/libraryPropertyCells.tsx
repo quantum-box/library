@@ -147,7 +147,7 @@ function renderByTyp(
     )
   }
 
-  if (typ === 'Relation') {
+  if (typ === 'Parent' || typ === 'Relation') {
     const count = value.dataIds?.length ?? 0
     return (
       <PlainTextCell

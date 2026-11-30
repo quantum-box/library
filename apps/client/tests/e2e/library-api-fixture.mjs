@@ -443,6 +443,9 @@ function repositorySettingsProperties() {
 }
 
 function propertyMetaFromInput(input) {
+  if (input.propertyType && wirePropertyType(input.propertyType) === 'PARENT') {
+    return { databaseId: state.repository.databases[0] }
+  }
   if (input.meta?.select) {
     return {
       options: input.meta.select.map((entry, index) => ({
@@ -607,6 +610,27 @@ function graphqlResponse(query, variables) {
     const readable = readableRepository(variables.org, variables.repo)
     return {
       properties: readable ? wireProperties(readable.properties) : [],
+    }
+  }
+
+  if (query.includes('LibraryClientDataName')) {
+    const readable = readableRepository(variables.org, variables.repo)
+    const item = readable && findData(variables.dataId, readable.data)
+    return { data: item ? { name: item.name } : null }
+  }
+
+  if (query.includes('LibraryClientDataRelations')) {
+    const readable = readableRepository(variables.org, variables.repo)
+    const item = readable && findData(variables.dataId, readable.data)
+    return {
+      data: item ? {
+        id: item.id,
+        name: item.name,
+        propertyData: item.propertyData.map(({ propertyId, value }) => ({
+          propertyId,
+          value: value.dataIds ? { dataIds: value.dataIds } : {},
+        })),
+      } : null,
     }
   }
 

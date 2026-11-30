@@ -61,6 +61,32 @@ describe('repository workflow persistence', () => {
     expect(mocks.add).toHaveBeenCalledWith(target, table.properties, { name: 'New' })
     expect(mocks.update.mock.calls[0][2].propertyData[0].value.dataIds).toEqual(['b', 'new'])
   })
+  it('stores one parent on the child and creates nested pages in one write', async () => {
+    const parent = { ...table.properties[0], typ: 'Parent' }
+    const properties = [parent]
+    mocks.fetch.mockResolvedValue({ ...table, properties })
+    const child: LibraryDataItem = {
+      id: 'c',
+      name: 'C',
+      propertyData: [{ propertyId: 'parent', value: { dataIds: ['b'] } }],
+    }
+    mocks.detail.mockResolvedValue({ item: child })
+    mocks.update.mockResolvedValue(child)
+    mount()
+    fireEvent.click(await screen.findByText('connect'))
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(target, properties, {
+      ...child,
+      propertyData: [{ propertyId: 'parent', value: { dataIds: ['a'], databaseId: 'db_records' } }],
+    }))
+    expect(mocks.detail).toHaveBeenCalledWith('c', target)
+
+    fireEvent.click(screen.getByText('create'))
+    await waitFor(() => expect(mocks.add).toHaveBeenCalledWith(target, properties, {
+      name: 'New',
+      propertyData: [{ propertyId: 'parent', value: { dataIds: ['a'] } }],
+    }))
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+  })
   it('shows a retry action on a failed repository load', async () => {
     mocks.fetch.mockRejectedValueOnce(new Error('offline'))
     mount()

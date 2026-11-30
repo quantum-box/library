@@ -1788,6 +1788,7 @@ function RecordDetailPanel({
     handleUpdateRecord,
     handleDeleteRecord,
     beginRecordsSnapshot,
+    syncRecord,
     syncRecords,
   } = useDatabaseRecords()
   const { databases } = useWorkspaceDatabases()
@@ -1858,21 +1859,22 @@ function RecordDetailPanel({
 
   const closeEditor = () =>
     void navigateToData(navigate, database, { view })
-  const focusTitle = useRouterState({
-    select: (state) => state.location.state.focusDataTitle === true,
+  const titleFocusLocation = useRouterState({
+    select: ({ location }) => location.state.focusDataTitle === true &&
+      location.pathname.replace(/\/$/, '').endsWith(`/${encodeURIComponent(recordId)}`)
+      ? location.href
+      : undefined,
   })
   // One-shot: once the editor has read it, drop it from this history entry
   // so a reload or back/forward does not select the title again.
   useEffect(() => {
-    if (!focusTitle) return
+    if (!titleFocusLocation) return
     void navigate({
-      to: '.',
-      search: (prev) => prev,
-      params: (prev) => prev,
+      href: titleFocusLocation,
       replace: true,
       state: (prev) => ({ ...prev, focusDataTitle: undefined }),
     })
-  }, [focusTitle, navigate])
+  }, [titleFocusLocation, navigate])
 
   if (
     useLibraryEditor &&
@@ -1888,8 +1890,10 @@ function RecordDetailPanel({
         operatorId={selectedDatabase.operatorId}
         databaseId={selectedDatabase.databaseId}
         repoLabel={selectedDatabase.label}
-        autoFocusTitle={focusTitle}
+        autoFocusTitle={Boolean(titleFocusLocation)}
         onBack={closeEditor}
+        onOpenData={(dataId) => navigateToData(navigate, database, { view }, { recordId: dataId })}
+        onChildCreated={syncRecord}
       />
     )
   }

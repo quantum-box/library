@@ -1,5 +1,7 @@
-use crate::usecase::{AddPropertyInputData, AddPropertyInputPort};
-use database_manager::domain::Property;
+use crate::usecase::{
+    AddPropertyInputData, AddPropertyInputPort, AddPropertyType,
+};
+use database_manager::domain::{Property, PropertyType, TypeRelation};
 use std::sync::Arc;
 use tachyon_sdk::auth::{AuthApp, CheckPolicyInput};
 
@@ -80,16 +82,24 @@ impl AddPropertyInputPort for AddProperty {
         //     .ok_or(errors::Error::not_found("user"))?;
         // repo.can_write(user.id())?;
 
+        let database_id = repo
+            .databases()
+            .first()
+            .ok_or_else(|| errors::Error::not_found("database"))?;
+        let property_type = match input.property_type {
+            AddPropertyType::Defined(property_type) => property_type,
+            AddPropertyType::Parent => PropertyType::Relation(
+                TypeRelation::parent(database_id.clone()),
+            ),
+        };
         super::computed_properties::authorize_definition(
             &self.database,
             self.get_repo_by_username.as_ref(),
             self.auth.as_ref(),
             (input.executor, input.multi_tenancy),
             org.id(),
-            repo.databases()
-                .first()
-                .ok_or_else(|| errors::Error::not_found("database"))?,
-            &input.property_type,
+            database_id,
+            &property_type,
         )
         .await?;
         let property = self
@@ -99,10 +109,10 @@ impl AddPropertyInputPort for AddProperty {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
                 tenant_id: org.id(),
-                database_id: &repo.databases().first().unwrap().clone(),
+                database_id,
                 display_name: input.property_display_name.as_deref(),
                 name: &input.property_name,
-                property_type: input.property_type,
+                property_type,
             })
             .await?;
         Ok(property)

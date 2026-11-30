@@ -1857,8 +1857,7 @@ type Property {
 	"""
 	displayName: String!
 	"""
-	STRING, INTEGER, HTML, MARKDOWN, RELATION, SELECT, MULTI_SELECT, ID,
-	LOCATION, DATE, IMAGE, RICH_TEXT, BOOLEAN
+	Type used to configure and edit this Property.
 	"""
 	typ: PropertyType!
 	"""
@@ -1979,6 +1978,10 @@ enum PropertyType {
 	HTML
 	MARKDOWN
 	RELATION
+	"""
+	An optional parent page in the same repository.
+	"""
+	PARENT
 	SELECT
 	MULTI_SELECT
 	ID

@@ -20,12 +20,14 @@ import {
   useEditorChange,
 } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/shadcn'
-import { CodeXml } from 'lucide-react'
+import { CodeXml, FilePlus2 } from 'lucide-react'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/shadcn/style.css'
 import { recordBodySchema } from './blocknote/schema'
+import { ChildPageExtension, type WatchChildPageTitle } from './blocknote/paragraphBlock'
 import { HtmlArtifactEditor } from './HtmlArtifactEditor'
 import { isArtifactHtml } from '../lib/libraryTable/bodyProperty'
+import { newLibraryChildDataId } from '../lib/libraryTable/childData'
 import { checkpointLiveBodyOutlivingPage } from '../lib/libraryTable/libraryDataCrud'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
 import { fetchOrganizationMembers, uploadLibraryImage } from '../lib/recordsApi'
@@ -56,6 +58,17 @@ export interface RecordBodyImageTarget {
   org: string
   repo: string
   operatorId?: string
+}
+
+interface ChildPageLink {
+  href: string
+  name: string
+}
+
+interface ChildPageAttempt {
+  id: string
+  anchorId: string
+  page?: ChildPageLink
 }
 
 export interface RecordBodyEditorProps {
@@ -100,6 +113,10 @@ export interface RecordBodyEditorProps {
    * hides the upload tab.
    */
   imageTarget?: RecordBodyImageTarget
+  /** Child pages are available when editing a stored repository's RichText. */
+  onCreateChildPage?: (dataId: string, name: string) => Promise<ChildPageLink>
+  watchChildPageTitle?: WatchChildPageTitle
+  childPageParentPath?: string
   /** The record/property scope used by the opt-in Photon Live adapter. */
   liveTarget?: PhotonLiveRecordTarget
   /**
@@ -322,16 +339,23 @@ function useBodyEditor(
   imageTarget: RecordBodyImageTarget | undefined,
   collaboration?: InitialCollaboration,
   onUploadFailure?: (failed: boolean) => void,
+  watchChildPageTitle?: WatchChildPageTitle,
+  childPageParentPath?: string,
 ) {
   const imageTargetRef = useRef(imageTarget)
+  const parentPathRef = useRef(childPageParentPath)
   const [uploads] = useState(() => imageTarget !== undefined)
 
   useEffect(() => {
     imageTargetRef.current = imageTarget
   }, [imageTarget])
+  useEffect(() => {
+    parentPathRef.current = childPageParentPath
+  }, [childPageParentPath])
 
   return useCreateBlockNote({
     schema: recordBodySchema,
+    extensions: [ChildPageExtension({ watch: watchChildPageTitle, getParentPath: () => parentPathRef.current })],
     // The local draft has no one else in it, so no awareness until a room.
     collaboration: collaboration
       ? {
@@ -374,6 +398,9 @@ function BlockRecordBodyEditor({
   surface = 'panel',
   theme,
   imageTarget,
+  onCreateChildPage,
+  watchChildPageTitle,
+  childPageParentPath,
   collaboration,
   live,
   liveCollab,
@@ -395,7 +422,12 @@ function BlockRecordBodyEditor({
   const onCommitRef = useRef(onCommit)
   const onDraftChangeRef = useRef(onDraftChange)
   const [uploadFailed, setUploadFailed] = useState(false)
-  const editor = useBodyEditor(imageTarget, collaboration, setUploadFailed)
+  const editor = useBodyEditor(imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath)
+  const childPageAttempt = useRef<ChildPageAttempt | null>(null)
+  const childPagePending = useRef(false)
+  const mounted = useRef(false)
+  const [creatingChildPage, setCreatingChildPage] = useState(false)
+  const [childPageError, setChildPageError] = useState<string | null>(null)
   const [mentionsFailed, setMentionsFailed] = useState(false)
   const getMentionItems = useCallback(async (query: string) => {
     if (!imageTarget) return []
@@ -485,7 +517,10 @@ function BlockRecordBodyEditor({
     live.setEditor(port)
   }, [editor, format, live])
 
-  const commitPendingValue = useCallback((options?: { keepalive?: boolean }) => {
+  const commitPendingValue = useCallback((
+    options?: { keepalive?: boolean },
+    confirmChange?: (body: string) => boolean,
+  ) => {
     if (commitTimer.current !== null) {
       window.clearTimeout(commitTimer.current)
       commitTimer.current = null
@@ -495,12 +530,54 @@ function BlockRecordBodyEditor({
     pendingValue.current = null
     // A Yjs transaction can advance the room without changing the serialized
     // text. Live still needs this fresh generation after a stale checkpoint.
-    if (next === null || (!live && next === lastCommitted.current)) return
+    if (next === null || (!confirmChange && !live && next === lastCommitted.current)) return
 
     lastCommitted.current = next
-    if (live) live.commit(next, options)
-    else void onCommitRef.current(next)
+    if (live && confirmChange) return live.commitAndWait(next, confirmChange)
+    if (live) return live.commit(next, options)
+    return onCommitRef.current(next)
   }, [live])
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  const createChildPage = async () => {
+    if (!onCreateChildPage || childPagePending.current) return
+    const attempt = childPageAttempt.current ?? {
+      id: newLibraryChildDataId(),
+      anchorId: editor.getTextCursorPosition().block.id,
+    }
+    childPageAttempt.current = attempt
+    childPagePending.current = true
+    setCreatingChildPage(true)
+    setChildPageError(null)
+    try {
+      const page = attempt.page ??= await onCreateChildPage(attempt.id, t('common.untitled'))
+      if (!mounted.current) return
+      if (!containsChildPageLink(editor.document, page.href)) {
+        insertChildPageLink(editor, attempt.anchorId, page)
+      }
+      pendingValue.current = serializeDocument(editor, format)
+      const saved = await commitPendingValue(undefined, (body) => containsChildPageLink(JSON.parse(body), page.href))
+      if (!mounted.current) return
+      if (saved === false) {
+        setChildPageError(t('editor.childPageLinkFailed'))
+        return
+      }
+      childPageAttempt.current = null
+    } catch (error) {
+      if (mounted.current) {
+        setChildPageError(attempt.page
+          ? t('editor.childPageLinkFailed')
+          : error instanceof Error ? error.message : t('createRecord.failed'))
+      }
+    } finally {
+      childPagePending.current = false
+      if (mounted.current) setCreatingChildPage(false)
+    }
+  }
 
   // Always the newest one. A body that is waiting out its debounce when the
   // room stops carrying it has to be committed by the persistence mode that
@@ -657,12 +734,33 @@ function BlockRecordBodyEditor({
               [
                 ...getDefaultReactSlashMenuItems(editor),
                 insertHtmlPreviewItem(editor),
+                ...(editable && format === 'richText' && onCreateChildPage ? [{
+                  title: t('editor.childPageTitle'),
+                  subtext: t('editor.childPageDescription'),
+                  aliases: ['page', 'child', 'data', '子ページ', '子データ'],
+                  group: t('editor.slashMenuOthers'),
+                  icon: <FilePlus2 size={18} />,
+                  onItemClick: () => { void createChildPage() },
+                }] : []),
               ],
               query,
             )
           }
         />
       </BlockNoteView>
+      {creatingChildPage && (
+        <p role="status" className="mt-2 px-2 text-sm text-muted-foreground">
+          {t('common.loading')}
+        </p>
+      )}
+      {childPageError && (
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 px-2 text-sm text-destructive">
+          <span>{childPageError}</span>
+          <button type="button" className="font-medium underline" onClick={() => void createChildPage()}>
+            {t('common.retry')}
+          </button>
+        </div>
+      )}
       {mentionsFailed && (
         <p role="alert" className="mt-2 px-2 text-sm text-destructive">
           {t('editor.mentionsFailed')}
@@ -675,6 +773,32 @@ function BlockRecordBodyEditor({
       )}
     </div>
   )
+}
+
+function containsChildPageLink(blocks: BodyEditor['document'], href: string): boolean {
+  return blocks.some((block) =>
+    (block.type === 'paragraph' && block.props.childPage &&
+      block.content.some((inline) => inline.type === 'link' && inline.href === href)) ||
+    containsChildPageLink(block.children, href),
+  )
+}
+
+function insertChildPageLink(editor: BodyEditor, anchorId: string, page: ChildPageLink) {
+  // Keep the link at the original insertion point across the create request.
+  const anchor = editor.getBlock(anchorId) ?? editor.document.at(-1)!
+  const block: BodyPartialBlock = {
+    type: 'paragraph',
+    props: { childPage: true },
+    content: [{ type: 'link', href: page.href, content: [{ type: 'text', text: page.name, styles: {} }] }],
+  }
+  const continueEditing = editor.isFocused() && editor.getTextCursorPosition().block.id === anchorId
+  const card = anchor.type === 'paragraph' && anchor.content.length === 0
+    ? editor.updateBlock(anchor, block)
+    : editor.insertBlocks([block], anchor, 'after')[0]
+  if (continueEditing) {
+    const next = editor.getNextBlock(card) ?? editor.insertBlocks([{ type: 'paragraph' }], card, 'after')[0]
+    editor.setTextCursorPosition(next, 'start')
+  }
 }
 
 /**

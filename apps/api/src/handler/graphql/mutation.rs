@@ -981,6 +981,17 @@ impl LibraryMutation {
         let multi_tenancy =
             ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
 
+        let property_type = if input.property_type == PropertyType::Parent {
+            if input.meta.is_some() {
+                return Err(errors::Error::invalid(
+                    "a Parent Property always targets its own repository",
+                )
+                .into());
+            }
+            usecase::AddPropertyType::Parent
+        } else {
+            usecase::AddPropertyType::Defined(input.clone().try_into()?)
+        };
         Ok(ctx
             .data::<Arc<LibraryApp>>()?
             .add_property
@@ -991,7 +1002,7 @@ impl LibraryMutation {
                 repo_username: input.repo_username.clone(),
                 property_display_name: input.display_name.clone(),
                 property_name: input.property_name.clone(),
-                property_type: input.clone().try_into()?,
+                property_type,
             })
             .await?
             .into())
@@ -1916,7 +1927,7 @@ impl LibraryMutation {
                 property_display_name: None,
                 property_name: "ext_github".to_string(),
                 property_type:
-                    database_manager::domain::PropertyType::String,
+                    database_manager::domain::PropertyType::String.into(),
             })
             .await
             .map_err(|e| {
@@ -1975,7 +1986,7 @@ impl LibraryMutation {
                 property_display_name: None,
                 property_name: "ext_linear".to_string(),
                 property_type:
-                    database_manager::domain::PropertyType::String,
+                    database_manager::domain::PropertyType::String.into(),
             })
             .await
             .map_err(|e| {
@@ -2165,6 +2176,15 @@ impl LibraryMutation {
         let app = ctx.data::<Arc<LibraryApp>>()?;
         let caller_auth = ctx.data::<CallerAuthApp>()?.auth_app();
 
+        if input
+            .property_mappings
+            .iter()
+            .any(|mapping| mapping.property_type == PropertyType::Parent)
+        {
+            return Err(errors::Error::invalid(
+                "a Parent Property cannot be populated from GitHub frontmatter",
+            ).into());
+        }
         // Build property mappings
         let property_mappings: Vec<usecase::PropertyMapping> = input
             .property_mappings
@@ -2997,6 +3017,18 @@ fn property_type_from_input(
                 },
             )?,
         })),
+        PropertyInput {
+            property_type: PropertyType::Parent,
+            meta: None,
+            ..
+        } => existing
+            .filter(|property_type| property_type.is_parent())
+            .cloned()
+            .ok_or_else(|| {
+                errors::Error::invalid(
+                    "a Property cannot be converted to a Parent Property",
+                )
+            }),
         value => value.try_into(),
     }
 }
@@ -3026,9 +3058,9 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
                 property_type: PropertyType::Relation,
                 meta: Some(PropertyMetaInput::Relation(database_id)),
                 ..
-            } => Ok(db::PropertyType::Relation(db::TypeRelation {
-                database_id: database_id.parse()?,
-            })),
+            } => Ok(db::PropertyType::Relation(db::TypeRelation::new(
+                database_id.parse()?,
+            ))),
             PropertyInput {
                 property_type: PropertyType::Select,
                 meta: Some(PropertyMetaInput::Select(options)),

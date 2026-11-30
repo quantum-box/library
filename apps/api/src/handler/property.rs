@@ -10,10 +10,9 @@ use crate::handler::library_executor_extractor::LibraryExecutor;
 use crate::handler::types::{
     AddPropertyRequest, PropertyResponse, UpdatePropertyRequest,
 };
-use crate::usecase::LibraryOrg;
 use crate::usecase::{
-    AddPropertyInputData, DeletePropertyInputData, GetPropertiesInputData,
-    GetPropertyInputData,
+    AddPropertyInputData, AddPropertyType, DeletePropertyInputData,
+    GetPropertiesInputData, GetPropertyInputData, LibraryOrg,
 };
 use database_manager::domain::{
     DateFormat, Property as DomainProperty, PropertyType, TimeFormat,
@@ -22,7 +21,7 @@ use database_manager::domain::{
 
 fn property_type_from_request(
     payload: &AddPropertyRequest,
-) -> errors::Result<PropertyType> {
+) -> errors::Result<AddPropertyType> {
     if payload.config.is_some()
         && !matches!(
             payload.property_type.as_str(),
@@ -49,6 +48,7 @@ fn property_type_from_request(
     }
 
     match payload.property_type.as_str() {
+        "parent" => return Ok(AddPropertyType::Parent),
         "decimal" | "quantity" | "formula" | "rollup" => {
             let config = payload
                 .config
@@ -98,6 +98,7 @@ fn property_type_from_request(
         "boolean" => Ok(PropertyType::Boolean),
         _ => Err(errors::Error::invalid("Invalid property type")),
     }
+    .map(AddPropertyType::Defined)
 }
 
 #[utoipa::path(
@@ -178,6 +179,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rest_parent_property_derives_its_target_from_the_repository() {
+        let property_type =
+            property_type_from_request(&AddPropertyRequest {
+                config: None,
+                name: "parent".to_string(),
+                display_name: None,
+                property_type: "parent".to_string(),
+                auto_generate: None,
+                include_time: None,
+                date_format: None,
+                time_format: None,
+            })
+            .unwrap();
+        assert!(matches!(property_type, AddPropertyType::Parent));
+        assert!(matches!(
+            crate::handler::types::convert_property_value(serde_json::json!({"relation": []})),
+            crate::usecase::PropertyDataValueInputData::Relation(ids) if ids.is_empty()
+        ));
+    }
+
+    #[test]
     fn rest_id_property_preserves_auto_generate() {
         let property_type =
             property_type_from_request(&AddPropertyRequest {
@@ -194,9 +216,9 @@ mod tests {
 
         assert!(matches!(
             property_type,
-            PropertyType::Id(TypeId {
+            AddPropertyType::Defined(PropertyType::Id(TypeId {
                 auto_generate: true
-            })
+            }))
         ));
     }
 
@@ -236,7 +258,10 @@ mod tests {
             })
             .expect("Date must be supported by the REST adapter");
 
-        assert!(matches!(property_type, PropertyType::Date(_)));
+        assert!(matches!(
+            property_type,
+            AddPropertyType::Defined(PropertyType::Date(_))
+        ));
     }
 
     #[test]
@@ -397,6 +422,14 @@ pub async fn update_property(
     let response = to_property_response(&property);
     Ok(Json(response))
 }
+pub(super) fn property_type_name(property_type: &PropertyType) -> String {
+    if property_type.is_parent() {
+        "PARENT".to_string()
+    } else {
+        property_type.to_string()
+    }
+}
+
 fn to_property_response(property: &DomainProperty) -> PropertyResponse {
     PropertyResponse {
         config: Some(
@@ -408,7 +441,7 @@ fn to_property_response(property: &DomainProperty) -> PropertyResponse {
         id: property.id().to_string(),
         name: property.name().to_string(),
         display_name: property.display_name().to_string(),
-        property_type: property.property_type().to_string(),
+        property_type: property_type_name(property.property_type()),
         auto_generate: match property.property_type() {
             PropertyType::Id(type_id) => Some(type_id.auto_generate),
             _ => None,

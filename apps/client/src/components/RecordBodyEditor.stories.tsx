@@ -1,6 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { fn } from 'storybook/test'
-import { RecordBodyEditor } from './RecordBodyEditor'
+import { expect, fn, userEvent, within } from 'storybook/test'
+import { useRef, useState } from 'react'
+import { loadCatalog } from '../i18n'
+import { DataEditorHeader } from './DataEditorHeader'
+import { PageTitle } from './PageTitle'
+import { RecordBodyEditor, type RecordBodyEditorProps } from './RecordBodyEditor'
 
 const artifactSource = `<!doctype html>
 <html>
@@ -116,5 +120,191 @@ export const WithImageUploads: Story = {
     value: markdownBody,
     surface: 'page',
     imageTarget: { org: 'acme', repo: 'handbook' },
+  },
+}
+
+const untitled = '無題'
+const parentTitle = 'リリースノート'
+const parentPath = `acme / Handbook / ${parentTitle}`
+const renamedChildTitle = '公開前チェック'
+const childPagePath = '/acme/handbook/data/'
+const childPageBody = JSON.stringify([
+  {
+    id: 'release-overview',
+    type: 'paragraph',
+    content: [{ type: 'text', text: '公開前に確認する項目を子ページにまとめます。', styles: {} }],
+  },
+  {
+    id: 'release-schedule',
+    type: 'paragraph',
+    content: [{
+      type: 'link',
+      href: 'https://example.com/release-schedule',
+      content: [{ type: 'text', text: '公開スケジュール', styles: {} }],
+    }],
+  },
+  { id: 'child-page-insertion', type: 'paragraph', content: [] },
+])
+const createChildPage = fn<NonNullable<RecordBodyEditorProps['onCreateChildPage']>>(async (id, name) => ({
+  name,
+  href: `${childPagePath}${id}`,
+}))
+const childPageStory = {
+  globals: { locale: 'ja' },
+  beforeEach: async () => {
+    await loadCatalog('ja')
+  },
+  args: {
+    value: childPageBody,
+    format: 'richText',
+    surface: 'page',
+    onCreateChildPage: createChildPage,
+  },
+  decorators: [
+    (Story) => <div className="mx-auto max-w-2xl py-6"><Story /></div>,
+  ],
+  render: (args) => <ChildPagePreview {...args} />,
+} satisfies Story
+
+function ChildPagePreview(args: RecordBodyEditorProps) {
+  const [parentBody, setParentBody] = useState(args.value)
+  const [child, setChild] = useState<{ href: string; title: string }>()
+  const titles = useRef(new Map<string, string>())
+  if (child) {
+    return (
+      <>
+        <DataEditorHeader
+          organization="acme"
+          repository="handbook"
+          item={{ id: child.href.slice(childPagePath.length), name: child.title }}
+          ancestors={[{ id: 'release-notes', name: parentTitle }]}
+          dataPath={childPagePath}
+          onBack={() => setChild(undefined)}
+          onOpenData={() => setChild(undefined)}
+        />
+        <div className="px-4 pt-7">
+          <PageTitle value={child.title} onCommit={(title) => {
+            titles.current.set(child.href, title)
+            setChild({ ...child, title })
+          }} />
+          <RecordBodyEditor key="child" value="[]" format="richText" surface="page" onCommit={args.onCommit} />
+        </div>
+      </>
+    )
+  }
+  return (
+    <>
+      <h1 className="mb-4 text-3xl font-semibold">{parentTitle}</h1>
+      <section onClickCapture={(event) => {
+        const href = event.target instanceof Element
+          ? event.target.closest('a[href]')?.getAttribute('href')
+          : undefined
+        if (!href?.startsWith(childPagePath)) return
+        event.preventDefault()
+        event.stopPropagation()
+        setChild({ href, title: titles.current.get(href) ?? untitled })
+      }}>
+        <RecordBodyEditor
+          {...args}
+          value={parentBody}
+          childPageParentPath={parentPath}
+          onCommit={(body) => {
+            setParentBody(body)
+            return args.onCommit(body)
+          }}
+          watchChildPageTitle={(href, showTitle) => {
+            const title = titles.current.get(href)
+            if (title) showTitle(title)
+            return undefined
+          }}
+        />
+      </section>
+    </>
+  )
+}
+
+async function openCreateChildMenu(canvasElement: HTMLElement) {
+  const editor = within(canvasElement)
+  await expect(await editor.findByText('公開前に確認する項目を子ページにまとめます。')).toBeVisible()
+  const paragraph = canvasElement.querySelector<HTMLElement>('[data-id="child-page-insertion"] p')!
+  await userEvent.click(paragraph)
+  await userEvent.keyboard('/child')
+  const preview = within(canvasElement.ownerDocument.body)
+  return preview.findByRole('option', { name: /子ページを作成/ })
+}
+
+export const ChildPageFromRichText: Story = {
+  ...childPageStory,
+  name: '/child で子ページを作成',
+  play: async ({ canvasElement }) => {
+    await expect(await openCreateChildMenu(canvasElement)).toBeVisible()
+  },
+}
+
+export const ChildPageLinkInserted: Story = {
+  ...childPageStory,
+  name: '本文に表示した子ページとURLリンク',
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await openCreateChildMenu(canvasElement))
+    const preview = within(canvasElement)
+    const link = await preview.findByRole('link', { name: untitled })
+    await expect(preview.getByRole('heading', { name: parentTitle })).toBeVisible()
+    await expect(link).toHaveAttribute('href', expect.stringMatching(/^\/acme\/handbook\/data\/data_/))
+    await expect(link).toHaveStyle({
+      display: 'inline-flex',
+      'text-decoration-line': 'none',
+      'border-top-width': '0px',
+      'background-color': 'rgba(0, 0, 0, 0)',
+    })
+    await expect(within(link).getByText(untitled)).toHaveStyle({ 'text-decoration-line': 'underline' })
+    await expect(preview.getByRole('link', { name: '公開スケジュール' })).toHaveStyle({ display: 'inline' })
+    await expect(createChildPage).toHaveBeenCalledWith(expect.stringMatching(/^data_/), untitled)
+  },
+}
+
+async function renameChildInStory(canvasElement: HTMLElement) {
+  await userEvent.click(await openCreateChildMenu(canvasElement))
+  const preview = within(canvasElement)
+  await userEvent.click(await preview.findByRole('link', { name: untitled }))
+  await userEvent.click(await preview.findByRole('heading', { name: untitled }))
+  const input = preview.getByRole('textbox', { name: 'データ名' })
+  await userEvent.clear(input)
+  await userEvent.type(input, `${renamedChildTitle}{Enter}`)
+  const breadcrumb = preview.getByRole('navigation', { name: 'ページの階層' })
+  await userEvent.click(within(breadcrumb).getByRole('link', { name: parentTitle }))
+  await expect(preview.getByRole('heading', { name: parentTitle })).toBeVisible()
+  return preview.findByRole('link', { name: renamedChildTitle })
+}
+
+export const ChildPageTitleUpdated: Story = {
+  ...childPageStory,
+  name: 'タイトル変更後の親ページ',
+  play: async ({ canvasElement }) => {
+    await expect(await renameChildInStory(canvasElement)).toBeVisible()
+  },
+}
+
+export const ChildPageHierarchy: Story = {
+  ...childPageStory,
+  name: '子ページのパンくず',
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await renameChildInStory(canvasElement))
+    const header = within(canvasElement).getByRole('banner')
+    const breadcrumb = within(header).getByRole('navigation', { name: 'ページの階層' })
+    await expect(within(breadcrumb).getByRole('link', { name: parentTitle })).toBeVisible()
+    await expect(within(breadcrumb).getByText(renamedChildTitle)).toHaveAttribute('aria-current', 'page')
+  },
+}
+
+export const ChildPageHoverPreview: Story = {
+  ...childPageStory,
+  name: '子ページのホバープレビュー',
+  play: async ({ canvasElement }) => {
+    const link = await renameChildInStory(canvasElement)
+    await userEvent.hover(link)
+    const path = await within(canvasElement.ownerDocument.body).findByText(parentPath)
+    const preview = path.closest('a')!
+    await expect(preview).toHaveAccessibleName(renamedChildTitle)
+    await expect(preview).toHaveProperty('href', (link as HTMLAnchorElement).href)
   },
 }

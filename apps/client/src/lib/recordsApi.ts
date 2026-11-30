@@ -72,6 +72,7 @@ type LibraryPropertyType =
   | 'Html'
   | 'Markdown'
   | 'Relation'
+  | 'Parent'
   | 'Select'
   | 'MultiSelect'
   | 'Id'
@@ -124,6 +125,7 @@ const libraryPropertyTypeByWireValue: Record<string, LibraryPropertyType> = {
   HTML: 'Html',
   MARKDOWN: 'Markdown',
   RELATION: 'Relation',
+  PARENT: 'Parent',
   SELECT: 'Select',
   MULTI_SELECT: 'MultiSelect',
   ID: 'Id',
@@ -760,6 +762,27 @@ const libraryDataDetailQuery = `
   }
 `
 
+const libraryDataNameQuery = `
+  query LibraryClientDataName($org: String!, $repo: String!, $dataId: String!) {
+    data(orgUsername: $org, repoUsername: $repo, dataId: $dataId) { name }
+  }
+`
+
+const libraryDataRelationsQuery = `
+  query LibraryClientDataRelations($org: String!, $repo: String!, $dataId: String!) {
+    data(orgUsername: $org, repoUsername: $repo, dataId: $dataId) {
+      id
+      name
+      propertyData {
+        propertyId
+        value {
+          ... on RelationValue { dataIds }
+        }
+      }
+    }
+  }
+`
+
 const libraryCanDeleteDataQuery = `
   query LibraryClientCanDeleteData {
     canDeleteData
@@ -1244,6 +1267,8 @@ function restPropertyValue(property: LibraryProperty, value: LibraryPropertyData
       // The tagged object is load-bearing: a bare string would reach the
       // API's String input arm and be rejected against a RichText property.
       return { richText: value.richText ?? '' }
+    case 'Parent':
+      return { relation: value.dataIds ?? [] }
     case 'Select':
       // Tagged, unlike the bare array MultiSelect sends just below. The API
       // reads the JSON without knowing which Property it is for, so a bare
@@ -2111,7 +2136,7 @@ async function updateLibraryRestData(
  * itself. `.../upsert` is the route that creates instead. See
  * `apps/api/src/handler/data.rs`.
  */
-async function upsertLibraryRestData(
+export async function upsertLibraryRestData(
   dataId: string,
   dataName: string,
   target: LibraryRepoTarget,
@@ -2270,6 +2295,33 @@ export async function fetchLibraryDataDetail(dataId: string, target?: Partial<Li
   } catch (error: unknown) {
     if (!shouldFallbackLibraryRequest(error, 'read')) throw error
     return fetchLibraryRestDataDetail(dataId, resolvedTarget)
+  }
+}
+
+/** A reference needs the current title without downloading the referenced body. */
+export async function fetchLibraryDataName(dataId: string, target: LibraryRepoTarget): Promise<string | undefined> {
+  const { org, repo, operatorId, anonymous } = target
+  try {
+    const payload = await requestLibraryGraphQL<{ data?: { name: string } | null }>(
+      libraryDataNameQuery, { org, repo, dataId }, { operatorId, anonymous },
+    )
+    return payload.data?.name
+  } catch (error: unknown) {
+    if (!shouldFallbackLibraryRequest(error, 'read')) throw error
+    return (await fetchLibraryRestDataDetail(dataId, target)).item.name
+  }
+}
+
+export async function fetchLibraryDataRelations(dataId: string, target: LibraryRepoTarget): Promise<LibraryDataItem | null> {
+  const { org, repo, operatorId, anonymous } = target
+  try {
+    const payload = await requestLibraryGraphQL<{ data?: LibraryDataItem | null }>(
+      libraryDataRelationsQuery, { org, repo, dataId }, { operatorId, anonymous },
+    )
+    return payload.data ?? null
+  } catch (error: unknown) {
+    if (!shouldFallbackLibraryRequest(error, 'read')) throw error
+    return (await fetchLibraryRestDataDetail(dataId, target)).item
   }
 }
 

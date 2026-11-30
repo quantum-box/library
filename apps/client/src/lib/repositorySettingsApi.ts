@@ -19,6 +19,7 @@ export const repositoryPropertyTypes = [
   'SELECT',
   'MULTI_SELECT',
   'RELATION',
+  'PARENT',
   'LOCATION',
   'DATE',
   'ID',

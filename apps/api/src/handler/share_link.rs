@@ -365,7 +365,9 @@ pub async fn view_shared_data(
                 id: property.id().to_string(),
                 name: property.name().to_string(),
                 display_name: property.display_name().to_string(),
-                property_type: property.property_type().to_string(),
+                property_type: super::property::property_type_name(
+                    property.property_type(),
+                ),
                 auto_generate: None,
                 database_id: match property.property_type() {
                     database_manager::domain::PropertyType::Relation(

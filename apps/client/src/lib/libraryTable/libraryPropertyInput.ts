@@ -61,6 +61,7 @@ export function libraryPropertyValueToGraphqlInput(
       return value.boolean != null ? { boolean: value.boolean } : null
     case 'Image':
       return value.url != null ? { image: value.url } : null
+    case 'Parent':
     case 'Relation':
       return value.dataIds != null ? { relation: value.dataIds } : null
     case 'Location':
@@ -133,6 +134,7 @@ export function libraryPropertyValueToRestValue(
       return value.boolean ?? false
     case 'Image':
       return value.url ?? ''
+    case 'Parent':
     case 'Relation':
       return value.dataIds ?? []
     case 'Location':
@@ -264,6 +266,7 @@ export function clearedPropertyValue(
       return { url: '' }
     case 'Id':
       return { id: '' }
+    case 'Parent':
     case 'Relation':
       return { dataIds: [] }
     default:

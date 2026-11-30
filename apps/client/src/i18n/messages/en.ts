@@ -745,6 +745,8 @@ export const en = {
   'propertyType.multiSelect.detail': 'Multiple options',
   'propertyType.relation': 'Relation',
   'propertyType.relation.detail': 'Data in another repository',
+  'propertyType.parent': 'Parent page',
+  'propertyType.parent.detail': 'Choose one parent page in this repository.',
   'propertyType.location': 'Location',
   'propertyType.location.detail': 'Latitude and longitude',
   'propertyType.image': 'Image',
@@ -921,6 +923,7 @@ export const en = {
 
   // ------------------------------------------------------------ data editor
   'dataEditor.clickToRename': 'Click to rename',
+  'dataEditor.pageHierarchy': 'Page hierarchy',
   'dataEditor.saveFailed': 'Failed to save changes',
   'dataEditor.saveFailedShort': 'Save failed',
   'dataEditor.attachFailed': 'Failed to attach files',
@@ -1191,6 +1194,10 @@ export const en = {
   'editor.insertImage': 'Insert image',
   'editor.noImageTarget': 'This body has no repository to store images in',
   'editor.htmlBlockTitle': 'HTML',
+  'editor.childPageTitle': 'Create child page',
+  'editor.childPageDescription': 'Create an untitled child page and link to it here.',
+  'editor.childPageParentUnavailable': 'The Parent page property could not be loaded.',
+  'editor.childPageLinkFailed': 'The child page was created. Retry to save its link.',
   'editor.htmlBlockSubtext': 'HTML document rendered in a sandboxed preview',
   'editor.slashMenuOthers': 'Others',
   'editor.previewTab': 'Preview',

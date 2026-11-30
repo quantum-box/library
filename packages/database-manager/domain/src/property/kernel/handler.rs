@@ -222,8 +222,15 @@ impl BuiltinPropertyTypeHandler {
             }
             (
                 PropertyConfig::Relation(relation),
-                PropertyDataValue::Relation(database_id, _),
-            ) if database_id == &relation.database_id => Ok(()),
+                PropertyDataValue::Relation(database_id, targets),
+            ) if database_id == &relation.database_id => {
+                if relation.parent && targets.len() > 1 {
+                    return Err(errors::Error::invalid(
+                        "a Parent Property accepts at most one page",
+                    ));
+                }
+                Ok(())
+            }
             (
                 PropertyConfig::Select(select),
                 PropertyDataValue::Select(id),

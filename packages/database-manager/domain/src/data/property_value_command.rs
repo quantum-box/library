@@ -119,6 +119,9 @@ impl PropertyValueCommand {
                 PropertyDataValue::Markdown(value)
             }
             (PropertyType::Relation(config), Self::Relation(data_ids)) => {
+                if config.parent && data_ids.is_empty() {
+                    return Ok(None);
+                }
                 PropertyDataValue::Relation(
                     config.database_id.clone(),
                     data_ids,

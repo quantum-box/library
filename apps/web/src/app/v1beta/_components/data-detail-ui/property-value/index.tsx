@@ -251,6 +251,7 @@ function getPropertyValue(
 			return (propertyData.value as IntegerValueForEditorFragment).number
 		case PropertyType.Id:
 			return (propertyData.value as IdValueForEditorFragment).id
+		case PropertyType.Parent:
 		case PropertyType.Relation:
 			return (
 				propertyData.value as RelationValueForEditorFragment
@@ -365,15 +366,15 @@ export function PropertyValue({
 				})
 				return
 			}
-			if (property.typ === PropertyType.Relation) {
+			if (property.typ === PropertyType.Parent || property.typ === PropertyType.Relation) {
 				const relationMeta = property.meta as RelationType | undefined
+				const dataIds = property.typ === PropertyType.Parent
+					? [nextValue.trim()].filter(Boolean)
+					: nextValue.split(',').map(item => item.trim()).filter(Boolean)
 				emit({
 					__typename: 'RelationValue',
 					databaseId: relationMeta?.databaseId ?? '',
-					dataIds: nextValue
-						.split(',')
-						.map(item => item.trim())
-						.filter(Boolean),
+					dataIds,
 				})
 				return
 			}
@@ -493,6 +494,7 @@ export function PropertyValue({
 			case PropertyType.Quantity:
 			case PropertyType.String:
 			case PropertyType.Integer:
+			case PropertyType.Parent:
 			case PropertyType.Relation:
 				return (
 					<Input
