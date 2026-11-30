@@ -3187,7 +3187,7 @@ impl VersionedRecordMutationUnitOfWork for DataRepositoryImpl {
             }
             if let Err(error) = Self::ensure_existing_canonical_is_writable(
                 &mut transaction,
-                &current,
+                current.id(),
                 &planned.property,
             )
             .await

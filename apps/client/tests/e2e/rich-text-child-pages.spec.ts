@@ -12,6 +12,7 @@ const existingBody = 'Release instructions to preserve.'
 for (const existingParentProperties of [false, true]) {
   test(`adds a child link without leaving RichText ${existingParentProperties ? 'using the default parent property' : 'with an automatic parent property'}`, async ({ page }) => {
     const repositoryInput = { orgUsername: 'quantum-box', repoUsername: 'photon-core' }
+    let defaultParentPropertyId: string | undefined
     await page.request.post(`${api}/v1/graphql`, {
       data: {
         query: 'mutation LibraryClientUpdateRepositoryProperty { updateProperty { id } }',
@@ -37,11 +38,12 @@ for (const existingParentProperties of [false, true]) {
         })
         if (propertyName === 'parent') {
           const { data } = await response.json()
+          defaultParentPropertyId = data.addProperty.id
           const assigned = await page.request.post(`${api}/v1/graphql`, {
             data: {
               query: 'mutation LibraryClientUpdateData { updateData { id } }',
               variables: { input: { ...repositoryInput, dataId: parentId, propertyData: [{
-                propertyId: data.addProperty.id,
+                propertyId: defaultParentPropertyId,
                 value: { relation: [rootId] },
               }] } },
             },
@@ -123,6 +125,9 @@ for (const existingParentProperties of [false, true]) {
       await page.route('**/v1/graphql', async (route) => {
         const request = route.request().postDataJSON()
         if (request?.query?.includes('LibraryClientUpdateData') && request.variables?.input?.dataId === childId) {
+          expect(request.variables.input.propertyData).not.toContainEqual(
+            expect.objectContaining({ propertyId: defaultParentPropertyId }),
+          )
           await titleSave.promise
         }
         await route.fallback()

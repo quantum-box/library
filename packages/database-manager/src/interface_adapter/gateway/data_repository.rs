@@ -2,7 +2,8 @@ use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
 use crate::relation_edge_rollout::RelationEdgeWriteMode;
-use std::collections::HashSet;
+use chrono::Utc;
+use std::collections::{BTreeMap, HashSet};
 
 const CREATE_DATA_SCOPED_SQL: &str = r#"
     INSERT INTO data (
@@ -171,7 +172,7 @@ impl DataRepositoryImpl {
 
     pub(super) async fn ensure_existing_canonical_is_writable(
         transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
-        record: &Data,
+        data_id: &DataId,
         property: &Property,
     ) -> errors::Result<()> {
         let row = sqlx::query_as::<_, PropertyValueRow>(
@@ -184,9 +185,9 @@ impl DataRepositoryImpl {
             FOR UPDATE
             "#,
         )
-        .bind(record.tenant_id().to_string())
-        .bind(record.database_id().to_string())
-        .bind(record.id().to_string())
+        .bind(property.tenant_id().to_string())
+        .bind(property.database_id().to_string())
+        .bind(data_id.to_string())
         .bind(property.id().to_string())
         .fetch_optional(&mut **transaction)
         .await?;
@@ -199,6 +200,40 @@ impl DataRepositoryImpl {
                 .decode_envelope(&config, row.envelope()?)?
                 .ensure_writable()?;
         }
+        Ok(())
+    }
+
+    async fn clear_property_value(
+        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
+        data_id: &DataId,
+        property: &Property,
+        field_num: u32,
+    ) -> errors::Result<()> {
+        if self.property_value_mode.writes_canonical() {
+            sqlx::query(
+                r#"
+                DELETE FROM property_values
+                WHERE tenant_id = ? AND database_id = ?
+                  AND data_id = ? AND property_id = ?
+                "#,
+            )
+            .bind(property.tenant_id().to_string())
+            .bind(property.database_id().to_string())
+            .bind(data_id.to_string())
+            .bind(property.id().to_string())
+            .execute(&mut **transaction)
+            .await?;
+        }
+        sqlx::query(&format!(
+            "UPDATE data SET value{field_num} = NULL \
+             WHERE tenant_id = ? AND object_id = ? AND id = ?"
+        ))
+        .bind(property.tenant_id().to_string())
+        .bind(property.database_id().to_string())
+        .bind(data_id.to_string())
+        .execute(&mut **transaction)
+        .await?;
         Ok(())
     }
 
@@ -279,7 +314,7 @@ impl DataRepositoryImpl {
         if self.property_value_mode.writes_canonical() {
             Self::ensure_existing_canonical_is_writable(
                 transaction,
-                record,
+                record.id(),
                 &property,
             )
             .await?;
@@ -346,29 +381,12 @@ impl DataRepositoryImpl {
                 .await?;
             }
             PropertyValueChange::Clear { .. } => {
-                if self.property_value_mode.writes_canonical() {
-                    sqlx::query(
-                        r#"
-                        DELETE FROM property_values
-                        WHERE tenant_id = ? AND database_id = ?
-                          AND data_id = ? AND property_id = ?
-                        "#,
-                    )
-                    .bind(record.tenant_id().to_string())
-                    .bind(record.database_id().to_string())
-                    .bind(record.id().to_string())
-                    .bind(property.id().to_string())
-                    .execute(&mut **transaction)
-                    .await?;
-                }
-                sqlx::query(&format!(
-                    "UPDATE data SET value{field_num} = NULL \
-                     WHERE tenant_id = ? AND object_id = ? AND id = ?"
-                ))
-                .bind(record.tenant_id().to_string())
-                .bind(record.database_id().to_string())
-                .bind(record.id().to_string())
-                .execute(&mut **transaction)
+                self.clear_property_value(
+                    transaction,
+                    record.id(),
+                    &property,
+                    field_num,
+                )
                 .await?;
             }
         }
@@ -387,6 +405,112 @@ impl DataRepositoryImpl {
             }
         }
         Ok(())
+    }
+
+    async fn delete_record_and_clear_parents(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        data_id: &DataId,
+    ) -> errors::Result<bool> {
+        let mut transaction = self.db.pool().begin().await?;
+        let fields = match self
+            .lock_database_and_fields(
+                &mut transaction,
+                tenant_id,
+                database_id,
+            )
+            .await
+        {
+            Ok(fields) => fields,
+            Err(error) if error.is_not_found() => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let deleted = sqlx::query(
+            "DELETE FROM data WHERE tenant_id = ? AND object_id = ? AND id = ?",
+        )
+        .bind(tenant_id.to_string())
+        .bind(database_id.to_string())
+        .bind(data_id.to_string())
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected() != 0;
+        if !deleted {
+            transaction.commit().await?;
+            return Ok(false);
+        }
+
+        // Parent is a single same-repository relation. Compare its exact
+        // encoded value while holding the same scoped lock as record writes.
+        let target = PropertyDataValue::Relation(
+            database_id.clone(),
+            vec![data_id.clone()],
+        );
+        let mut children = BTreeMap::new();
+        for field in
+            fields.iter().filter(|field| field.datatype == "RELATION")
+        {
+            let property = field
+                .definition(self.property_definition_mode)?
+                .to_property()?;
+            if !property.property_type().is_parent() {
+                continue;
+            }
+            let stored = LegacyPropertyValueCodec::encode(
+                &target,
+                property.property_type(),
+            )?;
+            let matches = sqlx::query_as::<_, (String, u64)>(&format!(
+                "SELECT id, record_version FROM data \
+                 WHERE tenant_id = ? AND object_id = ? AND value{} = ? \
+                 ORDER BY id FOR UPDATE",
+                field.field_num,
+            ))
+            .bind(tenant_id.to_string())
+            .bind(database_id.to_string())
+            .bind(stored)
+            .fetch_all(&mut *transaction)
+            .await?;
+            for (child_id, version) in matches {
+                field.ensure_canonical_definition_writable()?;
+                let child_id = child_id.parse::<DataId>()?;
+                if self.property_value_mode.writes_canonical() {
+                    Self::ensure_existing_canonical_is_writable(
+                        &mut transaction,
+                        &child_id,
+                        &property,
+                    )
+                    .await?;
+                }
+                self.clear_property_value(
+                    &mut transaction,
+                    &child_id,
+                    &property,
+                    field.field_num,
+                )
+                .await?;
+                children.insert(child_id.to_string(), version);
+            }
+        }
+
+        let updated_at = Utc::now();
+        for (child_id, version) in children {
+            let next_version =
+                RecordVersion::new(version)?.checked_increment()?;
+            sqlx::query(
+                "UPDATE data SET updated_at = ?, record_version = ? \
+                 WHERE tenant_id = ? AND object_id = ? AND id = ?",
+            )
+            .bind(updated_at)
+            .bind(next_version.get())
+            .bind(tenant_id.to_string())
+            .bind(database_id.to_string())
+            .bind(child_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(true)
     }
 }
 
@@ -539,18 +663,14 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         database_id: &DatabaseId,
         data_id: &DataId,
     ) -> errors::Result<()> {
-        let result = sqlx::query(
-            r#"
-            DELETE FROM data
-            WHERE tenant_id = ? AND object_id = ? AND id = ?
-            "#,
-        )
-        .bind(tenant_id.to_string())
-        .bind(database_id.to_string())
-        .bind(data_id.to_string())
-        .execute(self.db.pool().as_ref())
-        .await?;
-        if result.rows_affected() == 0 {
+        if !self
+            .delete_record_and_clear_parents(
+                tenant_id,
+                database_id,
+                data_id,
+            )
+            .await?
+        {
             return Err(errors::Error::not_found("resource not found"));
         }
         Ok(())
@@ -730,17 +850,8 @@ impl DataRepository for DataRepositoryImpl {
         database_id: &DatabaseId,
         id: &DataId,
     ) -> errors::Result<()> {
-        sqlx::query(
-            r#"
-            DELETE FROM data
-            WHERE object_id = ? and tenant_id = ? and id = ?
-            "#,
-        )
-        .bind(database_id.to_string())
-        .bind(tenant_id.to_string())
-        .bind(id.to_string())
-        .execute(self.db.pool().as_ref())
-        .await?;
+        self.delete_record_and_clear_parents(tenant_id, database_id, id)
+            .await?;
         Ok(())
     }
 

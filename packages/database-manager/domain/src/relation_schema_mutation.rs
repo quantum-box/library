@@ -268,12 +268,20 @@ impl RelationSchema {
         let forward_cardinality = command
             .forward_cardinality
             .unwrap_or(*current.forward_cardinality());
-        if forward_cardinality != RelationCardinality::One
-            && source_property.to_property()?.property_type().is_parent()
-        {
-            return Err(errors::Error::invalid(
-                "a Parent Property accepts at most one page",
-            ));
+        let on_target_delete = command
+            .on_target_delete
+            .unwrap_or(*current.on_target_delete());
+        if source_property.to_property()?.property_type().is_parent() {
+            if forward_cardinality != RelationCardinality::One {
+                return Err(errors::Error::invalid(
+                    "a Parent Property accepts at most one page",
+                ));
+            }
+            if on_target_delete != RelationOnDelete::Nullify {
+                return Err(errors::Error::invalid(
+                    "a Parent Property must clear its value when the page is deleted",
+                ));
+            }
         }
         let definition = current.reconfigure(
             forward_cardinality,
@@ -282,9 +290,7 @@ impl RelationSchema {
                 .unwrap_or(*current.reverse_cardinality()),
             inverse_property_id.as_ref(),
             inverse_property_owned,
-            command
-                .on_target_delete
-                .unwrap_or(*current.on_target_delete()),
+            on_target_delete,
         )?;
 
         Ok(RelationSchemaMutation {

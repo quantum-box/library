@@ -393,10 +393,10 @@ function RecordPage({
    */
   const persistItem = useCallback((
     next: LibraryDataItem,
-    carriesBody = false,
-    options?: { keepalive?: boolean },
+    options?: { carriesBody?: boolean; keepalive?: boolean; editedPropertyId?: string },
   ): Promise<boolean> => {
-    const bodyProperty = getBodyProperty(propertiesRef.current)
+    const properties = propertiesRef.current
+    const bodyProperty = getBodyProperty(properties)
     const liveBodyConfigured = Boolean(
       appKitConfig.dataLive.baseUrl &&
       bodyProperty &&
@@ -409,15 +409,17 @@ function RecordPage({
     // the room is still carrying it or has already handed it back. Replaying
     // it from a title or property save would overwrite their work, so a save
     // that is not about the body simply leaves the body alone.
-    const protectsLiveBody = liveBodyConfigured && !carriesBody
-    const durableNext = protectsLiveBody && bodyProperty
-      ? {
-        ...next,
-        propertyData: next.propertyData.filter(
-          (entry) => entry.propertyId !== bodyProperty.id,
-        ),
-      }
-      : next
+    const protectsLiveBody = liveBodyConfigured && !options?.carriesBody
+    // Another page can remove a Parent while this editor still displays its
+    // old value. Send Parent only when the user edits that property.
+    const excluded = new Set(properties
+      .filter((property) => property.typ === 'Parent' && property.id !== options?.editedPropertyId)
+      .map((property) => property.id))
+    if (protectsLiveBody && bodyProperty) excluded.add(bodyProperty.id)
+    const durableNext = {
+      ...next,
+      propertyData: next.propertyData.filter((entry) => !excluded.has(entry.propertyId)),
+    }
     const revision = ++revisionRef.current
     itemRef.current = next
     setItem(next)
@@ -429,7 +431,7 @@ function RecordPage({
     // because a save carrying the body is built from the whole record as last
     // known, so it holds every earlier save's change too; one leaving the body
     // out does not.
-    const urgent = carriesBody && Boolean(options?.keepalive)
+    const urgent = Boolean(options?.carriesBody && options.keepalive)
     return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, options)
       .then(async (saved) => {
         if (saved.recordVersion) ownVersionsRef.current.add(saved.recordVersion)
@@ -652,7 +654,7 @@ function RecordPage({
     current,
     bodyProperty.id,
     bodyPropertyValue(bodyProperty, value),
-    ), true, options)
+    ), { ...options, carriesBody: true })
     }}
     />
     ) : (
@@ -694,7 +696,7 @@ function RecordPage({
     disabled={!confirmed}
     activation="single"
     relationLoader={relationLoader}
-    onCommit={(next) => persistItem(next)}
+    onCommit={(next) => persistItem(next, { editedPropertyId: property.id })}
     />
     </div>
     )) : (
