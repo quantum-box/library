@@ -427,10 +427,8 @@ function RecordPage({
     setSaveError(null)
 
     // A save made as the page is hidden or unloads starts now rather than
-    // behind network work the page may not outlive. It may overtake the queue
-    // because a save carrying the body is built from the whole record as last
-    // known, so it holds every earlier save's change too; one leaving the body
-    // out does not.
+    // behind network work the page may not outlive. Keep earlier writes in
+    // the queue whenever the urgent save leaves a property out.
     const urgent = Boolean(options?.carriesBody && options.keepalive)
     return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, options)
       .then(async (saved) => {
@@ -470,7 +468,7 @@ function RecordPage({
           setSaveError(error instanceof Error ? error.message : translate('dataEditor.saveFailed'))
         }
         return false
-      }), { urgent })
+      }), { urgent, supersedes: excluded.size === 0 })
   }, [cacheTarget, dataId, repoTarget, saveQueue])
 
   /**

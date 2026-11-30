@@ -22,6 +22,7 @@ vi.mock('../lib/recordsApi', () => ({
     }
   },
   fetchLibraryDataDetail: mocks.fetchLibraryDataDetail,
+  fetchLibraryDataRelations: vi.fn(async () => null),
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
   canDeleteLibraryData: mocks.canDeleteLibraryData,
   libraryDataToRecord: () => ({ identifier: '' }),
@@ -59,21 +60,41 @@ vi.mock('../lib/libraryTable/relationRecords', () => ({
 // only report what the page handed them.
 vi.mock('../lib/libraryTable/libraryPropertyEditableCell', () => ({
   LibraryPropertyEditableCell: ({
+    item,
     property,
     disabled,
+    onCommit,
   }: {
+    item: LibraryDataItem
     property: LibraryProperty
     disabled?: boolean
-  }) => (
+    onCommit: (item: LibraryDataItem) => Promise<boolean>
+  }) => property.typ === 'Parent' ? (
+    <button type="button" disabled={disabled} onClick={() => void onCommit({
+      ...item,
+      propertyData: [...item.propertyData, { propertyId: property.id, value: { dataIds: ['new-parent'] } }],
+    })}>
+      Choose parent
+    </button>
+  ) : (
     <span data-testid={`cell-${property.id}`} data-disabled={String(Boolean(disabled))} />
   ),
 }))
 
 vi.mock('./RecordBodyEditor', () => ({
-  RecordBodyEditor: ({ value, editable }: { value: string; editable?: boolean }) => (
-    <div data-testid="body-editor" data-editable={String(editable ?? true)}>
-      {value}
-    </div>
+  RecordBodyEditor: ({ value, editable, onCommit }: {
+    value: string
+    editable?: boolean
+    onCommit: (value: string, options?: { keepalive?: boolean }) => Promise<boolean>
+  }) => (
+    <>
+      <div data-testid="body-editor" data-editable={String(editable ?? true)}>
+        {value}
+      </div>
+      <button type="button" onClick={() => void onCommit('updated body', { keepalive: true })}>
+        Save body urgently
+      </button>
+    </>
   ),
 }))
 
@@ -358,6 +379,43 @@ describe('DataEditorPage', () => {
     remembered()
     await waitFor(() => {
       expect(screen.queryByText('Saving')).not.toBeInTheDocument()
+    })
+  })
+
+  it('sends a queued Parent edit even when an urgent body save overtakes it', async () => {
+    const initial = record('Title', 'body')
+    mocks.fetchLibraryDataDetail.mockResolvedValue({
+      item: initial,
+      properties: [...properties, { id: 'prop-parent', name: 'Parent', typ: 'Parent' }],
+    })
+    let finishFirstSave!: (item: LibraryDataItem) => void
+    const firstSave = new Promise<LibraryDataItem>((resolve) => {
+      finishFirstSave = resolve
+    })
+    mocks.updateLibraryData
+      .mockReturnValueOnce(firstSave)
+      .mockImplementation(async (_target: unknown, _properties: unknown, item: LibraryDataItem) => item)
+    renderPage()
+
+    const chooseParent = await screen.findByRole('button', { name: 'Choose parent' })
+    await waitFor(() => expect(chooseParent).toBeEnabled())
+    fireEvent.click(screen.getByTestId('data-editor-title'))
+    fireEvent.change(screen.getByTestId('data-editor-title-input'), { target: { value: 'Renamed' } })
+    fireEvent.keyDown(screen.getByTestId('data-editor-title-input'), { key: 'Enter' })
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(chooseParent)
+    fireEvent.click(screen.getByRole('button', { name: 'Save body urgently' }))
+    const selectedParent = { propertyId: 'prop-parent', value: { dataIds: ['new-parent'] } }
+    expect(mocks.updateLibraryData).toHaveBeenCalledTimes(2)
+    expect(mocks.updateLibraryData.mock.calls[1][2].propertyData).not.toContainEqual(selectedParent)
+
+    finishFirstSave({ ...initial, name: 'Renamed' })
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(4))
+    expect(mocks.updateLibraryData.mock.calls[2][2].propertyData).toContainEqual(selectedParent)
+    expect(mocks.updateLibraryData.mock.calls[3][2].propertyData).toContainEqual({
+      propertyId: 'prop-body',
+      value: { markdown: 'updated body' },
     })
   })
 
