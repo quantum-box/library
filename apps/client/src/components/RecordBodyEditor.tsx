@@ -69,7 +69,6 @@ interface ChildPageAttempt {
   id: string
   anchorId: string
   page?: ChildPageLink
-  inserted?: boolean
 }
 
 export interface RecordBodyEditorProps {
@@ -518,7 +517,10 @@ function BlockRecordBodyEditor({
     live.setEditor(port)
   }, [editor, format, live])
 
-  const commitPendingValue = useCallback((options?: { keepalive?: boolean }, force = false) => {
+  const commitPendingValue = useCallback((
+    options?: { keepalive?: boolean },
+    confirmChange?: (body: string) => boolean,
+  ) => {
     if (commitTimer.current !== null) {
       window.clearTimeout(commitTimer.current)
       commitTimer.current = null
@@ -528,9 +530,10 @@ function BlockRecordBodyEditor({
     pendingValue.current = null
     // A Yjs transaction can advance the room without changing the serialized
     // text. Live still needs this fresh generation after a stale checkpoint.
-    if (next === null || (!force && !live && next === lastCommitted.current)) return
+    if (next === null || (!confirmChange && !live && next === lastCommitted.current)) return
 
     lastCommitted.current = next
+    if (live && confirmChange) return live.commitAndWait(next, confirmChange)
     if (live) return live.commit(next, options)
     return onCommitRef.current(next)
   }, [live])
@@ -551,14 +554,13 @@ function BlockRecordBodyEditor({
     setCreatingChildPage(true)
     setChildPageError(null)
     try {
-      attempt.page ??= await onCreateChildPage(attempt.id, t('common.untitled'))
+      const page = attempt.page ??= await onCreateChildPage(attempt.id, t('common.untitled'))
       if (!mounted.current) return
-      if (!attempt.inserted) {
-        insertChildPageLink(editor, attempt.anchorId, attempt.page)
-        attempt.inserted = true
+      if (!containsChildPageLink(editor.document, page.href)) {
+        insertChildPageLink(editor, attempt.anchorId, page)
       }
       pendingValue.current = serializeDocument(editor, format)
-      const saved = await commitPendingValue(undefined, true)
+      const saved = await commitPendingValue(undefined, (body) => containsChildPageLink(JSON.parse(body), page.href))
       if (!mounted.current) return
       if (saved === false) {
         setChildPageError(t('editor.childPageLinkFailed'))
@@ -770,6 +772,14 @@ function BlockRecordBodyEditor({
         </p>
       )}
     </div>
+  )
+}
+
+function containsChildPageLink(blocks: BodyEditor['document'], href: string): boolean {
+  return blocks.some((block) =>
+    (block.type === 'paragraph' && block.props.childPage &&
+      block.content.some((inline) => inline.type === 'link' && inline.href === href)) ||
+    containsChildPageLink(block.children, href),
   )
 }
 
