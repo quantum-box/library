@@ -925,7 +925,6 @@ function RepositoryTable({
             ),
           }))
         )
-        if (property.typ === 'Parent') resetTree()
       } catch (deletePropertyError: unknown) {
         if (isRepositoryPermissionError(deletePropertyError)) setPropertyWritesDenied(true)
         setMutationError(repositoryLoadErrorMessage(deletePropertyError))
@@ -933,7 +932,7 @@ function RepositoryTable({
         setPropertyBusy(false)
       }
     },
-    [layout, propertyTarget, resetTree, updateLayout]
+    [layout, propertyTarget, updateLayout]
   )
 
   const handleColumnDragEnd = useCallback(

@@ -3,6 +3,7 @@ import {
   libraryGraphqlHeaders,
 } from './libraryGraphql'
 import { t } from '../i18n'
+import { notifyDataTreeChanged } from './ui/workspaceEvents'
 import {
   DEFAULT_DATE_PROPERTY_OPTIONS,
   normalizeDatePropertyOptions,
@@ -758,6 +759,7 @@ export async function deleteRepositoryProperty(
       'invalid-response',
     )
   }
+  notifyDataTreeChanged({ org: target.orgUsername, repo: target.repoUsername })
 }
 
 export async function deleteRepository(

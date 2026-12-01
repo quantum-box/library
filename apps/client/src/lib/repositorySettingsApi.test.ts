@@ -14,6 +14,7 @@ import {
   updateRepositoryProperty,
   updateRepositorySettings,
 } from './repositorySettingsApi'
+import { DATA_TREE_CHANGED_EVENT } from './ui/workspaceEvents'
 
 const target = {
   orgUsername: 'quantum-box',
@@ -323,8 +324,13 @@ describe('repositorySettingsApi', () => {
       data: { deleteProperty: 'property-old' },
     }))
     vi.stubGlobal('fetch', fetchMock)
+    const treeChanged = vi.fn()
+    window.addEventListener(DATA_TREE_CHANGED_EVENT, treeChanged, { once: true })
 
     await expect(deleteRepositoryProperty(target, 'property-old')).resolves.toBeUndefined()
+    expect(treeChanged).toHaveBeenCalledWith(expect.objectContaining({
+      detail: { org: 'quantum-box', repo: 'library' },
+    }))
     expect(requestBody(fetchMock)).toMatchObject({
       query: expect.stringContaining('LibraryClientDeleteRepositoryProperty'),
       variables: {
