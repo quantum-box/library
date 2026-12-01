@@ -62,7 +62,9 @@ export function DataEditorHeader({
               onOpenPage={onOpenData}
             />
           ) : (
-            <span className="font-mono text-xs font-medium">{item.id}</span>
+            <span className="max-w-[30vw] truncate px-1.5 py-1 text-xs font-medium sm:max-w-56" title={item.name || t('common.untitled')}>
+              {item.name || t('common.untitled')}
+            </span>
           )}
         </div>
       </div>
