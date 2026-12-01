@@ -15,7 +15,7 @@
 use std::time::{Duration, Instant};
 
 use database_manager::{
-    domain::{PropertyType, PropertyValueCommand},
+    domain::{DataListOrder, PropertyType, PropertyValueCommand},
     property_definition_rollout::PropertyDefinitionStorageMode,
     property_value_rollout::PropertyValueStorageMode,
     usecase::FindAllPropertiesInputData,
@@ -178,6 +178,12 @@ async fn data_list_latency_probe() -> anyhow::Result<()> {
             page_size: Some(RECORDS as u32),
             query: "",
         };
+        let load_data = || {
+            app.search_data().execute_with_list_order(
+                &search_input,
+                DataListOrder::NewestFirst,
+            )
+        };
         // `sequential` is ViewDataList::execute before it overlapped the
         // two calls; `concurrent` is the current shape.
         for shape in ["sequential", "concurrent"] {
@@ -187,15 +193,14 @@ async fn data_list_latency_probe() -> anyhow::Result<()> {
                         .find_all_properties()
                         .execute(properties_input())
                         .await?;
-                    let (data, paginator) =
-                        app.search_data().execute(&search_input).await?;
+                    let (data, paginator) = load_data().await?;
                     return errors::Result::Ok((
                         properties, data, paginator,
                     ));
                 }
                 let (properties, data) = tokio::join!(
                     app.find_all_properties().execute(properties_input()),
-                    app.search_data().execute(&search_input),
+                    load_data(),
                 );
                 let (data, paginator) = data?;
                 errors::Result::Ok((properties?, data, paginator))
@@ -255,7 +260,7 @@ async fn breakdown(
     let rows = || async {
         sqlx::query_as::<_, DataRow>(
             "SELECT * FROM data WHERE object_id = ? and tenant_id = ? \
-             ORDER BY id ASC LIMIT ? OFFSET ?",
+             ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
         )
         .bind(database_id.to_string())
         .bind(tenant_id.to_string())
@@ -270,6 +275,7 @@ async fn breakdown(
             tenant_id,
             database_id,
             page,
+            DataListOrder::NewestFirst,
             PropertyValueStorageMode::DualWriteLegacyRead,
         )
     };

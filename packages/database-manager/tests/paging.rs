@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use database_manager::{
-    domain::{Data, DatabaseId, PropertyType, PropertyValueCommand},
+    domain::{
+        Data, DataListOrder, DatabaseId, PropertyType, PropertyValueCommand,
+    },
     AddDataInputData, AddPropertyInputData, CreateDatabaseInputData,
     PropertyDataInputData, SearchDataInputData,
 };
@@ -282,10 +284,8 @@ async fn paging_is_one_origin_stable_and_filtered() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The concurrent list read loads canonical values for the page by
-/// re-selecting the page in SQL instead of by the fetched ids. Every mode must
-/// still hydrate each listed record exactly as the single-record read does,
-/// and canonical-first reads must pick the canonical row of the right record.
+/// The newest-first list uses creation time and a stable ID tie-breaker
+/// across pages. Every storage mode hydrates the same rows as single reads.
 #[tokio::test]
 #[ignore]
 async fn paged_list_hydrates_like_single_reads_in_every_storage_mode(
@@ -353,7 +353,25 @@ async fn paged_list_hydrates_like_single_reads_in_every_storage_mode(
             .await?;
         ids.push(data.id().clone());
     }
-    ids.sort_by_key(|id| id.to_string());
+    ids.sort_by_key(|id| std::cmp::Reverse(id.to_string()));
+    // Make the lowest ID the newest record and tie all other creation
+    // times across page boundaries. The newest record has the oldest edit.
+    let newest = ids.pop().unwrap();
+    sqlx::query(
+        r#"
+        UPDATE tachyon_apps_database_manager.data
+        SET created_at = IF(id = ?, '2026-01-02 00:00:00', '2026-01-01 00:00:00'),
+            updated_at = IF(id = ?, '2026-01-02 00:00:00', '2026-01-03 00:00:00')
+        WHERE tenant_id = ? AND object_id = ?
+        "#,
+    )
+    .bind(newest.to_string())
+    .bind(newest.to_string())
+    .bind(tenant_id.to_string())
+    .bind(database.id().to_string())
+    .execute(&pool)
+    .await?;
+    ids.insert(0, newest);
 
     // Diverge the canonical copy of the first record on page 2 only.
     let diverged = ids[5].clone();
@@ -384,17 +402,21 @@ async fn paged_list_hydrates_like_single_reads_in_every_storage_mode(
         .await?;
         let mut listed = Vec::new();
         for page in 1..=3 {
-            let (data, paginator) = search(
-                &app,
-                executor,
-                multi_tenancy,
-                &tenant_id,
-                database.id(),
-                "",
-                page,
-                5,
-            )
-            .await?;
+            let (data, paginator) = app
+                .search_data()
+                .execute_with_list_order(
+                    &SearchDataInputData {
+                        executor,
+                        multi_tenancy,
+                        tenant_id: &tenant_id,
+                        database_id: Some(database.id().clone()),
+                        query: "",
+                        page: Some(page),
+                        page_size: Some(5),
+                    },
+                    DataListOrder::NewestFirst,
+                )
+                .await?;
             assert_eq!(paginator.total_items, 12);
             listed.extend(data);
         }
@@ -404,7 +426,7 @@ async fn paged_list_hydrates_like_single_reads_in_every_storage_mode(
                 .map(|data| data.id().clone())
                 .collect::<Vec<_>>(),
             ids,
-            "{mode:?}: pages must list every record once, in id order"
+            "{mode:?}: pages must list every record once, newest first"
         );
         for data in &listed {
             let single = app
@@ -519,6 +541,7 @@ async fn changed_canonical_page_is_re_read_by_returned_rows(
             &tenant_id,
             database.id(),
             page,
+            DataListOrder::Id,
             mode,
         )
     };

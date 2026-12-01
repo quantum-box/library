@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    Data, DataRepository, Database, DatabaseId, Property,
+    Data, DataListOrder, DataRepository, Database, DatabaseId, Property,
     PropertyRepository,
 };
 use crate::usecase::{GetDatabaseInputData, GetDatabaseInputPort};
@@ -64,7 +64,12 @@ where
             .await?;
         let (data, paginator) = self
             .data_repo
-            .find_all_with_paging(database.tenant_id(), database.id(), page)
+            .find_all_with_paging(
+                database.tenant_id(),
+                database.id(),
+                page,
+                DataListOrder::Id,
+            )
             .await?;
         Ok((database, properties, data.value().to_vec(), paginator))
     }

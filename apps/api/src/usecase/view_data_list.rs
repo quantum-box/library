@@ -5,7 +5,7 @@ use crate::{
     domain::VisibilityService, usecase::authorize_private_repo_read,
 };
 use database_manager::{
-    domain::{Data, Property},
+    domain::{Data, DataListOrder, Property},
     usecase::FindAllPropertiesInputData,
 };
 use tachyon_sdk::auth::{AuthApp, ExecutorAction, MultiTenancyAction};
@@ -120,7 +120,12 @@ impl ViewDataListInputPort for ViewDataList {
         let (data_list, properties, paginator) =
             list_with_matching_properties(
                 || find_all_properties.execute(properties_input()),
-                || search_data.execute(&search_input),
+                || {
+                    search_data.execute_with_list_order(
+                        &search_input,
+                        DataListOrder::NewestFirst,
+                    )
+                },
             )
             .await?;
 

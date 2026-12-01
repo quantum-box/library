@@ -441,6 +441,15 @@ pub trait SearchDataInputPort: Debug + Send + Sync + 'static {
     async fn execute(
         &self,
         input: &SearchDataInputData,
+    ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
+        self.execute_with_list_order(input, DataListOrder::Id).await
+    }
+
+    /// Set the page order when the search query is empty.
+    async fn execute_with_list_order(
+        &self,
+        input: &SearchDataInputData,
+        order: DataListOrder,
     ) -> errors::Result<(Vec<Data>, OffsetPaginator)>;
 }
 

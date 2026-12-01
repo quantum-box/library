@@ -18,6 +18,12 @@ use super::*;
 use serde::Serialize;
 use std::fmt::Debug;
 
+#[derive(Debug, Clone, Copy)]
+pub enum DataListOrder {
+    Id,
+    NewestFirst,
+}
+
 #[derive(Debug, Clone, Serialize, Getters)]
 pub struct DataCollection {
     value: Vec<Data>,
@@ -250,6 +256,7 @@ pub trait DataRepository: Debug + Send + Sync + 'static {
         tenant_id: &TenantId,
         database_id: &DatabaseId,
         page: OffsetPage,
+        order: DataListOrder,
     ) -> errors::Result<(DataCollection, OffsetPaginator)>;
 }
 
