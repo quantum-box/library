@@ -914,6 +914,18 @@ pub struct DataList {
     pub paginator: Paginator,
 }
 
+#[derive(Debug, Clone, SimpleObject)]
+pub struct DataTreePage {
+    pub items: Vec<DataTreeItem>,
+    pub paginator: Paginator,
+}
+
+#[derive(Debug, Clone, SimpleObject)]
+pub struct DataTreeItem {
+    pub item: Data,
+    pub has_children: bool,
+}
+
 #[derive(SimpleObject, Debug, Clone)]
 pub struct ApiKeyResponse {
     pub api_key: PublicApiKey,

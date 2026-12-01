@@ -420,6 +420,7 @@ function RecordPage({
       ...next,
       propertyData: next.propertyData.filter((entry) => !excluded.has(entry.propertyId)),
     }
+    const nameChanged = next.name !== itemRef.current?.name
     const revision = ++revisionRef.current
     itemRef.current = next
     setItem(next)
@@ -430,7 +431,7 @@ function RecordPage({
     // behind network work the page may not outlive. Keep earlier writes in
     // the queue whenever the urgent save leaves a property out.
     const urgent = Boolean(options?.carriesBody && options.keepalive)
-    return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, options)
+    return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, { ...options, nameChanged })
       .then(async (saved) => {
         if (saved.recordVersion) ownVersionsRef.current.add(saved.recordVersion)
         // Durable even when a newer save has been queued behind it; only the

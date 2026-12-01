@@ -312,6 +312,25 @@ function readableRepository(org, repo) {
   return null
 }
 
+function treePage(readable, parentId, page, pageSize) {
+  const ids = new Set(readable.data.map((item) => item.id))
+  const properties = readable.properties.filter((property) => wirePropertyType(property.typ) === 'PARENT')
+    .sort((a, b) => Number(b.name === 'parent') - Number(a.name === 'parent'))
+  const byParent = new Map()
+  for (const item of readable.data) {
+    const parent = properties.map((property) => item.propertyData.find((entry) => entry.propertyId === property.id)?.value?.dataIds?.[0]).find(Boolean)
+    const key = ids.has(parent) ? parent : null
+    const siblings = byParent.get(key) ?? []
+    siblings.push(item)
+    byParent.set(key, siblings)
+  }
+  const branch = (byParent.get(parentId) ?? []).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+  return {
+    items: branch.slice((page - 1) * pageSize, page * pageSize).map((item) => ({ item, hasChildren: byParent.has(item.id) })),
+    paginator: { totalItems: branch.length, totalPages: Math.ceil(branch.length / pageSize) },
+  }
+}
+
 function publicRepository(repository = state.repository) {
   if (!repository) return null
   return {
@@ -606,6 +625,14 @@ function graphqlResponse(query, variables) {
     }
   }
 
+  if (query.includes('LibraryClientRepoTree')) {
+    const readable = readableRepository(variables.org, variables.repo)
+    return { repo: readable ? {
+      dataTree: treePage(readable, variables.parentId ?? null, variables.page ?? 1, variables.pageSize ?? 100),
+      ...(variables.includeProperties ? { properties: wireProperties(readable.properties) } : {}),
+    } : null }
+  }
+
   if (query.includes('LibraryClientProperties')) {
     const readable = readableRepository(variables.org, variables.repo)
     return {
@@ -830,6 +857,7 @@ const server = createServer(async (request, response) => {
       const adoptedRequest = state.adoptedOrganizationEnabled && (
         (query.includes('LibraryClientOrganizationRepos') && variables.org === 'adopted') ||
         (query.includes('LibraryClientRepoData') && variables.org === 'adopted') ||
+        (query.includes('LibraryClientRepoTree') && variables.org === 'adopted') ||
         (query.includes('LibraryClientCreateRepository') && variables.input?.orgUsername === 'adopted')
       )
       if (adoptedRequest && (request.headers['x-operator-id'] !== 'org-adopted' || request.headers['x-platform-id'] !== adoptedPlatformId)) {
@@ -953,6 +981,18 @@ const server = createServer(async (request, response) => {
             total_items: readable.data.length,
             total_pages: 1,
           },
+        })
+        return
+      }
+
+      if (request.method === 'GET' && suffix === 'data-tree') {
+        const page = Number(url.searchParams.get('page') ?? 1)
+        const pageSize = Number(url.searchParams.get('page_size') ?? 20)
+        const parentId = url.searchParams.get('parent_id')
+        const branch = treePage(readable, parentId, page, pageSize)
+        sendJson(response, 200, {
+          items: branch.items.map(({ item: { id, name }, hasChildren }) => ({ id, name, hasChildren })),
+          paginator: { total_pages: branch.paginator.totalPages },
         })
         return
       }

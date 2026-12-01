@@ -175,6 +175,8 @@ export const en = {
 
   // --------------------------------------------------------------- sidebar
   'sidebar.navigationLabel': 'Library navigation',
+  'sidebar.tree.toggle': 'Pages in {name}',
+  'sidebar.tree.empty': 'No pages',
   'sidebar.openNavigation': 'Open navigation',
   'sidebar.closeNavigation': 'Close navigation',
   'sidebar.collapse': 'Collapse sidebar',
@@ -943,6 +945,9 @@ export const en = {
   'libraryTable.searchPlaceholder': 'Search data',
   'libraryTable.refresh': 'Refresh data',
   'libraryTable.loadMore': 'Load more',
+  'libraryTable.hierarchy': 'Hierarchy',
+  'libraryTable.retryChildren': 'Retry loading children of {name}',
+  'libraryTable.loadMoreChildren': 'Load more children of {name}',
   'libraryTable.deleteRow': 'Delete row',
   'libraryTable.doubleClickToEditName': 'Double-click to edit name',
   'libraryTable.empty': 'No data in this repository. Use "+ New data" to add a row.',

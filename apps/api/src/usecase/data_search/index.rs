@@ -8,13 +8,23 @@
 //! being true and what replaces it.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use database_manager::domain::{
-    Data, Property, PropertyDataValue, PropertyId, PropertyType, SelectItem,
+    Data, DataId, Property, PropertyDataValue, PropertyId, PropertyType,
+    SelectItem,
 };
 use unicode_normalization::UnicodeNormalization;
+use value_object::{OffsetPage, OffsetPaginator};
 
 use super::query::{DataSearchQuery, FilterOp, PropertyFilter, SortOrder};
+
+type DataTree = HashMap<Option<DataId>, Vec<usize>>;
+
+pub(super) struct TreePage<'a> {
+    pub rows: Vec<(&'a Data, bool)>,
+    pub paginator: OffsetPaginator,
+}
 
 /// The Property that marks whether a record is published.
 ///
@@ -41,6 +51,7 @@ pub struct SearchIndex {
     /// search can match an option by key or display name.
     options: HashMap<PropertyId, Vec<SelectItem>>,
     records: Vec<IndexedRecord>,
+    tree: OnceLock<DataTree>,
 }
 
 #[derive(Debug)]
@@ -88,6 +99,7 @@ impl SearchIndex {
             properties,
             options,
             records,
+            tree: OnceLock::new(),
         }
     }
 
@@ -97,6 +109,104 @@ impl SearchIndex {
 
     pub fn record_count(&self) -> usize {
         self.records.len()
+    }
+
+    pub(super) fn tree_page(
+        &self,
+        parent_id: Option<&DataId>,
+        page: OffsetPage,
+    ) -> errors::Result<TreePage<'_>> {
+        let tree = self.tree.get_or_init(|| self.build_data_tree());
+        let branch = tree
+            .get(&parent_id.cloned())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let total = u32::try_from(branch.len()).map_err(|_| {
+            errors::Error::internal_server_error(
+                "result count exceeds the supported pagination range",
+            )
+        })?;
+        let rows = branch
+            .iter()
+            .skip(page.offset() as usize)
+            .take(page.items_per_page() as usize)
+            .map(|&index| {
+                let data = &self.records[index].data;
+                (data, tree.contains_key(&Some(data.id().clone())))
+            })
+            .collect();
+        Ok(TreePage {
+            rows,
+            paginator: OffsetPaginator::new(page, total),
+        })
+    }
+
+    fn build_data_tree(&self) -> DataTree {
+        let mut properties = self
+            .properties
+            .iter()
+            .filter(|p| p.property_type().is_parent())
+            .collect::<Vec<_>>();
+        // Use the same priority as the page editor's breadcrumb.
+        properties
+            .sort_by_key(|p| !p.name().eq_ignore_ascii_case("parent"));
+        let positions = self
+            .records
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.data.id(), index))
+            .collect::<HashMap<_, _>>();
+        let mut parents = self
+            .records
+            .iter()
+            .map(|row| {
+                properties
+                    .iter()
+                    .find_map(|property| {
+                        match value_of(&row.data, property.id()) {
+                            Some(PropertyDataValue::Relation(_, ids)) => {
+                                ids.first()
+                            }
+                            _ => None,
+                        }
+                    })
+                    .and_then(|id| positions.get(id).copied())
+            })
+            .collect::<Vec<_>>();
+
+        // Different Parent Properties can form a cycle together. Promote
+        // one page in each cycle to the root so every page can be reached.
+        let mut visited_from = vec![None; parents.len()];
+        for start in 0..parents.len() {
+            let mut current = Some(start);
+            while let Some(index) = current {
+                if visited_from[index] == Some(start) {
+                    parents[index] = None;
+                }
+                if visited_from[index].is_some() {
+                    break;
+                }
+                visited_from[index] = Some(start);
+                current = parents[index];
+            }
+        }
+
+        let mut tree = DataTree::new();
+        for (index, parent) in parents.into_iter().enumerate() {
+            let parent_id =
+                parent.map(|parent| self.records[parent].data.id().clone());
+            tree.entry(parent_id).or_default().push(index);
+        }
+        for branch in tree.values_mut() {
+            branch.sort_unstable_by(|&a, &b| {
+                let a = &self.records[a].data;
+                let b = &self.records[b].data;
+                b.created_at()
+                    .cmp(a.created_at())
+                    .then_with(|| a.id().cmp(b.id()))
+            });
+        }
+        tree
     }
 
     /// Every record matching `query` that `visibility` allows, in the
@@ -757,9 +867,79 @@ mod tests {
     use chrono::{Duration, Utc};
     use database_manager::domain::{
         DataId, DatabaseId, PropertyData, SelectItemId, TypeLocation,
-        TypeMultiSelect, TypeSelect,
+        TypeMultiSelect, TypeRelation, TypeSelect,
     };
     use value_object::TenantId;
+
+    #[test]
+    fn tree_lists_direct_children_and_keeps_every_page_reachable() {
+        let mut fixture = Fixture::new(false);
+        for (order, name) in
+            ["other_parent", "parent"].into_iter().enumerate()
+        {
+            fixture.properties.push(Property::new(
+                &PropertyId::default(),
+                &fixture.tenant,
+                &fixture.database,
+                name,
+                &PropertyType::Relation(TypeRelation::parent(
+                    fixture.database.clone(),
+                )),
+                false,
+                order as u32,
+            ));
+        }
+        let root = fixture.record("Root", 0, &[]);
+        let missing = DataId::default();
+        let orphan =
+            fixture.record("Orphan", 1, &[("parent", missing.to_string())]);
+        let child = fixture.record(
+            "Child",
+            0,
+            &[
+                ("parent", root.id().to_string()),
+                ("other_parent", orphan.id().to_string()),
+            ],
+        );
+        let grandchild = fixture.record(
+            "Grandchild",
+            0,
+            &[("other_parent", child.id().to_string())],
+        );
+        let index = SearchIndex::build(
+            vec![orphan, grandchild, child.clone(), root.clone()],
+            fixture.properties.clone(),
+        );
+        let page = OffsetPage::new(1, 1).unwrap();
+        let roots = index.tree_page(None, page).unwrap();
+        assert_eq!(roots.paginator.total_pages, 2);
+        assert_eq!(roots.rows[0].0.name().as_str(), "Root");
+        assert!(roots.rows[0].1);
+        let children = index.tree_page(Some(root.id()), page).unwrap();
+        assert_eq!(children.rows[0].0.name().as_str(), "Child");
+        assert!(children.rows[0].1);
+        let grandchildren =
+            index.tree_page(Some(child.id()), page).unwrap();
+        assert_eq!(grandchildren.rows[0].0.name().as_str(), "Grandchild");
+        assert!(!grandchildren.rows[0].1);
+
+        let mut root = root;
+        let other_parent = fixture
+            .properties
+            .iter()
+            .find(|p| p.name() == "other_parent")
+            .unwrap();
+        root.add_property_data(
+            PropertyData::new(other_parent, child.id().to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let cycle =
+            SearchIndex::build(vec![root, child], fixture.properties);
+        let roots = cycle.tree_page(None, page).unwrap();
+        assert_eq!(roots.rows.len(), 1);
+        assert!(roots.rows[0].1);
+    }
 
     /// A small Place database: 札幌駅 is the reference point, 小樽 about
     /// 34km away, and 函館 far outside any Sapporo viewport.

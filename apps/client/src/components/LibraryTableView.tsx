@@ -1,5 +1,5 @@
 import { compareDecimal, compareQuantity } from '../lib/numericPropertyConfig'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Button,
   Dialog,
@@ -23,7 +23,10 @@ import {
 import { SortableContext, horizontalListSortingStrategy } from '@dnd-kit/sortable'
 import {
   ArrowUpRight,
+  ChevronsDown,
+  ChevronRight,
   Inbox,
+  ListTree,
   Plus,
   RefreshCw,
   Rows3,
@@ -34,6 +37,7 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
+  getExpandedRowModel,
   getFilteredRowModel,
   getSortedRowModel,
   useReactTable,
@@ -89,7 +93,6 @@ import {
   propertyRenameDraft,
 } from '../lib/libraryTable/propertyDrafts'
 import {
-  emptyTableLayout,
   loadTableLayout,
   orderedProperties,
   reorderProperties,
@@ -106,6 +109,8 @@ import { ColumnVisibilityMenu } from './libraryTable/ColumnVisibilityMenu'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
 import { Kbd, KbdGroup } from './Kbd'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
+import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
+import { useLibraryTableTree, type LibraryTableRow } from '../lib/libraryTable/useLibraryTableTree'
 import { useI18n, t as translate, collator } from '../i18n'
 
 const ROW_HEIGHT = 44
@@ -124,7 +129,48 @@ function defaultColumnWidth(property: LibraryProperty): number {
    properties carry a value, so this is only the first guess the virtualizer
    corrects by measuring. */
 const MOBILE_CARD_ESTIMATED_HEIGHT = 132
-const columnHelper = createColumnHelper<LibraryDataItem>()
+const columnHelper = createColumnHelper<LibraryTableRow>()
+
+function LibraryTableBranchControls({ name, open, loading, failed, more, mobile, onToggle, onLoadMore }: {
+  name: string
+  open: boolean
+  loading: boolean
+  failed: boolean
+  more: boolean
+  mobile: boolean
+  onToggle: () => void
+  onLoadMore: () => void
+}) {
+  const { t } = useI18n()
+  const hitArea = mobile ? 'relative z-20 size-8 -my-1' : 'size-6'
+  return (
+    <>
+      <button
+        type="button"
+        className={`${hitArea} flex shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+        aria-label={t('sidebar.tree.toggle', { name })}
+        aria-expanded={open}
+        aria-busy={open && loading}
+        onClick={(event) => { event.stopPropagation(); onToggle() }}
+      >
+        {open && loading
+          ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          : <ChevronRight className={`size-3.5 ${open ? 'rotate-90' : ''}`} aria-hidden="true" />}
+      </button>
+      {open && !loading && (failed || more) && (
+        <button
+          type="button"
+          title={t(failed ? 'common.retry' : 'libraryTable.loadMore')}
+          aria-label={t(failed ? 'libraryTable.retryChildren' : 'libraryTable.loadMoreChildren', { name })}
+          className={`${hitArea} flex shrink-0 items-center justify-center rounded hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${failed ? 'text-destructive' : 'text-muted-foreground'}`}
+          onClick={(event) => { event.stopPropagation(); onLoadMore() }}
+        >
+          {failed ? <RefreshCw className="size-3.5" aria-hidden="true" /> : <ChevronsDown className="size-3.5" aria-hidden="true" />}
+        </button>
+      )}
+    </>
+  )
+}
 
 interface LibraryTableViewProps {
   org: string
@@ -169,6 +215,7 @@ function LibraryDataCard({
   canDelete,
   onSelect,
   onDelete,
+  branchControl,
 }: {
   item: LibraryDataItem
   properties: LibraryProperty[]
@@ -177,6 +224,7 @@ function LibraryDataCard({
   canDelete: boolean
   onSelect: () => void
   onDelete: () => void
+  branchControl?: ReactNode
 }) {
   const { t, formatDate } = useI18n()
 
@@ -192,24 +240,19 @@ function LibraryDataCard({
   return (
     <div
       data-testid="library-table-card"
-      role="button"
-      tabIndex={0}
-      aria-current={selected ? 'true' : undefined}
-      className={`w-full rounded-lg border p-3.5 text-left shadow-soft transition-colors ${
+      className={`relative w-full rounded-lg border p-3.5 text-left shadow-soft transition-colors ${
         selected ? 'border-primary bg-selected' : 'border-border bg-surface'
       }`}
-      onClick={onSelect}
-      onKeyDown={(event) => {
-        // The delete button is nested inside this card. Without this guard its
-        // Enter/Space would be swallowed here and open the record instead.
-        if (event.target !== event.currentTarget) return
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          onSelect()
-        }
-      }}
     >
+      <button
+        type="button"
+        aria-current={selected ? 'true' : undefined}
+        aria-label={t('libraryTable.openNamed', { name: item.name })}
+        className="absolute inset-0 z-10 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={onSelect}
+      />
       <div className="flex items-start gap-2">
+        {branchControl}
         <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
           {item.name}
         </span>
@@ -217,13 +260,10 @@ function LibraryDataCard({
           <button
             type="button"
             data-testid={`library-table-delete-${item.id}`}
-            className="-my-1 -mr-1 flex size-9 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-destructive/10 hover:text-destructive"
+            className="relative z-20 -my-1 -mr-1 flex size-9 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-destructive/10 hover:text-destructive"
             disabled={disabled}
             aria-label={t('repoSettings.deleteNamed', { name: item.name })}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDelete()
-            }}
+            onClick={onDelete}
           >
             <Trash2 className="size-4" aria-hidden="true" />
           </button>
@@ -294,6 +334,16 @@ function RepositoryTable({
   onGlobalFilterChange,
 }: LibraryTableViewProps) {
   const { t, tPlural, locale, formatDate } = useI18n()
+  const [layout, setLayout] = useState<LibraryTableLayout>(() => loadTableLayout(org, repo))
+  const [internalGlobalFilter, setInternalGlobalFilter] = useState('')
+  const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
+  const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
+  const searching = Boolean(globalFilter.trim())
+  const treeEnabled = layout.hierarchy === true && !searching
+  const repoTarget = useMemo(
+    () => ({ org, repo, operatorId, repoName: repoLabel }),
+    [org, repo, operatorId, repoLabel]
+  )
   const relationLoader = useMemo(
     () => createLibraryRelationRecordLoader(),
     [],
@@ -307,6 +357,11 @@ function RepositoryTable({
   const [properties, setProperties] = useState<LibraryProperty[]>(
     () => cachedTable?.properties ?? []
   )
+  const {
+    rows: treeRows, branches, opened, reset: resetTree,
+    toggle: toggleBranch, loadMore: loadTreePage, updateItem: updateTreeItem,
+  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties)
+  const rootBranch = branches.get(null)
   const [source, setSourceState] = useState<TableSource>(cachedTable ? 'cached' : 'none')
   /** Read where a callback needs the source as of now, not as of its render. */
   const sourceRef = useRef(source)
@@ -324,10 +379,13 @@ function RepositoryTable({
     () => cachedTable?.totalItems ?? null
   )
   const [error, setError] = useState<string | null>(null)
+  const listingError = treeEnabled
+    ? rootBranch?.failedPage === 1 ? t('libraryTable.loadFailed') : null
+    : error
   /** Nothing to show yet, and nothing has gone wrong. */
-  const loading = source === 'none' && error === null
+  const loading = treeEnabled ? !rootBranch : source === 'none' && error === null
   /** Rows on screen that the listing has not confirmed. */
-  const stale = source === 'cached'
+  const stale = !treeEnabled && source === 'cached'
   /**
    * The listing failed with nothing to show in its place.
    *
@@ -335,7 +393,8 @@ function RepositoryTable({
    * screen stays there with the error above it: rows that may be out of date
    * are more use than none.
    */
-  const listingFailed = source === 'none' && error !== null
+  const listingFailed = listingError !== null && (treeEnabled || source === 'none')
+  const viewRefreshing = treeEnabled ? loading : refreshing
   /**
    * A later page's failure, kept apart from `error`.
    *
@@ -374,17 +433,9 @@ function RepositoryTable({
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [sorting, setSorting] = useState<SortingState>([])
-  const [internalGlobalFilter, setInternalGlobalFilter] = useState('')
-  const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
-  const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
   const parentRef = useRef<HTMLDivElement>(null)
   const cardScrollRef = useRef<HTMLDivElement>(null)
   const isMobileViewport = useIsMobileViewport()
-
-  const repoTarget = useMemo(
-    () => ({ org, repo, operatorId, repoName: repoLabel }),
-    [org, repo, operatorId, repoLabel]
-  )
 
   useEffect(() => {
     let cancelled = false
@@ -439,11 +490,6 @@ function RepositoryTable({
    * The column arrangement for this repository, read once per repository and
    * written back on every change so the table opens the way it was left.
    */
-  const [layout, setLayout] = useState<LibraryTableLayout>(emptyTableLayout)
-  useEffect(() => {
-    setLayout(loadTableLayout(org, repo))
-  }, [org, repo])
-
   const updateLayout = useCallback(
     (next: LibraryTableLayout) => {
       setLayout(next)
@@ -452,7 +498,7 @@ function RepositoryTable({
     [org, repo]
   )
 
-  const reload = useCallback(async () => {
+  const reloadFlat = useCallback(async () => {
     const token = ++listing.current
     setRefreshing(true)
     setLoadingMore(false)
@@ -476,6 +522,11 @@ function RepositoryTable({
     }
   }, [repoTarget, setSource])
 
+  const reload = useCallback(() => {
+    if (treeEnabled) resetTree()
+    else void reloadFlat()
+  }, [reloadFlat, resetTree, treeEnabled])
+
   // The rows here open onto record pages; have theirs ready to draw.
   useEffect(() => {
     warmDataDetails()
@@ -489,7 +540,7 @@ function RepositoryTable({
    * lands first is drawn; the listing always wins over this.
    */
   useEffect(() => {
-    if (sourceRef.current !== 'none') return
+    if (treeEnabled || sourceRef.current !== 'none') return
     let cancelled = false
     void readRepoTable(cacheTarget).then((cached) => {
       if (cancelled || !cached || sourceRef.current !== 'none') return
@@ -502,7 +553,7 @@ function RepositoryTable({
     return () => {
       cancelled = true
     }
-  }, [cacheTarget, setSource])
+  }, [cacheTarget, setSource, treeEnabled])
 
   /**
    * Remember the table as it now stands, for the next visit to draw at once.
@@ -532,7 +583,7 @@ function RepositoryTable({
    * what they see -- which is why this is a button the reader presses
    * rather than something that happens behind them.
    */
-  const loadMore = useCallback(async () => {
+  const loadMoreFlat = useCallback(async () => {
     if (nextPage === null) return
     const listingToken = listing.current
     const pageToken = ++pageRequest.current
@@ -560,8 +611,19 @@ function RepositoryTable({
   }, [nextPage, repoTarget])
 
   useEffect(() => {
-    void reload()
-  }, [reload])
+    if (treeEnabled) return
+    void reloadFlat()
+    return () => { listing.current += 1 }
+  }, [reloadFlat, treeEnabled])
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const { detail } = event as CustomEvent<{ org: string; repo: string }>
+      if (detail.org === org && detail.repo === repo) resetTree()
+    }
+    window.addEventListener(DATA_TREE_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(DATA_TREE_CHANGED_EVENT, refresh)
+  }, [org, repo, resetTree])
 
   // The repository listing comes from the Library API, while records created
   // in another tab first arrive through the shared Yjs projection. Refresh
@@ -574,12 +636,16 @@ function RepositoryTable({
     }
     if (recordsRevisionRef.current === recordsRevision) return
     recordsRevisionRef.current = recordsRevision
+    if (treeEnabled) {
+      resetTree()
+      return
+    }
     if (sourceRef.current !== 'listed') {
       pendingRecordsRefreshRef.current = true
       return
     }
     void reload()
-  }, [recordsRevision, reload])
+  }, [recordsRevision, reload, resetTree, treeEnabled])
 
   useEffect(() => {
     if (source !== 'listed' || !pendingRecordsRefreshRef.current) return
@@ -589,22 +655,24 @@ function RepositoryTable({
 
   useEffect(() => {
     const handleAuthChange = () => {
-      void reload()
+      resetTree()
+      if (!treeEnabled) void reloadFlat()
     }
     window.addEventListener('library-auth-change', handleAuthChange)
     return () => window.removeEventListener('library-auth-change', handleAuthChange)
-  }, [reload])
+  }, [reloadFlat, resetTree, treeEnabled])
 
   const persistItem = useCallback(
-    async (item: LibraryDataItem) => {
+    async (item: LibraryDataItem, nameChanged = false) => {
       setSaving(true)
       setMutationError(null)
       try {
-        const saved = await updateLibraryData(repoTarget, properties, item)
+        const saved = await updateLibraryData(repoTarget, properties, item, { nameChanged })
         // The record's remembered page predates this edit and would be drawn
         // in preference to the row; it goes, and the record opens from the row.
         await forgetDataPages(cacheTarget, saved.id)
         setItems((current) => current.map((row) => (row.id === saved.id ? saved : row)))
+        updateTreeItem(saved)
         return saved
       } catch (saveError: unknown) {
         setMutationError(repositoryLoadErrorMessage(saveError))
@@ -613,7 +681,7 @@ function RepositoryTable({
         setSaving(false)
       }
     },
-    [cacheTarget, properties, repoTarget]
+    [cacheTarget, properties, repoTarget, updateTreeItem]
   )
 
   const handlePropertyCommit = useCallback(
@@ -630,7 +698,7 @@ function RepositoryTable({
   const handleNameCommit = useCallback(
     (item: LibraryDataItem, name: string) => {
       if (name === item.name) return
-      void persistItem({ ...item, name }).catch(() => undefined)
+      void persistItem({ ...item, name }, true).catch(() => undefined)
     },
     [persistItem]
   )
@@ -857,6 +925,7 @@ function RepositoryTable({
             ),
           }))
         )
+        if (property.typ === 'Parent') resetTree()
       } catch (deletePropertyError: unknown) {
         if (isRepositoryPermissionError(deletePropertyError)) setPropertyWritesDenied(true)
         setMutationError(repositoryLoadErrorMessage(deletePropertyError))
@@ -864,7 +933,7 @@ function RepositoryTable({
         setPropertyBusy(false)
       }
     },
-    [layout, propertyTarget, updateLayout]
+    [layout, propertyTarget, resetTree, updateLayout]
   )
 
   const handleColumnDragEnd = useCallback(
@@ -919,6 +988,24 @@ function RepositoryTable({
     [org, repo]
   )
 
+  const branchControl = useCallback((item: LibraryTableRow, mobile = false) => {
+    if (!treeEnabled) return null
+    if (!item.hasChildren) return <span className={`${mobile ? 'w-8' : 'w-6'} shrink-0`} aria-hidden="true" />
+    const branch = branches.get(item.id)
+    return (
+      <LibraryTableBranchControls
+        name={item.name}
+        open={opened.has(item.id)}
+        loading={!branch || Boolean(branch.loadingMore)}
+        failed={branch?.failedPage !== undefined}
+        more={branch?.nextPage !== undefined}
+        mobile={mobile}
+        onToggle={() => toggleBranch(item.id)}
+        onLoadMore={() => loadTreePage(item.id)}
+      />
+    )
+  }, [branches, loadTreePage, opened, toggleBranch, treeEnabled])
+
   const columns = useMemo(
     () => [
       ...(canDeleteData
@@ -955,7 +1042,8 @@ function RepositoryTable({
         header: t('apiKeys.nameLabel'),
         size: columnWidth('name', 260),
         cell: ({ row }) => (
-          <div className="flex min-w-0 items-center gap-1">
+          <div className="flex min-w-0 items-center gap-1" style={row.depth ? { paddingInlineStart: Math.min(row.depth, 6) * 16 } : undefined}>
+            {branchControl(row.original)}
             <LibraryNameEditableCell
               item={row.original}
               disabled={rowWritesLocked}
@@ -1038,6 +1126,7 @@ function RepositoryTable({
       }),
     ],
     [
+      branchControl,
       canDeleteData,
       columnWidth,
       formatDate,
@@ -1052,10 +1141,12 @@ function RepositoryTable({
     ]
   )
 
-  const table = useReactTable({
-    data: items,
+  const table = useReactTable<LibraryTableRow>({
+    data: treeEnabled ? treeRows : items,
     columns,
-    state: { sorting, globalFilter },
+    getRowId: (item) => item.id,
+    getSubRows: (item) => item.children,
+    state: { sorting, globalFilter, expanded: true },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
     globalFilterFn: (row, _columnId, filterValue: string) => {
@@ -1065,10 +1156,14 @@ function RepositoryTable({
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
+    getExpandedRowModel: getExpandedRowModel(),
     columnResizeMode: 'onChange',
   })
 
   const { rows } = table.getRowModel()
+  const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : nextPage
+  const pageLoading = treeEnabled ? Boolean(rootBranch?.loadingMore) : loadingMore
+  const pageError = treeEnabled ? rootBranch?.failedPage ? t('libraryTable.loadFailed') : null : loadMoreError
 
   /** Which Property, if any, a table column stands for. */
   const propertyByColumnId = useMemo(
@@ -1106,6 +1201,7 @@ function RepositoryTable({
     count: rows.length,
     getScrollElement: () => cardScrollRef.current,
     estimateSize: () => MOBILE_CARD_ESTIMATED_HEIGHT,
+    getItemKey: (index) => rows[index]?.id ?? index,
     overscan: 6,
   })
   const virtualizer = useVirtualizer({
@@ -1156,6 +1252,22 @@ function RepositoryTable({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {(layout.hierarchy || properties.some((property) => property.typ === 'Parent')) && (
+            <Button
+              type="button"
+              variant={treeEnabled ? 'secondary' : 'ghost'}
+              size="sm"
+              className="h-8 px-2"
+              aria-pressed={treeEnabled}
+              aria-label={t('libraryTable.hierarchy')}
+              title={t('libraryTable.hierarchy')}
+              disabled={searching}
+              onClick={() => updateLayout({ ...layout, hierarchy: !treeEnabled })}
+            >
+              <ListTree aria-hidden="true" />
+              <span className="hidden md:inline">{t('libraryTable.hierarchy')}</span>
+            </Button>
+          )}
           {/* The card list has no columns to arrange. */}
           {!isMobileViewport && properties.length > 0 && (
             <ColumnVisibilityMenu
@@ -1168,7 +1280,7 @@ function RepositoryTable({
           <span className="hidden items-center gap-1.5 text-2xs tabular-nums text-subtle-foreground sm:flex">
             <Rows3 className="size-3.5" aria-hidden="true" />
             {loading ? t('common.loading') : tPlural('table.rowCount', rows.length)}
-            {!loading && totalItems !== null && totalItems > items.length
+            {!treeEnabled && !loading && totalItems !== null && totalItems > items.length
               ? ` / ${totalItems}`
               : ''}
             {saving ? ` · ${t('common.saving')}` : ''}
@@ -1178,11 +1290,11 @@ function RepositoryTable({
             size="icon"
             className="size-8 text-subtle-foreground hover:text-foreground"
             onClick={() => void reload()}
-            disabled={refreshing}
+            disabled={viewRefreshing}
             aria-label={t('libraryTable.refresh')}
             title={t('libraryTable.refresh')}
           >
-            <RefreshCw className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`size-3.5 ${viewRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
           </Button>
           <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
           <Button
@@ -1190,7 +1302,7 @@ function RepositoryTable({
             variant="primary"
             size="sm"
             className="h-8"
-            disabled={loading || rowWritesLocked || creatingRow}
+            disabled={loading || listingFailed || rowWritesLocked || creatingRow}
             aria-busy={creatingRow}
             onClick={() => void handleCreateRow()}
           >
@@ -1216,21 +1328,21 @@ function RepositoryTable({
         </div>
       )}
 
-      {error && !listingFailed && (
+      {listingError && !listingFailed && (
         <div
           role="status"
           className="flex items-center gap-2 border-b border-border bg-surface px-4 py-1.5 text-xs text-muted-foreground"
           data-testid="library-table-stale-notice"
         >
           <p className="min-w-0 flex-1">
-            <span className="text-destructive">{error}</span>
+            <span className="text-destructive">{listingError}</span>
             {stale ? ` ${t('common.showingCachedCopy')}` : null}
           </p>
           <Button
             size="sm"
             variant="ghost"
             className="h-7 shrink-0"
-            disabled={refreshing}
+            disabled={viewRefreshing}
             onClick={() => void reload()}
           >
             <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -1254,7 +1366,7 @@ function RepositoryTable({
           className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
           data-testid="library-table-error"
         >
-          <p className="max-w-md text-sm text-destructive">{error}</p>
+          <p className="max-w-md text-sm text-destructive">{listingError}</p>
           <Button
             size="sm"
             variant="secondary"
@@ -1279,7 +1391,7 @@ function RepositoryTable({
                   ref={cardVirtualizer.measureElement}
                   data-index={virtualCard.index}
                   className="absolute inset-x-0 top-0 pb-2"
-                  style={{ transform: `translateY(${virtualCard.start}px)` }}
+                  style={{ transform: `translateY(${virtualCard.start}px)`, paddingInlineStart: Math.min(row.depth, 4) * 12 }}
                 >
                   <LibraryDataCard
                     item={row.original}
@@ -1287,6 +1399,7 @@ function RepositoryTable({
                     selected={row.original.id === selectedDataId}
                     disabled={rowWritesLocked}
                     canDelete={canDeleteData}
+                    branchControl={branchControl(row.original, true)}
                     onSelect={() => onSelectData(row.original)}
                     onDelete={() => {
                       setPendingDelete(row.original)
@@ -1480,19 +1593,19 @@ function RepositoryTable({
       {/* Outside the viewport branches on purpose: the card list and the
           table are two renderings of one listing, and both need its next
           page. */}
-      {!loading && !listingFailed && (rows.length > 0 || items.length === 0) && nextPage !== null && (
+      {!loading && !listingFailed && (treeEnabled || rows.length > 0 || items.length === 0) && displayedNextPage !== null && (
         <div className="flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3">
-          {loadMoreError && (
-            <p className="text-xs text-destructive" role="alert">{loadMoreError}</p>
+          {pageError && (
+            <p className="text-xs text-destructive" role="alert">{pageError}</p>
           )}
           <Button
             variant="secondary"
             size="sm"
             data-testid="library-table-load-more"
-            disabled={loadingMore || refreshing || stale || deleteBusy}
-            onClick={() => void loadMore()}
+            disabled={pageLoading || viewRefreshing || stale || deleteBusy}
+            onClick={() => treeEnabled ? loadTreePage(null) : void loadMoreFlat()}
           >
-            {loadingMore ? t('common.loading') : t('libraryTable.loadMore')}
+            {pageLoading ? t('common.loading') : t('libraryTable.loadMore')}
           </Button>
         </div>
       )}

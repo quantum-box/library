@@ -16,17 +16,18 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use database_manager::{
-    domain::{Data, Property},
+    domain::{Data, DataId, Property},
     usecase::FindAllPropertiesInputData,
 };
 use sha2::{Digest, Sha256};
 use tachyon_sdk::auth::{
     AuthApp, CheckPolicyInput, ExecutorAction, MultiTenancyAction,
 };
-use value_object::{OffsetPage, OffsetPaginator};
+use value_object::{OffsetPage, OffsetPaginator, TenantId};
 
 use crate::{
-    domain::VisibilityService, usecase::authorize_private_repo_read,
+    domain::{Repo, VisibilityService},
+    usecase::authorize_private_repo_read,
 };
 
 #[derive(Debug, Clone)]
@@ -63,12 +64,47 @@ pub struct DataSearchOutput {
     pub publicly_cacheable: bool,
 }
 
+#[derive(Debug)]
+pub struct DataTreeInputData<'a> {
+    pub executor: &'a dyn ExecutorAction,
+    pub multi_tenancy: &'a dyn MultiTenancyAction,
+    pub org_username: &'a str,
+    pub repo_username: &'a str,
+    pub parent_id: Option<&'a DataId>,
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DataTreeEntry {
+    pub id: String,
+    pub name: String,
+    pub has_children: bool,
+}
+
+#[derive(Debug)]
+pub struct DataTreeRow {
+    pub item: Data,
+    pub has_children: bool,
+}
+
 #[async_trait::async_trait]
 pub trait DataSearchInputPort: Debug + Send + Sync {
     async fn execute(
         &self,
         input: &DataSearchInputData,
     ) -> errors::Result<DataSearchOutput>;
+
+    async fn list_data_tree(
+        &self,
+        input: &DataTreeInputData<'_>,
+    ) -> errors::Result<(Vec<DataTreeEntry>, OffsetPaginator)>;
+
+    async fn list_data_tree_rows(
+        &self,
+        input: &DataTreeInputData<'_>,
+    ) -> errors::Result<(Vec<DataTreeRow>, OffsetPaginator)>;
 }
 
 #[derive(Debug)]
@@ -100,62 +136,42 @@ impl DataSearch {
             cache: SearchIndexCache::default(),
         })
     }
-}
-
-#[async_trait::async_trait]
-impl DataSearchInputPort for DataSearch {
-    #[tracing::instrument(name = "DataSearch::execute", skip_all)]
-    async fn execute(
+    async fn readable_repo(
         &self,
-        input: &DataSearchInputData,
-    ) -> errors::Result<DataSearchOutput> {
-        // Reject a bad page before doing any work.
-        let page = OffsetPage::from_options(input.page, input.page_size)?;
-
+        executor: &dyn ExecutorAction,
+        multi_tenancy: &dyn MultiTenancyAction,
+        org_username: &str,
+        repo_username: &str,
+    ) -> errors::Result<(TenantId, Repo)> {
         let org = self
             .get_org_by_username
-            .execute(&input.org_username.parse()?)
+            .execute(&org_username.parse()?)
             .await?
             .ok_or(errors::not_found!("organization not found"))?;
         let repo = self
             .get_repo_by_username
-            .execute(org.username(), &input.repo_username.parse()?)
+            .execute(org.username(), &repo_username.parse()?)
             .await?
             .ok_or(errors::not_found!("repo not found"))?;
 
-        if VisibilityService::new().check_access(&repo, input.executor)? {
+        if VisibilityService::new().check_access(&repo, executor)? {
             authorize_private_repo_read(
                 self.auth_app.as_ref(),
-                input.executor,
-                input.multi_tenancy,
+                executor,
+                multi_tenancy,
                 repo.organization_id(),
                 repo.id().as_ref(),
             )
             .await?;
         }
-        let visibility = if input.include_unpublished {
-            if input.executor.is_none() {
-                return Err(errors::Error::permission_denied(
-                    "include_unpublished requires signing in as an editor",
-                ));
-            }
-            let scope = crate::usecase::authorization_scope_for_org(
-                input.multi_tenancy,
-                repo.organization_id(),
-            )?;
-            self.auth_app
-                .check_policy(&CheckPolicyInput {
-                    executor: input.executor,
-                    multi_tenancy: &scope,
-                    action: "library:UpdateRepo",
-                })
-                .await?;
-            Visibility::All
-        } else {
-            Visibility::PublishedOnly
-        };
+        Ok((org.id().clone(), repo))
+    }
 
-        let tenant_id = org.id().clone();
+    async fn load_index(
+        &self,
+        tenant_id: &TenantId,
+        repo: &Repo,
+    ) -> errors::Result<(Arc<SearchIndex>, String)> {
         let database_id = repo
             .databases()
             .first()
@@ -180,7 +196,7 @@ impl DataSearchInputPort for DataSearch {
         let revision = self
             .database
             .data_snapshot()
-            .revision(&tenant_id, &database_id)
+            .revision(tenant_id, &database_id)
             .await?;
         let data_fingerprint = format!(
             "{}:{}",
@@ -195,7 +211,7 @@ impl DataSearchInputPort for DataSearch {
                 let data = self
                     .database
                     .data_snapshot()
-                    .load_all(&tenant_id, &database_id)
+                    .load_all(tenant_id, &database_id)
                     .await?;
                 let index = Arc::new(SearchIndex::build(data, properties));
                 tracing::info!(
@@ -211,6 +227,66 @@ impl DataSearchInputPort for DataSearch {
                 index
             }
         };
+        Ok((index, data_fingerprint))
+    }
+
+    async fn read_tree_index(
+        &self,
+        input: &DataTreeInputData<'_>,
+    ) -> errors::Result<(TenantId, Arc<SearchIndex>)> {
+        let (tenant_id, repo) = self
+            .readable_repo(
+                input.executor,
+                input.multi_tenancy,
+                input.org_username,
+                input.repo_username,
+            )
+            .await?;
+        let (index, _) = self.load_index(&tenant_id, &repo).await?;
+        Ok((tenant_id, index))
+    }
+}
+
+#[async_trait::async_trait]
+impl DataSearchInputPort for DataSearch {
+    #[tracing::instrument(name = "DataSearch::execute", skip_all)]
+    async fn execute(
+        &self,
+        input: &DataSearchInputData,
+    ) -> errors::Result<DataSearchOutput> {
+        // Reject a bad page before doing any work.
+        let page = OffsetPage::from_options(input.page, input.page_size)?;
+        let (tenant_id, repo) = self
+            .readable_repo(
+                input.executor,
+                input.multi_tenancy,
+                input.org_username,
+                input.repo_username,
+            )
+            .await?;
+        let visibility = if input.include_unpublished {
+            if input.executor.is_none() {
+                return Err(errors::Error::permission_denied(
+                    "include_unpublished requires signing in as an editor",
+                ));
+            }
+            let scope = crate::usecase::authorization_scope_for_org(
+                input.multi_tenancy,
+                repo.organization_id(),
+            )?;
+            self.auth_app
+                .check_policy(&CheckPolicyInput {
+                    executor: input.executor,
+                    multi_tenancy: &scope,
+                    action: "library:UpdateRepo",
+                })
+                .await?;
+            Visibility::All
+        } else {
+            Visibility::PublishedOnly
+        };
+        let (index, data_fingerprint) =
+            self.load_index(&tenant_id, &repo).await?;
 
         let matches = index.search(&input.query, visibility)?;
         let total = u32::try_from(matches.len()).map_err(|_| {
@@ -268,6 +344,62 @@ impl DataSearchInputPort for DataSearch {
                 && *repo.is_public()
                 && visibility == Visibility::PublishedOnly,
         })
+    }
+
+    #[tracing::instrument(name = "DataSearch::list_data_tree", skip_all)]
+    async fn list_data_tree(
+        &self,
+        input: &DataTreeInputData<'_>,
+    ) -> errors::Result<(Vec<DataTreeEntry>, OffsetPaginator)> {
+        let page = OffsetPage::from_options(input.page, input.page_size)?;
+        let (_, index) = self.read_tree_index(input).await?;
+        let branch = index.tree_page(input.parent_id, page)?;
+        let items = branch
+            .rows
+            .into_iter()
+            .map(|(data, has_children)| DataTreeEntry {
+                id: data.id().to_string(),
+                name: data.name().to_string(),
+                has_children,
+            })
+            .collect();
+        Ok((items, branch.paginator))
+    }
+
+    #[tracing::instrument(
+        name = "DataSearch::list_data_tree_rows",
+        skip_all
+    )]
+    async fn list_data_tree_rows(
+        &self,
+        input: &DataTreeInputData<'_>,
+    ) -> errors::Result<(Vec<DataTreeRow>, OffsetPaginator)> {
+        let page = OffsetPage::from_options(input.page, input.page_size)?;
+        let (tenant_id, index) = self.read_tree_index(input).await?;
+        let branch = index.tree_page(input.parent_id, page)?;
+        let data = super::computed_properties::evaluate(
+            &self.database,
+            self.get_repo_by_username.as_ref(),
+            self.auth_app.as_ref(),
+            (input.executor, input.multi_tenancy),
+            &tenant_id,
+            branch
+                .rows
+                .iter()
+                .map(|(item, _)| (*item).clone())
+                .collect(),
+            index.properties(),
+        )
+        .await?;
+        let items = data
+            .into_iter()
+            .zip(branch.rows)
+            .map(|(item, (_, has_children))| DataTreeRow {
+                item,
+                has_children,
+            })
+            .collect();
+        Ok((items, branch.paginator))
     }
 }
 

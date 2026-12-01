@@ -307,6 +307,16 @@ type DataList {
 	paginator: Paginator!
 }
 
+type DataTreeItem {
+	item: Data!
+	hasChildren: Boolean!
+}
+
+type DataTreePage {
+	items: [DataTreeItem!]!
+	paginator: Paginator!
+}
+
 """
 Implement the DateTime<Utc> scalar
 
@@ -2198,6 +2208,10 @@ type Repo {
 	databases: [String!]!
 	tags: [String!]!
 	dataList(pageSize: Int, page: Int): DataList!
+	"""
+	The repository's top-level records or one page's immediate children.
+	"""
+	dataTree(parentId: String, pageSize: Int, page: Int): DataTreePage!
 	properties: [Property!]!
 	sources: [Source!]!
 	"""

@@ -1311,6 +1311,51 @@ impl Repo {
         })
     }
 
+    /// The repository's top-level records or one page's immediate children.
+    async fn data_tree(
+        &self,
+        ctx: &Context<'_>,
+        parent_id: Option<String>,
+        page_size: Option<u32>,
+        page: Option<u32>,
+    ) -> Result<DataTreePage> {
+        let executor = ctx.data::<tachyon_sdk::auth::Executor>()?;
+        let multi_tenancy =
+            ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
+        let app = ctx.data::<Arc<LibraryApp>>()?;
+        let parent_id = parent_id
+            .as_deref()
+            .map(str::parse::<database_manager::domain::DataId>)
+            .transpose()
+            .map_err(|e| errors::Error::from(e).extend())?;
+        let (items, paginator) = app
+            .data_search
+            .list_data_tree_rows(&usecase::data_search::DataTreeInputData {
+                executor,
+                multi_tenancy,
+                org_username: &self.org_username,
+                repo_username: &self.username,
+                parent_id: parent_id.as_ref(),
+                page,
+                page_size,
+            })
+            .await
+            .map_err(|e| {
+                super::log_graphql_operation_error("library_query", &e);
+                e.extend()
+            })?;
+        Ok(DataTreePage {
+            items: items
+                .into_iter()
+                .map(|row| DataTreeItem {
+                    item: row.item.into(),
+                    has_children: row.has_children,
+                })
+                .collect(),
+            paginator: paginator.into(),
+        })
+    }
+
     #[tracing::instrument(name = "library_properties", skip(self, ctx))]
     async fn properties(&self, ctx: &Context<'_>) -> Result<Vec<Property>> {
         let org_username = self.org_username.clone();

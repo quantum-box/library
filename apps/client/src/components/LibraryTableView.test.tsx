@@ -5,6 +5,7 @@ import type { CachedRepoTable } from '../lib/libraryReadCache'
 
 const mocks = vi.hoisted(() => ({
   fetchLibraryRepoTableData: vi.fn(),
+  fetchLibraryRepoTreeData: vi.fn(),
   canDeleteLibraryData: vi.fn(() => Promise.resolve(true)),
   // One row per page, so a test can express "there is another page" without
   // building a hundred rows to fill one.
@@ -49,6 +50,7 @@ vi.mock('../lib/libraryReadCache', () => cache)
 
 vi.mock('../lib/recordsApi', () => ({
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
+  fetchLibraryRepoTreeData: mocks.fetchLibraryRepoTreeData,
   canDeleteLibraryData: mocks.canDeleteLibraryData,
   libraryPageSize: mocks.libraryPageSize,
   // The table reads Property types back from the create-Property response and
@@ -116,6 +118,32 @@ describe('LibraryTableView', () => {
     })
     expect(screen.getByText('Title')).toBeInTheDocument()
     expect(screen.getByText('Alpha')).toBeInTheDocument()
+  })
+
+  it('retries and paginates the opened branch without reopening the whole tree', async () => {
+    const properties = [{ id: 'parent', name: 'Parent', typ: 'Parent' }]
+    const parent = { id: 'root', name: 'Parent page', propertyData: [] }
+    const child = { id: 'child', name: 'First child', propertyData: [] }
+    const secondChild = { id: 'second', name: 'Second child', propertyData: [] }
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce({ items: [parent, child], properties, repoName: 'docs' })
+    mocks.fetchLibraryRepoTreeData
+      .mockResolvedValueOnce({ items: [{ item: parent, hasChildren: true }], properties })
+      .mockRejectedValueOnce(new Error('Cannot load children'))
+      .mockResolvedValueOnce({ items: [{ item: child, hasChildren: false }], nextPage: 2 })
+      .mockResolvedValueOnce({ items: [{ item: secondChild, hasChildren: false }] })
+    const onSelectData = vi.fn()
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={onSelectData} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Hierarchy' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Pages in Parent page' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading children of Parent page' }))
+    expect(await screen.findByText('First child')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Load more children of Parent page' }))
+    expect(await screen.findByText('Second child')).toBeVisible()
+    expect(mocks.fetchLibraryRepoTreeData.mock.calls.map(([, parentId, page]) => [parentId, page])).toEqual([
+      [null, 1], ['root', 1], ['root', 1], ['root', 2],
+    ])
+    expect(onSelectData).not.toHaveBeenCalled()
   })
 
   it('creates an untitled record and hands it over to be opened', async () => {

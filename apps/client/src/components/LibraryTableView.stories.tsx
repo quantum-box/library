@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { expect, within } from 'storybook/test'
+import { expect, userEvent, within } from 'storybook/test'
 import { en } from '../i18n/messages/en'
+import { tableLayoutStorageKey } from '../lib/libraryTable/tableLayout'
+import type { LibraryDataItem } from '../lib/recordsApi'
 import { LibraryTableView } from './LibraryTableView'
 
 /**
@@ -83,7 +85,7 @@ const items = [
   })),
 ]
 
-function repoPayload(rows: typeof items, repoProperties: typeof properties = properties) {
+function repoPayload(rows: LibraryDataItem[], repoProperties: typeof properties = properties) {
   return {
     data: {
       repo: {
@@ -117,10 +119,10 @@ function jsonResponse(body: unknown) {
  * Everything that is not the Library GraphQL endpoint goes to the real
  * `fetch`: a blanket stub would swallow the dev server's own module requests.
  */
-function stubRepository(rows: typeof items) {
+function stubRepository(rows: LibraryDataItem[], schema: typeof properties = properties) {
   return () => {
     const original = window.fetch
-    const liveProperties = properties.map((property) => ({ ...property }))
+    const liveProperties = schema.map((property) => ({ ...property }))
     const liveRows = rows.map((row) => ({ ...row }))
     let created = 0
 
@@ -134,6 +136,8 @@ function stubRepository(rows: typeof items) {
         variables?: {
           id?: string
           dataId?: string
+          parentId?: string | null
+          includeProperties?: boolean
           // The Property mutations name their fields this way on the wire.
           input?: {
             propertyName?: string
@@ -150,6 +154,21 @@ function stubRepository(rows: typeof items) {
 
       if (query.includes('LibraryClientCanDeleteData')) {
         return jsonResponse({ data: { canDeleteData: true } })
+      }
+
+      if (query.includes('LibraryClientRepoTree')) {
+        const parentOf = (row: LibraryDataItem) =>
+          row.propertyData.find(({ propertyId }) => propertyId === 'prop-parent')?.value?.dataIds?.[0]
+        const direct = liveRows.filter((row) => parentOf(row) === (variables.parentId ?? undefined))
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        init?.signal?.throwIfAborted()
+        return jsonResponse({ data: { repo: {
+          dataTree: {
+            items: direct.map((item) => ({ item, hasChildren: liveRows.some((row) => parentOf(row) === item.id) })),
+            paginator: { totalPages: 1, totalItems: direct.length },
+          },
+          ...(variables.includeProperties ? { properties: liveProperties } : {}),
+        } } })
       }
 
       if (query.includes('addProperty')) {
@@ -295,5 +314,54 @@ export const Empty: Story = {
     await expect(await canvas.findByTestId('library-table-empty')).toHaveTextContent(
       en['libraryTable.empty']
     )
+  },
+}
+
+const treeRows = [
+  { id: 'guide', name: '利用ガイド' },
+  { id: 'setup', name: '環境セットアップ', parent: 'guide' },
+  { id: 'dev', name: '開発環境', parent: 'setup' },
+  { id: 'check', name: '動作確認', parent: 'setup' },
+  { id: 'release', name: 'リリースノート' },
+  { id: 'release-check', name: '公開前チェック', parent: 'release' },
+  { id: 'team', name: 'チームルール' },
+].map(({ id, name, parent }, index) => ({
+  id,
+  name,
+  updatedAt: '2026-11-30T09:00:00Z',
+  propertyData: [
+    { propertyId: 'prop-status', value: { optionId: index % 3 === 0 ? 'option-published' : 'option-draft' } },
+    { propertyId: 'prop-owner', value: { string: index % 2 === 0 ? 'Aya' : 'Ren' } },
+    ...(parent ? [{ propertyId: 'prop-parent', value: { dataIds: [parent] } }] : []),
+  ],
+}))
+
+export const Hierarchy: Story = {
+  name: '階層表示',
+  globals: { locale: 'ja' },
+  args: { org: 'demo', repo: 'handbook', repoLabel: 'demo/handbook', selectedDataId: null },
+  beforeEach: () => {
+    const key = tableLayoutStorageKey('demo', 'handbook')
+    const previous = window.localStorage.getItem(key)
+    window.localStorage.setItem(key, JSON.stringify({ hierarchy: true }))
+    const restore = stubRepository(treeRows, [
+      { id: 'prop-status', name: 'ステータス', typ: 'SELECT', meta: { options: [
+        { id: 'option-published', name: '公開済み' },
+        { id: 'option-draft', name: '下書き' },
+      ] } },
+      { id: 'prop-owner', name: '担当', typ: 'STRING' },
+      { id: 'prop-parent', name: '親ページ', typ: 'PARENT' },
+    ])()
+    return () => {
+      restore()
+      if (previous === null) window.localStorage.removeItem(key)
+      else window.localStorage.setItem(key, previous)
+    }
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('button', { name: '利用ガイド の子ページ' }, { timeout: 10_000 }))
+    await userEvent.click(await canvas.findByRole('button', { name: '環境セットアップ の子ページ' }, { timeout: 10_000 }))
+    await expect(await canvas.findByText('開発環境', {}, { timeout: 10_000 })).toBeVisible()
   },
 }
