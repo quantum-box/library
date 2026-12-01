@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataEditorPage } from './DataEditorPage'
@@ -154,7 +154,7 @@ describe('DataEditorPage', () => {
 
     detail.resolve({ item: record('Fresh title', 'fresh body'), properties })
     await waitFor(() => {
-      expect(screen.getByText('Fresh title')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Fresh title' })).toBeInTheDocument()
     })
     expect(cache.rememberDataDetail).toHaveBeenCalledWith(
       { org: 'acme', repo: 'docs' },
@@ -178,7 +178,7 @@ describe('DataEditorPage', () => {
     renderPage()
 
     expect(screen.queryByText('Opening data')).not.toBeInTheDocument()
-    expect(screen.getByText('Remembered title')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Remembered title' })).toBeInTheDocument()
     expect(screen.getByTestId('body-editor')).toHaveTextContent('remembered body')
     expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'false')
     expect(screen.getByTestId('cell-prop-status')).toHaveAttribute('data-disabled', 'true')
@@ -188,7 +188,7 @@ describe('DataEditorPage', () => {
     detail.resolve({ item: record('Fresh title', 'fresh body'), properties })
 
     await waitFor(() => {
-      expect(screen.getByText('Fresh title')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Fresh title' })).toBeInTheDocument()
     })
     expect(screen.getByTestId('body-editor')).toHaveTextContent('fresh body')
     expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'true')
@@ -225,7 +225,7 @@ describe('DataEditorPage', () => {
     const detail = deferredDetail()
     renderPage()
 
-    expect(screen.getByText('Row title')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Row title' })).toBeInTheDocument()
     expect(screen.getByTestId('data-editor-body-pending')).toBeInTheDocument()
     expect(screen.queryByText('a preview, not the body')).not.toBeInTheDocument()
 
@@ -254,7 +254,7 @@ describe('DataEditorPage', () => {
     expect(screen.getByTestId('data-editor-stale-notice')).toHaveTextContent(
       'Showing the copy saved on this device.'
     )
-    expect(screen.getByText('Remembered title')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Remembered title' })).toBeInTheDocument()
     expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'false')
   })
 
@@ -280,11 +280,11 @@ describe('DataEditorPage', () => {
     await waitFor(() => {
       expect(cache.forgetData).toHaveBeenCalledWith({ org: 'acme', repo: 'docs' }, 'data-1')
     })
-    expect(screen.getByText('Remembered title')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Remembered title' })).toBeInTheDocument()
 
     forgotten()
     await waitFor(() => {
-      expect(screen.queryByText('Remembered title')).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Remembered title' })).not.toBeInTheDocument()
     })
   })
 
@@ -302,7 +302,7 @@ describe('DataEditorPage', () => {
     const onBack = vi.fn()
     render(<DataEditorPage dataId="data-1" org="acme" repo="docs" onBack={onBack} />)
     await waitFor(() => {
-      expect(screen.getByText('Title')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Title' })).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete data' }))
@@ -370,6 +370,7 @@ describe('DataEditorPage', () => {
     fireEvent.click(screen.getByTestId('data-editor-title'))
     fireEvent.change(screen.getByTestId('data-editor-title-input'), { target: { value: 'Renamed' } })
     fireEvent.keyDown(screen.getByTestId('data-editor-title-input'), { key: 'Enter' })
+    expect(within(screen.getByRole('banner')).getByText('Renamed')).toBeInTheDocument()
 
     await waitFor(() => {
       expect(cache.rememberDataDetail).toHaveBeenCalledTimes(2)
@@ -440,12 +441,12 @@ describe('DataEditorPage', () => {
     await waitFor(() => {
       expect(cache.rememberDataDetail).toHaveBeenCalled()
     })
-    expect(screen.getByText('Remembered title')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Remembered title' })).toBeInTheDocument()
     expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'false')
 
     remembered()
     await waitFor(() => {
-      expect(screen.getByText('Fresh title')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Fresh title' })).toBeInTheDocument()
     })
     expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'true')
   })
@@ -460,7 +461,7 @@ describe('DataEditorPage', () => {
     renderPage()
 
     await waitFor(() => {
-      expect(screen.getByText('Remembered title')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Remembered title' })).toBeInTheDocument()
     })
     expect(cache.readDataDetail).toHaveBeenCalledWith({ org: 'acme', repo: 'docs' }, 'data-1')
   })
@@ -485,7 +486,7 @@ describe('DataEditorPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('body-editor')).toHaveTextContent('remembered body')
     })
-    expect(screen.getByText('Remembered title')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Remembered title' })).toBeInTheDocument()
     // Still a memory: read-only until the request confirms it.
     expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'false')
   })

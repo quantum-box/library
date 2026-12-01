@@ -178,6 +178,6 @@ for (const existingParentProperties of [false, true]) {
       await expect(page).toHaveURL(parentHref)
     }
     await expect(breadcrumb).toHaveCount(0)
-    await expect(header.getByText(existingParentProperties ? rootId : parentId, { exact: true })).toBeVisible()
+    await expect(header.getByText(existingParentProperties ? rootTitle : parentTitle, { exact: true })).toBeVisible()
   })
 }

@@ -542,8 +542,6 @@ function RecordPage({
           </Button>
           <Database className="size-4 text-primary" aria-hidden="true" />
           <span className="truncate text-sm text-muted-foreground">{org}/{repo}</span>
-          <span className="text-subtle-foreground">/</span>
-          <span className="truncate font-mono text-xs font-medium">{dataId}</span>
         </header>
         <div className="flex flex-1 items-center justify-center p-6 text-center">
           <div>
