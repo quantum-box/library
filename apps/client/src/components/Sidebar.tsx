@@ -77,7 +77,7 @@ import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { navigateToData } from '../lib/ui/dataLocation'
 import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets'
 import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
-import { clearAuthTokens, loadAuthTokens } from '../lib/auth'
+import { clearAuthTokens, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
 import { shareableUrl } from '../lib/shareUrl'
 import { useConnectionStatus } from '../lib/yjs/useYjsRecords'
 import { CreateOrganizationDialog } from './CreateOrganizationDialog'
@@ -87,6 +87,7 @@ import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
+import { SidebarRepositoryTree } from './SidebarPageTree'
 import { useDialogFocus } from './useDialogFocus'
 
 type WorkspaceLink = {
@@ -133,6 +134,10 @@ function initials(value: string) {
   const normalized = value.trim()
   if (!normalized) return 'L'
   return normalized.slice(0, 2).toUpperCase()
+}
+
+function sidebarRepositoryKey(database: WorkspaceDatabase, viewerId: string | undefined) {
+  return JSON.stringify([viewerId, database.operatorId, database.databaseId, database.id])
 }
 
 function AccountMenu({ mobile = false }: { mobile?: boolean }) {
@@ -260,6 +265,7 @@ function TenantWorkspaceSwitcher() {
 
 export function Sidebar() {
   const { records } = useDatabaseRecords()
+  const [viewerId, setViewerId] = useState(() => loadStoredAuthIdentity()?.userId)
   const {
     databases,
     organizations,
@@ -307,6 +313,7 @@ export function Sidebar() {
       )
     : undefined
   const selectedDatabaseId = search.database ?? pathDatabase?.id
+  const currentPageId = repositoryPathSegments[2] === 'data' ? repositoryPathSegments[3] : undefined
   const currentDatabaseViewType: DatabaseViewType =
     search.view === 'workflow' || search.view?.includes(':workflow')
       ? 'workflow'
@@ -356,6 +363,12 @@ export function Sidebar() {
   )
 
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), [])
+
+  useEffect(() => {
+    const updateViewer = () => setViewerId(loadStoredAuthIdentity()?.userId)
+    window.addEventListener('library-auth-change', updateViewer)
+    return () => window.removeEventListener('library-auth-change', updateViewer)
+  }, [])
 
   // The drawer covers the screen on a phone, so it has to behave like the
   // modal it claims to be: focus moves into it, Tab stays inside, Escape
@@ -781,12 +794,11 @@ export function Sidebar() {
                     const path = database.orgUsername && database.repoUsername
                       ? `${database.orgUsername}/${database.repoUsername}`
                       : database.label
-                    return (
+                    const row = (
                       <button
-                        key={database.id}
                         type="button"
                         data-testid={`database-${database.id}-mobile`}
-                        aria-current={selectedDatabaseId === database.id ? 'page' : undefined}
+                        aria-current={selectedDatabaseId === database.id && !currentPageId ? 'page' : undefined}
                         className={`flex h-10 w-full items-center gap-2 rounded-md px-2 text-sm ${
                           selectedDatabaseId === database.id
                             ? 'bg-selected font-medium text-foreground'
@@ -803,6 +815,24 @@ export function Sidebar() {
                           {recordCountByProject.get(database.label) ?? 0}
                         </span>
                       </button>
+                    )
+                    if (!database.orgUsername || !database.repoUsername) {
+                      return <div key={database.id}>{row}</div>
+                    }
+                    return (
+                      <SidebarRepositoryTree
+                        key={sidebarRepositoryKey(database, viewerId)}
+                        org={database.orgUsername}
+                        repo={database.repoUsername}
+                        operatorId={database.operatorId}
+                        name={path}
+                        currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
+                        visible
+                        mobile
+                        onNavigate={closeMobileNav}
+                      >
+                        {row}
+                      </SidebarRepositoryTree>
                     )
                   })}
 
@@ -1099,12 +1129,13 @@ export function Sidebar() {
                   : database.label
                 const count = recordCountByProject.get(database.label) ?? 0
 
-                return (
-                  <SidebarItemRow key={database.id}>
+                const row = (
+                  <SidebarItemRow>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <SidebarItem
                           active={selectedDatabaseId === database.id}
+                          aria-current={selectedDatabaseId === database.id && !currentPageId ? 'page' : undefined}
                           aria-label={path}
                           className={denseSidebarItemClass}
                           onClick={() => handleRepositorySelect(database)}
@@ -1152,6 +1183,22 @@ export function Sidebar() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </SidebarItemRow>
+                )
+                if (!database.orgUsername || !database.repoUsername) {
+                  return <div key={database.id}>{row}</div>
+                }
+                return (
+                  <SidebarRepositoryTree
+                    key={sidebarRepositoryKey(database, viewerId)}
+                    org={database.orgUsername}
+                    repo={database.repoUsername}
+                    operatorId={database.operatorId}
+                    name={path}
+                    currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
+                    visible={expanded}
+                  >
+                    {row}
+                  </SidebarRepositoryTree>
                 )
               })}
 

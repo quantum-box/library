@@ -383,6 +383,31 @@ components:
       - data
       - paginator
       type: object
+    DataTreeEntry:
+      properties:
+        hasChildren:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
+      required:
+      - id
+      - name
+      - hasChildren
+      type: object
+    DataTreeResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DataTreeEntry'
+          type: array
+        paginator:
+          $ref: '#/components/schemas/OffsetPaginator'
+      required:
+      - items
+      - paginator
+      type: object
     GlobalIdMappingResponse:
       properties:
         created_at:
@@ -2745,6 +2770,57 @@ paths:
           description: Malformed query, unknown Property, or a Property that cannot be filtered that way
         '403':
           description: Private repo, or `include_unpublished` without edit permission
+        '404':
+          description: Repository not found
+      tags: []
+  /v1beta/repos/{org}/{repo}/data-tree:
+    get:
+      operationId: list_data_tree
+      parameters:
+      - description: Organization username
+        in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - description: Repository username
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: Parent page id. Omit it to list the repository's top-level pages.
+        in: query
+        name: parent_id
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 1
+          type: integer
+      - in: query
+        name: page_size
+        required: false
+        schema:
+          format: int32
+          maximum: 100
+          minimum: 1
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataTreeResponse'
+          description: One page of direct children
+        '400':
+          description: Invalid parent id or pagination
+        '403':
+          description: Repository access denied
         '404':
           description: Repository not found
       tags: []

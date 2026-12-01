@@ -53,6 +53,7 @@ use crate::handler::{
         delete_data,
         search_data,
         search_data_index,
+        list_data_tree,
         get_properties,
         get_property,
         add_property,
@@ -97,6 +98,8 @@ use crate::handler::{
         crate::handler::data_search::DataSearchParams,
         crate::handler::data_search::DataSearchResponse,
         crate::handler::data_search::DataSearchHitResponse,
+        crate::handler::data_search::DataTreeResponse,
+        crate::usecase::data_search::DataTreeEntry,
         value_object::OffsetPaginator,
         crate::handler::types::PropertyResponse,
         crate::handler::types::PropertySelectOptionResponse,
@@ -170,6 +173,7 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(delete_data))
         .routes(routes!(search_data))
         .routes(routes!(search_data_index))
+        .routes(routes!(list_data_tree))
         .routes(routes!(get_properties))
         .routes(routes!(get_property))
         .routes(routes!(delete_property))

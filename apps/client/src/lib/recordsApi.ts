@@ -44,6 +44,7 @@ import {
 } from './auth'
 import { t } from '../i18n'
 import type { DateFormat, TimeFormat } from './propertyDateFormat'
+import { notifyDataTreeChanged } from './ui/workspaceEvents'
 
 export { getLibraryDataPropertyValue, propertyValueText } from './libraryTable/libraryPropertyFormat'
 
@@ -215,6 +216,17 @@ export interface LibraryDataItem {
     propertyId: string
     value: LibraryPropertyDataValue
   }>
+}
+
+export interface LibraryDataTreeEntry {
+  id: string
+  name: string
+  hasChildren: boolean
+}
+
+export interface LibraryDataTreeRow {
+  item: LibraryDataItem
+  hasChildren: boolean
 }
 
 interface LibraryRepoDataResponse {
@@ -519,6 +531,56 @@ const priorityAliases: Record<string, Priority> = {
  */
 const RICH_TEXT_PREVIEW_LIMIT = 200
 
+const libraryListingItemFields = `
+  id
+  name
+  createdAt
+  updatedAt
+  propertyData {
+    propertyId
+    value {
+      ... on StringValue { string }
+      ... on IntegerValue { number }
+      ... on HtmlValue { html }
+      ... on MarkdownValue { markdown }
+      ... on RichTextValue {
+        preview(limit: ${RICH_TEXT_PREVIEW_LIMIT}) { text truncated }
+      }
+      ... on DateValue { date }
+      ... on ImageValue { url }
+      ... on DecimalValue { decimal }
+      ... on QuantityValue { quantity }
+      ... on FormulaValue { formula }
+      ... on RollupValue { rollup }
+      ... on BooleanValue { boolean }
+      ... on IdValue { id }
+      ... on RelationValue { dataIds databaseId }
+      ... on SelectValue { optionId }
+      ... on MultiSelectValue { optionIds }
+      ... on LocationValue { latitude longitude }
+    }
+  }
+`
+
+const libraryListingPropertyFields = `
+  id
+  name
+  displayName
+  typ
+  meta {
+    ... on JsonType { json }
+    ... on IdType { autoGenerate }
+    ... on DateType { includeTime dateFormat timeFormat }
+    ... on RelationType { databaseId }
+    ... on SelectType {
+      options { id key name }
+    }
+    ... on MultiSelectType {
+      options { id key name }
+    }
+  }
+`
+
 const libraryRepoDataQuery = `
   query LibraryClientRepoData($org: String!, $repo: String!, $pageSize: Int, $page: Int) {
     repo(orgUsername: $org, repoUsername: $repo) {
@@ -527,34 +589,7 @@ const libraryRepoDataQuery = `
       name
       dataList(pageSize: $pageSize, page: $page) {
         items {
-          id
-          name
-          createdAt
-          updatedAt
-          propertyData {
-            propertyId
-            value {
-              ... on StringValue { string }
-              ... on IntegerValue { number }
-              ... on HtmlValue { html }
-              ... on MarkdownValue { markdown }
-              ... on RichTextValue {
-                preview(limit: ${RICH_TEXT_PREVIEW_LIMIT}) { text truncated }
-              }
-              ... on DateValue { date }
-              ... on ImageValue { url }
-              ... on DecimalValue { decimal }
-              ... on QuantityValue { quantity }
-              ... on FormulaValue { formula }
-              ... on RollupValue { rollup }
-              ... on BooleanValue { boolean }
-              ... on IdValue { id }
-              ... on RelationValue { dataIds databaseId }
-              ... on SelectValue { optionId }
-              ... on MultiSelectValue { optionIds }
-              ... on LocationValue { latitude longitude }
-            }
-          }
+          ${libraryListingItemFields}
         }
         paginator {
           currentPage
@@ -564,22 +599,24 @@ const libraryRepoDataQuery = `
         }
       }
       properties {
-        id
-        name
-        displayName
-        typ
-        meta {
-          ... on JsonType { json }
-          ... on IdType { autoGenerate }
-          ... on DateType { includeTime dateFormat timeFormat }
-          ... on RelationType { databaseId }
-          ... on SelectType {
-            options { id key name }
-          }
-          ... on MultiSelectType {
-            options { id key name }
-          }
+        ${libraryListingPropertyFields}
+      }
+    }
+  }
+`
+
+const libraryRepoTreeQuery = `
+  query LibraryClientRepoTree($org: String!, $repo: String!, $parentId: String, $pageSize: Int, $page: Int, $includeProperties: Boolean!) {
+    repo(orgUsername: $org, repoUsername: $repo) {
+      dataTree(parentId: $parentId, pageSize: $pageSize, page: $page) {
+        items {
+          hasChildren
+          item { ${libraryListingItemFields} }
         }
+        paginator { totalPages totalItems }
+      }
+      properties @include(if: $includeProperties) {
+        ${libraryListingPropertyFields}
       }
     }
   }
@@ -981,7 +1018,7 @@ function updateStoredAuthFromLibraryUser(user: { id: string; email?: string | nu
 async function requestLibraryGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
-  options?: LibraryRequestOptions & { operatorId?: string }
+  options?: LibraryRequestOptions & { operatorId?: string; signal?: AbortSignal }
 ): Promise<TData> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -999,6 +1036,7 @@ async function requestLibraryGraphQL<TData>(
       method: 'POST',
       headers,
       body: JSON.stringify({ query, variables }),
+      ...(options?.signal ? { signal: options.signal } : {}),
     })
   } catch (error: unknown) {
     const detail = error instanceof Error ? `: ${error.message}` : ''
@@ -1418,6 +1456,58 @@ export async function uploadLibraryImage(
  */
 export function libraryPageSize(): number {
   return configuredLibraryPageSize()
+}
+
+/** Roots or the direct children of one page, without the record bodies. */
+export async function fetchLibraryDataTree(
+  target: LibraryRepoTarget,
+  parentId: string | undefined,
+  page: number,
+  signal: AbortSignal,
+): Promise<{ items: LibraryDataTreeEntry[]; nextPage?: number }> {
+  const params = new URLSearchParams({ page: String(page), page_size: '50' })
+  if (parentId !== undefined) params.set('parent_id', parentId)
+  const org = encodeURIComponent(target.org)
+  const repo = encodeURIComponent(target.repo)
+  const headers = await libraryRestHeaders(target.operatorId, target)
+  const response = await fetch(
+    `${configuredLibraryApiBaseUrl()}/v1beta/repos/${org}/${repo}/data-tree?${params}`,
+    { headers, signal },
+  )
+  if (!response.ok) {
+    throw new RecordApiError(`Library data tree failed: ${response.status}`, response.status)
+  }
+  const payload = await response.json() as { items: LibraryDataTreeEntry[]; paginator: { total_pages: number } }
+  return { items: payload.items, nextPage: page < payload.paginator.total_pages ? page + 1 : undefined }
+}
+
+/** One branch of table rows, with the same property values as the flat list. */
+export async function fetchLibraryRepoTreeData(
+  target: LibraryRepoTarget,
+  parentId: string | null,
+  page: number,
+  signal: AbortSignal,
+): Promise<{ items: LibraryDataTreeRow[]; properties?: LibraryProperty[]; nextPage?: number }> {
+  const payload = await requestLibraryGraphQL<{
+    repo: {
+      dataTree: { items: LibraryDataTreeRow[]; paginator: Pick<LibraryGraphqlPaginator, 'totalPages'> }
+      properties?: LibraryProperty[]
+    } | null
+  }>(libraryRepoTreeQuery, {
+    org: target.org,
+    repo: target.repo,
+    parentId,
+    pageSize: libraryPageSize(),
+    page,
+    includeProperties: parentId === null && page === 1,
+  }, { operatorId: target.operatorId, signal })
+  if (!payload.repo) throw new RecordApiError(t('errors.dataNotFound'), 404)
+  const { dataTree, properties } = payload.repo
+  return {
+    items: dataTree.items,
+    properties: properties?.map(normalizeLibraryProperty),
+    nextPage: page < dataTree.paginator.totalPages ? page + 1 : undefined,
+  }
 }
 
 function configuredLibraryPageSize(): number {
@@ -2157,7 +2247,9 @@ export async function upsertLibraryRestData(
   if (!response.ok) {
     throw new RecordApiError(`Library REST data upsert failed: ${response.status}`, response.status)
   }
-  return restDataToLibraryDataItem(await response.json() as LibraryRestDataResponse)
+  const item = restDataToLibraryDataItem(await response.json() as LibraryRestDataResponse)
+  notifyDataTreeChanged(target)
+  return item
 }
 
 async function deleteLibraryRestData(
@@ -3270,6 +3362,7 @@ export function createLibraryRecordsResource(
         properties,
         standardRecordPropertyData(properties, value, { requireProperty: false })
       )
+      notifyDataTreeChanged(target)
       // The id comes back different from the local one: `POST /data` mints its
       // own. Returning the item is what lets Photon record the alias.
       return toDatabaseRecord(created, properties)
@@ -3312,11 +3405,13 @@ export function createLibraryRecordsResource(
         existing.properties,
         propertyData
       )
+      if (updated.name !== existing.item.name) notifyDataTreeChanged(target)
       return toDatabaseRecord(updated, existing.properties)
     },
 
     async remove(recordId: string): Promise<void> {
       await deleteLibraryRestData(recordId, target)
+      notifyDataTreeChanged(target)
     },
 
     /**

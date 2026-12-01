@@ -17,6 +17,7 @@ export interface LibraryTableLayout {
   hidden: string[]
   /** Column width in pixels, by property id (or `name` / `updatedAt`). */
   widths: Record<string, number>
+  hierarchy?: boolean
 }
 
 export const emptyTableLayout: LibraryTableLayout = { order: [], hidden: [], widths: {} }
@@ -50,6 +51,7 @@ function readStoredLayout(key: string): LibraryTableLayout {
               ),
             )
           : {},
+      ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
     }
   } catch {
     // A private window, cleared site data, or a half-written entry: the table
@@ -148,5 +150,5 @@ export function setColumnWidth(
 export function resetTableLayout(layout: LibraryTableLayout): LibraryTableLayout {
   return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.widths).length === 0
     ? layout
-    : { ...emptyTableLayout }
+    : { ...emptyTableLayout, ...(layout.hierarchy ? { hierarchy: true } : {}) }
 }

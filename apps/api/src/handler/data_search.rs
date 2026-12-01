@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use database_manager::domain::{Data, Property};
+use database_manager::domain::{Data, DataId, Property};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tachyon_sdk::auth::ExecutorAction;
@@ -22,7 +22,9 @@ use crate::handler::types::{
     DataResponse, PropertyDataResponse,
     PropertyDataValue as PropertyDataValueResponse,
 };
-use crate::usecase::data_search::{DataSearchInputData, DataSearchQuery};
+use crate::usecase::data_search::{
+    DataSearchInputData, DataSearchQuery, DataTreeEntry, DataTreeInputData,
+};
 use crate::usecase::library_client_url::data_url;
 use crate::usecase::LibraryOrg;
 
@@ -171,6 +173,68 @@ pub struct DataSearchHitResponse {
     /// Meters from `lat`/`lng`; absent when the query has no point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distance_meters: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DataTreeParams {
+    /// Parent page id. Omit it to list the repository's top-level pages.
+    pub parent_id: Option<String>,
+    #[param(minimum = 1)]
+    pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
+    pub page_size: Option<u32>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DataTreeResponse {
+    pub items: Vec<DataTreeEntry>,
+    pub paginator: OffsetPaginator,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1beta/repos/{org}/{repo}/data-tree",
+    params(
+        ("org" = String, Path, description = "Organization username"),
+        ("repo" = String, Path, description = "Repository username"),
+        DataTreeParams
+    ),
+    responses(
+        (status = 200, description = "One page of direct children", body = DataTreeResponse),
+        (status = 400, description = "Invalid parent id or pagination"),
+        (status = 403, description = "Repository access denied"),
+        (status = 404, description = "Repository not found")
+    )
+)]
+pub async fn list_data_tree(
+    AxumPath((org, repo)): AxumPath<(String, String)>,
+    Query(params): Query<DataTreeParams>,
+    Extension(library_app): Extension<Arc<LibraryApp>>,
+    executor: LibraryExecutor,
+    library_org: LibraryOrg,
+) -> errors::Result<impl IntoResponse> {
+    let parent_id = params
+        .parent_id
+        .as_deref()
+        .map(str::parse::<DataId>)
+        .transpose()?;
+    let (items, paginator) = library_app
+        .data_search
+        .list_data_tree(&DataTreeInputData {
+            executor: &executor,
+            multi_tenancy: &library_org,
+            org_username: &org,
+            repo_username: &repo,
+            parent_id: parent_id.as_ref(),
+            page: params.page,
+            page_size: params.page_size,
+        })
+        .await?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(DataTreeResponse { items, paginator }),
+    ))
 }
 
 #[utoipa::path(

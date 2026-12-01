@@ -8,6 +8,7 @@ import {
   type LibraryPropertyDataValue,
 } from '../recordsApi'
 import { getValidAuthTokens, loadStoredAuthIdentity, unexpiredAuthTokens } from '../auth'
+import { notifyDataTreeChanged } from '../ui/workspaceEvents'
 import {
   libraryPropertyValueToGraphqlInput,
 } from './libraryPropertyInput'
@@ -482,7 +483,9 @@ export async function addLibraryData(
         'invalid-response'
       )
     }
-    return normalizeGraphqlData(payload.addData)
+    const created = normalizeGraphqlData(payload.addData)
+    notifyDataTreeChanged(target)
+    return created
   } catch (error: unknown) {
     if (!shouldFallbackLibraryRequest(error, 'create')) throw error
   }
@@ -502,7 +505,9 @@ export async function addLibraryData(
     throw new RecordApiError(`Library REST data create failed: ${response.status}`, response.status)
   }
   const payload = await response.json() as LibraryRestDataResponse
-  return restResponseToLibraryDataItem(payload)
+  const created = restResponseToLibraryDataItem(payload)
+  notifyDataTreeChanged(target)
+  return created
 }
 
 /**
@@ -531,9 +536,12 @@ export async function updateLibraryData(
   properties: LibraryProperty[],
   item: LibraryDataItem,
   /** `keepalive`: the page is unloading; let the request outlive it. */
-  options?: { keepalive?: boolean }
+  options?: { keepalive?: boolean; nameChanged?: boolean }
 ): Promise<LibraryDataItem> {
   const propertyData = knownPropertyData(properties, item.propertyData, 'update')
+  const changesTree = options?.nameChanged || properties.some((property) =>
+    property.typ === 'Parent' && propertyData.some((entry) => entry.propertyId === property.id),
+  )
   if (!(options?.keepalive && unloadingSaveUsesRest(properties, propertyData))) {
     try {
       const payload = await requestLibraryGraphQL<LibraryUpdateDataResponse>(
@@ -557,7 +565,9 @@ export async function updateLibraryData(
           'invalid-response'
         )
       }
-      return normalizeGraphqlData(payload.updateData)
+      const updated = normalizeGraphqlData(payload.updateData)
+      if (changesTree) notifyDataTreeChanged(target)
+      return updated
     } catch (error: unknown) {
       if (!shouldFallbackLibraryRequest(error, 'update')) throw error
     }
@@ -580,7 +590,9 @@ export async function updateLibraryData(
     throw new RecordApiError(`Library REST data update failed: ${response.status}`, response.status)
   }
   const payload = await response.json() as LibraryRestDataResponse
-  return restResponseToLibraryDataItem(payload)
+  const updated = restResponseToLibraryDataItem(payload)
+  if (changesTree) notifyDataTreeChanged(target)
+  return updated
 }
 
 /**
@@ -641,6 +653,7 @@ export async function deleteLibraryData(
         'invalid-response'
       )
     }
+    notifyDataTreeChanged(target)
     return
   } catch (error: unknown) {
     if (!shouldFallbackLibraryRequest(error, 'delete')) throw error
@@ -656,4 +669,5 @@ export async function deleteLibraryData(
   if (!response.ok && response.status !== 404) {
     throw new RecordApiError(`Library REST data delete failed: ${response.status}`, response.status)
   }
+  notifyDataTreeChanged(target)
 }
