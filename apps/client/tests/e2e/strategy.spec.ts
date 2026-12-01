@@ -6,7 +6,7 @@ function record(id: string, kind: string, name: string) {
   return { id, resource_ref, projection: { resource_ref, name, url: 'https://linear.app/quantum-box/project/example', archived: false, status: 'Active', owner: { external_id: 'owner', name: 'Project owner' }, target_date: '2026-12-31', source_updated_at: '2026-10-24T02:00:00Z' }, observed_at: '2026-10-24T02:05:00Z', observed_revision: 1, lifecycle: 'active', note: '', document_ids: [] }
 }
 
-test('repository navigation, shared relationships, context edits and revoked state', async ({ page }) => {
+test('direct strategy access, shared relationships, context edits and revoked state', async ({ page }) => {
   const records = [record('a', 'initiative', 'Improve onboarding'), record('b', 'initiative', 'Grow adoption'), record('p', 'project', 'Simplify setup')]
   let revoked = false
   await page.route('**/v1beta/repos/quantum-box/photon-core/pm-projection**', async route => {
@@ -22,8 +22,10 @@ test('repository navigation, shared relationships, context edits and revoked sta
     return route.fulfill({ json: { records, relations: [records[0], records[1]].map(r => ({ source: r.resource_ref, target: records[2].resource_ref, removed: false })), pending_relations: 0, sync_pending: false, next_after: null } })
   })
   await page.goto('/quantum-box/photon-core')
-  await page.getByRole('link', { name: 'Strategy & execution', exact: true }).click()
-  await expect(page).toHaveURL(/\/quantum-box\/photon-core\/strategy/)
+  const tabs = page.getByTestId('repository-tabs')
+  await expect(tabs).toBeVisible()
+  await expect(tabs.getByRole('link', { name: 'Strategy & execution', exact: true })).toHaveCount(0)
+  await page.goto('/quantum-box/photon-core/strategy')
   await page.getByRole('button', { name: 'Projects', exact: true }).click()
   await expect(page.getByRole('button', { name: /Simplify setup/ })).toHaveCount(1)
   await page.getByRole('button', { name: /Simplify setup/ }).click()
