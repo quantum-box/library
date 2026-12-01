@@ -880,6 +880,7 @@ impl DataRepository for DataRepositoryImpl {
         tenant_id: &TenantId,
         database_id: &DatabaseId,
         page: OffsetPage,
+        order: DataListOrder,
     ) -> errors::Result<(DataCollection, OffsetPaginator)> {
         // Reads keep the original fields -> page -> COUNT order (see below);
         // only canonical values overlap them. Every read is still required,
@@ -904,8 +905,9 @@ impl DataRepository for DataRepositoryImpl {
             )
         };
         let data_rows = async {
+            let order_by = data_page_order_by(order);
             Ok::<_, errors::Error>(
-                sqlx::query_as::<_, DataRow>(
+                sqlx::query_as::<_, DataRow>(&format!(
                     r#"
                     SELECT
                         *
@@ -914,10 +916,10 @@ impl DataRepository for DataRepositoryImpl {
                     WHERE
                         object_id = ? and tenant_id = ?
                     ORDER BY
-                        id ASC
+                        {order_by}
                     LIMIT ? OFFSET ?
                     "#,
-                )
+                ))
                 .bind(database_id.to_string())
                 .bind(tenant_id.to_string())
                 .bind(page.items_per_page())
@@ -986,6 +988,7 @@ impl DataRepository for DataRepositoryImpl {
                 tenant_id,
                 database_id,
                 page,
+                order,
                 self.property_value_mode,
             );
             let (((fields, data_rows), total), canonical) = tokio::try_join!(

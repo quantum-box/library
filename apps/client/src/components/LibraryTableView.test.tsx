@@ -338,6 +338,49 @@ describe('LibraryTableView', () => {
     expect(screen.queryByTestId('library-table-load-more')).not.toBeInTheDocument()
   })
 
+  it('advances when an insertion at the top makes pages overlap', async () => {
+    mocks.libraryPageSize.mockReturnValue(2)
+    const pages = [[1, 2], [2, 3], [4]]
+    mocks.fetchLibraryRepoTableData.mockImplementation(async (_target: unknown, page = 1) => ({
+      items: pages[page - 1].map((id) => ({
+        id: `data-${id}`,
+        name: `Item ${id}`,
+        propertyData: [],
+      })),
+      properties: [],
+      repoName: 'docs',
+      nextPage: page < pages.length ? page + 1 : undefined,
+    }))
+
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+
+    fireEvent.click(await screen.findByTestId('library-table-load-more'))
+    await screen.findByText('Item 3')
+    fireEvent.click(screen.getByTestId('library-table-load-more'))
+    await screen.findByText('Item 4')
+
+    expect(screen.getAllByText('Item 2')).toHaveLength(1)
+    expect(screen.queryByTestId('library-table-load-more')).not.toBeInTheDocument()
+  })
+
+  it('loads the first unseen row when a deletion shifts it into the preceding page', async () => {
+    mocks.deleteLibraryData.mockResolvedValue(undefined)
+    const row = (id: number) => ({ id: `data-${id}`, name: `Item ${id}`, propertyData: [] })
+    mocks.fetchLibraryRepoTableData
+      .mockResolvedValueOnce({ items: [row(1)], properties: [], nextPage: 2 })
+      .mockResolvedValueOnce({ items: [row(2)], properties: [] })
+
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+
+    fireEvent.click(await screen.findByTestId('library-table-delete-data-1'))
+    fireEvent.click(screen.getByTestId('library-delete-dialog-confirm'))
+    await waitFor(() => expect(screen.queryByText('Item 1')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('library-table-load-more'))
+    await screen.findByText('Item 2')
+
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.any(Object), 1)
+  })
+
   it('adds a column from the header and shows it straight away', async () => {
     mocks.createRepositoryProperty.mockResolvedValue({
       id: 'prop-owner',

@@ -133,12 +133,14 @@ pub async fn load_canonical_values_for_page(
     tenant_id: &TenantId,
     database_id: &DatabaseId,
     page: OffsetPage,
+    order: DataListOrder,
     mode: PropertyValueStorageMode,
 ) -> errors::Result<CanonicalPage> {
     if !mode.reads_or_shadows_canonical() {
         return Ok(CanonicalPage::default());
     }
-    let rows = sqlx::query_as::<_, CanonicalPageRow>(
+    let order_by = data_page_order_by(order);
+    let rows = sqlx::query_as::<_, CanonicalPageRow>(&format!(
         r#"
         SELECT
             page.id AS page_id,
@@ -150,7 +152,7 @@ pub async fn load_canonical_values_for_page(
             SELECT id, record_version, updated_at
             FROM data
             WHERE object_id = ? and tenant_id = ?
-            ORDER BY id ASC
+            ORDER BY {order_by}
             LIMIT ? OFFSET ?
         ) AS page
         LEFT JOIN property_values pv
@@ -158,7 +160,7 @@ pub async fn load_canonical_values_for_page(
             AND pv.database_id = ?
             AND pv.data_id = page.id
         "#,
-    )
+    ))
     .bind(database_id.to_string())
     .bind(tenant_id.to_string())
     .bind(page.items_per_page())

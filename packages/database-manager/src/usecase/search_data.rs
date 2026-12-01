@@ -1,6 +1,6 @@
 use crate::usecase::database_scope::DatabaseScope;
 use crate::{
-    domain::{Data, DataRepository, Database, DatabaseId},
+    domain::{Data, DataListOrder, DataRepository, Database, DatabaseId},
     SearchDataInputData, SearchDataInputPort,
 };
 use errors;
@@ -44,9 +44,10 @@ impl SearchData {
 #[async_trait::async_trait]
 impl SearchDataInputPort for SearchData {
     #[tracing::instrument(skip(self))]
-    async fn execute(
+    async fn execute_with_list_order(
         &self,
         input: &SearchDataInputData,
+        order: DataListOrder,
     ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
         if let Some(database_id) = input.database_id.clone() {
@@ -60,6 +61,7 @@ impl SearchDataInputPort for SearchData {
                         database.tenant_id(),
                         database.id(),
                         page,
+                        order,
                     )
                     .await?;
                 return Ok((data.value().to_vec(), paginator));

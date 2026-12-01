@@ -355,6 +355,7 @@ mod tests {
             _tenant_id: &TenantId,
             _database_id: &DatabaseId,
             _page: OffsetPage,
+            _order: crate::domain::DataListOrder,
         ) -> errors::Result<(DataCollection, OffsetPaginator)> {
             unreachable!("not used by UpsertData")
         }

@@ -32,6 +32,13 @@ pub use std::sync::Arc;
 
 use value_object::*;
 
+fn data_page_order_by(order: DataListOrder) -> &'static str {
+    match order {
+        DataListOrder::Id => "id ASC",
+        DataListOrder::NewestFirst => "created_at DESC, id DESC",
+    }
+}
+
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct ObjectRow {
     pub id: String,

@@ -349,6 +349,7 @@ function RepositoryTable({
    * would otherwise append its rows to the new one's table.
    */
   const listing = useRef(0)
+  const pageRequest = useRef(0)
   const [mutationError, setMutationError] = useState<string | null>(null)
   /** A Property mutation in flight, and what it said when it failed. */
   const [propertyBusy, setPropertyBusy] = useState(false)
@@ -454,6 +455,7 @@ function RepositoryTable({
   const reload = useCallback(async () => {
     const token = ++listing.current
     setRefreshing(true)
+    setLoadingMore(false)
     setError(null)
     setLoadMoreError(null)
     try {
@@ -532,18 +534,16 @@ function RepositoryTable({
    */
   const loadMore = useCallback(async () => {
     if (nextPage === null) return
-    const token = listing.current
+    const listingToken = listing.current
+    const pageToken = ++pageRequest.current
+    const isCurrent = () => listingToken === listing.current && pageToken === pageRequest.current
     setLoadingMore(true)
     setLoadMoreError(null)
     try {
-      // Derived from what is loaded rather than from `nextPage`, because the
-      // listing is paged by offset: deleting a loaded row shifts every later
-      // record down one, so the stored page number would step over the first
-      // unseen one. `items.length` is that record's offset, and the append
-      // below drops whatever this re-reads.
-      const page = Math.floor(items.length / libraryPageSize()) + 1
-      const payload = await fetchLibraryRepoTableData(repoTarget, page)
-      if (token !== listing.current) return
+      // A new record above this page can make pages overlap. Follow the
+      // server's next page even when fewer unique rows were appended.
+      const payload = await fetchLibraryRepoTableData(repoTarget, nextPage)
+      if (!isCurrent()) return
       setItems((current) => {
         const seen = new Set(current.map((row) => row.id))
         return [...current, ...payload.items.filter((row) => !seen.has(row.id))]
@@ -551,13 +551,13 @@ function RepositoryTable({
       setNextPage(payload.nextPage ?? null)
       setTotalItems(payload.totalItems ?? null)
     } catch (loadError: unknown) {
-      if (token !== listing.current) return
+      if (!isCurrent()) return
       console.warn('Failed to load more Library repository rows', loadError)
       setLoadMoreError(repositoryLoadErrorMessage(loadError))
     } finally {
-      if (token === listing.current) setLoadingMore(false)
+      if (isCurrent()) setLoadingMore(false)
     }
-  }, [items.length, nextPage, repoTarget])
+  }, [nextPage, repoTarget])
 
   useEffect(() => {
     void reload()
@@ -694,11 +694,16 @@ function RepositoryTable({
     if (!canDeleteData || !pendingDelete) return
     setDeleteBusy(true)
     setDeleteError(null)
+    // A page in flight may use offsets from either side of the deletion.
+    pageRequest.current += 1
+    setLoadingMore(false)
     try {
       await deleteLibraryData(repoTarget, pendingDelete.id)
       // Before the deletion reads as done: the record's page, opened next,
       // draws from the cache in its first frame.
       await forgetData(cacheTarget, pendingDelete.id)
+      // Re-read the preceding page to pick up the first unseen row.
+      setNextPage((page) => (page === null ? null : Math.max(1, page - 1)))
       setItems((current) => current.filter((row) => row.id !== pendingDelete.id))
       onDataDeleted?.(pendingDelete.id)
       setPendingDelete(null)
@@ -1475,7 +1480,7 @@ function RepositoryTable({
       {/* Outside the viewport branches on purpose: the card list and the
           table are two renderings of one listing, and both need its next
           page. */}
-      {!loading && !listingFailed && rows.length > 0 && nextPage !== null && (
+      {!loading && !listingFailed && (rows.length > 0 || items.length === 0) && nextPage !== null && (
         <div className="flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3">
           {loadMoreError && (
             <p className="text-xs text-destructive" role="alert">{loadMoreError}</p>
@@ -1484,7 +1489,7 @@ function RepositoryTable({
             variant="secondary"
             size="sm"
             data-testid="library-table-load-more"
-            disabled={loadingMore || stale}
+            disabled={loadingMore || refreshing || stale || deleteBusy}
             onClick={() => void loadMore()}
           >
             {loadingMore ? t('common.loading') : t('libraryTable.loadMore')}
