@@ -1,7 +1,7 @@
 # Initiative・Project のオンライン表示
 
-リポジトリの **戦略・実行** タブ (`/{organization}/{repository}/strategy`) で、
-Tachyonから受け入れたInitiative・Projectを表示する。通常のData一覧とは別の読取専用画面。
+リポジトリの **戦略・実行** 画面 (`/{organization}/{repository}/strategy`) は、URLを直接開いて利用する。
+Tachyonから受け入れたInitiative・Projectを、通常のData一覧とは別の読取専用画面に表示する。
 
 - 全件／Initiative／Projectの絞り込み、名前検索、50件ごとの追加取得。
 - 同じProjectは一行で保持。詳細から複数のInitiativeとの関係を確認・移動できる。
@@ -11,7 +11,7 @@ Tachyonから受け入れたInitiative・Projectを表示する。通常のData�
 - リクエストには既存の認証・operatorヘッダーと`cache: no-store`を使用する。
 - Photon/Yjs、IndexedDB、localStorage、sessionStorageへ投影を書き込まない。
   オフライン時・タブを非表示にした時・閲覧権確認が失敗した時に表示を消去する。
-- 公開／共有ルートは追加しない。このタブでは公開文書アクションを表示しない。
+- 公開／共有ルートは追加しない。この画面では公開文書アクションを表示しない。
 
 ## API
 
@@ -31,7 +31,7 @@ subscription接続・初期snapshot・writer有効化が必要。
 - `npx playwright test tests/e2e/strategy.spec.ts --project=chromium`
 
 ブラウザテストは既存のローカルAPI fixtureとページ限定のPM応答fixtureを利用する。
-ナビゲーション、共有関係、メモ保存、閲覧取消、部分取得を確認する。本番認証や実際のLinearとの
+タブの非表示、URLからの直接アクセス、共有関係、メモ保存、閲覧取消、部分取得を確認する。本番認証や実際のLinearとの
 接続を検証したものではない。
 
 2026-10-24 検証結果:

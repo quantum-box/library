@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router'
 import {
   BookOpen,
   FileKey2,
-  GitBranch,
   KeyRound,
   LayoutList,
   Settings,
@@ -102,14 +101,6 @@ export function RepositoryTabs({
           <DataLink databaseId={databaseId} className={className}>
             {content}
           </DataLink>
-        )}
-      </Tab>
-
-      <Tab active={active === 'strategy'} icon={GitBranch} label={t('strategy.title')}>
-        {(className, content) => (
-          <Link to="/$organization/$repository/strategy" params={{ organization, repository }} className={className}>
-            {content}
-          </Link>
         )}
       </Tab>
 
