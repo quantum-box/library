@@ -18,7 +18,9 @@ export function PageTitle({
   const { t } = useI18n()
   const [editing, setEditing] = useState(autoFocus)
   const [draft, setDraft] = useState(value)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const selectOnFirstFocusRef = useRef(autoFocus)
+  const clickedOffsetRef = useRef<number | null>(null)
   /**
    * Set once this edit has been committed or abandoned. Enter moves focus to
    * the body before the input unmounts, and the blur that causes must not
@@ -33,7 +35,13 @@ export function PageTitle({
     if (!editing || disabled) return
     settledRef.current = false
     inputRef.current?.focus()
-    inputRef.current?.select()
+    if (selectOnFirstFocusRef.current) {
+      inputRef.current?.select()
+      selectOnFirstFocusRef.current = false
+    } else if (clickedOffsetRef.current !== null) {
+      inputRef.current?.setSelectionRange(clickedOffsetRef.current, clickedOffsetRef.current)
+      clickedOffsetRef.current = null
+    }
   }, [disabled, editing])
 
   const commit = () => {
@@ -49,7 +57,7 @@ export function PageTitle({
     return (
       <h1
         data-testid="data-editor-title"
-        className="-mx-1 px-1 text-3xl font-semibold tracking-tight md:text-4xl"
+        className="-mx-1 whitespace-pre-wrap break-words px-1 text-3xl font-semibold tracking-tight md:text-4xl"
       >
         {value}
       </h1>
@@ -58,38 +66,58 @@ export function PageTitle({
 
   if (editing) {
     return (
-      <input
-        ref={inputRef}
-        aria-label={t('createRecord.nameLabel')}
-        data-testid="data-editor-title-input"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          // Enter also confirms an IME conversion; that one is not the
-          // reader finishing the title.
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            commit()
-            onContinue?.()
-          }
-          if (event.key === 'Escape') {
-            settledRef.current = true
-            setDraft(value)
-            setEditing(false)
-          }
-        }}
-        className="w-full border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-foreground outline-none ring-0 md:text-4xl"
-      />
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+        {/* The mirror sizes the textarea as text wraps, including after a resize. */}
+        <div aria-hidden="true" className="invisible whitespace-pre-wrap break-words text-3xl font-semibold tracking-tight [grid-area:1/1] md:text-4xl">
+          {draft}{' '}
+        </div>
+        <textarea
+          ref={inputRef}
+          aria-label={t('createRecord.nameLabel')}
+          data-testid="data-editor-title-input"
+          rows={1}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            // Enter also confirms an IME conversion; that one is not the
+            // reader finishing the title.
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit()
+              onContinue?.()
+            }
+            if (event.key === 'Escape') {
+              settledRef.current = true
+              setDraft(value)
+              setEditing(false)
+            }
+          }}
+          className="h-full w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-foreground outline-none ring-0 [grid-area:1/1] md:text-4xl"
+        />
+      </div>
     )
   }
 
   return (
     <h1
       data-testid="data-editor-title"
-      className="-mx-1 cursor-text rounded px-1 text-3xl font-semibold tracking-tight hover:bg-muted/60 md:text-4xl"
-      onClick={() => {
+      className="-mx-1 cursor-text whitespace-pre-wrap break-words rounded px-1 text-3xl font-semibold tracking-tight hover:bg-muted/60 md:text-4xl"
+      onClick={(event) => {
+        const heading = event.currentTarget
+        const doc = heading.ownerDocument
+        const position = doc.caretPositionFromPoint?.(event.clientX, event.clientY)
+        const range = position ? doc.createRange() : doc.caretRangeFromPoint?.(event.clientX, event.clientY)
+        if (position && range) range.setStart(position.offsetNode, position.offset)
+        if (range && heading.contains(range.startContainer)) {
+          const prefix = doc.createRange()
+          prefix.selectNodeContents(heading)
+          prefix.setEnd(range.startContainer, range.startOffset)
+          clickedOffsetRef.current = prefix.toString().length
+        } else {
+          clickedOffsetRef.current = value.length
+        }
         setDraft(value)
         setEditing(true)
       }}
