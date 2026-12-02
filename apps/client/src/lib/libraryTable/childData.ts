@@ -8,7 +8,8 @@ import {
 } from '../recordsApi'
 import { createRepositoryProperty } from '../repositorySettingsApi'
 import { t } from '../../i18n'
-import type { LibraryRepoTarget } from './libraryDataCrud'
+import { forgetDataPages, type ReadCacheRepository } from '../libraryReadCache'
+import { updateLibraryData, type LibraryRepoTarget } from './libraryDataCrud'
 import { getLibraryDataPropertyValue } from './libraryPropertyFormat'
 
 const ULID_DIGITS = '0123456789abcdefghjkmnpqrstvwxyz'
@@ -33,7 +34,14 @@ export async function createLibraryChildData(
   childId: string,
   name: string,
 ) {
-  let properties = await fetchLibraryRepoProperties(target)
+  const { properties, parentProperty } = await ensureParentProperty(target, await fetchLibraryRepoProperties(target))
+  const item = await upsertLibraryRestData(childId, name, target, properties, [
+    { propertyId: parentProperty.id, value: { dataIds: [parentId] } },
+  ])
+  return { item, properties }
+}
+
+async function ensureParentProperty(target: LibraryRepoTarget, properties: LibraryProperty[]) {
   let parentProperty = defaultParentProperty(properties)
 
   if (!parentProperty) {
@@ -69,10 +77,7 @@ export async function createLibraryChildData(
     }
   }
 
-  const item = await upsertLibraryRestData(childId, name, target, properties, [
-    { propertyId: parentProperty.id, value: { dataIds: [parentId] } },
-  ])
-  return { item, properties }
+  return { parentProperty, properties }
 }
 
 function defaultParentProperty(properties: LibraryProperty[]): LibraryProperty | undefined {
@@ -92,6 +97,42 @@ export function selectLibraryDataParent(item: LibraryDataItem, properties: Libra
   if (!property) return
   const id = parentDataId(item, property.id)
   return id ? { id, propertyId: property.id } : undefined
+}
+
+export async function moveLibraryDataToParent(
+  target: LibraryRepoTarget & ReadCacheRepository,
+  dataId: string,
+  parentId: string,
+): Promise<void> {
+  if (dataId === parentId) throw new Error(t('workflow.cycleRejected'))
+  const properties = await fetchLibraryRepoProperties(target)
+
+  // The server validates the edited Parent property under a lock. In a
+  // repository with several Parent properties, the tree can follow a
+  // different property at each step, so also check that effective path.
+  if (properties.filter((property) => property.typ === 'Parent').length > 1) {
+    const visited = new Set([dataId])
+    let ancestorId: string | undefined = parentId
+    while (ancestorId !== undefined) {
+      if (visited.has(ancestorId)) throw new Error(t('workflow.cycleRejected'))
+      visited.add(ancestorId)
+      const ancestor = await fetchLibraryDataRelations(ancestorId, target)
+      if (!ancestor) throw new Error(t('errors.dataNotFound'))
+      ancestorId = selectLibraryDataParent(ancestor, properties)?.id
+    }
+  }
+
+  const { parentProperty, properties: currentProperties } = await ensureParentProperty(target, properties)
+  const item = await fetchLibraryDataRelations(dataId, target)
+  if (!item) throw new Error(t('errors.dataNotFound'))
+  if (selectLibraryDataParent(item, currentProperties)?.id === parentId) return
+
+  // Send only the Parent value. The update API also requires the current name.
+  await updateLibraryData(target, [parentProperty], {
+    ...item,
+    propertyData: [{ propertyId: parentProperty.id, value: { dataIds: [parentId] } }],
+  })
+  await forgetDataPages(target, dataId)
 }
 
 /** Read only the pages in this Parent chain. A missing or unreadable page ends the trail. */

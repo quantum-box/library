@@ -40,18 +40,41 @@ const pages = [
 
 function stubTreeApi() {
   const original = window.fetch
+  const records = pages.map((page) => ({ ...page }))
+  const parentProperty = { id: 'parent', name: 'parent', displayName: '親ページ', typ: 'PARENT' }
+  const data = (page: typeof records[number]) => ({
+    id: page.id,
+    name: page.name,
+    propertyData: page.parent ? [{ propertyId: parentProperty.id, value: { dataIds: [page.parent] } }] : [],
+  })
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, window.location.href)
+    if (url.pathname === '/v1/graphql') {
+      const { query, variables } = JSON.parse(String(init?.body)) as {
+        query: string
+        variables: { dataId?: string; input?: { dataId: string; propertyData: Array<{ value: { relation: string[] } }> } }
+      }
+      if (query.includes('LibraryClientProperties')) return Response.json({ data: { properties: [parentProperty] } })
+      if (query.includes('LibraryClientDataRelations')) {
+        const page = records.find((record) => record.id === variables.dataId)
+        return Response.json({ data: { data: page ? data(page) : null } })
+      }
+      if (query.includes('LibraryClientUpdateData')) {
+        const page = records.find((record) => record.id === variables.input?.dataId)
+        if (page) page.parent = variables.input?.propertyData[0]?.value.relation[0]
+        return Response.json({ data: { updateData: page ? data(page) : null } })
+      }
+    }
     if (url.pathname !== `/v1beta/repos/${path}/data-tree`) return original(input, init)
 
     const parent = url.searchParams.get('parent_id') ?? undefined
     await new Promise((resolve) => setTimeout(resolve, 450))
     init?.signal?.throwIfAborted()
     return Response.json({
-      items: pages.filter((page) => page.parent === parent).map(({ id, name }) => ({
+      items: records.filter((page) => page.parent === parent).map(({ id, name }) => ({
         id,
         name,
-        hasChildren: pages.some((page) => page.parent === id),
+        hasChildren: records.some((page) => page.parent === id),
       })),
       paginator: { total_pages: 1 },
     })
@@ -138,4 +161,14 @@ export const Expanded: Story = {
 
 export const LazyLoading: Story = {
   name: '遅延読み込み',
+}
+
+export const MovePages: Story = {
+  name: 'ページ移動',
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('button', { name: `${path} の子ページ` }))
+    await expect(await canvas.findByRole('link', { name: 'チームルール' })).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'リリースノート' })).toBeVisible()
+  },
 }

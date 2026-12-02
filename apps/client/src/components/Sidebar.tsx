@@ -825,6 +825,7 @@ export function Sidebar() {
                         org={database.orgUsername}
                         repo={database.repoUsername}
                         operatorId={database.operatorId}
+                        databaseId={database.databaseId}
                         name={path}
                         currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
                         visible
@@ -1193,6 +1194,7 @@ export function Sidebar() {
                     org={database.orgUsername}
                     repo={database.repoUsername}
                     operatorId={database.operatorId}
+                    databaseId={database.databaseId}
                     name={path}
                     currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
                     visible={expanded}
