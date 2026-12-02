@@ -166,6 +166,7 @@ export const zhHans: LocaleMessages = {
   'sidebar.tree.moveCancelled': '已取消移动。',
   'sidebar.tree.moved': '已将 {name} 移至 {parent} 下。',
   'sidebar.tree.moveFailed': '无法移动 {name}。',
+  'sidebar.tree.moveLinkFailed': '页面已移动，但未能在正文中添加子页面块。',
   'sidebar.openNavigation': '打开导航',
   'sidebar.closeNavigation': '关闭导航',
   'sidebar.collapse': '折叠侧边栏',

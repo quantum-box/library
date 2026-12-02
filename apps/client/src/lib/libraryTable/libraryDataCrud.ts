@@ -607,13 +607,29 @@ export async function updateLibraryData(
  */
 export async function checkpointLiveBodyOutlivingPage(
   target: { org: string; repo: string; dataId: string; operatorId?: string },
-  checkpoint: {
-    propertyId: string
-    expectedRecordVersion: string
-    format: 'markdown' | 'richText'
-    body: string
-  },
+  checkpoint: LibraryBodyCheckpoint,
 ): Promise<string | null> {
+  try {
+    const result = await checkpointLibraryBody(target, checkpoint, true)
+    return result?.recordVersion ?? null
+  } catch {
+    return null
+  }
+}
+
+interface LibraryBodyCheckpoint {
+  propertyId: string
+  expectedRecordVersion: string
+  format: 'markdown' | 'richText'
+  body: string
+}
+
+/** Write the body only against the version it was read from. Null means retry on a newer snapshot. */
+export async function checkpointLibraryBody(
+  target: { org: string; repo: string; dataId: string; operatorId?: string },
+  checkpoint: LibraryBodyCheckpoint,
+  keepalive = false,
+): Promise<{ recordVersion: string } | null> {
   const body = JSON.stringify({
     property_id: checkpoint.propertyId,
     operation_id: globalThis.crypto?.randomUUID?.() ??
@@ -622,18 +638,19 @@ export async function checkpointLiveBodyOutlivingPage(
     format: checkpoint.format,
     body: checkpoint.body,
   })
-  try {
-    const response = await fetchOutlivingPage(
-      `${configuredLibraryApiBaseUrl()}/v1beta/repos/${target.org}/${target.repo}/data/${target.dataId}/live/checkpoint`,
-      { method: 'POST', headers: await libraryRestHeaders(target.operatorId, true), body },
-      true,
-    )
-    if (!response.ok) return null
-    const payload = await response.json().catch(() => null) as { record_version?: unknown } | null
-    return typeof payload?.record_version === 'string' ? payload.record_version : ''
-  } catch {
-    return null
+  const path = [target.org, target.repo, target.dataId].map(encodeURIComponent)
+  const [org, repo, dataId] = path
+  const response = await fetchOutlivingPage(
+    `${configuredLibraryApiBaseUrl()}/v1beta/repos/${org}/${repo}/data/${dataId}/live/checkpoint`,
+    { method: 'POST', headers: await libraryRestHeaders(target.operatorId, keepalive), body },
+    keepalive,
+  )
+  if (response.status === 409) return null
+  if (!response.ok) {
+    throw new RecordApiError(`Library body checkpoint failed: ${response.status}`, response.status)
   }
+  const payload = await response.json().catch(() => null) as { record_version?: unknown } | null
+  return { recordVersion: typeof payload?.record_version === 'string' ? payload.record_version : '' }
 }
 
 export async function deleteLibraryData(

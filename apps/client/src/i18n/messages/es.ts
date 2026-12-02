@@ -166,6 +166,7 @@ export const es: LocaleMessages = {
   'sidebar.tree.moveCancelled': 'Movimiento cancelado.',
   'sidebar.tree.moved': '{name} se movió debajo de {parent}.',
   'sidebar.tree.moveFailed': 'No se pudo mover {name}.',
+  'sidebar.tree.moveLinkFailed': 'La página se movió. No se pudo añadir su bloque de página secundaria.',
   'sidebar.openNavigation': 'Abrir la navegación',
   'sidebar.closeNavigation': 'Cerrar la navegación',
   'sidebar.collapse': 'Contraer la barra lateral',

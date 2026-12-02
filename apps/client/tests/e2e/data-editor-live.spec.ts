@@ -126,6 +126,26 @@ for (const format of ['markdown', 'richText'] as const) {
           .propertyData.find((entry: { propertyId: string }) => entry.propertyId === 'prop-description').value[format] as string
       }).toContain('Ren contribution.')
 
+      if (format === 'richText') {
+        const childId = 'data_00000000000000000000000001'
+        const childTitle = 'Shared child page'
+        const childHref = `/quantum-box/photon-core/data/${childId}`
+        const created = await page.request.put(`${api}/v1beta/repos${childHref}/upsert`, {
+          data: { name: childTitle, property_data: [] },
+        })
+        expect(created.status()).toBe(201)
+        const sidebar = page.getByTestId('side-nav')
+        await sidebar.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).click()
+        await sidebar.getByRole('button', { name: `Menu for ${childTitle}` }).click()
+        await page.getByRole('menuitem', { name: 'Choose destination…' }).click()
+        await sidebar.getByRole('button', { name: 'Prepare release notes', exact: true }).click()
+        for (const participant of [page, other]) {
+          await expect(participant.locator('.library-child-page-link').filter({ hasText: childTitle }))
+            .toHaveAttribute('href', childHref)
+        }
+        await expect(sidebar.getByText(`Moved ${childTitle} under Prepare release notes.`, { exact: true })).toBeAttached()
+      }
+
       // The generic relay (/ws) admits no one without a ticket, so the data
       // editor's room name cannot be used to open anything there either.
       const exchange = await page.request.post(`${live}/live/session`, {

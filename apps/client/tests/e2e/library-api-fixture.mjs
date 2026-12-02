@@ -663,8 +663,9 @@ function graphqlResponse(query, variables) {
 
   if (query.includes('LibraryClientDataDetail')) {
     const readable = readableRepository(variables.org, variables.repo)
+    const item = readable && findData(variables.dataId, readable.data)
     return {
-      data: readable ? clone(findData(variables.dataId, readable.data) ?? null) : null,
+      data: item ? { ...clone(item), recordVersion: item.record_version ?? '1' } : null,
       properties: readable ? wireProperties(readable.properties) : [],
     }
   }
@@ -756,6 +757,7 @@ function restData(item) {
   return {
     id: item.id,
     name: item.name,
+    recordVersion: item.record_version ?? '1',
     items: item.propertyData.map((entry) => ({
       property_id: entry.propertyId,
       key: entry.propertyId,
@@ -893,11 +895,12 @@ const server = createServer(async (request, response) => {
         await new Promise((resolve) => setTimeout(resolve, liveCheckpointDelayMs))
       }
       const property = state.properties.find((entry) => entry.id === input.property_id)
-      if (!property || !['Markdown', 'RichText'].includes(property.typ)) {
+      const propertyType = property && wirePropertyType(property.typ)
+      if (propertyType !== 'MARKDOWN' && propertyType !== 'RICH_TEXT') {
         sendJson(response, 404, { message: 'Live document Property not found' })
         return
       }
-      const format = property.typ === 'RichText' ? 'richText' : 'markdown'
+      const format = propertyType === 'RICH_TEXT' ? 'richText' : 'markdown'
       const body = data.propertyData.find((entry) => entry.propertyId === property.id)?.value[format] ?? ''
       const recordVersion = data.record_version ?? '1'
       if (action === 'authorize') {

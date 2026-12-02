@@ -11,7 +11,7 @@ import { ChevronRight, FileText, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
-import { moveLibraryDataToParent } from '../lib/libraryTable/childData'
+import { appendLibraryChildPageBlock, moveLibraryDataToParent } from '../lib/libraryTable/childData'
 import { fetchLibraryDataTree, type LibraryDataTreeEntry } from '../lib/recordsApi'
 import { useSidebarTreeExpansion } from '../lib/ui/useSidebarPreferences'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
@@ -97,9 +97,9 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
   const [dragName, setDragName] = useState<string | null>(null)
   const [moveSource, setMoveSource] = useState<PageReference | null>(null)
   const [moveFeedback, setMoveFeedback] = useState<{
-    status: 'moving' | 'moved' | 'failed'
-    name: string
-    parent: string
+    status: 'moving' | 'moved' | 'failed' | 'linkFailed'
+    source: PageReference
+    destination: PageReference
   } | null>(null)
   const moving = useRef(false)
   const movePrompt = useRef<HTMLDivElement>(null)
@@ -118,19 +118,21 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
     }),
   )
 
-  const movePage = async (source: PageReference, destination: PageReference) => {
+  const movePage = async (source: PageReference, destination: PageReference, retry = false) => {
     if (moving.current) return
-    const { name } = source
-    const { id: parentId, name: parent } = destination
+    const target = { org, repo, operatorId, databaseId }
+    let moved = retry
     moving.current = true
     setMoveSource(null)
-    setMoveFeedback({ status: 'moving', name, parent })
+    setMoveFeedback({ status: 'moving', source, destination })
     try {
-      await moveLibraryDataToParent({ org, repo, operatorId, databaseId }, source.id, parentId)
-      updatePage(parentId, 'open')
-      setMoveFeedback({ status: 'moved', name, parent })
+      const child = retry ? source : await moveLibraryDataToParent(target, source.id, destination.id)
+      moved = true
+      updatePage(destination.id, 'open')
+      await appendLibraryChildPageBlock(target, destination.id, child, { retry })
+      setMoveFeedback({ status: 'moved', source, destination })
     } catch {
-      setMoveFeedback({ status: 'failed', name, parent })
+      setMoveFeedback({ status: moved ? 'linkFailed' : 'failed', source, destination })
     } finally {
       moving.current = false
     }
@@ -241,12 +243,20 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
       )}
       {visible && open && moveFeedback?.status === 'failed' && (
         <p role="alert" className="px-2 py-1 text-xs text-destructive">
-          {t('sidebar.tree.moveFailed', { name: moveFeedback.name })}
+          {t('sidebar.tree.moveFailed', { name: moveFeedback.source.name })}
         </p>
+      )}
+      {visible && open && moveFeedback?.status === 'linkFailed' && (
+        <div role="alert" className="flex flex-wrap items-center gap-x-2 px-2 py-1 text-xs text-destructive">
+          <span>{t('sidebar.tree.moveLinkFailed')}</span>
+          <button type="button" className="underline" onClick={() => void movePage(moveFeedback.source, moveFeedback.destination, true)}>
+            {t('common.retry')}
+          </button>
+        </div>
       )}
       {moveFeedback?.status === 'moved' && (
         <p role="status" className="sr-only">
-          {t('sidebar.tree.moved', { name: moveFeedback.name, parent: moveFeedback.parent })}
+          {t('sidebar.tree.moved', { name: moveFeedback.source.name, parent: moveFeedback.destination.name })}
         </p>
       )}
     </div>

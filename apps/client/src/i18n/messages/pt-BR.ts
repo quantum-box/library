@@ -166,6 +166,7 @@ export const ptBR: LocaleMessages = {
   'sidebar.tree.moveCancelled': 'Movimento cancelado.',
   'sidebar.tree.moved': '{name} foi movida para dentro de {parent}.',
   'sidebar.tree.moveFailed': 'Não foi possível mover {name}.',
+  'sidebar.tree.moveLinkFailed': 'A página foi movida. Não foi possível adicionar o bloco de subpágina ao corpo.',
   'sidebar.openNavigation': 'Abrir a navegação',
   'sidebar.closeNavigation': 'Fechar a navegação',
   'sidebar.collapse': 'Recolher a barra lateral',

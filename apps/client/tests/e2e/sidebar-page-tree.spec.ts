@@ -1,5 +1,15 @@
 import { expect, test } from './test-fixtures'
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+
+async function dragPage(page: Page, from: Locator, to: Locator) {
+  const source = await from.boundingBox()
+  const target = await to.boundingBox()
+  if (!source || !target) throw new Error('Drag source and target must be visible')
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+  await page.mouse.up()
+}
 
 test('loads repository pages and their children as each branch opens', async ({ page, request }) => {
   const graphql = 'http://127.0.0.1:50063/v1/graphql'
@@ -150,16 +160,6 @@ test('moves a sidebar page to a new parent by mouse and keyboard', async ({ page
   await sidebar.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).click()
   await expect(child).toBeVisible()
 
-  async function drag(from: Locator, to: Locator) {
-    const source = await from.boundingBox()
-    const target = await to.boundingBox()
-    if (!source || !target) throw new Error('Drag source and target must be visible')
-    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
-    await page.mouse.down()
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
-    await page.mouse.up()
-  }
-
   async function expectChild(parentName: string) {
     const toggle = sidebar.getByRole('button', { name: `Pages in ${parentName}`, exact: true })
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -167,12 +167,12 @@ test('moves a sidebar page to a new parent by mouse and keyboard', async ({ page
     await expect(sidebar.locator(`[id="${branchId}"]`).getByRole('link', { name: 'Review content schema' })).toBeVisible()
   }
 
-  await drag(child, root)
+  await dragPage(page, child, root)
   await expectChild('Prepare release notes')
   await expect(page).toHaveURL('/home')
 
   // Both rows remain visible here. Dropping a parent on its own child is a no-op.
-  await drag(root, child)
+  await dragPage(page, root, child)
   await expectChild('Prepare release notes')
 
   await child.press('Space', { delay: 60 })
@@ -230,3 +230,102 @@ test('moves a sidebar page from the menu opened with a left click', async ({ pag
   await sidebar.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(sidebar.getByRole('link', { name: sourceName })).toBeVisible()
 })
+
+for (const parentIsOpen of [false, true]) {
+  test(`appends a child page block when a sidebar drop targets ${parentIsOpen ? 'the open editor' : 'another page'}`, async ({ page, request }) => {
+    const api = 'http://127.0.0.1:50063'
+    const repository = '/quantum-box/photon-core'
+    const parentId = 'seed-data-201'
+    const childId = 'data_00000000000000000000000001'
+    const childTitle = 'Checklist to move'
+    const parentTitle = 'Prepare release notes'
+    const existing = 'Existing release instructions.'
+    const concurrent = 'Another edit before the link was saved.'
+    const childHref = `${repository}/data/${childId}`
+    const parentHref = `${repository}/data/${parentId}`
+    const repositoryInput = { orgUsername: 'quantum-box', repoUsername: 'photon-core' }
+    const bodyPropertyId = 'prop-description'
+    await request.post(`${api}/v1/graphql`, { data: {
+      query: 'mutation LibraryClientUpdateRepositoryProperty { updateProperty { id } }',
+      variables: { id: bodyPropertyId, input: { ...repositoryInput, propertyName: 'Body', propertyType: 'RICH_TEXT' } },
+    } })
+    const writeBody = async (paragraphs: string[]) => {
+      const response = await request.post(`${api}/v1/graphql`, { data: {
+        query: 'mutation LibraryClientUpdateData { updateData { id } }',
+        variables: { input: { ...repositoryInput, dataId: parentId, propertyData: [{
+          propertyId: bodyPropertyId,
+          value: { richText: JSON.stringify(paragraphs.map((text) => ({
+            type: 'paragraph', content: [{ type: 'text', text, styles: {} }],
+          }))) },
+        }] } },
+      } })
+      expect(response.ok()).toBe(true)
+    }
+    await writeBody([existing])
+    expect((await request.put(`${api}/v1beta/repos${repository}/data/${childId}/upsert`, {
+      data: { name: childTitle, property_data: [] },
+    })).status()).toBe(201)
+
+    const editor = page.locator('.record-body-blocknote')
+    const body = editor.locator('[contenteditable="true"]').first()
+    let checkpoints = 0
+    await page.route(`**${parentHref}/live/checkpoint`, async (route) => {
+      checkpoints++
+      if (checkpoints === 1) {
+        await writeBody([existing, concurrent])
+        await route.continue()
+      } else {
+        // The write committed, but the browser did not receive its response.
+        expect((await route.fetch()).ok()).toBe(true)
+        await route.abort()
+      }
+    })
+
+    await page.goto(parentIsOpen ? parentHref : '/home')
+    if (parentIsOpen) {
+      await expect(body).toContainText(existing)
+      await body.click()
+      await body.press('ControlOrMeta+End')
+      await body.press('Enter')
+      await page.keyboard.insertText(concurrent)
+    }
+
+    const sidebar = page.getByTestId('side-nav')
+    await sidebar.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).click()
+    const parent = sidebar.getByRole('link', { name: parentTitle, exact: true })
+    const source = sidebar.getByRole('link', { name: childTitle, exact: true })
+    await expect(source).toBeVisible()
+    await dragPage(page, source, parent)
+
+    if (!parentIsOpen) {
+      const linkError = sidebar.getByRole('alert').filter({ hasText: 'Its child page block could not be added.' })
+      await expect(linkError).toBeVisible()
+      await linkError.getByRole('button', { name: 'Retry' }).click()
+    }
+    await expect(sidebar.getByText(`Moved ${childTitle} under ${parentTitle}.`, { exact: true })).toBeAttached()
+    expect(checkpoints).toBe(parentIsOpen ? 0 : 2)
+
+    const state = await (await request.get(`${api}/__e2e/state`)).json()
+    const parentRecord = state.data.find((record: { id: string }) => record.id === parentId)
+    const savedBody = parentRecord.propertyData.find(({ propertyId }: { propertyId: string }) => propertyId === bodyPropertyId).value.richText
+    const blocks = JSON.parse(savedBody)
+    // BlockNote supplies an empty typing placeholder after the last block.
+    const last = blocks.at(-1)
+    if (last?.type === 'paragraph' && last.content.length === 0 && !last.children?.length) blocks.pop()
+    expect(JSON.stringify(blocks.slice(0, -1))).toContain(existing)
+    expect(JSON.stringify(blocks.slice(0, -1))).toContain(concurrent)
+    expect(blocks.at(-1)).toMatchObject({
+      type: 'paragraph', props: { childPage: true }, content: [{ type: 'link', href: childHref }],
+    })
+    expect(savedBody.split(childHref)).toHaveLength(2)
+
+    if (!parentIsOpen) await parent.click()
+    const childBlock = editor.locator('.library-child-page-link').filter({ hasText: childTitle })
+    await expect(childBlock).toHaveAttribute('href', childHref)
+    await page.reload()
+    await expect(childBlock).toHaveCount(1)
+    await childBlock.click()
+    await expect(page).toHaveURL(childHref)
+    await expect(page.getByRole('navigation', { name: 'Page hierarchy' }).getByRole('link', { name: parentTitle })).toBeVisible()
+  })
+}

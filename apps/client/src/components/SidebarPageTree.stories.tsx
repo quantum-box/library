@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -6,6 +6,7 @@ import {
   createRouter,
   Link,
   RouterProvider,
+  useNavigate,
   useParams,
 } from '@tanstack/react-router'
 import {
@@ -22,10 +23,15 @@ import { expect, userEvent, within } from 'storybook/test'
 import logoDark from '../assets/brand/library-logo/library-logo-appbar-dark.png'
 import logo from '../assets/brand/library-logo/library-logo-appbar.png'
 import { useI18n } from '../i18n'
+import { fetchLibraryDataDetail } from '../lib/recordsApi'
+import { updateLibraryData } from '../lib/libraryTable/libraryDataCrud'
+import { RecordBodyEditor } from './RecordBodyEditor'
 import { SidebarRepositoryTree } from './SidebarPageTree'
 
 const repository = { organization: 'demo', repository: 'handbook' }
 const path = `${repository.organization}/${repository.repository}`
+const target = { org: repository.organization, repo: repository.repository }
+const bodyProperty = { id: 'body', name: 'Body', typ: 'RichText' as const }
 
 const pages = [
   { id: 'guide', name: '利用ガイド', description: 'Library の使い方と、作業を始めるときに必要な情報をまとめています。' },
@@ -35,35 +41,67 @@ const pages = [
   { id: 'verification', parent: 'setup', name: '動作確認', description: '変更した画面を開き、必要な操作を一通り確認します。' },
   { id: 'release', name: 'リリースノート', description: 'バージョンごとの変更点と、公開に向けた確認項目です。' },
   { id: 'checklist', parent: 'release', name: '公開前チェック', description: '公開前にリリースノート、動作確認、告知の準備を確認します。' },
-  { id: 'team', name: 'チームルール', description: 'チーム内でのレビューと情報共有の進め方です。' },
+  { id: 'data_00000000000000000000000001', name: 'チームルール', description: 'チーム内でのレビューと情報共有の進め方です。' },
 ]
 
 function stubTreeApi() {
   const original = window.fetch
-  const records = pages.map((page) => ({ ...page }))
+  const records = pages.map((page) => ({
+    ...page, version: 1, body: JSON.stringify([
+      { type: 'paragraph', content: [{ type: 'text', text: page.description, styles: {} }] },
+    ]),
+  }))
   const parentProperty = { id: 'parent', name: 'parent', displayName: '親ページ', typ: 'PARENT' }
   const data = (page: typeof records[number]) => ({
     id: page.id,
     name: page.name,
-    propertyData: page.parent ? [{ propertyId: parentProperty.id, value: { dataIds: [page.parent] } }] : [],
+    recordVersion: String(page.version),
+    propertyData: [
+      { propertyId: bodyProperty.id, value: { richText: page.body } },
+      ...(page.parent ? [{ propertyId: parentProperty.id, value: { dataIds: [page.parent] } }] : []),
+    ],
   })
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, window.location.href)
     if (url.pathname === '/v1/graphql') {
       const { query, variables } = JSON.parse(String(init?.body)) as {
         query: string
-        variables: { dataId?: string; input?: { dataId: string; propertyData: Array<{ value: { relation: string[] } }> } }
+        variables: { dataId?: string; input?: {
+          dataId: string
+          propertyData: Array<{ propertyId: string; value: { relation?: string[]; richText?: string } }>
+        } }
       }
-      if (query.includes('LibraryClientProperties')) return Response.json({ data: { properties: [parentProperty] } })
+      const properties = [parentProperty, { ...bodyProperty, typ: 'RICH_TEXT' }]
+      if (query.includes('LibraryClientProperties')) return Response.json({ data: { properties } })
+      if (query.includes('LibraryClientDataDetail')) {
+        const page = records.find((record) => record.id === variables.dataId)
+        return Response.json({ data: { data: page ? data(page) : null, properties } })
+      }
       if (query.includes('LibraryClientDataRelations')) {
         const page = records.find((record) => record.id === variables.dataId)
         return Response.json({ data: { data: page ? data(page) : null } })
       }
       if (query.includes('LibraryClientUpdateData')) {
         const page = records.find((record) => record.id === variables.input?.dataId)
-        if (page) page.parent = variables.input?.propertyData[0]?.value.relation[0]
+        if (page) {
+          for (const { propertyId, value } of variables.input?.propertyData ?? []) {
+            if (propertyId === parentProperty.id) page.parent = value.relation?.[0]
+            if (propertyId === bodyProperty.id && value.richText !== undefined) page.body = value.richText
+          }
+          page.version++
+        }
         return Response.json({ data: { updateData: page ? data(page) : null } })
       }
+    }
+    const checkpoint = url.pathname.match(/^\/v1beta\/repos\/demo\/handbook\/data\/([^/]+)\/live\/checkpoint$/)
+    if (checkpoint) {
+      const page = records.find((record) => record.id === checkpoint[1])
+      if (!page) return new Response(null, { status: 404 })
+      const request = JSON.parse(String(init?.body)) as { body: string; expected_record_version: string }
+      if (request.expected_record_version !== String(page.version)) return new Response(null, { status: 409 })
+      page.body = request.body
+      page.version++
+      return Response.json({ record_version: String(page.version) })
     }
     if (url.pathname !== `/v1beta/repos/${path}/data-tree`) return original(input, init)
 
@@ -85,7 +123,16 @@ function stubTreeApi() {
 function SidebarTreePreview() {
   const { t } = useI18n()
   const { recordId } = useParams({ strict: false })
+  const navigate = useNavigate()
   const page = pages.find((entry) => entry.id === recordId)
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof fetchLibraryDataDetail>>>()
+  useEffect(() => {
+    let current = true
+    if (recordId) void fetchLibraryDataDetail(recordId, target).then((next) => {
+      if (current) setDetail(next)
+    })
+    return () => { current = false }
+  }, [recordId])
   return (
     <div className="flex h-[min(70vh,36rem)] min-h-80 w-full max-w-5xl overflow-hidden rounded-lg border border-border bg-background">
       <Sidebar className="gap-0 p-1.5" aria-label={t('sidebar.navigationLabel')}>
@@ -113,10 +160,37 @@ function SidebarTreePreview() {
           </SidebarRepositoryTree>
         </SidebarSection>
       </Sidebar>
-      <main className="min-w-0 flex-1 overflow-auto p-6 sm:p-10">
+      <main className="min-w-0 flex-1 overflow-auto p-6 sm:p-10" onClickCapture={(event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+          !(event.target instanceof Element)) return
+        const anchor = event.target.closest('.library-child-page-link')
+        const href = anchor?.getAttribute('href')
+        const prefix = `/${path}/data/`
+        if (!href?.startsWith(prefix)) return
+        event.preventDefault()
+        event.stopPropagation()
+        void navigate({
+          to: '/$organization/$repository/data/$recordId',
+          params: { ...repository, recordId: href.slice(prefix.length) },
+        })
+      }}>
         <p className="mb-3 text-xs text-muted-foreground">{path}</p>
         <h1 className="text-2xl font-semibold">{page?.name ?? 'チームハンドブック'}</h1>
-        {page && <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{page.description}</p>}
+        {page && detail?.item.id === page.id && (
+          <RecordBodyEditor
+            key={page.id}
+            format="richText"
+            surface="page"
+            value={detail.item.propertyData.find((entry) => entry.propertyId === bodyProperty.id)?.value.richText ?? ''}
+            childPageLinkTarget={{ ...target, dataId: page.id }}
+            onCommit={async (richText) => {
+              await updateLibraryData(target, [bodyProperty], {
+                ...detail.item, propertyData: [{ propertyId: bodyProperty.id, value: { richText } }],
+              })
+              return true
+            }}
+          />
+        )}
       </main>
     </div>
   )
@@ -173,6 +247,8 @@ export const MovePages: Story = {
     const canvas = within(canvasElement)
     await expandBranch(await canvas.findByRole('button', { name: `${path} の子ページ` }))
     await expect(await canvas.findByRole('link', { name: 'チームルール' })).toBeVisible()
-    await expect(canvas.getByRole('link', { name: 'リリースノート' })).toBeVisible()
+    await userEvent.click(canvas.getByRole('link', { name: 'リリースノート' }))
+    await expect(canvas.getByRole('heading', { name: 'リリースノート' })).toBeVisible()
+    await expect(await canvas.findByText('バージョンごとの変更点と、公開に向けた確認項目です。')).toBeVisible()
   },
 }

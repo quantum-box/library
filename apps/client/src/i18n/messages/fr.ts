@@ -166,6 +166,7 @@ export const fr: LocaleMessages = {
   'sidebar.tree.moveCancelled': 'Déplacement annulé.',
   'sidebar.tree.moved': '{name} a été déplacée sous {parent}.',
   'sidebar.tree.moveFailed': 'Impossible de déplacer {name}.',
+  'sidebar.tree.moveLinkFailed': 'La page a été déplacée. Son bloc de sous-page n’a pas pu être ajouté.',
   'sidebar.openNavigation': 'Ouvrir la navigation',
   'sidebar.closeNavigation': 'Fermer la navigation',
   'sidebar.collapse': 'Réduire la barre latérale',

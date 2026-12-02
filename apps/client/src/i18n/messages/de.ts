@@ -166,6 +166,7 @@ export const de: LocaleMessages = {
   'sidebar.tree.moveCancelled': 'Verschieben abgebrochen.',
   'sidebar.tree.moved': '{name} wurde unter {parent} verschoben.',
   'sidebar.tree.moveFailed': '{name} konnte nicht verschoben werden.',
+  'sidebar.tree.moveLinkFailed': 'Die Seite wurde verschoben. Der Unterseitenblock konnte nicht hinzugefügt werden.',
   'sidebar.openNavigation': 'Navigation öffnen',
   'sidebar.closeNavigation': 'Navigation schließen',
   'sidebar.collapse': 'Seitenleiste einklappen',
