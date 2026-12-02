@@ -1,7 +1,7 @@
 {
   "name": "@quantum-box/library-client",
   "private": true,
-  "version": "0.1.111",
+  "version": "0.1.112",
   "type": "module",
   "engines": {
     "node": "24.22.1"

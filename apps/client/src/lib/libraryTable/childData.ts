@@ -1,4 +1,5 @@
 import {
+  fetchLibraryDataDetail,
   fetchLibraryDataRelations,
   fetchLibraryRepoProperties,
   normalizeLibraryPropertyType,
@@ -9,8 +10,13 @@ import {
 import { createRepositoryProperty } from '../repositorySettingsApi'
 import { t } from '../../i18n'
 import { forgetDataPages, type ReadCacheRepository } from '../libraryReadCache'
-import { updateLibraryData, type LibraryRepoTarget } from './libraryDataCrud'
-import { getLibraryDataPropertyValue } from './libraryPropertyFormat'
+import { getBodyProperty } from './bodyProperty'
+import {
+  appendChildPageLinkInOpenEditor, childPageLinkBlock, containsChildPageLink,
+  parseRichTextDocument, richTextDocumentBlocks,
+} from './childPageLink'
+import { checkpointLibraryBody, updateLibraryData, type LibraryRepoTarget } from './libraryDataCrud'
+import { getLibraryDataPropertyValue, propertyValueEditText } from './libraryPropertyFormat'
 
 const ULID_DIGITS = '0123456789abcdefghjkmnpqrstvwxyz'
 
@@ -103,7 +109,7 @@ export async function moveLibraryDataToParent(
   target: LibraryRepoTarget & ReadCacheRepository,
   dataId: string,
   parentId: string,
-): Promise<void> {
+): Promise<Pick<LibraryDataItem, 'id' | 'name'>> {
   if (dataId === parentId) throw new Error(t('workflow.cycleRejected'))
   const properties = await fetchLibraryRepoProperties(target)
 
@@ -125,14 +131,76 @@ export async function moveLibraryDataToParent(
   const { parentProperty, properties: currentProperties } = await ensureParentProperty(target, properties)
   const item = await fetchLibraryDataRelations(dataId, target)
   if (!item) throw new Error(t('errors.dataNotFound'))
-  if (selectLibraryDataParent(item, currentProperties)?.id === parentId) return
+  if (selectLibraryDataParent(item, currentProperties)?.id === parentId) return item
 
   // Send only the Parent value. The update API also requires the current name.
-  await updateLibraryData(target, [parentProperty], {
+  const moved = await updateLibraryData(target, [parentProperty], {
     ...item,
     propertyData: [{ propertyId: parentProperty.id, value: { dataIds: [parentId] } }],
   })
   await forgetDataPages(target, dataId)
+  return moved
+}
+
+/** Add the same child-page block the body editor creates, at the end of the destination. */
+export async function appendLibraryChildPageBlock(
+  target: LibraryRepoTarget & ReadCacheRepository,
+  parentId: string,
+  child: Pick<LibraryDataItem, 'id' | 'name'>,
+  { retry = false }: { retry?: boolean } = {},
+): Promise<void> {
+  if (retry) {
+    const [item, properties] = await Promise.all([
+      fetchLibraryDataRelations(child.id, target),
+      fetchLibraryRepoProperties(target),
+    ])
+    if (!item || selectLibraryDataParent(item, properties)?.id !== parentId) {
+      throw new Error(t('sidebar.tree.moveLinkFailed'))
+    }
+    child = item
+  }
+  const [org, repo, dataId] = [target.org, target.repo, child.id].map(encodeURIComponent)
+  const link = { href: `/${org}/${repo}/data/${dataId}`, name: child.name || t('common.untitled') }
+  const destination = { ...target, dataId: parentId }
+  const block = { ...childPageLinkBlock(link), id: crypto.randomUUID?.() ?? newLibraryChildDataId(), children: [] }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { item, properties } = await fetchLibraryDataDetail(parentId, target)
+    const property = getBodyProperty(properties)
+    if (property?.typ !== 'RichText') return
+
+    // Use the open editor's current document, including edits not sent to the API yet.
+    const pending = appendChildPageLinkInOpenEditor(destination, link)
+    if (pending !== undefined) {
+      if (await pending) return
+      throw new Error(t('sidebar.tree.moveLinkFailed'))
+    }
+
+    if (!item.recordVersion) throw new Error(t('sidebar.tree.moveLinkFailed'))
+    const value = propertyValueEditText(property, getLibraryDataPropertyValue(item, property.id) ?? {}) ?? ''
+    const document = parseRichTextDocument(value)
+    const blocks = richTextDocumentBlocks(document) ?? (value.trim()
+      ? (await import('../../components/blocknote/legacyRichText')).blocksFromLegacyRichText(value)
+      : [])
+    if (containsChildPageLink(blocks, link.href)) {
+      await forgetDataPages(target, parentId)
+      return
+    }
+    const updated = [...blocks, block]
+    const body = JSON.stringify(document && !Array.isArray(document) ? { ...document, blocks: updated } : updated)
+    const committed = await checkpointLibraryBody(destination, {
+      propertyId: property.id,
+      expectedRecordVersion: item.recordVersion,
+      format: 'richText',
+      body,
+    })
+    if (committed) {
+      await forgetDataPages(target, parentId)
+      return
+    }
+    // The body or another property changed. Read the new version before appending again.
+  }
+  throw new Error(t('sidebar.tree.moveLinkFailed'))
 }
 
 /** Read only the pages in this Parent chain. A missing or unreadable page ends the trail. */

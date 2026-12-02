@@ -166,6 +166,7 @@ export const it: LocaleMessages = {
   'sidebar.tree.moveCancelled': 'Spostamento annullato.',
   'sidebar.tree.moved': '{name} è stata spostata sotto {parent}.',
   'sidebar.tree.moveFailed': 'Impossibile spostare {name}.',
+  'sidebar.tree.moveLinkFailed': 'La pagina è stata spostata. Impossibile aggiungere il blocco della sottopagina.',
   'sidebar.openNavigation': 'Apri la navigazione',
   'sidebar.closeNavigation': 'Chiudi la navigazione',
   'sidebar.collapse': 'Riduci la barra laterale',

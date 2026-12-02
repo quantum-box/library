@@ -169,6 +169,7 @@ export const ja: LocaleMessages = {
   'sidebar.tree.moveCancelled': '移動をキャンセルしました。',
   'sidebar.tree.moved': '{name} を {parent} の子ページに移動しました。',
   'sidebar.tree.moveFailed': '{name} を移動できませんでした。',
+  'sidebar.tree.moveLinkFailed': 'ページは移動されましたが、本文に子ページブロックを追加できませんでした。',
   'sidebar.openNavigation': 'ナビゲーションを開く',
   'sidebar.closeNavigation': 'ナビゲーションを閉じる',
   'sidebar.collapse': 'サイドバーを折りたたむ',

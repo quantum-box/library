@@ -186,6 +186,7 @@ export const en = {
   'sidebar.tree.moveCancelled': 'Move cancelled.',
   'sidebar.tree.moved': 'Moved {name} under {parent}.',
   'sidebar.tree.moveFailed': 'Could not move {name}.',
+  'sidebar.tree.moveLinkFailed': 'The page moved. Its child page block could not be added.',
   'sidebar.openNavigation': 'Open navigation',
   'sidebar.closeNavigation': 'Close navigation',
   'sidebar.collapse': 'Collapse sidebar',

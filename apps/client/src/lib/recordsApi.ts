@@ -413,6 +413,7 @@ interface LibraryRestPropertyData {
 interface LibraryRestDataResponse {
   id: string
   name: string
+  recordVersion?: string
   items: LibraryRestPropertyData[]
 }
 
@@ -755,6 +756,7 @@ const libraryDataDetailQuery = `
     data(orgUsername: $org, repoUsername: $repo, dataId: $dataId) {
       id
       name
+      recordVersion
       createdAt
       updatedAt
       propertyData {
@@ -2028,6 +2030,7 @@ function restDataToLibraryDataItem(item: LibraryRestDataResponse): LibraryDataIt
   return {
     id: item.id,
     name: item.name,
+    ...(item.recordVersion ? { recordVersion: item.recordVersion } : {}),
     propertyData: item.items.map((propertyData) => ({
       propertyId: propertyData.property_id,
       value: restValueToLibraryPropertyDataValue(propertyData.value),

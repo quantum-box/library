@@ -28,6 +28,10 @@ import { ChildPageExtension, type WatchChildPageTitle } from './blocknote/paragr
 import { HtmlArtifactEditor } from './HtmlArtifactEditor'
 import { isArtifactHtml } from '../lib/libraryTable/bodyProperty'
 import { newLibraryChildDataId } from '../lib/libraryTable/childData'
+import {
+  childPageLinkBlock, containsChildPageLink, parseRichTextDocument, registerChildPageLinkEditor,
+  richTextDocumentBlocks, type ChildPageLink, type ChildPageLinkTarget,
+} from '../lib/libraryTable/childPageLink'
 import { checkpointLiveBodyOutlivingPage } from '../lib/libraryTable/libraryDataCrud'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
 import { fetchOrganizationMembers, uploadLibraryImage } from '../lib/recordsApi'
@@ -58,11 +62,6 @@ export interface RecordBodyImageTarget {
   org: string
   repo: string
   operatorId?: string
-}
-
-interface ChildPageLink {
-  href: string
-  name: string
 }
 
 interface ChildPageAttempt {
@@ -115,6 +114,8 @@ export interface RecordBodyEditorProps {
   imageTarget?: RecordBodyImageTarget
   /** Child pages are available when editing a stored repository's RichText. */
   onCreateChildPage?: (dataId: string, name: string) => Promise<ChildPageLink>
+  /** An open RichText page can accept a sidebar move into its current draft. */
+  childPageLinkTarget?: ChildPageLinkTarget
   watchChildPageTitle?: WatchChildPageTitle
   childPageParentPath?: string
   /** The record/property scope used by the opt-in Photon Live adapter. */
@@ -399,6 +400,7 @@ function BlockRecordBodyEditor({
   theme,
   imageTarget,
   onCreateChildPage,
+  childPageLinkTarget,
   watchChildPageTitle,
   childPageParentPath,
   collaboration,
@@ -543,6 +545,13 @@ function BlockRecordBodyEditor({
     return () => { mounted.current = false }
   }, [])
 
+  const saveChildPageLink = useCallback((page: ChildPageLink) => {
+    pendingValue.current = serializeDocument(editor, format)
+    return commitPendingValue(undefined, (body) =>
+      containsChildPageLink(richTextDocumentBlocks(parseRichTextDocument(body)), page.href),
+    )
+  }, [commitPendingValue, editor, format])
+
   const createChildPage = async () => {
     if (!onCreateChildPage || childPagePending.current) return
     const attempt = childPageAttempt.current ?? {
@@ -559,8 +568,7 @@ function BlockRecordBodyEditor({
       if (!containsChildPageLink(editor.document, page.href)) {
         insertChildPageLink(editor, attempt.anchorId, page)
       }
-      pendingValue.current = serializeDocument(editor, format)
-      const saved = await commitPendingValue(undefined, (body) => containsChildPageLink(JSON.parse(body), page.href))
+      const saved = await saveChildPageLink(page)
       if (!mounted.current) return
       if (saved === false) {
         setChildPageError(t('editor.childPageLinkFailed'))
@@ -665,6 +673,30 @@ function BlockRecordBodyEditor({
       loading.current = false
     })
   }, [collaboration, editable, editor, format, value])
+
+  const childTargetOrg = childPageLinkTarget?.org
+  const childTargetRepo = childPageLinkTarget?.repo
+  const childTargetId = childPageLinkTarget?.dataId
+  const childTargetOperator = childPageLinkTarget?.operatorId
+  useEffect(() => {
+    if (!editable || format !== 'richText' || !childTargetOrg || !childTargetRepo || !childTargetId) return
+    return registerChildPageLinkEditor(
+      { org: childTargetOrg, repo: childTargetRepo, dataId: childTargetId, operatorId: childTargetOperator },
+      async (page) => {
+        if (composing.current || editor.prosemirrorView?.composing) return false
+        if (!containsChildPageLink(editor.document, page.href)) {
+          const last = editor.document.at(-1)!
+          const block = childPageLinkBlock(page)
+          if (last.type === 'paragraph' && !last.content.length && !last.children.length) {
+            editor.updateBlock(last, block)
+          } else {
+            editor.insertBlocks([block], last, 'after')
+          }
+        }
+        return (await saveChildPageLink(page)) !== false
+      },
+    )
+  }, [childTargetId, childTargetOperator, childTargetOrg, childTargetRepo, editable, editor, format, saveChildPageLink])
 
   useEditorChange((changedEditor) => {
     if (loading.current || !editable) return
@@ -775,22 +807,10 @@ function BlockRecordBodyEditor({
   )
 }
 
-function containsChildPageLink(blocks: BodyEditor['document'], href: string): boolean {
-  return blocks.some((block) =>
-    (block.type === 'paragraph' && block.props.childPage &&
-      block.content.some((inline) => inline.type === 'link' && inline.href === href)) ||
-    containsChildPageLink(block.children, href),
-  )
-}
-
 function insertChildPageLink(editor: BodyEditor, anchorId: string, page: ChildPageLink) {
   // Keep the link at the original insertion point across the create request.
   const anchor = editor.getBlock(anchorId) ?? editor.document.at(-1)!
-  const block: BodyPartialBlock = {
-    type: 'paragraph',
-    props: { childPage: true },
-    content: [{ type: 'link', href: page.href, content: [{ type: 'text', text: page.name, styles: {} }] }],
-  }
+  const block = childPageLinkBlock(page)
   const continueEditing = editor.isFocused() && editor.getTextCursorPosition().block.id === anchorId
   const card = anchor.type === 'paragraph' && anchor.content.length === 0
     ? editor.updateBlock(anchor, block)
@@ -914,7 +934,7 @@ function seedBlocks(
   format: RecordBodyFormat,
 ): BodyPartialBlock[] {
   if (format === 'richText' && value) {
-    const parsed = parseDocument(value)
+    const parsed = richTextDocumentBlocks(parseRichTextDocument(value)) as BodyPartialBlock[] | undefined
     if (parsed) return parsed
     // A value that predates the property's conversion — most likely plain
     // Markdown text still sitting in it. Opening it as content beats
@@ -934,16 +954,4 @@ function seedBlocks(
  */
 function looksLikeHtml(value: string): boolean {
   return /^\s*</.test(value)
-}
-
-function parseDocument(raw: string): BodyPartialBlock[] | null {
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (Array.isArray(parsed)) return parsed as BodyPartialBlock[]
-    const blocks = (parsed as { blocks?: unknown })?.blocks
-    if (Array.isArray(blocks)) return blocks as BodyPartialBlock[]
-  } catch {
-    // fall through
-  }
-  return null
 }

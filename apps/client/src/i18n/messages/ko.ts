@@ -166,6 +166,7 @@ export const ko: LocaleMessages = {
   'sidebar.tree.moveCancelled': '이동을 취소했습니다.',
   'sidebar.tree.moved': '{name} 페이지를 {parent} 아래로 이동했습니다.',
   'sidebar.tree.moveFailed': '{name} 페이지를 이동하지 못했습니다.',
+  'sidebar.tree.moveLinkFailed': '페이지를 이동했습니다. 본문에 하위 페이지 블록을 추가할 수 없었습니다.',
   'sidebar.openNavigation': '탐색 열기',
   'sidebar.closeNavigation': '탐색 닫기',
   'sidebar.collapse': '사이드바 접기',

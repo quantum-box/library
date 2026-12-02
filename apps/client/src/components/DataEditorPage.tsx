@@ -628,6 +628,7 @@ function RecordPage({
     surface={artifact ? 'fill' : 'page'}
     imageTarget={{ org, repo, operatorId }}
     onCreateChildPage={confirmed && bodyProperty.typ === 'RichText' ? createChildPage : undefined}
+    childPageLinkTarget={confirmed && bodyProperty.typ === 'RichText' ? { org, repo, operatorId, dataId: item.id } : undefined}
     watchChildPageTitle={bodyProperty.typ === 'RichText' ? watchChildPageTitle : undefined}
     childPageParentPath={bodyProperty.typ === 'RichText' ? [org, repoLabel ?? repo, item.name].join(' / ') : undefined}
     onLiveOfflineChange={handleLiveOfflineChange}

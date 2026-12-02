@@ -169,6 +169,7 @@ export const ru: LocaleMessages = {
   'sidebar.tree.moveCancelled': 'Перемещение отменено.',
   'sidebar.tree.moved': 'Страница {name} перемещена в {parent}.',
   'sidebar.tree.moveFailed': 'Не удалось переместить страницу {name}.',
+  'sidebar.tree.moveLinkFailed': 'Страница перемещена. Не удалось добавить блок дочерней страницы.',
   'sidebar.openNavigation': 'Открыть навигацию',
   'sidebar.closeNavigation': 'Закрыть навигацию',
   'sidebar.collapse': 'Свернуть боковую панель',
