@@ -20,7 +20,7 @@ import {
   useEditorChange,
 } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/shadcn'
-import { CodeXml, FilePlus2 } from 'lucide-react'
+import { CodeXml, FilePlus2, Minus, Plus, RotateCcw, X } from 'lucide-react'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/shadcn/style.css'
 import { recordBodySchema } from './blocknote/schema'
@@ -56,6 +56,48 @@ import {
 import * as Y from 'yjs'
 
 export type RecordBodyFormat = 'markdown' | 'richText' | 'html'
+
+interface ImagePreviewOffset {
+  x: number
+  y: number
+}
+
+interface ImagePreviewPoint {
+  x: number
+  y: number
+}
+
+type ImagePreviewGesture =
+  | { type: 'pan'; point: ImagePreviewPoint; offset: ImagePreviewOffset }
+  | {
+    type: 'pinch'
+    distance: number
+    midpoint: ImagePreviewPoint
+    zoom: number
+    offset: ImagePreviewOffset
+  }
+
+const MAX_IMAGE_PREVIEW_ZOOM = 6
+
+function clampImagePreviewZoom(zoom: number) {
+  return Math.min(MAX_IMAGE_PREVIEW_ZOOM, Math.max(1, zoom))
+}
+
+function constrainImagePreviewOffset(offset: ImagePreviewOffset, zoom: number, width: number, height: number) {
+  const maxX = (width * (zoom - 1)) / 2
+  const maxY = (height * (zoom - 1)) / 2
+  return {
+    x: Math.max(-maxX, Math.min(maxX, offset.x)),
+    y: Math.max(-maxY, Math.min(maxY, offset.y)),
+  }
+}
+
+function imagePreviewMidpoint(first: ImagePreviewPoint, second: ImagePreviewPoint, rect: DOMRect) {
+  return {
+    x: (first.x + second.x) / 2 - rect.left,
+    y: (first.y + second.y) / 2 - rect.top,
+  }
+}
 
 /** The repository an image dropped into the body is stored against. */
 export interface RecordBodyImageTarget {
@@ -424,6 +466,14 @@ function BlockRecordBodyEditor({
   const onCommitRef = useRef(onCommit)
   const onDraftChangeRef = useRef(onDraftChange)
   const [uploadFailed, setUploadFailed] = useState(false)
+  const [imagePreview, setImagePreview] = useState<{ src: string; alt: string } | null>(null)
+  const [imagePreviewZoom, setImagePreviewZoom] = useState(1)
+  const [imagePreviewOffset, setImagePreviewOffset] = useState<ImagePreviewOffset>({ x: 0, y: 0 })
+  const imagePreviewDialogRef = useRef<HTMLDialogElement>(null)
+  const imagePreviewCloseRef = useRef<HTMLButtonElement>(null)
+  const imagePreviewStageRef = useRef<HTMLDivElement>(null)
+  const imagePreviewPointers = useRef(new Map<number, ImagePreviewPoint>())
+  const imagePreviewGesture = useRef<ImagePreviewGesture | null>(null)
   const editor = useBodyEditor(imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath)
   const childPageAttempt = useRef<ChildPageAttempt | null>(null)
   const childPagePending = useRef(false)
@@ -431,6 +481,138 @@ function BlockRecordBodyEditor({
   const [creatingChildPage, setCreatingChildPage] = useState(false)
   const [childPageError, setChildPageError] = useState<string | null>(null)
   const [mentionsFailed, setMentionsFailed] = useState(false)
+
+  useEffect(() => {
+    const dialog = imagePreviewDialogRef.current
+    if (imagePreview && dialog && !dialog.open) {
+      dialog.showModal()
+      imagePreviewCloseRef.current?.focus()
+    }
+  }, [imagePreview])
+
+  const openImagePreview = (image: HTMLImageElement) => {
+    const src = image.currentSrc || image.src
+    if (!src) return
+    imagePreviewPointers.current.clear()
+    imagePreviewGesture.current = null
+    setImagePreviewZoom(1)
+    setImagePreviewOffset({ x: 0, y: 0 })
+    setImagePreview({ src, alt: image.alt })
+  }
+
+  const closeImagePreview = () => {
+    const dialog = imagePreviewDialogRef.current
+    if (dialog?.open) dialog.close()
+    else setImagePreview(null)
+  }
+
+  const handleImageClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof Element)) return
+    const image = event.target.closest<HTMLImageElement>('img.bn-visual-media')
+    if (image && event.currentTarget.contains(image)) openImagePreview(image)
+  }
+
+  const handleImageKeyDownCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((event.key !== 'Enter' && event.key !== ' ') || !(event.target instanceof HTMLImageElement)) return
+    if (!event.target.matches('img.bn-visual-media')) return
+    event.preventDefault()
+    openImagePreview(event.target)
+  }
+
+  const zoomImageAt = (zoom: number, clientX?: number, clientY?: number) => {
+    const stage = imagePreviewStageRef.current
+    if (!stage) return
+    const rect = stage.getBoundingClientRect()
+    const nextZoom = clampImagePreviewZoom(zoom)
+    if (nextZoom === 1) {
+      setImagePreviewOffset({ x: 0, y: 0 })
+    } else {
+      const focusX = (clientX ?? rect.left + rect.width / 2) - rect.left
+      const focusY = (clientY ?? rect.top + rect.height / 2) - rect.top
+      const nextOffset = {
+        x: focusX - rect.width / 2 - ((focusX - rect.width / 2 - imagePreviewOffset.x) / imagePreviewZoom) * nextZoom,
+        y: focusY - rect.height / 2 - ((focusY - rect.height / 2 - imagePreviewOffset.y) / imagePreviewZoom) * nextZoom,
+      }
+      setImagePreviewOffset(constrainImagePreviewOffset(nextOffset, nextZoom, rect.width, rect.height))
+    }
+    setImagePreviewZoom(nextZoom)
+  }
+
+  const handleImagePreviewPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const stage = event.currentTarget
+    stage.setPointerCapture(event.pointerId)
+    const pointers = imagePreviewPointers.current
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    const points = [...pointers.values()]
+    if (points.length >= 2) {
+      const rect = stage.getBoundingClientRect()
+      imagePreviewGesture.current = {
+        type: 'pinch',
+        distance: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y),
+        midpoint: imagePreviewMidpoint(points[0], points[1], rect),
+        zoom: imagePreviewZoom,
+        offset: imagePreviewOffset,
+      }
+    } else {
+      imagePreviewGesture.current = {
+        type: 'pan',
+        point: { x: event.clientX, y: event.clientY },
+        offset: imagePreviewOffset,
+      }
+    }
+  }
+
+  const handleImagePreviewPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const pointers = imagePreviewPointers.current
+    if (!pointers.has(event.pointerId)) return
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    const gesture = imagePreviewGesture.current
+    const stage = event.currentTarget
+    const rect = stage.getBoundingClientRect()
+    const points = [...pointers.values()]
+
+    if (points.length >= 2 && gesture?.type === 'pinch') {
+      const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+      const nextZoom = clampImagePreviewZoom(gesture.zoom * distance / Math.max(gesture.distance, 1))
+      const midpoint = imagePreviewMidpoint(points[0], points[1], rect)
+      const nextOffset = nextZoom === 1
+        ? { x: 0, y: 0 }
+        : {
+          x: midpoint.x - rect.width / 2 - ((gesture.midpoint.x - rect.width / 2 - gesture.offset.x) / gesture.zoom) * nextZoom,
+          y: midpoint.y - rect.height / 2 - ((gesture.midpoint.y - rect.height / 2 - gesture.offset.y) / gesture.zoom) * nextZoom,
+        }
+      setImagePreviewZoom(nextZoom)
+      setImagePreviewOffset(constrainImagePreviewOffset(nextOffset, nextZoom, rect.width, rect.height))
+    } else if (points.length === 1 && gesture?.type === 'pan' && imagePreviewZoom > 1) {
+      const nextOffset = {
+        x: gesture.offset.x + event.clientX - gesture.point.x,
+        y: gesture.offset.y + event.clientY - gesture.point.y,
+      }
+      setImagePreviewOffset(constrainImagePreviewOffset(nextOffset, imagePreviewZoom, rect.width, rect.height))
+    }
+  }
+
+  const finishImagePreviewPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const stage = event.currentTarget
+    const pointers = imagePreviewPointers.current
+    pointers.delete(event.pointerId)
+    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
+    const remaining = [...pointers.values()]
+    if (remaining.length === 1) {
+      imagePreviewGesture.current = {
+        type: 'pan',
+        point: remaining[0],
+        offset: imagePreviewOffset,
+      }
+    } else {
+      imagePreviewGesture.current = null
+    }
+  }
+
+  const handleImagePreviewWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    zoomImageAt(imagePreviewZoom * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY)
+  }
   const getMentionItems = useCallback(async (query: string) => {
     if (!imageTarget) return []
     try {
@@ -747,6 +929,8 @@ function BlockRecordBodyEditor({
         }
         live?.compositionEnded()
       }}
+      onClickCapture={handleImageClickCapture}
+      onKeyDownCapture={handleImageKeyDownCapture}
     >
       <BlockNoteView
         editor={editor}
@@ -780,6 +964,91 @@ function BlockRecordBodyEditor({
           }
         />
       </BlockNoteView>
+      <dialog
+        ref={imagePreviewDialogRef}
+        className="m-0 h-dvh w-screen max-h-none max-w-none overflow-hidden border-0 bg-transparent p-0 text-white backdrop:bg-black/45 backdrop:backdrop-blur-sm"
+        aria-label={t('editor.imagePreview')}
+        onClose={() => {
+          imagePreviewPointers.current.clear()
+          imagePreviewGesture.current = null
+          setImagePreview(null)
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) closeImagePreview()
+        }}
+      >
+        {imagePreview && (
+          <div className="relative flex h-full w-full items-center justify-center overflow-hidden">
+            <button
+              type="button"
+              className="absolute inset-0 z-0 h-full w-full cursor-zoom-out border-0 bg-transparent p-0"
+              aria-label={t('editor.closeImagePreview')}
+              onClick={closeImagePreview}
+            />
+            <div
+              ref={imagePreviewStageRef}
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
+              onPointerDown={handleImagePreviewPointerDown}
+              onPointerMove={handleImagePreviewPointerMove}
+              onPointerUp={finishImagePreviewPointer}
+              onPointerCancel={finishImagePreviewPointer}
+              onDoubleClick={(event) => zoomImageAt(imagePreviewZoom > 1 ? 1 : 2, event.clientX, event.clientY)}
+              onWheel={handleImagePreviewWheel}
+            >
+              <img
+                src={imagePreview.src}
+                alt={imagePreview.alt}
+                draggable={false}
+                className="pointer-events-auto max-h-[90dvh] max-w-[95vw] touch-none select-none object-contain"
+                style={{ transform: `translate3d(${imagePreviewOffset.x}px, ${imagePreviewOffset.y}px, 0) scale(${imagePreviewZoom})` }}
+              />
+            </div>
+            <div
+              className="absolute right-4 top-4 z-20 flex items-center gap-1.5 rounded-full bg-black/70 p-1.5 text-sm shadow-lg"
+              style={{ top: 'max(env(safe-area-inset-top), 1rem)', right: 'max(env(safe-area-inset-right), 1rem)' }}
+              role="group"
+              aria-label={t('editor.imagePreview')}
+            >
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
+                aria-label={t('editor.zoomOutImage')}
+                onClick={() => zoomImageAt(imagePreviewZoom - 0.5)}
+                disabled={imagePreviewZoom <= 1}
+              >
+                <Minus size={20} />
+              </button>
+              <span className="min-w-12 text-center tabular-nums" aria-live="polite">{Math.round(imagePreviewZoom * 100)}%</span>
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
+                aria-label={t('editor.zoomInImage')}
+                onClick={() => zoomImageAt(imagePreviewZoom + 0.5)}
+                disabled={imagePreviewZoom >= MAX_IMAGE_PREVIEW_ZOOM}
+              >
+                <Plus size={20} />
+              </button>
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15"
+                aria-label={t('editor.resetImageZoom')}
+                onClick={() => zoomImageAt(1)}
+              >
+                <RotateCcw size={18} />
+              </button>
+              <button
+                ref={imagePreviewCloseRef}
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15"
+                aria-label={t('editor.closeImagePreview')}
+                onClick={closeImagePreview}
+              >
+                <X size={20} />
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
       {creatingChildPage && (
         <p role="status" className="mt-2 px-2 text-sm text-muted-foreground">
           {t('common.loading')}

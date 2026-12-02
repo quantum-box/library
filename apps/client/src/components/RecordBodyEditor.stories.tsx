@@ -53,6 +53,27 @@ const markdownBody = [
   '```',
 ].join('\n')
 
+const imagePreviewBody = JSON.stringify([
+  {
+    id: 'image-preview-intro',
+    type: 'paragraph',
+    content: [{
+      type: 'text',
+      text: '写真をタップすると拡大します。拡大後はピンチ、ダブルタップ、ホイール、画面右上のボタンでズームできます。',
+      styles: {},
+    }],
+  },
+  {
+    id: 'image-preview-photo',
+    type: 'image',
+    props: {
+      url: 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=1600&q=85',
+      caption: '山あいの景色',
+    },
+    children: [],
+  },
+])
+
 const meta = {
   title: 'Library/RecordBodyEditor',
   component: RecordBodyEditor,
@@ -121,6 +142,21 @@ export const WithImageUploads: Story = {
     surface: 'page',
     imageTarget: { org: 'acme', repo: 'handbook' },
   },
+}
+
+/** Try the full-screen image preview and zoom gestures. */
+export const ImagePreviewZoom: Story = {
+  name: '写真の拡大とズーム',
+  globals: { locale: 'ja' },
+  args: {
+    value: imagePreviewBody,
+    format: 'richText',
+    editable: false,
+    surface: 'page',
+  },
+  decorators: [
+    (Story) => <div className="mx-auto max-w-4xl py-6"><Story /></div>,
+  ],
 }
 
 const untitled = '無題'
