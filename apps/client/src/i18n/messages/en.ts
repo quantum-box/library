@@ -1199,6 +1199,12 @@ export const en = {
   // ---------------------------------------------------------------- editors
   'editor.mentionsFailed': 'Could not load members. Type @ to try again.',
   'editor.imageUploadFailed': 'Image upload failed. Choose the image again to retry.',
+  'editor.zoomImage': 'View image larger',
+  'editor.imagePreview': 'Image preview',
+  'editor.closeImagePreview': 'Close image preview',
+  'editor.zoomInImage': 'Zoom in',
+  'editor.zoomOutImage': 'Zoom out',
+  'editor.resetImageZoom': 'Reset zoom',
   'editor.codeStyle': "Code style",
   'editor.codeStyleDark': "Dark",
   'editor.codeStyleLight': "Light",

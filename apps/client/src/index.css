@@ -600,6 +600,15 @@
   padding-inline: 0;
 }
 
+.record-body-blocknote .bn-visual-media {
+  cursor: zoom-in;
+}
+
+.record-body-blocknote .bn-visual-media:focus-visible {
+  outline: 2px solid var(--ring-color);
+  outline-offset: 3px;
+}
+
 .record-body-page .bn-editor {
   min-height: 55vh;
 }
