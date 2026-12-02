@@ -145,13 +145,17 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+async function expandBranch(button: HTMLElement) {
+  if (button.getAttribute('aria-expanded') === 'false') await userEvent.click(button)
+}
+
 export const Expanded: Story = {
   name: 'ページツリー',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(await canvas.findByRole('button', { name: `${path} の子ページ` }))
-    await userEvent.click(await canvas.findByRole('button', { name: '利用ガイド の子ページ' }))
-    await userEvent.click(await canvas.findByRole('button', { name: '環境セットアップ の子ページ' }))
+    await expandBranch(await canvas.findByRole('button', { name: `${path} の子ページ` }))
+    await expandBranch(await canvas.findByRole('button', { name: '利用ガイド の子ページ' }))
+    await expandBranch(await canvas.findByRole('button', { name: '環境セットアップ の子ページ' }))
     const page = await canvas.findByRole('link', { name: '開発環境' })
     await userEvent.click(page)
     await expect(canvas.getByRole('heading', { name: '開発環境' })).toBeVisible()
@@ -167,7 +171,7 @@ export const MovePages: Story = {
   name: 'ページ移動',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(await canvas.findByRole('button', { name: `${path} の子ページ` }))
+    await expandBranch(await canvas.findByRole('button', { name: `${path} の子ページ` }))
     await expect(await canvas.findByRole('link', { name: 'チームルール' })).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'リリースノート' })).toBeVisible()
   },

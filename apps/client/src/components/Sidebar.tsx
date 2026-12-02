@@ -76,6 +76,8 @@ import type { Status } from '../data/mock'
 import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { navigateToData } from '../lib/ui/dataLocation'
 import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets'
+import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
+import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
 import { clearAuthTokens, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
 import { shareableUrl } from '../lib/shareUrl'
@@ -289,7 +291,8 @@ export function Sidebar() {
     view?: string
   }
   const connectionStatus = useConnectionStatus()
-  const [pinned, setPinned] = useState(true)
+  const [pinned, setPinned] = useSidebarPinned(viewerId)
+  const isMobileViewport = useIsMobileViewport()
   const [sidebarHovered, setSidebarHovered] = useState(false)
   const [sidebarFocused, setSidebarFocused] = useState(false)
   const expanded = pinned || sidebarHovered || sidebarFocused
@@ -826,9 +829,10 @@ export function Sidebar() {
                         repo={database.repoUsername}
                         operatorId={database.operatorId}
                         databaseId={database.databaseId}
+                        viewerId={viewerId}
                         name={path}
                         currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
-                        visible
+                        visible={isMobileViewport}
                         mobile
                         onNavigate={closeMobileNav}
                       >
@@ -1195,9 +1199,10 @@ export function Sidebar() {
                     repo={database.repoUsername}
                     operatorId={database.operatorId}
                     databaseId={database.databaseId}
+                    viewerId={viewerId}
                     name={path}
                     currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
-                    visible={expanded}
+                    visible={expanded && !isMobileViewport}
                   >
                     {row}
                   </SidebarRepositoryTree>
