@@ -9,6 +9,7 @@ import { DataEditorPage } from './DataEditorPage'
 
 const parentId = 'data_01m1xy86q9c8wwnk6mtpgcd6rn'
 const childId = 'data_01m1xy86stfq7bw3zfyyck3ph0'
+const longTitleId = 'data_01m1xy86stfq7bw3zfyyck3ph1'
 const dataPath = '/acme/handbook/data/'
 const properties = [
   { id: 'body', name: 'body', displayName: '本文', typ: 'RICH_TEXT' },
@@ -52,6 +53,17 @@ function initialPages(): LibraryDataItem[] {
         { propertyId: 'status', value: { string: '進行中' } },
         { propertyId: 'body', value: { richText: JSON.stringify([
           paragraph('child-intro', '公開前に確認する項目をここにまとめます。'),
+        ]) } },
+      ],
+    },
+    {
+      id: longTitleId,
+      name: '新しいサービスの公開に向けた準備と確認事項をまとめたプロジェクトの進行状況および関係者との共有資料',
+      updatedAt: '2026-11-30T08:00:00Z',
+      propertyData: [
+        { propertyId: 'status', value: { string: '進行中' } },
+        { propertyId: 'body', value: { richText: JSON.stringify([
+          paragraph('long-title-intro', '公開に向けた確認事項と進行状況をここにまとめます。'),
         ]) } },
       ],
     },
@@ -191,4 +203,9 @@ export const ParentPage: Story = {
 export const ChildPage: Story = {
   name: '子ページのデータ画面',
   args: { initialId: childId },
+}
+
+export const LongTitle: Story = {
+  name: '長いタイトルのデータ画面',
+  args: { initialId: longTitleId },
 }

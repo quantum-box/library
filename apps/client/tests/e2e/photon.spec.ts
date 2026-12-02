@@ -72,6 +72,50 @@ async function selectCreateRepository(page: Page) {
 }
 
 test.describe('Library shell', () => {
+  test('keeps a wrapped data name visible while editing and resizing', async ({ page }) => {
+    const name = 'A long data name that wraps across several lines when the editor is narrow'
+    const response = await page.request.post(`${e2eApiUrl}/v1/graphql`, {
+      data: {
+        query: 'mutation LibraryClientUpdateData { updateData { id } }',
+        variables: { input: { orgUsername: 'quantum-box', repoUsername: 'photon-core', dataId: 'seed-data-201', dataName: name } },
+      },
+    })
+    expect(response.ok()).toBe(true)
+
+    await page.setViewportSize({ width: 500, height: 800 })
+    await page.goto('/quantum-box/photon-core/data/seed-data-201')
+    const title = page.getByTestId('data-editor-title')
+    await expect(title).toHaveText(name)
+    const titleHeight = (await title.boundingBox())!.height
+    expect(titleHeight).toBeGreaterThan(40)
+    const input = page.getByTestId('data-editor-title-input')
+    for (const offset of [3, 50]) {
+      const point = await title.evaluate((element, index) => {
+        const range = document.createRange()
+        range.setStart(element.firstChild!, index)
+        range.setEnd(element.firstChild!, index + 1)
+        const rect = range.getBoundingClientRect()
+        return { x: rect.left + rect.width * 0.2, y: rect.top + rect.height / 2 }
+      }, offset)
+      await page.mouse.click(point.x, point.y)
+      await expect(input).toHaveJSProperty('selectionStart', offset)
+      await expect(input).toHaveJSProperty('selectionEnd', offset)
+      await input.press('Escape')
+    }
+    await title.click()
+    await expect(input).toHaveValue(name)
+    await expect(input).toHaveJSProperty('selectionStart', await input.evaluate((element: HTMLTextAreaElement) => element.selectionEnd))
+    expect((await input.boundingBox())!.height).toBeGreaterThanOrEqual(titleHeight - 1)
+    await input.fill('Short name')
+    const shortHeight = (await input.boundingBox())!.height
+    expect(shortHeight).toBeLessThan(titleHeight)
+    await input.fill(name)
+    await page.setViewportSize({ width: 390, height: 800 })
+    expect((await input.boundingBox())!.height).toBeGreaterThan(shortHeight)
+    await input.press('Enter')
+    await expect(title).toHaveText(name)
+  })
+
   test('creates data from Home and opens it in its editor', async ({ page }) => {
     const title = `E2E smoke data ${Date.now()}`
 
@@ -95,6 +139,9 @@ test.describe('Library shell', () => {
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('data-editor-title')).toHaveText(title)
     await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+    await page.getByTestId('data-editor-title').click()
+    await expect(titleInput).toHaveJSProperty('selectionStart', await titleInput.evaluate((element: HTMLTextAreaElement) => element.selectionEnd))
+    await titleInput.press('Escape')
 
     // Back in the repository table, nothing else gets created and opened.
     const created = (await e2eFixtureData(page)).length
