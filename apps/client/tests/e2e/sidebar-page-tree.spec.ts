@@ -1,4 +1,5 @@
 import { expect, test } from './test-fixtures'
+import type { Locator } from '@playwright/test'
 
 test('loads repository pages and their children as each branch opens', async ({ page, request }) => {
   const graphql = 'http://127.0.0.1:50063/v1/graphql'
@@ -79,4 +80,105 @@ test('loads repository pages and their children as each branch opens', async ({ 
   await mobileRoot.click()
   await expect(page).toHaveURL(`/quantum-box/photon-core/data/${rootId}`)
   await expect(drawer).toHaveCount(0)
+})
+
+test('moves a sidebar page to a new parent by mouse and keyboard', async ({ page, request }) => {
+  const graphql = 'http://127.0.0.1:50063/v1/graphql'
+  const created = await request.post(graphql, {
+    data: {
+      query: 'mutation LibraryClientAddData { addData { id } }',
+      variables: { input: { orgUsername: 'quantum-box', repoUsername: 'photon-core', dataName: 'Project notes' } },
+    },
+  })
+  expect(created.ok()).toBe(true)
+  const { data: { addData: { id: newParentId } } } = await created.json()
+  const rootId = 'seed-data-201'
+  const childId = 'seed-data-202'
+
+  await page.goto('/home')
+  const sidebar = page.getByTestId('side-nav')
+  const root = sidebar.getByRole('link', { name: 'Prepare release notes' })
+  const child = sidebar.getByRole('link', { name: 'Review content schema' })
+  await sidebar.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).click()
+  await expect(child).toBeVisible()
+
+  async function drag(from: Locator, to: Locator) {
+    const source = await from.boundingBox()
+    const target = await to.boundingBox()
+    if (!source || !target) throw new Error('Drag source and target must be visible')
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+    await page.mouse.up()
+  }
+
+  async function expectChild(parentName: string) {
+    const toggle = sidebar.getByRole('button', { name: `Pages in ${parentName}`, exact: true })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const branchId = await toggle.getAttribute('aria-controls')
+    await expect(sidebar.locator(`[id="${branchId}"]`).getByRole('link', { name: 'Review content schema' })).toBeVisible()
+  }
+
+  await drag(child, root)
+  await expectChild('Prepare release notes')
+  await expect(page).toHaveURL('/home')
+
+  // Both rows remain visible here. Dropping a parent on its own child is a no-op.
+  await drag(root, child)
+  await expectChild('Prepare release notes')
+
+  await child.press('Space', { delay: 60 })
+  await expect(sidebar.getByText('Picked up Review content schema.', { exact: true })).toBeAttached()
+  await page.keyboard.press('ArrowUp')
+  await expect(sidebar.getByText('Drop to move under Prepare release notes.', { exact: true })).toBeAttached()
+  await page.keyboard.press('ArrowUp')
+  await expect(sidebar.getByText('Drop to move under Project notes.', { exact: true })).toBeAttached()
+  await page.keyboard.press('Space')
+  await expectChild('Project notes')
+  await expect(sidebar.getByRole('button', { name: 'Pages in Prepare release notes' })).toHaveCount(0)
+
+  const state = await (await request.get('http://127.0.0.1:50063/__e2e/state')).json()
+  const parentProperties = state.properties.filter((property: { typ: string }) => property.typ === 'PARENT')
+  expect(parentProperties).toHaveLength(1)
+  expect(state.data.find((record: { id: string }) => record.id === childId).propertyData).toEqual(expect.arrayContaining([
+    { propertyId: parentProperties[0].id, value: { dataIds: [newParentId] } },
+    { propertyId: 'prop-identifier', value: { id: 'DATA-202' } },
+  ]))
+  expect(state.dataWrites.map((write: { dataId: string }) => write.dataId)).toEqual([childId, childId])
+
+  await child.press('Enter')
+  await expect(page).toHaveURL(`/quantum-box/photon-core/data/${childId}`)
+  await expect(page.getByRole('navigation', { name: 'Page hierarchy' }).getByRole('link', { name: 'Project notes' }))
+    .toHaveAttribute('href', `/quantum-box/photon-core/data/${newParentId}`)
+  await expect(root).toHaveAttribute('href', `/quantum-box/photon-core/data/${rootId}`)
+})
+
+test('moves a sidebar page from the menu opened with a left click', async ({ page }) => {
+  await page.goto('/home')
+  const sidebar = page.getByTestId('side-nav')
+  await sidebar.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).click()
+
+  const sourceName = 'Review content schema'
+  const parentName = 'Prepare release notes'
+  const chooseDestination = async (name: string) => {
+    await sidebar.getByRole('button', { name: `Menu for ${name}`, exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Choose destination…' }).click()
+  }
+
+  await chooseDestination(sourceName)
+  await expect(sidebar.getByRole('status', { name: '' }).filter({ hasText: 'Choose a destination' }))
+    .toHaveText(`Choose a destination for “${sourceName}”`)
+  await expect(sidebar.getByRole('button', { name: sourceName, exact: true })).toBeDisabled()
+  await sidebar.getByRole('button', { name: parentName, exact: true }).click()
+
+  const parent = sidebar.getByRole('button', { name: `Pages in ${parentName}` })
+  await expect(parent).toHaveAttribute('aria-expanded', 'true')
+  const branchId = await parent.getAttribute('aria-controls')
+  await expect(sidebar.locator(`[id="${branchId}"]`).getByRole('link', { name: sourceName })).toBeVisible()
+  await expect(page).toHaveURL('/home')
+
+  await chooseDestination(parentName)
+  await expect(sidebar.getByRole('button', { name: sourceName, exact: true })).toBeDisabled()
+  await sidebar.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(sidebar.getByRole('link', { name: sourceName })).toBeVisible()
 })

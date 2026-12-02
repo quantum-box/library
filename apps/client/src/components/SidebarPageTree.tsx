@@ -1,7 +1,17 @@
 import { Link } from '@tanstack/react-router'
+import {
+  DndContext, DragOverlay, KeyboardCode, KeyboardSensor, MouseSensor, TouchSensor,
+  pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors,
+  type CollisionDetection, type DragEndEvent, type KeyboardCoordinateGetter, type UniqueIdentifier,
+} from '@dnd-kit/core'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@tachyon-sdk/native-ui'
 import { ChevronRight, FileText, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
+import { moveLibraryDataToParent } from '../lib/libraryTable/childData'
 import { fetchLibraryDataTree, type LibraryDataTreeEntry } from '../lib/recordsApi'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 
@@ -9,10 +19,49 @@ interface TreeProps {
   org: string
   repo: string
   operatorId?: string
+  databaseId?: string
   currentPageId?: string
   mobile?: boolean
   onNavigate?: () => void
 }
+
+const canDropOn = (source: UniqueIdentifier, target: UniqueIdentifier, ancestors: readonly string[]) =>
+  source !== target && !ancestors.includes(String(source))
+
+const pageCollisions: CollisionDetection = (args) => {
+  const candidates = args.droppableContainers.filter(({ id, data }) =>
+    canDropOn(args.active.id, id, data.current?.ancestors ?? []),
+  )
+  const detect = args.pointerCoordinates ? pointerWithin : rectIntersection
+  return detect({ ...args, droppableContainers: candidates })
+}
+
+const getPageDragCoordinates: KeyboardCoordinateGetter = (event, { active, context }) => {
+  if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return
+  event.preventDefault()
+  const current = context.over?.rect ?? context.collisionRect
+  if (!current) return
+  const direction = event.code === 'ArrowDown' ? 1 : -1
+  const next = context.droppableContainers.getEnabled()
+    .filter(({ id, data }) => canDropOn(active, id, data.current?.ancestors ?? []))
+    .flatMap(({ id }) => {
+      const rect = context.droppableRects.get(id)
+      return rect && direction * (rect.top - current.top) > 0 ? [rect] : []
+    })
+    .sort((first, second) => direction * (first.top - second.top))[0]
+  if (next) return { x: next.left, y: next.top }
+}
+
+interface TreeInteraction {
+  opened: ReadonlySet<string>
+  toggle: (id: string) => void
+  moving: boolean
+  moveSource: PageReference | null
+  startMove: (source: PageReference) => void
+  chooseDestination: (parent: PageReference) => void
+}
+
+type PageReference = Pick<LibraryDataTreeEntry, 'id' | 'name'>
 
 function BranchToggle({ name, open, controls, onClick }: {
   name: string
@@ -40,10 +89,73 @@ export function SidebarRepositoryTree({ name, visible, children, ...tree }: Tree
   visible: boolean
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const { t } = useI18n()
+  const [open, setOpen] = useState<boolean>()
   const [revision, setRevision] = useState(0)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
+  const [dragName, setDragName] = useState<string | null>(null)
+  const [moveSource, setMoveSource] = useState<PageReference | null>(null)
+  const [moveFeedback, setMoveFeedback] = useState<{
+    status: 'moving' | 'moved' | 'failed'
+    name: string
+    parent: string
+  } | null>(null)
+  const moving = useRef(false)
+  const movePrompt = useRef<HTMLDivElement>(null)
   const id = useId()
-  const { org, repo } = tree
+  const { org, repo, operatorId, databaseId } = tree
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: getPageDragCoordinates,
+      keyboardCodes: {
+        start: [KeyboardCode.Space],
+        cancel: [KeyboardCode.Esc],
+        end: [KeyboardCode.Space, KeyboardCode.Enter, KeyboardCode.Tab],
+      },
+    }),
+  )
+
+  const toggle = (pageId: string) => {
+    setOpened((current) => {
+      const next = new Set(current)
+      if (next.has(pageId)) next.delete(pageId)
+      else next.add(pageId)
+      return next
+    })
+  }
+
+  const movePage = async (source: PageReference, destination: PageReference) => {
+    if (moving.current) return
+    const { name } = source
+    const { id: parentId, name: parent } = destination
+    moving.current = true
+    setMoveSource(null)
+    setMoveFeedback({ status: 'moving', name, parent })
+    try {
+      await moveLibraryDataToParent({ org, repo, operatorId, databaseId }, source.id, parentId)
+      setOpened((current) => new Set([...current, parentId]))
+      setMoveFeedback({ status: 'moved', name, parent })
+    } catch {
+      setMoveFeedback({ status: 'failed', name, parent })
+    } finally {
+      moving.current = false
+    }
+  }
+
+  const handleDrop = ({ active, over }: DragEndEvent) => {
+    setDragName(null)
+    if (!over || !canDropOn(active.id, over.id, over.data.current?.ancestors ?? [])) return
+    void movePage(
+      { id: String(active.id), name: String(active.data.current?.name ?? t('common.untitled')) },
+      { id: String(over.id), name: String(over.data.current?.name ?? t('common.untitled')) },
+    )
+  }
+
+  useEffect(() => {
+    if (visible && open && moveSource) movePrompt.current?.focus()
+  }, [visible, open, moveSource])
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -55,12 +167,96 @@ export function SidebarRepositoryTree({ name, visible, children, ...tree }: Tree
   }, [org, repo])
 
   return (
-    <div>
+    <div onKeyDown={(event) => {
+      if (event.key === 'Escape' && moveSource) {
+        event.stopPropagation()
+        setMoveSource(null)
+      }
+    }}>
       <div className="flex min-w-0 items-center">
-        {visible && <BranchToggle name={name} open={open} controls={id} onClick={() => setOpen(!open)} />}
+        {visible && <BranchToggle name={name} open={Boolean(open)} controls={id} onClick={() => {
+          setMoveSource(null)
+          setOpen(!open)
+        }} />}
         <div className="min-w-0 flex-1">{children}</div>
       </div>
-      <SidebarPageBranch {...tree} id={id} active={visible && open} revision={revision} depth={0} />
+      {visible && open && moveSource && (
+        <div
+          ref={movePrompt}
+          tabIndex={-1}
+          className="my-1 flex items-center justify-between gap-1.5 rounded-md bg-muted px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span role="status">{t('sidebar.tree.selectDestination', { name: moveSource.name })}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded px-1.5 py-1 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => setMoveSource(null)}
+          >
+            {t('common.cancel')}
+          </button>
+        </div>
+      )}
+      {open === undefined ? <div id={id} hidden /> : (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={pageCollisions}
+          onDragStart={({ active }) => {
+            setMoveFeedback(null)
+            setDragName(String(active.data.current?.name ?? t('common.untitled')))
+          }}
+          onDragCancel={() => setDragName(null)}
+          onDragEnd={handleDrop}
+          accessibility={{
+            screenReaderInstructions: { draggable: t('sidebar.tree.moveInstructions') },
+            announcements: {
+              onDragStart: ({ active }) => t('sidebar.tree.pickedUp', { name: String(active.data.current?.name ?? '') }),
+              onDragOver: ({ over }) => over ? t('sidebar.tree.dropUnder', { parent: String(over.data.current?.name ?? '') }) : undefined,
+              onDragEnd: () => undefined,
+              onDragCancel: () => t('sidebar.tree.moveCancelled'),
+            },
+          }}
+        >
+          <SidebarPageBranch
+            {...tree} id={id} active={visible && open} revision={revision} depth={0} ancestors={[]}
+            interaction={{
+              opened, toggle, moving: moveFeedback?.status === 'moving', moveSource,
+              startMove: (source) => {
+                setMoveFeedback(null)
+                setMoveSource(source)
+              },
+              chooseDestination: (parent) => {
+                if (moveSource) void movePage(moveSource, parent)
+              },
+            }}
+          />
+          {typeof document !== 'undefined' && createPortal(
+            <DragOverlay dropAnimation={null}>
+              {dragName !== null && (
+                <div className="inline-flex max-w-56 items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground shadow-md">
+                  <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{dragName}</span>
+                </div>
+              )}
+            </DragOverlay>, document.body,
+          )}
+        </DndContext>
+      )}
+      {visible && open && moveFeedback?.status === 'moving' && (
+        <p role="status" className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          {t('common.saving')}
+        </p>
+      )}
+      {visible && open && moveFeedback?.status === 'failed' && (
+        <p role="alert" className="px-2 py-1 text-xs text-destructive">
+          {t('sidebar.tree.moveFailed', { name: moveFeedback.name })}
+        </p>
+      )}
+      {moveFeedback?.status === 'moved' && (
+        <p role="status" className="sr-only">
+          {t('sidebar.tree.moved', { name: moveFeedback.name, parent: moveFeedback.parent })}
+        </p>
+      )}
     </div>
   )
 }
@@ -71,6 +267,8 @@ interface BranchProps extends TreeProps {
   active: boolean
   revision: number
   depth: number
+  ancestors: readonly string[]
+  interaction: TreeInteraction
 }
 
 interface BranchContents {
@@ -80,7 +278,7 @@ interface BranchContents {
   failedPage?: number
 }
 
-function SidebarPageBranch({ id, parentId, active, revision, depth, ...tree }: BranchProps) {
+function SidebarPageBranch({ id, parentId, active, revision, depth, ancestors, interaction, ...tree }: BranchProps) {
   const { t } = useI18n()
   const { org, repo, operatorId } = tree
   const target = useMemo(() => ({ org, repo, operatorId }), [org, repo, operatorId])
@@ -131,7 +329,10 @@ function SidebarPageBranch({ id, parentId, active, revision, depth, ...tree }: B
     <div id={id} hidden={!active}>
       <ul role="list" className={depth < 6 ? 'ml-2.5 border-l border-border pl-1' : undefined}>
         {items.map((item) => (
-          <SidebarPageItem key={item.id} {...tree} item={item} active={active} revision={revision} depth={depth} />
+          <SidebarPageItem
+            key={item.id} {...tree} item={item} active={active} revision={revision} depth={depth}
+            ancestors={ancestors} interaction={interaction}
+          />
         ))}
         {loading && (
           <li>
@@ -161,41 +362,111 @@ function SidebarPageBranch({ id, parentId, active, revision, depth, ...tree }: B
   )
 }
 
-function SidebarPageItem({ item, active, revision, depth, ...tree }: TreeProps & {
+function SidebarPageItem({ item, active, revision, depth, ancestors, interaction, ...tree }: TreeProps & {
   item: LibraryDataTreeEntry
   active: boolean
   revision: number
   depth: number
+  ancestors: readonly string[]
+  interaction: TreeInteraction
 }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
   const id = useId()
   const name = item.name || t('common.untitled')
+  const open = interaction.opened.has(item.id)
   const current = tree.currentPageId === item.id
+  const disabled = !active || interaction.moving
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { moveSource } = interaction
+  const { attributes, listeners, isDragging, setNodeRef: setDragRef, setActivatorNodeRef } = useDraggable({
+    id: item.id,
+    data: { name },
+    disabled: disabled || Boolean(moveSource),
+  })
+  const { isOver, setNodeRef: setDropRef } = useDroppable({
+    id: item.id, data: { name, ancestors }, disabled: disabled || Boolean(moveSource),
+  })
+  const setRowRef = useCallback((node: HTMLDivElement | null) => {
+    setDragRef(node)
+    setDropRef(node)
+  }, [setDragRef, setDropRef])
+  const pageIcon = <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+  const pageLabel = <span className="truncate">{name}</span>
+  const pageActionsLabel = t('sidebar.tree.pageActions', { name })
+  const linkClass = `flex min-w-0 flex-1 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${tree.mobile ? 'h-10 text-sm' : 'h-7 text-xs'}`
   return (
     <li>
-      <div className="flex min-w-0 items-center">
+      <div
+        ref={setRowRef}
+        className={`flex min-w-0 items-center rounded-md ${isOver ? 'bg-primary/10 ring-2 ring-inset ring-primary' : ''} ${isDragging ? 'opacity-40' : ''}`}
+      >
         {item.hasChildren ? (
-          <BranchToggle name={name} open={open} controls={id} onClick={() => setOpen(!open)} />
+          <BranchToggle name={name} open={open} controls={id} onClick={() => interaction.toggle(item.id)} />
         ) : (
           <span className="w-5 shrink-0 max-md:w-8" aria-hidden="true" />
         )}
-        <Link
-          to="/$organization/$repository/data/$recordId"
-          params={{ organization: tree.org, repository: tree.repo, recordId: item.id }}
-          aria-current={current ? 'page' : undefined}
-          title={name}
-          onClick={(event) => {
-            if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) tree.onNavigate?.()
-          }}
-          className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${tree.mobile ? 'h-10 text-sm' : 'h-7 text-xs'} ${current ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'}`}
-        >
-          <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{name}</span>
-        </Link>
+        {moveSource ? (
+          <button
+            type="button"
+            disabled={disabled || !canDropOn(moveSource.id, item.id, ancestors)}
+            title={name}
+            className={`${linkClass} gap-1.5 px-1.5 text-muted-foreground enabled:hover:bg-muted enabled:hover:text-foreground disabled:opacity-50`}
+            onClick={() => interaction.chooseDestination({ id: item.id, name })}
+          >
+            {pageIcon}
+            {pageLabel}
+          </button>
+        ) : (
+          <div className={`flex min-w-0 flex-1 items-center rounded-md ${current ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'}`}>
+            <DropdownMenu open={active && menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={pageActionsLabel}
+                  title={pageActionsLabel}
+                  disabled={disabled}
+                  className={`flex shrink-0 items-center justify-center rounded-md enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-muted ${tree.mobile ? 'size-10' : 'h-7 w-6'}`}
+                >
+                  {pageIcon}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" sideOffset={4}>
+                <DropdownMenuItem onSelect={() => interaction.startMove({ id: item.id, name })}>
+                  {t('sidebar.tree.chooseDestination')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Link
+              ref={setActivatorNodeRef}
+              to="/$organization/$repository/data/$recordId"
+              params={{ organization: tree.org, repository: tree.repo, recordId: item.id }}
+              aria-current={current ? 'page' : undefined}
+              aria-describedby={disabled ? undefined : attributes['aria-describedby']}
+              aria-keyshortcuts={disabled ? undefined : 'Space'}
+              title={name}
+              draggable={false}
+              {...listeners}
+              onContextMenu={(event) => {
+                if (!disabled && !isDragging) {
+                  event.preventDefault()
+                  setMenuOpen(true)
+                }
+              }}
+              onClick={(event) => {
+                if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) tree.onNavigate?.()
+              }}
+              className={`${linkClass} pl-0.5 pr-1.5 [-webkit-touch-callout:none] hover:bg-muted hover:text-foreground`}
+            >
+              {pageLabel}
+            </Link>
+          </div>
+        )}
       </div>
       {item.hasChildren && (
-        <SidebarPageBranch {...tree} id={id} parentId={item.id} active={active && open} revision={revision} depth={depth + 1} />
+        <SidebarPageBranch
+          {...tree} id={id} parentId={item.id} active={active && open} revision={revision} depth={depth + 1}
+          ancestors={[...ancestors, item.id]} interaction={interaction}
+        />
       )}
     </li>
   )
