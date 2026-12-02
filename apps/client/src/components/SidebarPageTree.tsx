@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { moveLibraryDataToParent } from '../lib/libraryTable/childData'
 import { fetchLibraryDataTree, type LibraryDataTreeEntry } from '../lib/recordsApi'
+import { useSidebarTreeExpansion } from '../lib/ui/useSidebarPreferences'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 
 interface TreeProps {
@@ -84,15 +85,15 @@ function BranchToggle({ name, open, controls, onClick }: {
   )
 }
 
-export function SidebarRepositoryTree({ name, visible, children, ...tree }: TreeProps & {
+export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tree }: TreeProps & {
   name: string
   visible: boolean
   children: ReactNode
+  viewerId?: string
 }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState<boolean>()
+  const { open, opened, toggleRepository, updatePage } = useSidebarTreeExpansion({ ...tree, viewerId })
   const [revision, setRevision] = useState(0)
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [dragName, setDragName] = useState<string | null>(null)
   const [moveSource, setMoveSource] = useState<PageReference | null>(null)
   const [moveFeedback, setMoveFeedback] = useState<{
@@ -117,15 +118,6 @@ export function SidebarRepositoryTree({ name, visible, children, ...tree }: Tree
     }),
   )
 
-  const toggle = (pageId: string) => {
-    setOpened((current) => {
-      const next = new Set(current)
-      if (next.has(pageId)) next.delete(pageId)
-      else next.add(pageId)
-      return next
-    })
-  }
-
   const movePage = async (source: PageReference, destination: PageReference) => {
     if (moving.current) return
     const { name } = source
@@ -135,7 +127,7 @@ export function SidebarRepositoryTree({ name, visible, children, ...tree }: Tree
     setMoveFeedback({ status: 'moving', name, parent })
     try {
       await moveLibraryDataToParent({ org, repo, operatorId, databaseId }, source.id, parentId)
-      setOpened((current) => new Set([...current, parentId]))
+      updatePage(parentId, 'open')
       setMoveFeedback({ status: 'moved', name, parent })
     } catch {
       setMoveFeedback({ status: 'failed', name, parent })
@@ -176,7 +168,7 @@ export function SidebarRepositoryTree({ name, visible, children, ...tree }: Tree
       <div className="flex min-w-0 items-center">
         {visible && <BranchToggle name={name} open={Boolean(open)} controls={id} onClick={() => {
           setMoveSource(null)
-          setOpen(!open)
+          toggleRepository()
         }} />}
         <div className="min-w-0 flex-1">{children}</div>
       </div>
@@ -219,7 +211,7 @@ export function SidebarRepositoryTree({ name, visible, children, ...tree }: Tree
           <SidebarPageBranch
             {...tree} id={id} active={visible && open} revision={revision} depth={0} ancestors={[]}
             interaction={{
-              opened, toggle, moving: moveFeedback?.status === 'moving', moveSource,
+              opened, toggle: (pageId) => updatePage(pageId, 'toggle'), moving: moveFeedback?.status === 'moving', moveSource,
               startMove: (source) => {
                 setMoveFeedback(null)
                 setMoveSource(source)

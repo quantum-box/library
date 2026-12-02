@@ -181,6 +181,7 @@ export interface AppKitConfig {
     tableLayoutKeyPrefix: string
     /** The organization the sidebar was last narrowed to (or "all"). */
     selectedOrganizationKey: string
+    sidebarPreferencesKeyPrefix: string
   }
 }
 
@@ -686,5 +687,6 @@ export const appKitConfig: AppKitConfig = {
     localeKey: namespacedKey(appProfile.storageNamespace, 'locale'),
     tableLayoutKeyPrefix: namespacedKey(appProfile.storageNamespace, 'table-layout'),
     selectedOrganizationKey: namespacedKey(appProfile.storageNamespace, 'selected-organization'),
+    sidebarPreferencesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'sidebar'),
   },
 }
