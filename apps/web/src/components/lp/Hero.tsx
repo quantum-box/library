@@ -9,11 +9,10 @@ const copy = {
 		badge: 'Private Preview',
 		heading: ['A knowledge base', 'that grows with your team'],
 		primaryCta: 'Get started',
-		secondaryCta: 'Explore the product',
+		secondaryCta: 'See use cases',
 		tocTitle: 'Contents',
 		toc: [
 			{ href: '#features', label: 'Features' },
-			{ href: '#use-cases', label: 'Use cases' },
 			{ href: '#capabilities', label: 'Capabilities' },
 			{ href: '#challenges', label: 'Challenges & answers' },
 			{ href: '#pricing', label: 'Pricing' },
@@ -24,11 +23,10 @@ const copy = {
 		badge: 'プライベートプレビュー',
 		heading: ['チームとともに育つ、', '社内ナレッジ基盤'],
 		primaryCta: '導入を始める',
-		secondaryCta: 'プロダクトを知る',
+		secondaryCta: '活用例を見る',
 		tocTitle: '目次',
 		toc: [
 			{ href: '#features', label: '特徴' },
-			{ href: '#use-cases', label: '活用例' },
 			{ href: '#capabilities', label: '提供価値' },
 			{ href: '#challenges', label: '課題と解決' },
 			{ href: '#pricing', label: '料金' },
@@ -80,7 +78,7 @@ export function Hero({ lang }: { lang: LpLanguage }) {
 							<ArrowRight className='h-4 w-4' />
 						</a>
 						<a
-							href='#features'
+							href='#use-cases'
 							className='inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 px-6 py-3 text-sm font-medium text-slate-700 transition hover:border-slate-400 hover:text-slate-900'
 						>
 							{t.secondaryCta}

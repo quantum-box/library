@@ -8,6 +8,7 @@ const server = await createServer({
   configFile: false,
   root: fileURLToPath(app),
   appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
   resolve: { alias: { '@': fileURLToPath(new URL('src', app)) } },
   server: { middlewareMode: true, watch: null, ws: false },
 })

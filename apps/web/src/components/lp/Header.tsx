@@ -9,7 +9,6 @@ const copy = {
 		tagline: 'Knowledge OS',
 		nav: {
 			features: 'Features',
-			'use-cases': 'Use cases',
 			capabilities: 'Capabilities',
 			challenges: 'Challenges',
 			pricing: 'Pricing',
@@ -26,7 +25,6 @@ const copy = {
 		tagline: 'ナレッジOS',
 		nav: {
 			features: '特徴',
-			'use-cases': '活用例',
 			capabilities: '提供価値',
 			challenges: '課題と解決',
 			pricing: '料金',
@@ -44,7 +42,7 @@ const copy = {
 	{
 		tagline: string
 		nav: Record<
-			'features' | 'use-cases' | 'capabilities' | 'challenges' | 'pricing' | 'roadmap',
+			'features' | 'capabilities' | 'challenges' | 'pricing' | 'roadmap',
 			string
 		>
 		login: string
@@ -55,7 +53,6 @@ const copy = {
 
 const navOrder = [
 	'features',
-	'use-cases',
 	'capabilities',
 	'challenges',
 	'pricing',
