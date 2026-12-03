@@ -1,4 +1,6 @@
 import type { LibraryRepoTarget } from './libraryDataCrud'
+import { appKitConfig } from '../../app/kitConfig'
+import { shareableUrl } from '../shareUrl'
 
 export interface ChildPageLink {
   href: string
@@ -15,6 +17,36 @@ export function childPageLinkBlock(page: ChildPageLink) {
       content: [{ type: 'text' as const, text: page.name, styles: {} }],
     }],
   }
+}
+
+export function repositoryPagePath({ org, repo }: Pick<LibraryRepoTarget, 'org' | 'repo'>) {
+  return `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/data/`
+}
+
+const pagePathPattern = /^\/[^/?#\\]+\/[^/?#\\]+\/data\/([A-Za-z0-9_-]+)$/
+
+export function repositoryDataId(path: string | null | undefined, dataPath?: string) {
+  if (!path || (dataPath && !path.startsWith(dataPath))) return
+  return path.match(pagePathPattern)?.[1]
+}
+
+export function pastedRepositoryDataId(
+  text: string,
+  target: Pick<LibraryRepoTarget, 'org' | 'repo'>,
+  currentHref: string,
+) {
+  if (/\s/.test(text) || !/^(?:https?:\/\/|\/(?![\\/]))/i.test(text)) return
+  const current = new URL(shareableUrl(currentHref))
+  const url = URL.canParse(text, current) ? new URL(text, current) : undefined
+  if (!url || url.username || url.password ||
+    (url.origin !== current.origin && url.origin !== new URL(appKitConfig.app.publicOrigin).origin)) return
+
+  const path = url.pathname.replace(/\/$/, '')
+  if (url.searchParams.get('database') === `${target.org}/${target.repo}`) {
+    const legacyId = path.match(/^\/databases\/([A-Za-z0-9_-]+)$/)?.[1]
+    if (legacyId) return legacyId
+  }
+  return repositoryDataId(path, repositoryPagePath(target))
 }
 
 type RichTextDocument = unknown[] | ({ blocks: unknown[] } & Record<string, unknown>)

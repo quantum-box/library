@@ -7,6 +7,7 @@ import {
   type ExtensionOptions,
 } from '@blocknote/core'
 import { attachChildPagePreview } from './childPagePreview'
+import { repositoryDataId } from '../../lib/libraryTable/childPageLink'
 
 export type WatchChildPageTitle = (href: string, showTitle: (title: string) => void) => (() => void) | undefined
 
@@ -47,7 +48,7 @@ export const paragraphBlock = createBlockSpec<'paragraph', typeof paragraphConfi
       const [link] = block.content
       if (
         this.renderType !== 'nodeView' || !block.props.childPage || block.content.length !== 1 ||
-        !link || !isLinkInlineContent(link) || !/^\/[^/?#]+\/[^/?#]+\/data\/data_[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(link.href)
+        !link || !isLinkInlineContent(link) || !repositoryDataId(link.href)
       ) {
         return view
       }
