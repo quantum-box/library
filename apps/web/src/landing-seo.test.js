@@ -9,11 +9,20 @@ function request(path, host = 'planet-library.txcloud.app') {
   return new Request(pagesOrigin + path, { headers: { 'X-Forwarded-Host': host } })
 }
 
+const indexablePaths = [
+  '/',
+  '/en/',
+  '/sitemap.xml',
+  '/favicon.ico',
+  '/brand/planet-library-share-ja.png',
+  '/brand/planet-library-share-en.png',
+]
+
 const env = {
   ASSETS: {
     fetch(assetRequest) {
       const path = new URL(assetRequest.url).pathname
-      const status = ['/', '/en/', '/app', '/sitemap.xml'].includes(path) ? 200 : 404
+      const status = [...indexablePaths, '/app'].includes(path) ? 200 : 404
       return new Response(path, {
         status,
         headers: { 'X-Robots-Tag': 'noindex', 'Content-Type': 'text/html' },
@@ -38,7 +47,7 @@ describe('public landing SEO', () => {
     expect(renderSitemap()).toContain(`<loc>${publicOrigin + path}</loc>`)
   })
 
-  it.each(['/', '/en/', '/sitemap.xml'])('replaces Pages preview noindex on the public host for %s', async path => {
+  it.each(indexablePaths)('replaces Pages preview noindex on the public host for %s', async path => {
     const response = await worker.fetch(request(path), env)
     expect(response.status).toBe(200)
     expect(response.headers.get('X-Robots-Tag')).toBe('index, follow, max-image-preview:large')

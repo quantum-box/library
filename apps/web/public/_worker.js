@@ -1,4 +1,12 @@
 const publicHost = 'planet-library.txcloud.app'
+const indexablePaths = new Set([
+  '/',
+  '/en/',
+  '/sitemap.xml',
+  '/favicon.ico',
+  '/brand/planet-library-share-ja.png',
+  '/brand/planet-library-share-en.png',
+])
 const standaloneAppRoutes = new Set([
   '/sign_in',
   '/sign_up',
@@ -58,8 +66,7 @@ export default {
     }
 
     const response = await env.ASSETS.fetch(request)
-    const isLandingAsset = path === '/' || path === '/en/' || path === '/sitemap.xml'
-    if (isPublicHost && isLandingAsset && (response.ok || response.status === 304)) {
+    if (isPublicHost && indexablePaths.has(path) && (response.ok || response.status === 304)) {
       return withRobots(response, 'index, follow, max-image-preview:large')
     }
     if (!isPublicHost || response.status === 404) {
