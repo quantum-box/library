@@ -4,6 +4,11 @@ import { createServer } from 'vite'
 
 const app = new URL('../', import.meta.url)
 const dist = new URL('dist/', app)
+const verification = process.env.VITE_GOOGLE_SITE_VERIFICATION?.trim()
+if (verification && !/^[A-Za-z0-9_-]+$/.test(verification)) {
+  throw new Error('VITE_GOOGLE_SITE_VERIFICATION must contain only the Google verification value')
+}
+
 const server = await createServer({
   configFile: false,
   root: fileURLToPath(app),
@@ -26,12 +31,16 @@ try {
   for (const lang of landingLanguages) {
     const directory = new URL(landingPages[lang].path.slice(1), dist)
     const { body, head } = renderLanding(lang)
+    const metadata =
+      lang === 'ja' && verification
+        ? `${head}\n    <meta name="google-site-verification" content="${verification}" />`
+        : head
     await mkdir(directory, { recursive: true })
     await writeFile(
       new URL('index.html', directory),
       template
         .replace('<html lang="ja">', `<html lang="${lang}">`)
-        .replace('<!-- landing-metadata -->', () => head)
+        .replace('<!-- landing-metadata -->', () => metadata)
         .replace('<div id="root"></div>', () => `<div id="root">${body}</div>`),
     )
   }
