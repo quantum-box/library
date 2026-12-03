@@ -1,6 +1,11 @@
 import { configuredLibraryApiBaseUrl } from './libraryGraphql'
 import type { MessageKey } from '../i18n'
 
+const libraryGuideBaseUrl = 'https://planetlibrary.txcloud.app/public/library/userguide'
+
+export const libraryUserGuideUrl = `${libraryGuideBaseUrl}/data_01m8y9kdh4ap946svf38fvc27x`
+export const libraryMcpGuideUrl = `${libraryGuideBaseUrl}/data_01m8y9k4nkcajx2vde6zr6vda4`
+
 /**
  * The user guide, which explains what the API reference cannot: how to
  * issue a key, what it is scoped to, and why GraphQL needs an operator

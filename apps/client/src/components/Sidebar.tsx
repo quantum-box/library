@@ -89,6 +89,7 @@ import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
+import { SidebarGuideLinks } from './SidebarGuideLinks'
 import { SidebarRepositoryTree } from './SidebarPageTree'
 import { useDialogFocus } from './useDialogFocus'
 
@@ -850,7 +851,8 @@ export function Sidebar() {
               </div>
             </div>
 
-            <div className="shrink-0 border-t border-border p-2">
+            <div className="flex shrink-0 flex-col gap-2 border-t border-border p-2">
+              <SidebarGuideLinks mobile />
               <Button
                 variant="primary"
                 size="sm"
@@ -1218,6 +1220,7 @@ export function Sidebar() {
           </SidebarSection>
 
           <SidebarFooter className="pt-2">
+            <SidebarGuideLinks />
             <AccountMenu />
           </SidebarFooter>
         </NativeSidebar>

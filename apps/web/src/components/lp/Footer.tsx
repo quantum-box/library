@@ -1,5 +1,5 @@
 import type { LpLanguage } from '@/app/lp'
-import { LIBRARY_APP_URL } from './links'
+import { LIBRARY_APP_URL, LIBRARY_MCP_GUIDE_URL, LIBRARY_USER_GUIDE_URL } from './links'
 import { ArrowRight, ExternalLink } from 'lucide-react'
 import { PlanetMark } from './PlanetMark'
 
@@ -14,8 +14,10 @@ type FooterContent = {
 	primaryCta: string
 	secondaryCta: string
 	columnLibraryTitle: string
+	columnResourcesTitle: string
 	columnQuantumTitle: string
 	chapters: FooterLink[]
+	resourceLinks: FooterLink[]
 	quantumLinks: FooterLink[]
 	brandTagline: string
 	summaryLine: string
@@ -30,6 +32,7 @@ const copy: Record<LpLanguage, FooterContent> = {
 		primaryCta: 'Start with Library',
 		secondaryCta: 'Talk to Quantum Box',
 		columnLibraryTitle: 'Contents',
+		columnResourcesTitle: 'Resources',
 		columnQuantumTitle: 'Quantum Box',
 		chapters: [
 			{ label: 'Features', href: '#features' },
@@ -37,6 +40,10 @@ const copy: Record<LpLanguage, FooterContent> = {
 			{ label: 'Challenges', href: '#challenges' },
 			{ label: 'Pricing', href: '#pricing' },
 			{ label: 'Roadmap', href: '#roadmap' },
+		],
+		resourceLinks: [
+			{ label: 'Library User Guide', href: LIBRARY_USER_GUIDE_URL },
+			{ label: 'MCP Setup Guide', href: LIBRARY_MCP_GUIDE_URL },
 		],
 		quantumLinks: [
 			{ label: 'Corporate site', href: 'https://www.quantum-box.com/' },
@@ -62,6 +69,7 @@ const copy: Record<LpLanguage, FooterContent> = {
 		primaryCta: '導入を始める',
 		secondaryCta: 'Quantum Box に相談する',
 		columnLibraryTitle: '目次',
+		columnResourcesTitle: '使い方',
 		columnQuantumTitle: 'Quantum Box',
 		chapters: [
 			{ label: '特徴', href: '#features' },
@@ -69,6 +77,10 @@ const copy: Record<LpLanguage, FooterContent> = {
 			{ label: '課題と解決', href: '#challenges' },
 			{ label: '料金', href: '#pricing' },
 			{ label: 'ロードマップ', href: '#roadmap' },
+		],
+		resourceLinks: [
+			{ label: 'Library ユーザーガイド', href: LIBRARY_USER_GUIDE_URL },
+			{ label: 'MCP 接続手順', href: LIBRARY_MCP_GUIDE_URL },
 		],
 		quantumLinks: [
 			{ label: '企業サイト', href: 'https://www.quantum-box.com/' },
@@ -194,7 +206,7 @@ export function Footer({ lang }: { lang: LpLanguage }) {
 			</section>
 
 			<footer className='border-t border-slate-200 bg-white'>
-				<div className='mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-[1.3fr_0.85fr_0.85fr] lg:px-8'>
+				<div className='mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-[1.3fr_0.85fr_1fr_0.85fr] lg:px-8'>
 					<div>
 						<div className='flex items-center gap-2.5'>
 							<span className='flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-white'>
@@ -238,26 +250,31 @@ export function Footer({ lang }: { lang: LpLanguage }) {
 						</ol>
 					</nav>
 
-					<nav aria-label={t.columnQuantumTitle}>
-						<p className='font-mono text-[10px] uppercase tracking-[0.25em] text-slate-400'>
-							{t.columnQuantumTitle}
-						</p>
-						<ul className='mt-4 space-y-2.5'>
-							{t.quantumLinks.map(link => (
-								<li key={link.href}>
-									<a
-										href={link.href}
-										target='_blank'
-										rel='noreferrer'
-										className='group inline-flex items-center gap-1.5 text-sm text-slate-600 transition-colors hover:text-slate-900'
-									>
-										{link.label}
-										<ExternalLink className='h-3 w-3 text-slate-300 transition-colors group-hover:text-slate-400' />
-									</a>
-								</li>
-							))}
-						</ul>
-					</nav>
+					{[
+						{ title: t.columnResourcesTitle, links: t.resourceLinks },
+						{ title: t.columnQuantumTitle, links: t.quantumLinks },
+					].map(({ title, links }) => (
+						<nav key={title} aria-label={title}>
+							<p className='font-mono text-[10px] uppercase tracking-[0.25em] text-slate-400'>
+								{title}
+							</p>
+							<ul className='mt-4 space-y-2.5'>
+								{links.map(link => (
+									<li key={link.href}>
+										<a
+											href={link.href}
+											target='_blank'
+											rel='noreferrer'
+											className='group inline-flex items-center gap-1.5 text-sm text-slate-600 transition-colors hover:text-slate-900'
+										>
+											{link.label}
+											<ExternalLink className='h-3 w-3 shrink-0 text-slate-300 transition-colors group-hover:text-slate-400' />
+										</a>
+									</li>
+								))}
+							</ul>
+						</nav>
+					))}
 				</div>
 
 				<div className='border-t border-slate-200'>
