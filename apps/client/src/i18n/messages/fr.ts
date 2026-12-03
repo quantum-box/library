@@ -179,6 +179,8 @@ export const fr: LocaleMessages = {
   'sidebar.nav.allData': 'Toutes les données',
   'sidebar.nav.askLibrary': 'Demander à Library',
   'sidebar.nav.syncStatus': 'État de synchronisation',
+  'sidebar.footer.userGuide': 'Guide d’utilisation de Library',
+  'sidebar.footer.mcpGuide': 'Connexion à MCP',
   'sidebar.connection.synced': 'Synchronisé',
   'sidebar.connection.connecting': 'Connexion',
   'sidebar.connection.offline': 'Hors ligne',

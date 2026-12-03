@@ -179,6 +179,8 @@ export const ptBR: LocaleMessages = {
   'sidebar.nav.allData': 'Todos os dados',
   'sidebar.nav.askLibrary': 'Perguntar ao Library',
   'sidebar.nav.syncStatus': 'Status da sincronização',
+  'sidebar.footer.userGuide': 'Guia do usuário do Library',
+  'sidebar.footer.mcpGuide': 'Como conectar ao MCP',
   'sidebar.connection.synced': 'Sincronizado',
   'sidebar.connection.connecting': 'Conectando',
   'sidebar.connection.offline': 'Offline',

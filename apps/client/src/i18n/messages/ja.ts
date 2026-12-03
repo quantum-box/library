@@ -182,6 +182,8 @@ export const ja: LocaleMessages = {
   'sidebar.nav.allData': 'すべてのデータ',
   'sidebar.nav.askLibrary': 'Library に質問',
   'sidebar.nav.syncStatus': '同期状況',
+  'sidebar.footer.userGuide': 'Library ユーザーガイド',
+  'sidebar.footer.mcpGuide': 'MCP 接続手順',
   'sidebar.connection.synced': '同期済み',
   'sidebar.connection.connecting': '接続中',
   'sidebar.connection.offline': 'オフライン',
