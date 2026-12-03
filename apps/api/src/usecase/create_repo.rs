@@ -246,6 +246,33 @@ impl CreateRepoInputPort for CreateRepo {
             vec![],
             vec![], // tags
         );
+        if !matches!(input.backend, crate::domain::RepoBackend::Database) {
+            if input.database_id.is_some() {
+                return Err(errors::Error::bad_request(
+                    "A database ID requires the Library database backend",
+                ));
+            }
+            match &input.backend {
+                crate::domain::RepoBackend::CloudflareArtifacts => {
+                    crate::repo_backend::artifacts::Artifacts::from_env()?;
+                }
+                crate::domain::RepoBackend::DataPlatform {
+                    dataset_id,
+                    version_id,
+                } => {
+                    crate::repo_backend::data_platform::DataPlatform::new(
+                        &self.sdk, &scope,
+                    )
+                    .describe(dataset_id, version_id)
+                    .await?;
+                }
+                crate::domain::RepoBackend::Database => unreachable!(),
+            }
+            let repo = repo.with_backend(input.backend.clone());
+            ensure_creator_owner_access(&input, &repo).await?;
+            self.repo_repository.save(&repo).await?;
+            return Ok(repo);
+        }
         let database = self
             .database_client
             .create_database()
@@ -477,6 +504,7 @@ mod tests {
             description: None,
             database_id: None,
             skip_sample_data: true,
+            backend: Default::default(),
         };
         let repo = Repo::create(
             &repo_id,

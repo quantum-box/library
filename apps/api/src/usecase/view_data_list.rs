@@ -101,7 +101,7 @@ impl ViewDataListInputPort for ViewDataList {
             .await?;
         }
 
-        let database_id = repo.databases().first().unwrap().clone();
+        let database_id = repo.first_database_id()?.clone();
         let find_all_properties = self.database.find_all_properties();
         let search_data = self.database.search_data();
         let search_input = database_manager::SearchDataInputData {

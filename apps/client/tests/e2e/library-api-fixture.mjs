@@ -270,6 +270,7 @@ function resetState() {
   state = {
     repository: clone(repositoryTemplate),
     relationRepository: clone(relationRepositoryTemplate),
+    externalRepositories: [],
     properties: clone(propertyTemplates),
     relationProperties: [
       { id: 'people-identifier', name: 'Identifier', typ: 'Id', meta: { autoGenerate: true } },
@@ -336,6 +337,7 @@ function publicRepository(repository = state.repository) {
   return {
     id: repository.id,
     databases: repository.databases,
+    backendKind: repository.backend?.kind ?? 'DATABASE',
     username: repository.username,
     name: repository.name,
     description: repository.description,
@@ -345,6 +347,7 @@ function publicRepository(repository = state.repository) {
 function restRepository(repository = state.repository) {
   return {
     ...publicRepository(repository),
+    backend_kind: repository.backend?.kind.toLowerCase() ?? 'database',
     organization_id: 'org-1',
     org_username: 'quantum-box',
   }
@@ -555,6 +558,15 @@ function graphqlResponse(query, variables) {
 
   if (query.includes('LibraryClientCreateRepository')) {
     const input = variables.input ?? {}
+    if (input.backend && input.backend.kind !== 'DATABASE') {
+      const repository = {
+        id: randomUUID(), username: input.repoUsername, name: input.repoName,
+        isPublic: input.isPublic, description: input.description,
+        backend: input.backend, markdown: {}, head: null,
+      }
+      state.externalRepositories.push(repository)
+      return { createRepo: { ...publicRepository(repository), orgUsername: input.orgUsername, isPublic: repository.isPublic } }
+    }
     if (state.adoptedOrganizationEnabled && input.orgUsername === 'adopted') {
       const repository = { id: `repo-${Date.now()}`, username: input.repoUsername, name: input.repoName, description: input.description ?? null, isPublic: input.isPublic ?? false }
       state.adoptedRepositories.push(repository)
@@ -590,6 +602,7 @@ function graphqlResponse(query, variables) {
             repos: [
               ...(state.repository ? [publicRepository()] : []),
               publicRepository(state.relationRepository),
+              ...state.externalRepositories.map(publicRepository),
             ],
           }
         : null,
@@ -836,6 +849,7 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, [
         ...(state.repository ? [restRepository()] : []),
         restRepository(state.relationRepository),
+        ...state.externalRepositories.map(restRepository),
       ])
       return
     }
@@ -874,6 +888,48 @@ const server = createServer(async (request, response) => {
       }
       sendJson(response, 200, { data })
       return
+    }
+
+    const providerRoute = url.pathname.match(/^\/v1beta\/repos\/quantum-box\/([^/]+)\/(markdown(?:\/file)?|dataset(?:\/preview)?)$/)
+    if (providerRoute) {
+      const [, slug, route] = providerRoute
+      const repository = state.externalRepositories.find((entry) => entry.username === slug)
+      if (!repository) {
+        sendJson(response, 404, { message: 'Repository not found' })
+        return
+      }
+      if (route === 'markdown' && request.method === 'GET') {
+        sendJson(response, 200, { head: repository.head, paths: Object.keys(repository.markdown) })
+        return
+      }
+      if (route === 'markdown/file' && request.method === 'PUT') {
+        const input = await readJson(request)
+        if (input.expected_head !== repository.head) {
+          sendJson(response, 409, { message: 'Git branch changed' })
+          return
+        }
+        repository.markdown[input.path] = input.markdown
+        repository.head = randomUUID().replaceAll('-', '') + 'deadbeef'
+        sendJson(response, 200, { head: repository.head, markdown: input.markdown })
+        return
+      }
+      if (route === 'markdown/file' && request.method === 'GET') {
+        const markdown = repository.markdown[url.searchParams.get('path')]
+        sendJson(response, markdown === undefined ? 404 : 200, { head: repository.head, markdown })
+        return
+      }
+      const schema = { columns: [{ name: 'product', type: 'string', nullable: false }] }
+      if (route === 'dataset' && request.method === 'GET') {
+        sendJson(response, 200, {
+          dataset: { id: repository.backend.datasetId, name: 'Product catalogue' },
+          version: repository.backend.versionId, row_count: 1, sql_dialect: 'duckdb', schema,
+        })
+        return
+      }
+      if (route === 'dataset/preview' && request.method === 'POST') {
+        sendJson(response, 200, { schema, rows: [['Green tea']], truncated: false })
+        return
+      }
     }
 
     const liveMatch = url.pathname.match(/^\/v1beta\/repos\/([^/]+)\/([^/]+)\/data\/([^/]+)\/live\/(authorize|checkpoint)$/)

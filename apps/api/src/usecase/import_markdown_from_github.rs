@@ -149,6 +149,7 @@ impl ImportMarkdownFromGitHubInputPort for ImportMarkdownFromGitHub {
                         input.github_repo
                     )),
                     skip_sample_data: true,
+                    backend: Default::default(),
                 })
                 .await?;
             new_repo.id().to_string()

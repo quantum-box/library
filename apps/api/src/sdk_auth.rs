@@ -525,7 +525,7 @@ pub async fn caller_token_middleware(
 }
 
 /// The caller credential of the request currently being handled, if any.
-fn request_caller_token() -> Option<String> {
+pub(crate) fn request_caller_token() -> Option<String> {
     REQUEST_CALLER_TOKEN
         .try_with(|token| token.clone())
         .ok()
@@ -655,6 +655,10 @@ impl SdkAuthApp {
             operator_id: self.default_operator_id.clone(),
             auth_token: self.service_auth_token.clone(),
         }
+    }
+
+    pub(crate) fn base_url(&self) -> &str {
+        &self.base_url
     }
 
     // ---- SDK Configuration builders ----

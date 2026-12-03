@@ -98,7 +98,7 @@ impl SearchDataInputPort for SearchData {
             .find_all_properties()
             .execute(FindAllPropertiesInputData {
                 tenant_id: org.id().clone(),
-                database_id: repo.databases().first().unwrap().clone(),
+                database_id: repo.first_database_id()?.clone(),
             })
             .await?;
         let (data, paginator) = self

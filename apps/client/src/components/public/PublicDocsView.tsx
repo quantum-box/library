@@ -1,3 +1,4 @@
+import { ExternalRepositoryView } from '../ExternalRepositoryView'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
@@ -95,6 +96,9 @@ function RepositoryGate(props: Props) {
         />
       </>
     )
+  if (state.profile.backendKind === 'CLOUDFLARE_ARTIFACTS' || state.profile.backendKind === 'DATA_PLATFORM') {
+    return <ExternalRepositoryView {...props} kind={state.profile.backendKind} anonymous />
+  }
   return <DocsReader {...props} profile={state.profile} />
 }
 

@@ -243,6 +243,7 @@ input CreateRepoInput {
 	"""
 	databaseId: String
 	description: String
+	backend: RepoBackendInput
 }
 
 input CreateSourceInput {
@@ -2206,6 +2207,7 @@ type Repo {
 	"""
 	isPublic: Boolean!
 	databases: [String!]!
+	backendKind: RepoBackendKind!
 	tags: [String!]!
 	dataList(pageSize: Int, page: Int): DataList!
 	"""
@@ -2236,6 +2238,18 @@ type Repo {
 	repository.
 	"""
 	members: [RepoMember!]!
+}
+
+input RepoBackendInput {
+	kind: RepoBackendKind!
+	datasetId: String
+	versionId: String
+}
+
+enum RepoBackendKind {
+	DATABASE
+	CLOUDFLARE_ARTIFACTS
+	DATA_PLATFORM
 }
 
 """

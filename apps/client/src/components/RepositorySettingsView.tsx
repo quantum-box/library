@@ -50,12 +50,14 @@ interface RepositorySettingsViewProps {
   organization: string
   repository: string
   operatorId?: string
+  externalRepository?: boolean
   onDeleteRepository: () => Promise<void>
 }
 
 function DeleteRepositoryDialog({
   open,
   repositoryPath,
+  externalRepository,
   confirmation,
   busy,
   error,
@@ -65,6 +67,7 @@ function DeleteRepositoryDialog({
 }: {
   open: boolean
   repositoryPath: string
+  externalRepository: boolean
   confirmation: string
   busy: boolean
   error: string | null
@@ -83,7 +86,7 @@ function DeleteRepositoryDialog({
         <DialogHeader>
           <DialogTitle>{t('repoSettings.deleteRepositoryTitle')}</DialogTitle>
           <DialogDescription>
-            {t('repoSettings.deleteRepositoryDescription', { path: repositoryPath })}
+            {t(externalRepository ? 'repoBackend.removeFromLibrary' : 'repoSettings.deleteRepositoryDescription', { path: repositoryPath })}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-1.5">
@@ -199,6 +202,7 @@ export function RepositorySettingsView({
   organization,
   repository,
   operatorId,
+  externalRepository = false,
   onDeleteRepository,
 }: RepositorySettingsViewProps) {
   const { t, tPlural } = useI18n()
@@ -399,7 +403,7 @@ export function RepositorySettingsView({
         </Button>
       </header>
 
-      <RepositoryTabs organization={organization} repository={repository} active="settings" />
+      <RepositoryTabs organization={organization} repository={repository} active="settings" externalRepository={externalRepository} />
 
       {/* Only the body waits on the read: the header and the section strip
           stay put so switching tabs never blanks the whole screen. */}
@@ -422,13 +426,13 @@ export function RepositorySettingsView({
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-xl font-semibold tracking-tight">{t('repoSettings.title')}</h1>
-                  <Badge variant="neutral">
+                  {!externalRepository ? <Badge variant="neutral">
                     {tPlural('repoSettings.propertyCount', settings.properties.length)}
-                  </Badge>
+                  </Badge> : null}
                 </div>
-                <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                  {t('repoSettings.subtitle')}
-                </p>
+                {!externalRepository ? (
+                  <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{t('repoSettings.subtitle')}</p>
+                ) : null}
               </div>
               <span className="font-mono text-2xs text-subtle-foreground">
                 {settings.repository.id}
@@ -553,7 +557,7 @@ export function RepositorySettingsView({
                 </form>
               </section>
 
-              <RepositoryPropertiesSection
+              {!externalRepository ? <RepositoryPropertiesSection
                 target={target}
                 properties={settings.properties}
                 readOnly={writePermissionDenied}
@@ -565,23 +569,25 @@ export function RepositorySettingsView({
                   setNotice(message)
                 }}
                 onPermissionDenied={() => setWritePermissionDenied(true)}
-              />
+              /> : null}
             </div>
 
             <RepositoryAccessSection target={target} repositoryId={settings.repository.id} />
 
-            <ExternalSyncSection
-              repositoryId={settings.repository.id}
-              operatorId={operatorId}
-              readOnly={writePermissionDenied}
-            />
+            {!externalRepository ? <>
+              <ExternalSyncSection
+                repositoryId={settings.repository.id}
+                operatorId={operatorId}
+                readOnly={writePermissionDenied}
+              />
 
-            <RichTextTemplatesSection
-              key={repositoryScopeKey}
-              target={target}
-              readOnly={writePermissionDenied}
-              onPermissionDenied={markWritePermissionDenied}
-            />
+              <RichTextTemplatesSection
+                key={repositoryScopeKey}
+                target={target}
+                readOnly={writePermissionDenied}
+                onPermissionDenied={markWritePermissionDenied}
+              />
+            </> : null}
 
             <section
               className="mt-5 overflow-hidden rounded-lg border border-destructive/40 bg-background shadow-soft"
@@ -597,7 +603,7 @@ export function RepositorySettingsView({
                 <div>
                   <p className="text-sm font-medium">{t('repoSettings.deleteRepository')}</p>
                   <p className="mt-0.5 max-w-2xl text-xs leading-5 text-muted-foreground">
-                    {t('repoSettings.deleteRepositorySummary')}
+                    {externalRepository ? t('repoBackend.removeFromLibrary', { path: repositoryPath }) : t('repoSettings.deleteRepositorySummary')}
                   </p>
                 </div>
                 <Button
@@ -623,6 +629,7 @@ export function RepositorySettingsView({
       <DeleteRepositoryDialog
         open={deleteDialogOpen}
         repositoryPath={repositoryPath}
+        externalRepository={externalRepository}
         confirmation={deleteConfirmation}
         busy={deleteBusy || metadataBusy}
         error={deleteError}

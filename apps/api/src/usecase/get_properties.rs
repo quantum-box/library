@@ -72,6 +72,10 @@ impl GetPropertiesInputPort for GetProperties {
             .await?;
         }
 
+        if repo.backend().kind() != crate::domain::RepoBackendKind::Database
+        {
+            return Ok(Vec::new());
+        }
         let (_, properties) = self
             .database
             .get_database_definition_usecase()
@@ -81,12 +85,7 @@ impl GetPropertiesInputPort for GetProperties {
                     multi_tenancy: input.multi_tenancy,
 
                     tenant_id: org.id(),
-                    database_id: &repo
-                        .databases()
-                        .first()
-                        .unwrap()
-                        .clone()
-                        .parse()?,
+                    database_id: repo.first_database_id()?,
                 },
             )
             .await?;

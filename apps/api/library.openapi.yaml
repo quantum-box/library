@@ -56,6 +56,23 @@ components:
       required:
       - new_username
       type: object
+    Column:
+      properties:
+        description:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        nullable:
+          type: boolean
+        type:
+          type: string
+      required:
+      - name
+      - type
+      - nullable
+      type: object
     ComputedResult:
       oneOf:
       - properties:
@@ -139,6 +156,10 @@ components:
       type: object
     CreateRepoRequest:
       properties:
+        backend:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/RepoBackend'
         database_id:
           type:
           - string
@@ -407,6 +428,66 @@ components:
       required:
       - items
       - paginator
+      type: object
+    Dataset:
+      properties:
+        dataset:
+          $ref: '#/components/schemas/DatasetSummary'
+        row_count:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        schema:
+          $ref: '#/components/schemas/Schema'
+        sql_dialect: {}
+        version:
+          type: string
+      required:
+      - dataset
+      - version
+      - schema
+      type: object
+    DatasetRows:
+      properties:
+        read_versions:
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+          type: object
+        rows:
+          items:
+            items: {}
+            type: array
+          type: array
+        schema:
+          $ref: '#/components/schemas/Schema'
+        truncated:
+          type: boolean
+      required:
+      - schema
+      - rows
+      - truncated
+      - read_versions
+      type: object
+    DatasetSummary:
+      properties:
+        description:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        name:
+          type: string
+        updated_at:
+          type: string
+      required:
+      - id
+      - name
+      - updated_at
       type: object
     GlobalIdMappingResponse:
       properties:
@@ -820,6 +901,29 @@ components:
       - latitude
       - longitude
       type: object
+    MarkdownFile:
+      properties:
+        head:
+          type: string
+        markdown:
+          type: string
+      required:
+      - head
+      - markdown
+      type: object
+    MarkdownTree:
+      properties:
+        head:
+          type:
+          - string
+          - 'null'
+        paths:
+          items:
+            type: string
+          type: array
+      required:
+      - paths
+      type: object
     NutrientResponse:
       properties:
         basis:
@@ -1230,8 +1334,49 @@ components:
       - value
       - unit
       type: object
+    RepoBackend:
+      description: Library owns the Repo identity. The selected backend owns its content.
+      oneOf:
+      - properties:
+          kind:
+            enum:
+            - database
+            type: string
+        required:
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - cloudflare_artifacts
+            type: string
+        required:
+        - kind
+        type: object
+      - properties:
+          dataset_id:
+            type: string
+          kind:
+            enum:
+            - data_platform
+            type: string
+          version_id:
+            type: string
+        required:
+        - dataset_id
+        - version_id
+        - kind
+        type: object
+    RepoBackendKind:
+      enum:
+      - database
+      - cloudflare_artifacts
+      - data_platform
+      type: string
     RepoResponse:
       properties:
+        backend_kind:
+          $ref: '#/components/schemas/RepoBackendKind'
         description:
           type:
           - string
@@ -1276,6 +1421,31 @@ components:
       - outcomes
       - records_scanned
       - records_truncated
+      type: object
+    SaveMarkdown:
+      properties:
+        create:
+          type: boolean
+        expected_head:
+          type:
+          - string
+          - 'null'
+        markdown:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - markdown
+      type: object
+    Schema:
+      properties:
+        columns:
+          items:
+            $ref: '#/components/schemas/Column'
+          type: array
+      required:
+      - columns
       type: object
     SearchDataQuery:
       properties:
@@ -3209,6 +3379,50 @@ paths:
         Create the record at `data_id`, or apply the payload to the one already
         there.
       tags: []
+  /v1beta/repos/{org}/{repo}/dataset:
+    get:
+      operationId: describe_dataset
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+      tags: []
+  /v1beta/repos/{org}/{repo}/dataset/preview:
+    post:
+      operationId: preview_dataset
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRows'
+          description: ''
+      tags: []
   /v1beta/repos/{org}/{repo}/glossary:
     get:
       operationId: get_glossary
@@ -3428,6 +3642,84 @@ paths:
         '404':
           description: Organization or repository not found
       summary: '`PUT /v1beta/repos/:org/:repo/languages`'
+      tags: []
+  /v1beta/repos/{org}/{repo}/markdown:
+    get:
+      operationId: list_markdown
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownTree'
+          description: ''
+      tags: []
+  /v1beta/repos/{org}/{repo}/markdown/file:
+    get:
+      operationId: read_markdown
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownFile'
+          description: ''
+      tags: []
+    put:
+      operationId: save_markdown
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveMarkdown'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownFile'
+          description: ''
+        '409':
+          description: Branch changed or the file path is occupied
       tags: []
   /v1beta/repos/{org}/{repo}/properties:
     get:

@@ -386,6 +386,7 @@ pub struct CreateRepoInputData<'a> {
     /// TODO: add English documentation
     /// TODO: add English documentation
     pub skip_sample_data: bool,
+    pub backend: crate::domain::RepoBackend,
 }
 
 /// TODO: add English documentation

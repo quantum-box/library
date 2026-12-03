@@ -11,6 +11,7 @@ pub mod error;
 pub mod handler;
 mod interface_adapter;
 mod oauth_bootstrap;
+mod repo_backend;
 mod router;
 pub mod sdk_auth;
 mod sentry_context;

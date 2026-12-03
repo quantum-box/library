@@ -18,6 +18,7 @@ pub struct RepoRow {
     username: String,
     description: Option<String>,
     is_public: i8,
+    backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
 }
 
 #[derive(Debug, Clone, new)]
@@ -74,7 +75,8 @@ fn repo_from_stored(
         description,
         databases,
         tags,
-    ))
+    )
+    .with_backend(row.backend.map(|value| value.0).unwrap_or_default()))
 }
 
 #[async_trait::async_trait]
@@ -107,17 +109,37 @@ impl RepoRepository for RepoRepositoryImpl {
             ));
         }
 
-        sqlx::query!(
-            "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id)",
-            entity.id().to_string(),
-            entity.organization_id().to_string(),
-            entity.org_username().to_string(),
-            entity.username().to_string(),
-            entity.name().to_string(),
-            entity.description().clone().map(|d| d.to_string()),
-            i8::from(*entity.is_public()),
-            crate::domain::LIBRARY_TENANT.to_string()
+        // The organization lock serializes competing saves for the same slug.
+        let conflicting: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND org_id = ? AND username = ? AND id <> ?)",
         )
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(entity.organization_id().to_string())
+        .bind(entity.username().to_string())
+        .bind(entity.id().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        if conflicting {
+            return Err(errors::Error::conflict(
+                "Repository username already exists",
+            ));
+        }
+
+        sqlx::query(
+            "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id, backend) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id)",
+        )
+        .bind(entity.id().to_string())
+        .bind(entity.organization_id().to_string())
+        .bind(entity.org_username().to_string())
+        .bind(entity.username().to_string())
+        .bind(entity.name().to_string())
+        .bind(entity.description().as_ref().map(ToString::to_string))
+        .bind(i8::from(*entity.is_public()))
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(match entity.backend() {
+            crate::domain::RepoBackend::Database => None,
+            backend => Some(sqlx::types::Json(backend)),
+        })
         .execute(&mut *tx)
         .await
         .map_err(errors::Error::internal_server_error)?;
@@ -209,12 +231,9 @@ impl RepoRepository for RepoRepositoryImpl {
         // `fetch_optional`, not `fetch_one`: the signature promises an
         // `Option`, and a caller asking for a repo that is not there
         // deserves its own 404 rather than a 500 from `RowNotFound`.
-        let Some(row) = sqlx::query_as!(
-            RepoRow,
-            "SELECT id, org_id, org_username, name, username, description, is_public FROM repos WHERE platform_id = ? AND id = ?",
-            crate::domain::LIBRARY_TENANT.to_string(),
-            id.to_string()
-        )
+        let Some(row) = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend FROM repos WHERE platform_id = ? AND id = ?")
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(id.to_string())
         .fetch_optional(self.db.pool().as_ref())
         .await
         .map_err(errors::Error::internal_server_error)?
@@ -285,12 +304,9 @@ impl RepoRepository for RepoRepositoryImpl {
         &self,
         org_id: &TenantId,
     ) -> errors::Result<Vec<Repo>> {
-        let rows = sqlx::query_as!(
-            RepoRow,
-                "SELECT id, org_id, org_username, name, username, description, is_public FROM repos WHERE platform_id = ? AND org_id = ?",
-                crate::domain::LIBRARY_TENANT.to_string(),
-                org_id.to_string()
-        )
+        let rows = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend FROM repos WHERE platform_id = ? AND org_id = ?")
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(org_id.to_string())
         .fetch_all(self.db.pool().as_ref())
         .await
         .map_err(errors::Error::internal_server_error)?;
@@ -355,6 +371,7 @@ mod tests {
             username: "test-repo".to_string(),
             description: None,
             is_public: 1,
+            backend: None,
         }
     }
 

@@ -106,6 +106,7 @@ async fn test_repository_api_all() -> anyhow::Result<()> {
 
     // TODO: add English comment
     let repo_request = CreateRepoRequest {
+        backend: None,
         name: test_repo_name.clone(),
         username: test_repo_username.clone(),
         description: Some(test_repo_description.to_string()),
@@ -153,6 +154,7 @@ async fn test_repository_api_all() -> anyhow::Result<()> {
             "Repository creation failed, using dummy repository for test"
         );
         RepoResponse {
+            backend_kind: Default::default(),
             id: "dummy_id".to_string(),
             name: test_repo_name.clone(),
             username: test_repo_username.clone(),

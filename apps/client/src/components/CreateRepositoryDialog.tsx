@@ -22,6 +22,7 @@ import type {
   WorkspaceOrganization,
 } from '../contexts/DatabasesContext'
 import { useI18n } from '../i18n'
+import type { LibraryRepoBackendInput, LibraryRepoBackendKind } from '../lib/recordsApi'
 
 interface CreateRepositoryDialogProps {
   open: boolean
@@ -34,6 +35,7 @@ interface CreateRepositoryDialogProps {
     username: string,
     description: string,
     isPublic: boolean,
+    backend?: LibraryRepoBackendInput,
   ) => WorkspaceDatabase | Promise<WorkspaceDatabase>
 }
 
@@ -58,6 +60,9 @@ export function CreateRepositoryDialog({
   const [usernameEdited, setUsernameEdited] = useState(false)
   const [description, setDescription] = useState('')
   const [isPublic, setIsPublic] = useState(false)
+  const [backendKind, setBackendKind] = useState<LibraryRepoBackendKind>('DATABASE')
+  const [datasetId, setDatasetId] = useState('')
+  const [versionId, setVersionId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -73,6 +78,9 @@ export function CreateRepositoryDialog({
     setUsernameEdited(false)
     setDescription('')
     setIsPublic(false)
+    setBackendKind('DATABASE')
+    setDatasetId('')
+    setVersionId('')
     setBusy(false)
     setError(null)
   }, [defaultOrganizationId, open, organizations])
@@ -84,6 +92,12 @@ export function CreateRepositoryDialog({
   const trimmedName = name.trim()
   const trimmedUsername = username.trim()
   const usernameValid = /^[a-zA-Z0-9_-]{1,50}$/.test(trimmedUsername)
+  const backend: LibraryRepoBackendInput | undefined =
+    backendKind === 'DATABASE' ? undefined
+      : backendKind === 'DATA_PLATFORM'
+        ? { kind: backendKind, datasetId: datasetId.trim(), versionId: versionId.trim() }
+        : { kind: backendKind }
+  const backendValid = backend?.kind !== 'DATA_PLATFORM' || Boolean(backend.datasetId && backend.versionId)
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -101,6 +115,7 @@ export function CreateRepositoryDialog({
       return
     }
 
+    if (!backendValid) return
     setBusy(true)
     setError(null)
     try {
@@ -110,6 +125,7 @@ export function CreateRepositoryDialog({
         trimmedUsername,
         description.trim(),
         isPublic,
+        ...(backend ? [backend] : []),
       )
       onClose()
     } catch (createError) {
@@ -123,7 +139,7 @@ export function CreateRepositoryDialog({
     <Dialog open={open} onOpenChange={(nextOpen) => {
       if (!nextOpen && !busy) onClose()
     }}>
-      <DialogContent className="max-w-lg" aria-busy={busy}>
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto" aria-busy={busy}>
         <DialogHeader>
           <DialogTitle>{t('sidebar.repositories.create')}</DialogTitle>
           <DialogDescription>{t('createRepo.description')}</DialogDescription>
@@ -194,6 +210,37 @@ export function CreateRepositoryDialog({
           </div>
 
           <div className="space-y-1.5">
+            <Label htmlFor="repository-backend">{t('repoBackend.label')}</Label>
+            <Select
+              value={backendKind}
+              onValueChange={(value) => {
+                setBackendKind(value as LibraryRepoBackendKind)
+                setError(null)
+              }}
+              disabled={busy}
+            >
+              <SelectTrigger id="repository-backend" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="DATABASE">{t('repoBackend.DATABASE')}</SelectItem>
+                <SelectItem value="CLOUDFLARE_ARTIFACTS">{t('repoBackend.CLOUDFLARE_ARTIFACTS')}</SelectItem>
+                <SelectItem value="DATA_PLATFORM">{t('repoBackend.DATA_PLATFORM')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {backendKind === 'DATA_PLATFORM' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="repository-dataset">{t('repoBackend.dataset')}</Label>
+                <Input id="repository-dataset" value={datasetId} onChange={(event) => setDatasetId(event.target.value)} disabled={busy} required />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="repository-dataset-version">{t('repoBackend.version')}</Label>
+                <Input id="repository-dataset-version" value={versionId} onChange={(event) => setVersionId(event.target.value)} disabled={busy} required />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
             <Label htmlFor="repository-description">
               {t('createRepo.descriptionLabel')}{' '}
               <span className="font-normal text-subtle-foreground">
@@ -262,7 +309,7 @@ export function CreateRepositoryDialog({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || organizations.length === 0 || !organizationId || !trimmedName || !usernameValid}
+              disabled={busy || organizations.length === 0 || !organizationId || !trimmedName || !usernameValid || !backendValid}
             >
               {busy ? t('common.creating') : t('sidebar.repositories.create')}
             </Button>

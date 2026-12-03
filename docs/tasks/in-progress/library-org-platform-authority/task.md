@@ -46,3 +46,19 @@ python3 scripts/verus/verify.py --all --self-test --mutations
 - [ ] client の `platformForOperator` / `operatorPlatforms`（`apps/client/src/lib/recordsApi.ts`）を削除する（server が上書きするので動作には影響しない）
 - [ ] D4 の方式決定
 - [ ] 失敗した作成で残った database_manager の行の掃除（範囲外の「部分作成のロールバック」）
+
+## 外部 Repo バックエンド
+
+Repo 作成時は検証済みの作成先組織の照合と既存の所有者付与を通る。Artifacts の書き込みは
+Repo ID に対応する同じ組織の `library:UpdateRepo` で認可する。Data Platform は
+組織のスコープと閲覧者の credential を使う。任意の保存先 URL やサービス資格情報で
+閲覧者のデータ権限を代行すると、別組織のデータを開けるため、どちらの入力も受け付けない。
+
+Verus の組織スコープの判定と仕様は既存のものを再利用する。Git の ref 更新は
+receive-pack の原子的な比較更新に委ねる。Tachyon Data の版の所属と公開状態、行と列の
+権限は Data Platform が判定する。Git 更新の成功と古い SHA の拒否、および Data の
+送信スコープと返却版の照合は境界の統合テストで確認する。
+
+`python3 scripts/verus/verify.py --all --self-test --mutations` は6件を証明し、
+偽の事後条件と7件の変異を拒否した。`cargo test -p library-api --lib repo_backend` の
+境界テストは2件成功した。

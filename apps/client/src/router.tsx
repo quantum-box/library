@@ -33,6 +33,7 @@ import {
 import { DatabaseViewSettingsPanel } from './components/DatabaseViewSettingsPanel'
 import { DetailPanel } from './components/DetailPanel'
 import { DataEditorPage } from './components/DataEditorPage'
+import { ExternalRepositoryView } from './components/ExternalRepositoryView'
 import { CreateRecordModal } from './components/CreateRecordModal'
 import { isPendingRecordId } from './lib/pendingRecordId'
 import { LibraryHome } from './components/LibraryHome'
@@ -998,6 +999,17 @@ const repositoryRoute = createRoute({
 
 function RepositoryPage() {
   const { organization, repository } = repositoryRoute.useParams()
+  const { databases } = useWorkspaceDatabases()
+  const workspace = databases.find((item) => item.orgUsername === organization && item.repoUsername === repository)
+  if (workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM') {
+    return <ExternalRepositoryView
+      key={workspace.databaseId ?? workspace.id}
+      organization={organization}
+      repository={repository}
+      operatorId={workspace.operatorId}
+      kind={workspace.backendKind}
+    />
+  }
   return <RepositoryOverview organization={organization} repository={repository} />
 }
 
@@ -1024,19 +1036,20 @@ function RepositorySettingsPage() {
   const { organization, repository } = repositorySettingsRoute.useParams()
   const { databases, deleteRepository } = useWorkspaceDatabases()
   const navigate = useNavigate()
-  const operatorId = databases.find(
+  const workspace = databases.find(
     (database) =>
       database.orgUsername === organization && database.repoUsername === repository,
-  )?.operatorId
+  )
 
   return (
     <RepositorySettingsView
       key={`${organization}/${repository}/${operatorId ?? ''}`}
       organization={organization}
       repository={repository}
-      operatorId={operatorId}
+      operatorId={workspace?.operatorId}
+      externalRepository={workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM'}
       onDeleteRepository={async () => {
-        await deleteRepository(organization, repository, operatorId)
+        await deleteRepository(organization, repository, workspace?.operatorId)
         await navigate({ to: '/repositories', replace: true })
       }}
     />

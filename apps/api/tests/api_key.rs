@@ -360,6 +360,7 @@ async fn test_api_key_access_control() -> anyhow::Result<()> {
             database_id: None,
             description: None,
             skip_sample_data: false,
+            backend: Default::default(),
         })
         .await?;
     println!("Repository created in first organization: {:?}", repo1);
@@ -415,6 +416,7 @@ async fn test_api_key_access_control() -> anyhow::Result<()> {
             database_id: None,
             description: None,
             skip_sample_data: false,
+            backend: Default::default(),
         })
         .await?;
     println!("Repository created in second organization: {:?}", repo2);

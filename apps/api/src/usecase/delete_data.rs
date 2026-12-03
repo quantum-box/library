@@ -72,7 +72,7 @@ impl DeleteDataInputPort for DeleteData {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
                 tenant_id: org.id(),
-                database_id: repo.databases().first().unwrap().as_ref(),
+                database_id: repo.first_database_id()?.as_ref(),
                 data_id: &input.data_id,
             })
             .await?;

@@ -46,6 +46,7 @@ pub async fn view_organization(
         .repos
         .into_iter()
         .map(|repo| crate::handler::types::RepoResponse {
+            backend_kind: repo.backend().kind(),
             id: repo.id().to_string(),
             name: repo.name().to_string(),
             username: repo.username().to_string(),

@@ -11,6 +11,8 @@ import {
   type CreatedLibraryOrganization,
   type LibraryOrganization,
   type LibraryRepository,
+  type LibraryRepoBackendInput,
+  type LibraryRepoBackendKind,
 } from '../lib/recordsApi'
 import { deleteRepository as deleteLibraryRepository } from '../lib/repositorySettingsApi'
 import { readWorkspace, rememberWorkspace } from '../lib/libraryReadCache'
@@ -24,6 +26,7 @@ import {
 import { organizationIdForUsername } from '../lib/ui/organizationLocation'
 
 export interface WorkspaceDatabase {
+  backendKind?: LibraryRepoBackendKind
   id: string
   label: string
   description?: string | null
@@ -58,6 +61,7 @@ interface DatabasesContextValue {
     username: string,
     description: string,
     isPublic: boolean,
+    backend?: LibraryRepoBackendInput,
   ) => Promise<WorkspaceDatabase>
   deleteRepository: (
     orgUsername: string,
@@ -84,6 +88,7 @@ function repoToDatabase(repo: LibraryRepository): WorkspaceDatabase {
     repoUsername: repo.username,
     operatorId: repo.operatorId,
     databaseId: repo.id,
+    backendKind: repo.backendKind,
   }
 }
 
@@ -352,6 +357,7 @@ export function DatabasesProvider({
     username: string,
     description: string,
     isPublic: boolean,
+    backend?: LibraryRepoBackendInput,
   ) => {
     const organization = organizations.find((candidate) => candidate.id === organizationId)
     if (!organization) throw new Error(t('createRepo.organizationRequired'))
@@ -367,6 +373,7 @@ export function DatabasesProvider({
       username,
       description,
       isPublic,
+      ...(backend ? { backend } : {}),
     })
     await refreshRepositories()
     const repository: LibraryRepository = {

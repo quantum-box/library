@@ -14,7 +14,8 @@ use utoipa_swagger_ui::SwaggerUi;
 use crate::handler::{
     auth::*, data::*, data_search::*, docs::*, global_id_mapping::*,
     image::*, ingredient_catalog::*, live::*, organization::*, property::*,
-    repository::*, share_link::*, source::*, translation::*,
+    repo_backend::*, repository::*, share_link::*, source::*,
+    translation::*,
 };
 
 // TODO: add English comment
@@ -33,6 +34,11 @@ use crate::handler::{
         delete_repo,
         change_repo_username,
         search_repo,
+        list_markdown,
+        read_markdown,
+        save_markdown,
+        describe_dataset,
+        preview_dataset,
         view_data,
         view_data_markdown,
         workflow_document,
@@ -162,6 +168,14 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(delete_repo))
         .routes(routes!(change_repo_username))
         .routes(routes!(search_repo))
+        .routes(routes!(list_markdown))
+        .routes(routes!(read_markdown))
+        .routes(
+            routes!(save_markdown)
+                .layer(DefaultBodyLimit::max(7 * 1024 * 1024)),
+        )
+        .routes(routes!(describe_dataset))
+        .routes(routes!(preview_dataset))
         .routes(routes!(view_data))
         .routes(routes!(view_data_markdown))
         .routes(routes!(workflow_document))

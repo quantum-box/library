@@ -51,6 +51,7 @@ pub async fn view_repo(
 
     let output = library_app.view_repo.execute(&input).await?;
     let response = RepoResponse {
+        backend_kind: output.repo.backend().kind(),
         id: output.repo.id().to_string(),
         name: output.repo.name().to_string(),
         username: output.repo.username().to_string(),
@@ -102,10 +103,12 @@ pub async fn create_repo(
         description: payload.description,
         database_id: payload.database_id,
         skip_sample_data: false,
+        backend: payload.backend.unwrap_or_default(),
     };
 
     let repo = library_app.create_repo.execute(input).await?;
     let response = RepoResponse {
+        backend_kind: repo.backend().kind(),
         id: repo.id().to_string(),
         name: repo.name().to_string(),
         username: repo.username().to_string(),
@@ -182,6 +185,7 @@ pub async fn update_repo(
 
     let repo = library_app.update_repo.execute(input).await?;
     let response = RepoResponse {
+        backend_kind: repo.backend().kind(),
         id: repo.id().to_string(),
         name: repo.name().to_string(),
         username: repo.username().to_string(),
@@ -257,6 +261,7 @@ pub async fn change_repo_username(
     let updated_repo =
         library_app.change_repo_username.execute(input).await?;
     let response = RepoResponse {
+        backend_kind: updated_repo.backend().kind(),
         id: updated_repo.id().to_string(),
         name: updated_repo.name().to_string(),
         username: updated_repo.username().to_string(),
@@ -302,6 +307,7 @@ pub async fn search_repo(
     let response: Vec<RepoResponse> = repos
         .into_iter()
         .map(|repo| RepoResponse {
+            backend_kind: repo.backend().kind(),
             id: repo.id().to_string(),
             name: repo.name().to_string(),
             username: repo.username().to_string(),
