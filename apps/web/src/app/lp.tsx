@@ -7,7 +7,10 @@ import { Hero } from '@/components/lp/Hero'
 import { Pricing } from '@/components/lp/Pricing'
 import { Roadmap } from '@/components/lp/Roadmap'
 
-export type LpLanguage = 'en' | 'ja'
+import { UseCases } from '@/components/lp/UseCases'
+import type { LpLanguage } from '@/components/lp/seo'
+
+export type { LpLanguage } from '@/components/lp/seo'
 
 export default function LP({ lang }: { lang: LpLanguage }) {
 	return (
@@ -16,6 +19,7 @@ export default function LP({ lang }: { lang: LpLanguage }) {
 			<main className='mx-auto max-w-6xl px-4 sm:px-6 lg:px-8'>
 				<Hero lang={lang} />
 				<Features lang={lang} />
+				<UseCases lang={lang} />
 				<Capabilities lang={lang} />
 				<Challenges lang={lang} />
 				<Pricing lang={lang} />

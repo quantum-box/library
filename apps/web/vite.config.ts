@@ -20,10 +20,28 @@ export default defineConfig({
       quoteStyle: 'single',
     }),
     react(),
+    {
+      name: 'library-landing-dev',
+      configureServer(server) {
+        server.middlewares.use((request, _response, next) => {
+          const path = request.url?.split('?')[0]
+          if (path === '/en/' || path === '/en') request.url = '/landing.html'
+          next()
+        })
+      },
+    },
   ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+    },
+  },
+  build: {
+    rollupOptions: {
+      input: {
+        app: path.resolve(__dirname, 'index.html'),
+        landing: path.resolve(__dirname, 'landing.html'),
+      },
     },
   },
   server: {

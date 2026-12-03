@@ -1,20 +1,19 @@
 import type { LpLanguage } from '@/app/lp'
 import { LIBRARY_APP_URL } from './links'
 import { ArrowRight } from 'lucide-react'
-import { fadeInAnimation } from './animations'
 import { KnowledgeGlobe } from './KnowledgeGlobe'
+import { landingPages } from './seo'
 
 const copy = {
 	en: {
 		badge: 'Private Preview',
-		heading: ['A living knowledge base', 'that keeps pace', 'with your teams'],
-		description:
-			'Library connects documents, people, and sources so every update is captured, auditable, and reusable across products.',
+		heading: ['A knowledge base', 'that grows with your team'],
 		primaryCta: 'Get started',
 		secondaryCta: 'Explore the product',
 		tocTitle: 'Contents',
 		toc: [
 			{ href: '#features', label: 'Features' },
+			{ href: '#use-cases', label: 'Use cases' },
 			{ href: '#capabilities', label: 'Capabilities' },
 			{ href: '#challenges', label: 'Challenges & answers' },
 			{ href: '#pricing', label: 'Pricing' },
@@ -23,14 +22,13 @@ const copy = {
 	},
 	ja: {
 		badge: 'プライベートプレビュー',
-		heading: ['チームとともに', '進化する、', '生きたナレッジ基盤'],
-		description:
-			'Library はドキュメント・人・出典を結びつけ、すべての更新を記録・監査可能にしながら、プロダクト全体で再利用できる状態に整えます。',
+		heading: ['チームとともに育つ、', '社内ナレッジ基盤'],
 		primaryCta: '導入を始める',
 		secondaryCta: 'プロダクトを知る',
 		tocTitle: '目次',
 		toc: [
 			{ href: '#features', label: '特徴' },
+			{ href: '#use-cases', label: '活用例' },
 			{ href: '#capabilities', label: '提供価値' },
 			{ href: '#challenges', label: '課題と解決' },
 			{ href: '#pricing', label: '料金' },
@@ -42,7 +40,6 @@ const copy = {
 	{
 		badge: string
 		heading: string[]
-		description: string
 		primaryCta: string
 		secondaryCta: string
 		tocTitle: string
@@ -54,7 +51,7 @@ export function Hero({ lang }: { lang: LpLanguage }) {
 	const t = copy[lang]
 
 	return (
-		<section className={`py-16 sm:py-20 lg:py-24 ${fadeInAnimation}`}>
+		<section className='py-16 sm:py-20 lg:py-24'>
 			<div className='grid items-start gap-12 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16'>
 				<div>
 					<p className='inline-flex items-center gap-2 rounded-md border border-slate-200 px-3 py-1 font-mono text-xs uppercase tracking-[0.2em] text-slate-600'>
@@ -72,7 +69,7 @@ export function Hero({ lang }: { lang: LpLanguage }) {
 						))}
 					</h1>
 					<p className='mt-6 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg'>
-						{t.description}
+						{landingPages[lang].description}
 					</p>
 					<div className='mt-8 flex flex-col gap-3 sm:flex-row'>
 						<a

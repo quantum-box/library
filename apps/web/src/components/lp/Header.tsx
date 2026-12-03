@@ -1,14 +1,15 @@
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Menu, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { LpLanguage } from '@/app/lp'
 import { LIBRARY_APP_URL } from './links'
+import { landingPages, landingLanguages } from './seo'
 
 const copy = {
 	en: {
 		tagline: 'Knowledge OS',
 		nav: {
 			features: 'Features',
+			'use-cases': 'Use cases',
 			capabilities: 'Capabilities',
 			challenges: 'Challenges',
 			pricing: 'Pricing',
@@ -25,6 +26,7 @@ const copy = {
 		tagline: 'ナレッジOS',
 		nav: {
 			features: '特徴',
+			'use-cases': '活用例',
 			capabilities: '提供価値',
 			challenges: '課題と解決',
 			pricing: '料金',
@@ -42,7 +44,7 @@ const copy = {
 	{
 		tagline: string
 		nav: Record<
-			'features' | 'capabilities' | 'challenges' | 'pricing' | 'roadmap',
+			'features' | 'use-cases' | 'capabilities' | 'challenges' | 'pricing' | 'roadmap',
 			string
 		>
 		login: string
@@ -53,6 +55,7 @@ const copy = {
 
 const navOrder = [
 	'features',
+	'use-cases',
 	'capabilities',
 	'challenges',
 	'pricing',
@@ -63,12 +66,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 	const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 	const [scrolled, setScrolled] = useState(false)
 	const [activeSection, setActiveSection] = useState<string | null>(null)
-	const navigate = useNavigate()
-	const pathname = useRouterState({ select: (s) => s.location.pathname })
-	const searchParams = useRouterState({
-		select: (s) => new URLSearchParams(s.location.search),
-	})
-	const t = useMemo(() => copy[lang], [lang])
+	const t = copy[lang]
 
 	useEffect(() => {
 		const onScroll = () => {
@@ -96,18 +94,6 @@ export function Header({ lang }: { lang: LpLanguage }) {
 		return () => observer.disconnect()
 	}, [])
 
-	const updateLanguage = useCallback(
-		(next: LpLanguage) => {
-			const params = new URLSearchParams(searchParams?.toString() ?? '')
-			params.set('lang', next)
-			navigate({ to: `${pathname}?${params.toString()}` })
-			setMobileMenuOpen(false)
-		},
-		[pathname, navigate, searchParams],
-	)
-
-	const langOptions: LpLanguage[] = ['ja', 'en']
-
 	return (
 		<header
 			className={`sticky top-0 z-50 border-b bg-white/90 backdrop-blur transition-colors ${
@@ -115,7 +101,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 			}`}
 		>
 			<div className='mx-auto flex h-14 max-w-6xl items-stretch justify-between gap-6 px-4 sm:px-6 lg:px-8'>
-				<Link to='/' className='flex items-center gap-2.5' aria-label='Library home'>
+				<a href={landingPages[lang].path} className='flex items-center gap-2.5' aria-label='Library'>
 					<img
 						src='/brand/library-logo-appbar.png'
 						alt='Library'
@@ -127,7 +113,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 							{t.tagline}
 						</span>
 					</span>
-				</Link>
+				</a>
 
 				<nav className='hidden items-stretch lg:flex'>
 					{navOrder.map((key, index) => {
@@ -168,20 +154,23 @@ export function Header({ lang }: { lang: LpLanguage }) {
 
 				<div className='hidden items-center gap-4 lg:flex'>
 					<div className='flex items-center gap-1.5 font-mono text-xs'>
-						{langOptions.map((option, index) => (
+						{landingLanguages.map((option, index) => (
 							<span key={option} className='flex items-center gap-1.5'>
 								{index > 0 && <span className='text-slate-300'>/</span>}
-								<button
-									type='button'
+								<a
+									href={landingPages[option].path}
+									hrefLang={option}
+									lang={option}
+									aria-current={lang === option ? 'page' : undefined}
+									aria-label={t.languageNames[option]}
 									className={`transition-colors ${
 										lang === option
 											? 'text-slate-900'
 											: 'text-slate-400 hover:text-slate-600'
 									}`}
-									onClick={() => updateLanguage(option)}
 								>
 									{option.toUpperCase()}
-								</button>
+								</a>
 							</span>
 						))}
 					</div>
@@ -202,6 +191,8 @@ export function Header({ lang }: { lang: LpLanguage }) {
 
 				<button
 					type='button'
+					aria-expanded={mobileMenuOpen}
+					aria-label={lang === 'ja' ? 'メニュー' : 'Menu'}
 					className='inline-flex items-center self-center rounded-md p-2 text-slate-700 transition hover:bg-slate-50 lg:hidden'
 					onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
 				>
@@ -217,37 +208,34 @@ export function Header({ lang }: { lang: LpLanguage }) {
 				<div className='border-t border-slate-200 bg-white px-4 pb-6 pt-3 lg:hidden'>
 					<nav className='flex flex-col'>
 						{navOrder.map((key, index) => (
-							<button
+							<a
 								key={key}
-								type='button'
+								href={`#${key}`}
 								className='flex items-baseline gap-3 rounded-md px-3 py-2.5 text-left transition hover:bg-slate-50'
-								onClick={() => {
-									setMobileMenuOpen(false)
-									document
-										.getElementById(key)
-										?.scrollIntoView({ behavior: 'smooth' })
-								}}
+								onClick={() => setMobileMenuOpen(false)}
 							>
 								<span className='font-mono text-[10px] text-blue-700'>
 									{String(index + 1).padStart(2, '0')}
 								</span>
 								<span className='text-sm text-slate-700'>{t.nav[key]}</span>
-							</button>
+							</a>
 						))}
 						<div className='mt-3 flex items-center gap-2 border-t border-slate-200 pt-4'>
-							{langOptions.map(option => (
-								<button
+							{landingLanguages.map(option => (
+								<a
 									key={option}
-									type='button'
+									href={landingPages[option].path}
+									hrefLang={option}
+									lang={option}
+									aria-current={lang === option ? 'page' : undefined}
 									className={`flex-1 rounded-md border px-3 py-2 text-sm transition ${
 										lang === option
 											? 'border-slate-900 bg-slate-900 text-white'
 											: 'border-slate-200 text-slate-600 hover:bg-slate-50'
 									}`}
-									onClick={() => updateLanguage(option)}
 								>
 									{t.languageNames[option]}
-								</button>
+								</a>
 							))}
 						</div>
 						<a
