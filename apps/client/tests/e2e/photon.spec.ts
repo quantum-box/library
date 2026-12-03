@@ -574,19 +574,22 @@ test.describe('Library shell', () => {
     await expect(page.getByRole('heading', { name: 'Repository settings' })).toBeVisible()
     await expect(page.getByTestId('repository-property-list')).toContainText('Status')
 
+    const save = page.getByRole('button', { name: 'Save changes' })
+    const saved = page.getByText('Repository settings saved.', { exact: true })
+    await page.getByLabel('Description').fill(description)
+    await page.getByRole('radio', { name: /Public/ }).click()
+    await save.click()
+    await expect(saved).toBeVisible()
+
     const nameInput = page.getByLabel('Repository name')
     await expect(nameInput).toHaveValue('Photon Core')
     await nameInput.fill('   ')
-    await page.getByRole('button', { name: 'Save changes' }).click()
+    await save.click()
     await expect(page.getByText('Repository name is required.')).toBeVisible()
 
     await nameInput.fill(` ${name} `)
-    await page.getByLabel('Description').fill(description)
-    await page.getByRole('radio', { name: /Public/ }).click()
-    await page.getByRole('button', { name: 'Save changes' }).click()
-    await expect(page.getByTestId('repository-settings-page').getByRole('status')).toHaveText(
-      'Repository settings saved.',
-    )
+    await save.click()
+    await expect(saved).toBeVisible()
 
     await page.reload()
     await expect(nameInput).toHaveValue(name)

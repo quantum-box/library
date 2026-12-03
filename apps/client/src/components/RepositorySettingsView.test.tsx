@@ -235,7 +235,7 @@ describe('RepositorySettingsView', () => {
     await screen.findByTestId('repository-settings-body')
 
     fireEvent.change(screen.getByLabelText('Description'), {
-      target: { value: 'Public knowledge workspace' },
+      target: { value: ' Public knowledge workspace ' },
     })
     fireEvent.click(screen.getByRole('radio', { name: /Public/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))

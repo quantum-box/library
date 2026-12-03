@@ -395,7 +395,7 @@ describe('repositorySettingsApi', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(updateRepositorySettings(target, {
-      description: ' Public knowledge workspace ',
+      description: 'Public knowledge workspace',
       isPublic: true,
     })).resolves.toMatchObject({ description: 'Public knowledge workspace', isPublic: true })
     expect(requestBody(fetchMock).variables).toEqual({
@@ -423,29 +423,32 @@ describe('repositorySettingsApi', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('sends only the normalized name when renaming a repository', async () => {
+  it('sends the normalized name with the existing description when renaming a repository', async () => {
     const repository = {
       id: 'repo-1',
       name: 'Field ユーザーガイド',
       username: 'library',
-      description: 'Public knowledge workspace',
+      description: ' Public knowledge workspace ',
       isPublic: true,
     }
     const fetchMock = vi.fn(async () => graphqlResponse({ data: { updateRepo: repository } }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(updateRepositorySettings(target, { name: ' Field ユーザーガイド ' }))
-      .resolves.toEqual(repository)
+    await expect(updateRepositorySettings(target, {
+      name: ' Field ユーザーガイド ',
+      description: repository.description,
+    })).resolves.toEqual(repository)
     expect(requestBody(fetchMock).variables).toEqual({
       input: {
         orgUsername: 'quantum-box',
         repoUsername: 'library',
         name: 'Field ユーザーガイド',
+        description: repository.description,
       },
     })
   })
 
-  it('omits description when only visibility changes', async () => {
+  it('sends null when changing visibility for a repository without a description', async () => {
     const fetchMock = vi.fn(async () => graphqlResponse({
       data: {
         updateRepo: {
@@ -459,11 +462,12 @@ describe('repositorySettingsApi', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await updateRepositorySettings(target, { isPublic: true })
+    await updateRepositorySettings(target, { description: null, isPublic: true })
     expect(requestBody(fetchMock).variables).toEqual({
       input: {
         orgUsername: 'quantum-box',
         repoUsername: 'library',
+        description: null,
         isPublic: true,
       },
     })

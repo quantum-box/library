@@ -301,7 +301,7 @@ export function RepositorySettingsView({
     try {
       const updated = await updateRepositorySettings(target, {
         ...(nameChanged ? { name: nextName } : {}),
-        ...(descriptionChanged ? { description: nextDescription } : {}),
+        description: descriptionChanged ? nextDescription : settings.repository.description ?? null,
         ...(visibilityChanged ? { isPublic } : {}),
       })
       setSettings((current) => current ? { ...current, repository: updated } : current)

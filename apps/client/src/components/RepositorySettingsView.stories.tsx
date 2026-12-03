@@ -47,7 +47,7 @@ function mockRepository() {
       profile = {
         ...profile,
         name: name ?? profile.name,
-        description: description ?? profile.description,
+        description: description ?? null,
         isPublic: isPublic ?? profile.isPublic,
       }
       return Response.json({ data: { updateRepo: profile } })
