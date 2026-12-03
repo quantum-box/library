@@ -124,10 +124,10 @@ export interface RepositoryPropertyDraft {
 }
 
 export interface RepositoryMetadataUpdate {
-  /** Omit to leave the description unchanged. The current GraphQL resolver
-   * cannot distinguish explicit null from an omitted Option value. */
-  description?: string
-  isPublic: boolean
+  name?: string
+  /** The API replaces the description on every settings update. */
+  description: string | null
+  isPublic?: boolean
 }
 
 export type RepositorySettingsErrorKind =
@@ -786,8 +786,12 @@ export async function updateRepositorySettings(
   target: RepositorySettingsTarget,
   update: RepositoryMetadataUpdate,
 ): Promise<RepositorySettingsData['repository']> {
-  const description = update.description?.trim()
-  if (update.description !== undefined && !description) {
+  const name = update.name?.trim()
+  if (update.name !== undefined && !name) {
+    throw new RepositorySettingsApiError(t('createRepo.nameRequired'), 422, 'validation')
+  }
+  const { description } = update
+  if (description !== null && !description.trim()) {
     throw new RepositorySettingsApiError(
       'The current API cannot remove an existing repository description. Replace it with text or leave it unchanged.',
       422,
@@ -800,7 +804,8 @@ export async function updateRepositorySettings(
       input: {
         orgUsername: target.orgUsername,
         repoUsername: target.repoUsername,
-        ...(description ? { description } : {}),
+        ...(name ? { name } : {}),
+        description,
         isPublic: update.isPublic,
       },
     },

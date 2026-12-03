@@ -735,7 +735,8 @@ function graphqlResponse(query, variables) {
   if (query.includes('LibraryClientUpdateRepository')) {
     const input = variables.input ?? {}
     if (!repositoryExists(input.orgUsername, input.repoUsername)) return { updateRepo: null }
-    if (typeof input.description === 'string') state.repository.description = input.description
+    if (typeof input.name === 'string') state.repository.name = input.name
+    state.repository.description = typeof input.description === 'string' ? input.description : null
     if (typeof input.isPublic === 'boolean') state.repository.isPublic = input.isPublic
     return { updateRepo: clone(state.repository) }
   }

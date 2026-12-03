@@ -564,7 +564,8 @@ test.describe('Library shell', () => {
     await expect(page.getByText('Research notes and source material')).toBeVisible()
   })
 
-  test('opens repository settings and saves the repository description', async ({ page }) => {
+  test('saves repository settings and shows the repository name on a public article', async ({ page }) => {
+    const name = 'Product Documentation'
     const description = `Updated by Library E2E ${Date.now()}`
 
     await page.goto('/quantum-box/photon-core/settings')
@@ -573,14 +574,32 @@ test.describe('Library shell', () => {
     await expect(page.getByRole('heading', { name: 'Repository settings' })).toBeVisible()
     await expect(page.getByTestId('repository-property-list')).toContainText('Status')
 
+    const save = page.getByRole('button', { name: 'Save changes' })
+    const saved = page.getByText('Repository settings saved.', { exact: true })
     await page.getByLabel('Description').fill(description)
-    await page.getByRole('button', { name: 'Save changes' }).click()
-    await expect(page.getByTestId('repository-settings-page').getByRole('status')).toHaveText(
-      'Repository settings saved.',
-    )
+    await page.getByRole('radio', { name: /Public/ }).click()
+    await save.click()
+    await expect(saved).toBeVisible()
+
+    const nameInput = page.getByLabel('Repository name')
+    await expect(nameInput).toHaveValue('Photon Core')
+    await nameInput.fill('   ')
+    await save.click()
+    await expect(page.getByText('Repository name is required.')).toBeVisible()
+
+    await nameInput.fill(` ${name} `)
+    await save.click()
+    await expect(saved).toBeVisible()
 
     await page.reload()
+    await expect(nameInput).toHaveValue(name)
     await expect(page.getByLabel('Description')).toHaveValue(description)
+
+    await page.goto('/public/quantum-box/photon-core/seed-data-201')
+    const brand = page.getByTestId('public-docs').getByRole('banner').getByRole('link', { name, exact: true })
+    await expect(brand).toBeVisible()
+    await expect(brand).toHaveAttribute('href', '/public/quantum-box/photon-core')
+    await expect(page.getByRole('heading', { name: 'Prepare release notes', exact: true })).toBeVisible()
   })
 
   test('creates a Relation Property, links records, reloads them, and clears them', async ({ page }) => {

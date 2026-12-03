@@ -727,7 +727,6 @@ export const ko: LocaleMessages = {
   'repoSettings.readOnly': '변경이 읽기 전용입니다',
   'repoSettings.readOnlyHint': '계정으로 이 리포지터리를 볼 수는 있지만 설정을 관리할 수는 없습니다. 리포지터리 소유자에게 권한을 요청한 뒤 새로 고치세요.',
   'repoSettings.profile': '리포지터리 프로필',
-  'repoSettings.profileSubtitle': '설명과 공개 대상',
   'repoSettings.descriptionHelp': '여기서 설명을 교체할 수 있습니다. 현재 API로는 기존 설명을 지울 수 없습니다.',
   'repoSettings.descriptionRemovalUnsupported': '현재 API로는 기존 설명을 지울 수 없습니다. 다른 문구로 바꾸거나 저장된 설명으로 되돌리세요.',
   'repoSettings.visibilityGroup': '리포지터리 공개 범위',
