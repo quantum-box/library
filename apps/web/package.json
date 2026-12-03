@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --port 5010",
     "lint": "biome lint src",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/prerender-landing.mjs",
     "preview": "vite preview",
     "test": "vitest run src --passWithNoTests",
     "test:e2e": "playwright test",

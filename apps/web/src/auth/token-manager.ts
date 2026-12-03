@@ -1,5 +1,6 @@
 import { InitiateAuthCommand } from '@aws-sdk/client-cognito-identity-provider'
 import { cognitoClient, getCognitoConfig } from './config'
+import { AUTH_STORAGE_KEY } from './storage-key'
 
 export interface AuthTokens {
   accessToken: string
@@ -24,8 +25,6 @@ export type AuthChangeReason =
   | 'storage'
 
 type AuthChangeListener = (reason: AuthChangeReason) => void
-
-const AUTH_STORAGE_KEY = 'library_auth'
 
 /** Refresh this far ahead of expiry so in-flight requests never race the clock. */
 const REFRESH_SKEW_SECONDS = 5 * 60
