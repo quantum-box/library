@@ -21,6 +21,7 @@ import {
   canDeleteLibraryData,
   fetchLibraryDataDetail,
   fetchLibraryDataName,
+  fetchLibraryDataRelations,
   fetchLibraryRepoTableData,
   libraryDataToRecord,
   type LibraryDataItem,
@@ -50,7 +51,8 @@ import { getLibraryDataPropertyValue, propertyValueEditText } from '../lib/libra
 import { mergeLibraryDataProperty } from '../lib/libraryTable/libraryPropertyInput'
 import { LibraryPropertyEditableCell } from '../lib/libraryTable/libraryPropertyEditableCell'
 import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
-import { createLibraryChildData, loadLibraryDataAncestors, selectLibraryDataParent } from '../lib/libraryTable/childData'
+import { createLibraryChildData, loadLibraryDataAncestors, moveLibraryDataToParent, selectLibraryDataParent } from '../lib/libraryTable/childData'
+import { repositoryDataId, repositoryPagePath } from '../lib/libraryTable/childPageLink'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
 import { useDocumentTitle } from '../lib/ui/useDocumentTitle'
@@ -95,10 +97,22 @@ function formatEditorDate(value: string | undefined, i18n: I18nContextValue) {
   )
 }
 
-function repositoryDataId(href: string | null | undefined, dataPath: string) {
-  if (!href?.startsWith(dataPath)) return
-  const id = href.slice(dataPath.length)
-  return /^[A-Za-z0-9_-]+$/.test(id) ? id : undefined
+function isMissingDataId(error: unknown) {
+  return error instanceof RecordApiError && (error.status === 404 || error.status === 400)
+}
+
+/** Older routes may carry a human-readable identifier instead of a record id. */
+async function findDataByIdentifier(target: LibraryRepoTarget, identifier: string) {
+  let page = 1
+  for (;;) {
+    const payload = await fetchLibraryRepoTableData(target, page)
+    const item = payload.items.find((candidate) =>
+      candidate.id === identifier ||
+      libraryDataToRecord(candidate, payload.properties, payload.repoName).identifier === identifier,
+    )
+    if (item || !payload.nextPage) return { item, properties: payload.properties }
+    page = payload.nextPage
+  }
 }
 
 /**
@@ -188,7 +202,7 @@ function RecordPage({
     () => ({ org, repo, operatorId, repoName: repoLabel }),
     [operatorId, org, repo, repoLabel],
   )
-  const dataPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/data/`
+  const dataPath = repositoryPagePath(repoTarget)
   const currentId = item?.id
   const parent = item ? selectLibraryDataParent(item, properties) : undefined
   const parentId = parent?.id
@@ -263,32 +277,13 @@ function RecordPage({
     }
   }, [operatorId])
 
-  /**
-   * Find a record by the identifier a route carries.
-   *
-   * Routes predate record ids, so `dataId` is sometimes an identifier the
-   * detail query cannot resolve. Pages of the listing are walked until it
-   * turns up, and the record is then loaded properly -- the row it was
-   * found in holds a preview of the body, not the body.
-   */
-  const loadDetailByIdentifier = useCallback(async (): Promise<{
-    item: LibraryDataItem | null
-    properties: LibraryProperty[]
-  }> => {
-    let page = 1
-    for (;;) {
-      const payload = await fetchLibraryRepoTableData(repoTarget, page)
-      const match = payload.items.find(
-        (candidate) =>
-          candidate.id === dataId ||
-          libraryDataToRecord(candidate, payload.properties, payload.repoName)
-            .identifier === dataId
-      )
-      if (match) return await fetchLibraryDataDetail(match.id, repoTarget)
-      if (!payload.nextPage) return { item: null, properties: payload.properties }
-      page = payload.nextPage
-    }
-  }, [dataId, repoTarget])
+  const resolvePastedPage = useCallback(async (identifier: string) => {
+    const item = await fetchLibraryDataRelations(identifier, repoTarget).catch((error: unknown) => {
+      if (isMissingDataId(error)) return null
+      throw error
+    })
+    return item ?? (await findDataByIdentifier(repoTarget, identifier)).item
+  }, [repoTarget])
 
   /** The detail request has said what the record is, or that there is none. */
   const answered = useRef(false)
@@ -309,17 +304,15 @@ function RecordPage({
       // from it would save the preview over the document -- and reading the
       // whole repository to display one record was never worth it either.
       const payload = await fetchLibraryDataDetail(dataId, repoTarget).catch(
-        (error: unknown) => {
+        async (error: unknown) => {
           // Only "no such record" sends us looking, which is also what an
           // identifier looks like to a query expecting an id. An expired
           // session or an API that is down is the answer, and walking the
           // listing behind it would turn one failed request into a page of
           // them.
-          const missed =
-            error instanceof RecordApiError &&
-            (error.status === 404 || error.status === 400)
-          if (missed) return loadDetailByIdentifier()
-          throw error
+          if (!isMissingDataId(error)) throw error
+          const { item, properties } = await findDataByIdentifier(repoTarget, dataId)
+          return item ? fetchLibraryDataDetail(item.id, repoTarget) : { item: null, properties }
         }
       )
       if (deletedRef.current) return
@@ -352,7 +345,7 @@ function RecordPage({
     } finally {
       setLoading(false)
     }
-  }, [cacheTarget, dataId, loadDetailByIdentifier, org, repo, repoTarget])
+  }, [cacheTarget, dataId, org, repo, repoTarget])
 
   useEffect(() => {
     void reload()
@@ -629,6 +622,8 @@ function RecordPage({
     imageTarget={{ org, repo, operatorId }}
     onCreateChildPage={confirmed && bodyProperty.typ === 'RichText' ? createChildPage : undefined}
     childPageLinkTarget={confirmed && bodyProperty.typ === 'RichText' ? { org, repo, operatorId, dataId: item.id } : undefined}
+    onResolvePastedPage={resolvePastedPage}
+    onMovePastedPage={(childId) => moveLibraryDataToParent({ ...repoTarget, databaseId }, childId, item.id)}
     watchChildPageTitle={bodyProperty.typ === 'RichText' ? watchChildPageTitle : undefined}
     childPageParentPath={bodyProperty.typ === 'RichText' ? [org, repoLabel ?? repo, item.name].join(' / ') : undefined}
     onLiveOfflineChange={handleLiveOfflineChange}

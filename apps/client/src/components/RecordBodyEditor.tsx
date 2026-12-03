@@ -25,16 +25,17 @@ import '@blocknote/core/fonts/inter.css'
 import '@blocknote/shadcn/style.css'
 import { recordBodySchema } from './blocknote/schema'
 import { ChildPageExtension, type WatchChildPageTitle } from './blocknote/paragraphBlock'
+import { PastedPageLinkDialog } from './PastedPageLinkDialog'
 import { HtmlArtifactEditor } from './HtmlArtifactEditor'
 import { isArtifactHtml } from '../lib/libraryTable/bodyProperty'
 import { newLibraryChildDataId } from '../lib/libraryTable/childData'
 import {
   childPageLinkBlock, containsChildPageLink, parseRichTextDocument, registerChildPageLinkEditor,
-  richTextDocumentBlocks, type ChildPageLink, type ChildPageLinkTarget,
+  pastedRepositoryDataId, repositoryPagePath, richTextDocumentBlocks, type ChildPageLink, type ChildPageLinkTarget,
 } from '../lib/libraryTable/childPageLink'
 import { checkpointLiveBodyOutlivingPage } from '../lib/libraryTable/libraryDataCrud'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
-import { fetchOrganizationMembers, uploadLibraryImage } from '../lib/recordsApi'
+import { fetchOrganizationMembers, uploadLibraryImage, type LibraryDataItem } from '../lib/recordsApi'
 import {
   takeImageWidthFragments,
   withImageWidthFragments,
@@ -112,6 +113,8 @@ interface ChildPageAttempt {
   page?: ChildPageLink
 }
 
+type PastedPageRecord = Pick<LibraryDataItem, 'id' | 'name'>
+
 export interface RecordBodyEditorProps {
   value: string
   /**
@@ -158,6 +161,8 @@ export interface RecordBodyEditorProps {
   onCreateChildPage?: (dataId: string, name: string) => Promise<ChildPageLink>
   /** An open RichText page can accept a sidebar move into its current draft. */
   childPageLinkTarget?: ChildPageLinkTarget
+  onResolvePastedPage?: (dataId: string) => Promise<PastedPageRecord | undefined>
+  onMovePastedPage?: (dataId: string) => Promise<PastedPageRecord>
   watchChildPageTitle?: WatchChildPageTitle
   childPageParentPath?: string
   /** The record/property scope used by the opt-in Photon Live adapter. */
@@ -443,6 +448,8 @@ function BlockRecordBodyEditor({
   imageTarget,
   onCreateChildPage,
   childPageLinkTarget,
+  onResolvePastedPage,
+  onMovePastedPage,
   watchChildPageTitle,
   childPageParentPath,
   collaboration,
@@ -481,6 +488,7 @@ function BlockRecordBodyEditor({
   const [creatingChildPage, setCreatingChildPage] = useState(false)
   const [childPageError, setChildPageError] = useState<string | null>(null)
   const [mentionsFailed, setMentionsFailed] = useState(false)
+  const [pastedPage, setPastedPage] = useState<{ dataId: string; text: string; anchorId: string }>()
 
   useEffect(() => {
     const dialog = imagePreviewDialogRef.current
@@ -769,6 +777,55 @@ function BlockRecordBodyEditor({
     }
   }
 
+  const handlePageLinkPaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (!editable || format !== 'richText' || !childPageLinkTarget || !onResolvePastedPage ||
+      !onMovePastedPage || pastedPage || composing.current || editor.prosemirrorView?.composing ||
+      event.clipboardData.files.length) return
+
+    const text = event.clipboardData.getData('text/plain')
+    const dataId = pastedRepositoryDataId(text.trim(), childPageLinkTarget, window.location.href)
+    if (!dataId) return
+    event.preventDefault()
+    event.stopPropagation()
+    setPastedPage({ dataId, text, anchorId: editor.getTextCursorPosition().block.id })
+  }
+
+  const closePastedPage = () => setPastedPage(undefined)
+
+  const insertPageMention = (page: PastedPageRecord) => {
+    if (!childPageLinkTarget) return
+    editor.insertInlineContent([{
+      type: 'link',
+      href: `${repositoryPagePath(childPageLinkTarget)}${encodeURIComponent(page.id)}`,
+      content: [{ type: 'text', text: page.name || t('common.untitled'), styles: {} }],
+    }], { updateSelection: true })
+    closePastedPage()
+  }
+
+  const addPastedChild = async (page: PastedPageRecord) => {
+    if (!pastedPage || !childPageLinkTarget || !onMovePastedPage) return
+    let child: PastedPageRecord
+    try {
+      child = await onMovePastedPage(page.id)
+    } catch {
+      return t('sidebar.tree.moveFailed', { name: page.name || t('common.untitled') })
+    }
+    if (!mounted.current) return
+    const link = {
+      href: `${repositoryPagePath(childPageLinkTarget)}${encodeURIComponent(child.id)}`,
+      name: child.name || t('common.untitled'),
+    }
+    try {
+      if (!containsChildPageLink(editor.document, link.href)) {
+        insertChildPageLink(editor, pastedPage.anchorId, link, true)
+      }
+      if (await saveChildPageLink(link) !== false) return
+    } catch {
+      // Selecting Child page again retries the save without duplicating the card.
+    }
+    return t('sidebar.tree.moveLinkFailed')
+  }
+
   // Always the newest one. A body that is waiting out its debounce when the
   // room stops carrying it has to be committed by the persistence mode that
   // is in force when the timer fires, not the one that was in force when it
@@ -931,6 +988,7 @@ function BlockRecordBodyEditor({
       }}
       onClickCapture={handleImageClickCapture}
       onKeyDownCapture={handleImageKeyDownCapture}
+      onPasteCapture={handlePageLinkPaste}
     >
       <BlockNoteView
         editor={editor}
@@ -964,6 +1022,21 @@ function BlockRecordBodyEditor({
           }
         />
       </BlockNoteView>
+      {pastedPage && childPageLinkTarget && onResolvePastedPage && onMovePastedPage && (
+        <PastedPageLinkDialog
+          dataId={pastedPage.dataId}
+          parentId={childPageLinkTarget.dataId}
+          resolvePage={onResolvePastedPage}
+          onClose={closePastedPage}
+          restoreFocus={() => { if (mounted.current) editor.focus() }}
+          onPasteUrl={() => {
+            editor.pasteText(pastedPage.text)
+            closePastedPage()
+          }}
+          onMention={insertPageMention}
+          onChild={addPastedChild}
+        />
+      )}
       <dialog
         ref={imagePreviewDialogRef}
         className="m-0 h-dvh w-screen max-h-none max-w-none overflow-hidden border-0 bg-transparent p-0 text-white backdrop:bg-black/45 backdrop:backdrop-blur-sm"
@@ -1076,11 +1149,11 @@ function BlockRecordBodyEditor({
   )
 }
 
-function insertChildPageLink(editor: BodyEditor, anchorId: string, page: ChildPageLink) {
+function insertChildPageLink(editor: BodyEditor, anchorId: string, page: ChildPageLink, resumeEditing = editor.isFocused()) {
   // Keep the link at the original insertion point across the create request.
   const anchor = editor.getBlock(anchorId) ?? editor.document.at(-1)!
   const block = childPageLinkBlock(page)
-  const continueEditing = editor.isFocused() && editor.getTextCursorPosition().block.id === anchorId
+  const continueEditing = resumeEditing && editor.getTextCursorPosition().block.id === anchorId
   const card = anchor.type === 'paragraph' && anchor.content.length === 0
     ? editor.updateBlock(anchor, block)
     : editor.insertBlocks([block], anchor, 'after')[0]

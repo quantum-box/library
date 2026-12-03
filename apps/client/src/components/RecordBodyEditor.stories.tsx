@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { expect, fn, userEvent, within } from 'storybook/test'
-import { useRef, useState } from 'react'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { Button } from '@tachyon-sdk/native-ui'
+import { useCallback, useRef, useState } from 'react'
 import { loadCatalog } from '../i18n'
 import { DataEditorHeader } from './DataEditorHeader'
 import { PageTitle } from './PageTitle'
@@ -161,6 +162,7 @@ export const ImagePreviewZoom: Story = {
 
 const untitled = '無題'
 const parentTitle = 'リリースノート'
+const parentId = 'release-notes'
 const parentPath = `acme / Handbook / ${parentTitle}`
 const renamedChildTitle = '公開前チェック'
 const childPagePath = '/acme/handbook/data/'
@@ -202,18 +204,40 @@ const childPageStory = {
   render: (args) => <ChildPagePreview {...args} />,
 } satisfies Story
 
-function ChildPagePreview(args: RecordBodyEditorProps) {
+function ChildPagePreview({ pasteExample, ...args }: RecordBodyEditorProps & {
+  pasteExample?: { id: string; name: string }
+}) {
   const [parentBody, setParentBody] = useState(args.value)
   const [child, setChild] = useState<{ href: string; title: string }>()
+  const [exampleIsChild, setExampleIsChild] = useState(false)
   const titles = useRef(new Map<string, string>())
+  const editorSection = useRef<HTMLElement>(null)
+  const exampleHref = pasteExample ? `${childPagePath}${pasteExample.id}` : undefined
+  const resolveExample = useCallback(
+    async (id: string) => pasteExample?.id === id ? pasteExample : undefined,
+    [pasteExample],
+  )
+
+  const pasteSampleUrl = () => {
+    const editor = editorSection.current?.querySelector<HTMLElement>('.bn-editor[contenteditable="true"]')
+    if (!editor || !exampleHref) return
+    const paragraph = Array.from(editor.querySelectorAll('p:not(.library-child-page-source)')).at(-1)
+    editor.focus()
+    if (paragraph) editor.ownerDocument.getSelection()?.collapse(paragraph, paragraph.childNodes.length)
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', new URL(exampleHref, window.location.href).href)
+    editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+  }
+
   if (child) {
+    const ancestors = child.href === exampleHref && !exampleIsChild ? [] : [{ id: parentId, name: parentTitle }]
     return (
       <>
         <DataEditorHeader
           organization="acme"
           repository="handbook"
           item={{ id: child.href.slice(childPagePath.length), name: child.title }}
-          ancestors={[{ id: 'release-notes', name: parentTitle }]}
+          ancestors={ancestors}
           dataPath={childPagePath}
           onBack={() => setChild(undefined)}
           onOpenData={() => setChild(undefined)}
@@ -230,19 +254,34 @@ function ChildPagePreview(args: RecordBodyEditorProps) {
   }
   return (
     <>
-      <h1 className="mb-4 text-3xl font-semibold">{parentTitle}</h1>
-      <section onClickCapture={(event) => {
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-3xl font-semibold">{parentTitle}</h1>
+        {exampleHref && (
+          <Button size="sm" variant="secondary" onClick={pasteSampleUrl}>
+            サンプルURLを貼り付け
+          </Button>
+        )}
+      </div>
+      <section ref={editorSection} onClickCapture={(event) => {
         const href = event.target instanceof Element
           ? event.target.closest('a[href]')?.getAttribute('href')
           : undefined
-        if (!href?.startsWith(childPagePath)) return
+        if (!href) return
+        const path = href.startsWith(`${window.location.origin}/`) ? new URL(href).pathname : href
+        if (!path.startsWith(childPagePath)) return
         event.preventDefault()
         event.stopPropagation()
-        setChild({ href, title: titles.current.get(href) ?? untitled })
+        const exampleTitle = path === exampleHref ? pasteExample?.name : undefined
+        setChild({ href: path, title: titles.current.get(path) ?? exampleTitle ?? untitled })
       }}>
         <RecordBodyEditor
           {...args}
           value={parentBody}
+          onResolvePastedPage={pasteExample ? resolveExample : args.onResolvePastedPage}
+          onMovePastedPage={pasteExample ? async () => {
+            setExampleIsChild(true)
+            return pasteExample
+          } : args.onMovePastedPage}
           childPageParentPath={parentPath}
           onCommit={(body) => {
             setParentBody(body)
@@ -342,5 +381,26 @@ export const ChildPageHoverPreview: Story = {
     const preview = path.closest('a')!
     await expect(preview).toHaveAccessibleName(renamedChildTitle)
     await expect(preview).toHaveProperty('href', (link as HTMLAnchorElement).href)
+  },
+}
+
+const pastedPageExample = { id: 'release-checklist', name: renamedChildTitle }
+
+export const PastePageLink: Story = {
+  ...childPageStory,
+  name: 'ページURLを貼り付けて紐づける',
+  args: {
+    ...childPageStory.args,
+    childPageLinkTarget: { org: 'acme', repo: 'handbook', dataId: parentId },
+  },
+  render: (args) => <ChildPagePreview {...args} pasteExample={pastedPageExample} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'サンプルURLを貼り付け' }))
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'ページリンクを貼り付け' })
+    await waitFor(async () => {
+      await expect(within(dialog).getByText(pastedPageExample.name)).toBeVisible()
+    })
+    await expect(within(dialog).getByRole('button', { name: 'メンション' })).toBeEnabled()
+    await expect(within(dialog).getByRole('button', { name: '子ページ' })).toBeEnabled()
   },
 }

@@ -13,7 +13,7 @@ import { forgetDataPages, type ReadCacheRepository } from '../libraryReadCache'
 import { getBodyProperty } from './bodyProperty'
 import {
   appendChildPageLinkInOpenEditor, childPageLinkBlock, containsChildPageLink,
-  parseRichTextDocument, richTextDocumentBlocks,
+  parseRichTextDocument, repositoryPagePath, richTextDocumentBlocks,
 } from './childPageLink'
 import { checkpointLibraryBody, updateLibraryData, type LibraryRepoTarget } from './libraryDataCrud'
 import { getLibraryDataPropertyValue, propertyValueEditText } from './libraryPropertyFormat'
@@ -159,8 +159,7 @@ export async function appendLibraryChildPageBlock(
     }
     child = item
   }
-  const [org, repo, dataId] = [target.org, target.repo, child.id].map(encodeURIComponent)
-  const link = { href: `/${org}/${repo}/data/${dataId}`, name: child.name || t('common.untitled') }
+  const link = { href: `${repositoryPagePath(target)}${encodeURIComponent(child.id)}`, name: child.name || t('common.untitled') }
   const destination = { ...target, dataId: parentId }
   const block = { ...childPageLinkBlock(link), id: crypto.randomUUID?.() ?? newLibraryChildDataId(), children: [] }
 
