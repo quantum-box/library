@@ -799,7 +799,6 @@ export const en = {
   'repoSettings.readOnly': 'Changes are read-only',
   'repoSettings.readOnlyHint': 'Your account can view this repository but cannot manage its settings. Ask a repository owner for access, then refresh.',
   'repoSettings.profile': 'Repository profile',
-  'repoSettings.profileSubtitle': 'Description and audience',
   'repoSettings.descriptionHelp': 'Replace the description here. The current API cannot remove an existing description.',
   'repoSettings.descriptionRemovalUnsupported': 'The current API cannot remove an existing description. Replace it with text or restore the saved description.',
   'repoSettings.visibilityGroup': 'Repository visibility',

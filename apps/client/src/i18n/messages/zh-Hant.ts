@@ -727,7 +727,6 @@ export const zhHant: LocaleMessages = {
   'repoSettings.readOnly': '目前為唯讀',
   'repoSettings.readOnlyHint': '你的帳戶可以檢視此儲存庫，但無法管理其設定。請向儲存庫擁有者申請權限後重新整理。',
   'repoSettings.profile': '儲存庫資訊',
-  'repoSettings.profileSubtitle': '說明與對象',
   'repoSettings.descriptionHelp': '可在此替換說明。目前的 API 無法刪除既有說明。',
   'repoSettings.descriptionRemovalUnsupported': '目前的 API 無法刪除既有說明。請改成其他文字，或還原已儲存的說明。',
   'repoSettings.visibilityGroup': '儲存庫可見範圍',

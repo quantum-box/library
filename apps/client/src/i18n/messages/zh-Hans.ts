@@ -727,7 +727,6 @@ export const zhHans: LocaleMessages = {
   'repoSettings.readOnly': '当前为只读',
   'repoSettings.readOnlyHint': '你的账户可以查看该仓库，但不能管理其设置。请向仓库所有者申请权限后刷新。',
   'repoSettings.profile': '仓库资料',
-  'repoSettings.profileSubtitle': '描述与受众',
   'repoSettings.descriptionHelp': '可在此替换描述。当前 API 无法删除已有描述。',
   'repoSettings.descriptionRemovalUnsupported': '当前 API 无法删除已有描述。请改成其他文字，或恢复已保存的描述。',
   'repoSettings.visibilityGroup': '仓库可见性',

@@ -211,6 +211,7 @@ export function RepositorySettingsView({
   const [settings, setSettings] = useState<RepositorySettingsData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<unknown>(null)
+  const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [isPublic, setIsPublic] = useState(false)
   const [metadataBusy, setMetadataBusy] = useState(false)
@@ -246,6 +247,7 @@ export function RepositorySettingsView({
       const next = await fetchRepositorySettings(target)
       if (revision !== loadRevision.current) return
       setSettings(next)
+      setName(next.repository.name)
       setDescription(next.repository.description ?? '')
       setIsPublic(next.repository.isPublic)
       setWritePermissionDenied(false)
@@ -270,19 +272,26 @@ export function RepositorySettingsView({
     return errorMessage(error)
   }
 
-  const metadataDirty = settings != null && (
-    description !== (settings.repository.description ?? '') ||
-    isPublic !== settings.repository.isPublic
-  )
+  const currentName = settings?.repository.name
+  const currentDescription = settings?.repository.description ?? ''
+  const nextName = name.trim()
+  const nextDescription = description.trim()
+  const nameChanged = name !== currentName && nextName !== currentName
+  const descriptionChanged = description !== currentDescription && nextDescription !== currentDescription
+  const visibilityChanged = settings != null && isPublic !== settings.repository.isPublic
+  const metadataDirty = nameChanged || descriptionChanged || visibilityChanged
+  const metadataDisabled = loading || metadataBusy || writePermissionDenied
 
   const handleMetadataSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!settings || !metadataDirty || writePermissionDenied) return
+    if (!settings || !metadataDirty || metadataDisabled) return
     setMetadataError(null)
     setNotice(null)
-    const hadDescription = Boolean(settings.repository.description?.trim())
-    const nextDescription = description.trim()
-    if (hadDescription && !nextDescription) {
+    if (nameChanged && !nextName) {
+      setMetadataError(t('createRepo.nameRequired'))
+      return
+    }
+    if (descriptionChanged && !nextDescription) {
       setMetadataError(
         t('repoSettings.descriptionRemovalUnsupported'),
       )
@@ -290,12 +299,13 @@ export function RepositorySettingsView({
     }
     setMetadataBusy(true)
     try {
-      const descriptionChanged = description !== (settings.repository.description ?? '')
       const updated = await updateRepositorySettings(target, {
-        ...(descriptionChanged && nextDescription ? { description: nextDescription } : {}),
-        isPublic,
+        ...(nameChanged ? { name: nextName } : {}),
+        ...(descriptionChanged ? { description: nextDescription } : {}),
+        ...(visibilityChanged ? { isPublic } : {}),
       })
       setSettings((current) => current ? { ...current, repository: updated } : current)
+      setName(updated.name)
       setDescription(updated.description ?? '')
       setIsPublic(updated.isPublic)
       setNotice(t('repoSettings.saved'))
@@ -365,7 +375,7 @@ export function RepositorySettingsView({
             params={{ organization, repository }}
             className="truncate font-semibold no-underline hover:text-primary"
           >
-            {settings?.repository.username ?? repository}
+            {settings?.repository.name || repository}
           </Link>
           <span className="text-subtle-foreground">/</span>
           <span className="truncate text-muted-foreground">{t('common.settings')}</span>
@@ -381,7 +391,7 @@ export function RepositorySettingsView({
           size="sm"
           variant="ghost"
           onClick={() => void loadSettings()}
-          disabled={loading}
+          disabled={loading || metadataBusy}
           aria-label={t('repoSettings.refresh')}
         >
           <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
@@ -453,14 +463,20 @@ export function RepositorySettingsView({
               <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="repository-profile-heading">
                 <div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-3">
                   <FolderCog className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <div>
-                    <h2 id="repository-profile-heading" className="text-sm font-semibold">
-                      {t('repoSettings.profile')}
-                    </h2>
-                    <p className="text-2xs text-muted-foreground">{t('repoSettings.profileSubtitle')}</p>
-                  </div>
+                  <h2 id="repository-profile-heading" className="text-sm font-semibold">
+                    {t('repoSettings.profile')}
+                  </h2>
                 </div>
                 <form onSubmit={(event) => void handleMetadataSave(event)} className="space-y-5 p-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="repository-name">{t('createRepo.nameLabel')}</Label>
+                    <Input
+                      id="repository-name"
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      disabled={metadataDisabled}
+                    />
+                  </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="repository-description">{t('createRepo.descriptionLabel')}</Label>
                     <textarea
@@ -469,7 +485,7 @@ export function RepositorySettingsView({
                       onChange={(event) => setDescription(event.target.value)}
                       placeholder={t('createRepo.descriptionPlaceholder')}
                       rows={5}
-                      disabled={metadataBusy || writePermissionDenied}
+                      disabled={metadataDisabled}
                       className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:opacity-50"
                     />
                     <p className="text-2xs text-muted-foreground">
@@ -484,7 +500,7 @@ export function RepositorySettingsView({
                         type="button"
                         role="radio"
                         aria-checked={!isPublic}
-                        disabled={metadataBusy || writePermissionDenied}
+                        disabled={metadataDisabled}
                         onClick={() => setIsPublic(false)}
                         className={`flex items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 ${!isPublic ? 'border-primary bg-selected' : 'border-border bg-background hover:bg-muted'}`}
                       >
@@ -500,7 +516,7 @@ export function RepositorySettingsView({
                         type="button"
                         role="radio"
                         aria-checked={isPublic}
-                        disabled={metadataBusy || writePermissionDenied}
+                        disabled={metadataDisabled}
                         onClick={() => setIsPublic(true)}
                         className={`flex items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 ${isPublic ? 'border-primary bg-selected' : 'border-border bg-background hover:bg-muted'}`}
                       >
@@ -529,7 +545,7 @@ export function RepositorySettingsView({
                       type="submit"
                       variant="primary"
                       size="sm"
-                      disabled={!metadataDirty || metadataBusy || writePermissionDenied}
+                      disabled={!metadataDirty || metadataDisabled}
                     >
                       {metadataBusy ? t('common.saving') : t('repoSettings.saveChanges')}
                     </Button>

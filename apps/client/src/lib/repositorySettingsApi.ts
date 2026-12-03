@@ -124,10 +124,11 @@ export interface RepositoryPropertyDraft {
 }
 
 export interface RepositoryMetadataUpdate {
+  name?: string
   /** Omit to leave the description unchanged. The current GraphQL resolver
    * cannot distinguish explicit null from an omitted Option value. */
   description?: string
-  isPublic: boolean
+  isPublic?: boolean
 }
 
 export type RepositorySettingsErrorKind =
@@ -786,6 +787,10 @@ export async function updateRepositorySettings(
   target: RepositorySettingsTarget,
   update: RepositoryMetadataUpdate,
 ): Promise<RepositorySettingsData['repository']> {
+  const name = update.name?.trim()
+  if (update.name !== undefined && !name) {
+    throw new RepositorySettingsApiError(t('createRepo.nameRequired'), 422, 'validation')
+  }
   const description = update.description?.trim()
   if (update.description !== undefined && !description) {
     throw new RepositorySettingsApiError(
@@ -800,6 +805,7 @@ export async function updateRepositorySettings(
       input: {
         orgUsername: target.orgUsername,
         repoUsername: target.repoUsername,
+        ...(name ? { name } : {}),
         ...(description ? { description } : {}),
         isPublic: update.isPublic,
       },

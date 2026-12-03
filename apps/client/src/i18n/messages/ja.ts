@@ -730,7 +730,6 @@ export const ja: LocaleMessages = {
   'repoSettings.readOnly': '変更は読み取り専用です',
   'repoSettings.readOnlyHint': 'このアカウントはリポジトリを閲覧できますが、設定は変更できません。リポジトリのオーナーにアクセス権を依頼してから更新してください。',
   'repoSettings.profile': 'リポジトリのプロフィール',
-  'repoSettings.profileSubtitle': '説明と公開範囲',
   'repoSettings.descriptionHelp': 'ここで説明を差し替えられます。現在の API では既存の説明を空にはできません。',
   'repoSettings.descriptionRemovalUnsupported': '現在の API では既存の説明を削除できません。別の文章に差し替えるか、保存済みの説明に戻してください。',
   'repoSettings.visibilityGroup': 'リポジトリの公開範囲',

@@ -727,7 +727,6 @@ export const de: LocaleMessages = {
   'repoSettings.readOnly': 'Änderungen sind schreibgeschützt',
   'repoSettings.readOnlyHint': 'Dein Konto kann dieses Repository sehen, aber seine Einstellungen nicht verwalten. Bitte eine Repository-Inhaberin oder einen Inhaber um Zugriff und aktualisiere danach.',
   'repoSettings.profile': 'Repository-Profil',
-  'repoSettings.profileSubtitle': 'Beschreibung und Zielgruppe',
   'repoSettings.descriptionHelp': 'Ersetze die Beschreibung hier. Die aktuelle API kann eine vorhandene Beschreibung nicht entfernen.',
   'repoSettings.descriptionRemovalUnsupported': 'Die aktuelle API kann eine vorhandene Beschreibung nicht entfernen. Ersetze sie durch einen anderen Text oder stelle die gespeicherte Beschreibung wieder her.',
   'repoSettings.visibilityGroup': 'Sichtbarkeit des Repositorys',

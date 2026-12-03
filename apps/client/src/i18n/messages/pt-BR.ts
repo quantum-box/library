@@ -727,7 +727,6 @@ export const ptBR: LocaleMessages = {
   'repoSettings.readOnly': 'As alterações são somente leitura',
   'repoSettings.readOnlyHint': 'Sua conta pode ver este repositório, mas não gerenciar as configurações dele. Peça acesso a uma pessoa proprietária do repositório e atualize.',
   'repoSettings.profile': 'Perfil do repositório',
-  'repoSettings.profileSubtitle': 'Descrição e público',
   'repoSettings.descriptionHelp': 'Substitua a descrição aqui. A API atual não consegue remover uma descrição existente.',
   'repoSettings.descriptionRemovalUnsupported': 'A API atual não consegue remover uma descrição existente. Substitua-a por outro texto ou restaure a descrição salva.',
   'repoSettings.visibilityGroup': 'Visibilidade do repositório',

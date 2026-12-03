@@ -727,7 +727,6 @@ export const fr: LocaleMessages = {
   'repoSettings.readOnly': 'Les modifications sont en lecture seule',
   'repoSettings.readOnlyHint': 'Votre compte peut consulter ce dépôt mais pas gérer ses paramètres. Demandez un accès à un propriétaire du dépôt, puis actualisez.',
   'repoSettings.profile': 'Profil du dépôt',
-  'repoSettings.profileSubtitle': 'Description et audience',
   'repoSettings.descriptionHelp': 'Remplacez la description ici. L’API actuelle ne peut pas supprimer une description existante.',
   'repoSettings.descriptionRemovalUnsupported': 'L’API actuelle ne peut pas supprimer une description existante. Remplacez-la par un autre texte ou restaurez la description enregistrée.',
   'repoSettings.visibilityGroup': 'Visibilité du dépôt',

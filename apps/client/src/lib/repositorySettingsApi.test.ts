@@ -423,6 +423,28 @@ describe('repositorySettingsApi', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('sends only the normalized name when renaming a repository', async () => {
+    const repository = {
+      id: 'repo-1',
+      name: 'Field ユーザーガイド',
+      username: 'library',
+      description: 'Public knowledge workspace',
+      isPublic: true,
+    }
+    const fetchMock = vi.fn(async () => graphqlResponse({ data: { updateRepo: repository } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(updateRepositorySettings(target, { name: ' Field ユーザーガイド ' }))
+      .resolves.toEqual(repository)
+    expect(requestBody(fetchMock).variables).toEqual({
+      input: {
+        orgUsername: 'quantum-box',
+        repoUsername: 'library',
+        name: 'Field ユーザーガイド',
+      },
+    })
+  })
+
   it('omits description when only visibility changes', async () => {
     const fetchMock = vi.fn(async () => graphqlResponse({
       data: {

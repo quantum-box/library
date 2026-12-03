@@ -744,7 +744,6 @@ export const ru: LocaleMessages = {
   'repoSettings.readOnly': 'Изменения доступны только для чтения',
   'repoSettings.readOnlyHint': 'Ваш аккаунт может просматривать репозиторий, но не управлять его настройками. Запросите доступ у владельца репозитория и обновите страницу.',
   'repoSettings.profile': 'Профиль репозитория',
-  'repoSettings.profileSubtitle': 'Описание и аудитория',
   'repoSettings.descriptionHelp': 'Здесь можно заменить описание. Текущий API не умеет удалять существующее описание.',
   'repoSettings.descriptionRemovalUnsupported': 'Текущий API не умеет удалять существующее описание. Замените его другим текстом или верните сохранённое.',
   'repoSettings.visibilityGroup': 'Видимость репозитория',
