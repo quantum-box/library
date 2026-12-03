@@ -179,6 +179,8 @@ export const zhHans: LocaleMessages = {
   'sidebar.nav.allData': '全部数据',
   'sidebar.nav.askLibrary': '询问 Library',
   'sidebar.nav.syncStatus': '同步状态',
+  'sidebar.footer.userGuide': 'Library 用户指南',
+  'sidebar.footer.mcpGuide': 'MCP 连接指南',
   'sidebar.connection.synced': '已同步',
   'sidebar.connection.connecting': '连接中',
   'sidebar.connection.offline': '离线',

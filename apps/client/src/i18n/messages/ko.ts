@@ -179,6 +179,8 @@ export const ko: LocaleMessages = {
   'sidebar.nav.allData': '전체 데이터',
   'sidebar.nav.askLibrary': 'Library에 질문',
   'sidebar.nav.syncStatus': '동기화 상태',
+  'sidebar.footer.userGuide': 'Library 사용자 가이드',
+  'sidebar.footer.mcpGuide': 'MCP 연결 방법',
   'sidebar.connection.synced': '동기화됨',
   'sidebar.connection.connecting': '연결 중',
   'sidebar.connection.offline': '오프라인',

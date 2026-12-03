@@ -182,6 +182,8 @@ export const ru: LocaleMessages = {
   'sidebar.nav.allData': 'Все данные',
   'sidebar.nav.askLibrary': 'Спросить Library',
   'sidebar.nav.syncStatus': 'Состояние синхронизации',
+  'sidebar.footer.userGuide': 'Руководство по Library',
+  'sidebar.footer.mcpGuide': 'Подключение к MCP',
   'sidebar.connection.synced': 'Синхронизировано',
   'sidebar.connection.connecting': 'Подключение',
   'sidebar.connection.offline': 'Офлайн',

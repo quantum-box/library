@@ -199,6 +199,8 @@ export const en = {
   'sidebar.nav.allData': 'All data',
   'sidebar.nav.askLibrary': 'Ask Library',
   'sidebar.nav.syncStatus': 'Sync status',
+  'sidebar.footer.userGuide': 'Library User Guide',
+  'sidebar.footer.mcpGuide': 'MCP Setup Guide',
   'sidebar.connection.synced': 'Synced',
   'sidebar.connection.connecting': 'Connecting',
   'sidebar.connection.offline': 'Offline',
