@@ -1043,7 +1043,7 @@ function RepositorySettingsPage() {
 
   return (
     <RepositorySettingsView
-      key={`${organization}/${repository}/${operatorId ?? ''}`}
+      key={`${organization}/${repository}/${workspace?.operatorId ?? ''}`}
       organization={organization}
       repository={repository}
       operatorId={workspace?.operatorId}
