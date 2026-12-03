@@ -1,7 +1,5 @@
-import { LIBRARY_APP_URL } from './links'
+import { LIBRARY_MCP_GUIDE_URL, LIBRARY_USER_GUIDE_URL } from './links'
 import type { LpLanguage } from './seo'
-
-const guide = `${LIBRARY_APP_URL}public/library/userguide`
 
 const copy = {
 	ja: {
@@ -90,13 +88,13 @@ export function UseCases({ lang }: { lang: LpLanguage }) {
 			<div className='mt-6 flex flex-wrap gap-x-6 gap-y-3'>
 				<a
 					className='text-sm font-medium text-blue-700 underline'
-					href={`${guide}/data_01m8y9kdh4ap946svf38fvc27x`}
+					href={LIBRARY_USER_GUIDE_URL}
 				>
 					{content.guide}
 				</a>
 				<a
 					className='text-sm font-medium text-blue-700 underline'
-					href={`${guide}/data_01m8y9k4nkcajx2vde6zr6vda4`}
+					href={LIBRARY_MCP_GUIDE_URL}
 				>
 					{content.mcp}
 				</a>
