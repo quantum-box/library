@@ -1143,6 +1143,7 @@ export const ru: LocaleMessages = {
   'editor.pastePageMention': 'Упоминание',
   'editor.pastePageChild': 'Дочерняя страница',
   'editor.pastePageUrl': 'Вставить URL',
+  'editor.pastePageSample': 'Вставить пример URL',
   'editor.childPageTitle': 'Создать дочернюю страницу',
   'editor.childPageDescription': 'Создайте дочернюю страницу без названия и вставьте здесь ссылку на неё.',
   'editor.childPageParentUnavailable': 'Не удалось загрузить свойство родительской страницы.',

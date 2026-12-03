@@ -1122,6 +1122,7 @@ export const ko: LocaleMessages = {
   'editor.pastePageMention': '멘션',
   'editor.pastePageChild': '하위 페이지',
   'editor.pastePageUrl': 'URL 붙여넣기',
+  'editor.pastePageSample': '예시 URL 붙여넣기',
   'editor.childPageTitle': '하위 페이지 만들기',
   'editor.childPageDescription': '제목 없는 하위 페이지를 만들고 여기에 링크를 삽입합니다.',
   'editor.childPageParentUnavailable': '상위 페이지 속성을 불러오지 못했습니다.',

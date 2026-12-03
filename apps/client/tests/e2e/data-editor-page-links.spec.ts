@@ -1,4 +1,5 @@
 import { expect, test } from './test-fixtures'
+import type { Locator } from '@playwright/test'
 
 const api = 'http://127.0.0.1:50063'
 const repository = '/quantum-box/photon-core'
@@ -9,6 +10,14 @@ const destinationHref = `${repository}/data/${destinationId}`
 const destinationName = 'Review content schema'
 const parentName = 'Prepare release notes'
 const bodyPropertyId = 'prop-description'
+
+function pastePageUrl(target: Locator, url: string) {
+  return target.evaluate((element, pastedUrl) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', pastedUrl)
+    return element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  }, url)
+}
 
 test.beforeEach(async ({ request }) => {
   const repositoryInput = { orgUsername: 'quantum-box', repoUsername: 'photon-core' }
@@ -21,7 +30,10 @@ test.beforeEach(async ({ request }) => {
     query: 'mutation LibraryClientUpdateData { updateData { id } }',
     variables: { input: { ...repositoryInput, dataId: parentId, propertyData: [{
       propertyId: bodyPropertyId,
-      value: { richText: JSON.stringify([{ type: 'paragraph', content: 'See ' }]) },
+      value: { richText: JSON.stringify([
+        { type: 'htmlPreview', props: { source: '' } },
+        { type: 'paragraph', content: 'See ' },
+      ]) },
     }] } },
   } })
   expect(body.ok()).toBe(true)
@@ -34,11 +46,7 @@ for (const choice of ['Mention', 'Child page'] as const) {
     const body = editor.locator('[contenteditable="true"]').first()
     await expect(body).toContainText('See')
     await body.press('ControlOrMeta+End')
-    await body.evaluate((element, pastedUrl) => {
-      const clipboardData = new DataTransfer()
-      clipboardData.setData('text/plain', pastedUrl)
-      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
-    }, new URL(`${destinationHref}?view=table`, page.url()).href)
+    await pastePageUrl(body, new URL(`${destinationHref}?view=table`, page.url()).href)
 
     const dialog = page.getByRole('dialog', { name: 'Paste page link' })
     await expect(dialog.getByText(destinationName)).toBeVisible()
@@ -71,3 +79,12 @@ for (const choice of ['Mention', 'Child page'] as const) {
     }
   })
 }
+
+test('leaves URL pastes in the HTML source field to the browser', async ({ page }) => {
+  await page.goto(parentHref)
+  const source = page.getByTestId('html-preview-block-code')
+  await expect(source).toBeEditable()
+  await source.focus()
+  expect(await pastePageUrl(source, new URL(destinationHref, page.url()).href)).toBe(true)
+  await expect(page.getByRole('dialog', { name: 'Paste page link' })).toHaveCount(0)
+})

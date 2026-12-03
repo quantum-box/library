@@ -1122,6 +1122,7 @@ export const zhHant: LocaleMessages = {
   'editor.pastePageMention': '提及',
   'editor.pastePageChild': '子頁面',
   'editor.pastePageUrl': '貼上網址',
+  'editor.pastePageSample': '貼上範例網址',
   'editor.childPageTitle': '建立子頁面',
   'editor.childPageDescription': '建立一個無標題的子頁面，並在這裡插入連結。',
   'editor.childPageParentUnavailable': '無法載入父頁面屬性。',

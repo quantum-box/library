@@ -1122,6 +1122,7 @@ export const de: LocaleMessages = {
   'editor.pastePageMention': 'Erwähnung',
   'editor.pastePageChild': 'Unterseite',
   'editor.pastePageUrl': 'URL einfügen',
+  'editor.pastePageSample': 'Beispiel-URL einfügen',
   'editor.childPageTitle': 'Unterseite erstellen',
   'editor.childPageDescription': 'Erstelle eine unbenannte Unterseite und verlinke sie hier.',
   'editor.childPageParentUnavailable': 'Die Eigenschaft für die übergeordnete Seite konnte nicht geladen werden.',

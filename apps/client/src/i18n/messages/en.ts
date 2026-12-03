@@ -1220,6 +1220,7 @@ export const en = {
   'editor.pastePageMention': 'Mention',
   'editor.pastePageChild': 'Child page',
   'editor.pastePageUrl': 'Paste URL',
+  'editor.pastePageSample': 'Paste sample URL',
   'editor.childPageTitle': 'Create child page',
   'editor.childPageDescription': 'Create an untitled child page and link to it here.',
   'editor.childPageParentUnavailable': 'The Parent page property could not be loaded.',

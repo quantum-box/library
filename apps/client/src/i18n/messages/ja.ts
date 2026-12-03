@@ -1129,6 +1129,7 @@ export const ja: LocaleMessages = {
   'editor.pastePageMention': 'メンション',
   'editor.pastePageChild': '子ページ',
   'editor.pastePageUrl': 'URLのまま',
+  'editor.pastePageSample': 'サンプルURLを貼り付け',
   'editor.childPageTitle': '子ページを作成',
   'editor.childPageDescription': '無題の子ページを作成し、ここにリンクを挿入します。',
   'editor.childPageParentUnavailable': '親ページプロパティを取得できませんでした。',

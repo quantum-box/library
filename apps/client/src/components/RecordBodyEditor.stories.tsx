@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { Button } from '@tachyon-sdk/native-ui'
 import { useCallback, useRef, useState } from 'react'
-import { loadCatalog } from '../i18n'
+import { loadCatalog, useI18n } from '../i18n'
 import { DataEditorHeader } from './DataEditorHeader'
 import { PageTitle } from './PageTitle'
 import { RecordBodyEditor, type RecordBodyEditorProps } from './RecordBodyEditor'
@@ -207,6 +207,7 @@ const childPageStory = {
 function ChildPagePreview({ pasteExample, ...args }: RecordBodyEditorProps & {
   pasteExample?: { id: string; name: string }
 }) {
+  const { t } = useI18n()
   const [parentBody, setParentBody] = useState(args.value)
   const [child, setChild] = useState<{ href: string; title: string }>()
   const [exampleIsChild, setExampleIsChild] = useState(false)
@@ -258,7 +259,7 @@ function ChildPagePreview({ pasteExample, ...args }: RecordBodyEditorProps & {
         <h1 className="text-3xl font-semibold">{parentTitle}</h1>
         {exampleHref && (
           <Button size="sm" variant="secondary" onClick={pasteSampleUrl}>
-            サンプルURLを貼り付け
+            {t('editor.pastePageSample')}
           </Button>
         )}
       </div>

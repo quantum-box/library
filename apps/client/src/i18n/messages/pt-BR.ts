@@ -1122,6 +1122,7 @@ export const ptBR: LocaleMessages = {
   'editor.pastePageMention': 'Menção',
   'editor.pastePageChild': 'Subpágina',
   'editor.pastePageUrl': 'Colar URL',
+  'editor.pastePageSample': 'Colar URL de exemplo',
   'editor.childPageTitle': 'Criar subpágina',
   'editor.childPageDescription': 'Crie uma subpágina sem título e insira um link aqui.',
   'editor.childPageParentUnavailable': 'Não foi possível carregar a propriedade de página pai.',

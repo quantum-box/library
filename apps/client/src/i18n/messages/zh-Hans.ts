@@ -1122,6 +1122,7 @@ export const zhHans: LocaleMessages = {
   'editor.pastePageMention': '提及',
   'editor.pastePageChild': '子页面',
   'editor.pastePageUrl': '粘贴网址',
+  'editor.pastePageSample': '粘贴示例网址',
   'editor.childPageTitle': '创建子页面',
   'editor.childPageDescription': '创建一个无标题的子页面，并在这里插入链接。',
   'editor.childPageParentUnavailable': '无法加载父页面属性。',

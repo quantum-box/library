@@ -1122,6 +1122,7 @@ export const es: LocaleMessages = {
   'editor.pastePageMention': 'Mención',
   'editor.pastePageChild': 'Página secundaria',
   'editor.pastePageUrl': 'Pegar URL',
+  'editor.pastePageSample': 'Pegar URL de ejemplo',
   'editor.childPageTitle': 'Crear página secundaria',
   'editor.childPageDescription': 'Crea una página secundaria sin título y enlázala aquí.',
   'editor.childPageParentUnavailable': 'No se pudo cargar la propiedad de página superior.',

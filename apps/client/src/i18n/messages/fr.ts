@@ -1122,6 +1122,7 @@ export const fr: LocaleMessages = {
   'editor.pastePageMention': 'Mention',
   'editor.pastePageChild': 'Sous-page',
   'editor.pastePageUrl': 'Coller l’URL',
+  'editor.pastePageSample': 'Coller l’URL d’exemple',
   'editor.childPageTitle': 'Créer une sous-page',
   'editor.childPageDescription': 'Créez une sous-page sans titre et ajoutez un lien ici.',
   'editor.childPageParentUnavailable': 'La propriété de page parente est indisponible.',

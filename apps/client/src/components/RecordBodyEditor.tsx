@@ -778,8 +778,11 @@ function BlockRecordBodyEditor({
   }
 
   const handlePageLinkPaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const view = editor.prosemirrorView
     if (!editable || format !== 'richText' || !childPageLinkTarget || !onResolvePastedPage ||
-      !onMovePastedPage || pastedPage || composing.current || editor.prosemirrorView?.composing ||
+      !onMovePastedPage || pastedPage || composing.current || !view || view.composing ||
+      !(event.target instanceof Element) ||
+      event.target.closest('[contenteditable], input, textarea, select, button') !== view.dom ||
       event.clipboardData.files.length) return
 
     const text = event.clipboardData.getData('text/plain')
