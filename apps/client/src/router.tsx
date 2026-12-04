@@ -32,7 +32,7 @@ import {
 } from './components/DatabaseViewDialogs'
 import { DatabaseViewSettingsPanel } from './components/DatabaseViewSettingsPanel'
 import { DetailPanel } from './components/DetailPanel'
-import { DataEditorPage } from './components/DataEditorPage'
+import { DatabaseEditorPage } from './components/DatabaseEditorPage'
 import { ExternalRepositoryView } from './components/ExternalRepositoryView'
 import { CreateRecordModal } from './components/CreateRecordModal'
 import { isPendingRecordId } from './lib/pendingRecordId'
@@ -1899,7 +1899,7 @@ function RecordDetailPanel({
     selectedDatabase.repoUsername
   ) {
     return (
-      <DataEditorPage
+      <DatabaseEditorPage
         key={recordId}
         dataId={record?.id ?? recordId}
         org={selectedDatabase.orgUsername}

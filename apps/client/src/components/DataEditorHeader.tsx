@@ -3,7 +3,7 @@ import { Database } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { LibraryDataItem } from '../lib/recordsApi'
 import { DataHierarchyBreadcrumb } from './DataHierarchyBreadcrumb'
-import { EditorPageHeader, EditorPageLocation } from './EditorPageLayout'
+import { EditorPageHeader, EditorPageLocation } from './DataEditorPage'
 
 export function DataEditorHeader({
   organization,

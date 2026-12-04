@@ -16,7 +16,9 @@ test('creates and searches files, autosaves serially, shows commits, and guides 
   await page.getByLabel('File path').fill('docs/guide.md')
   await page.getByRole('button', { name: 'Create', exact: true }).click()
 
-  const editor = page.locator('.bn-editor[contenteditable="true"]')
+  const documentPage = page.getByTestId('data-editor-page')
+  await expect(documentPage.getByTestId('data-editor-title')).toHaveText('guide')
+  const editor = documentPage.locator('.bn-editor[contenteditable="true"]')
   let releaseFirst = () => {}
   const delayFirst = new Promise<void>((resolve) => { releaseFirst = resolve })
   const writes: Array<{ markdown: string; expected_head: string }> = []

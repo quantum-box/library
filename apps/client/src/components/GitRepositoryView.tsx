@@ -15,17 +15,13 @@ import {
   type RepositoryMarkdownTree,
 } from '../lib/recordsApi'
 import {
-  EditorPageArticle,
-  EditorPageBody,
-  EditorPageDetails,
+  DataEditorPage,
   EditorPageHeader,
-  EditorPageLayout,
   EditorPageLocation,
   EditorPageProperty,
   EditorSaveStatus,
-} from './EditorPageLayout'
-import { PageTitle } from './PageTitle'
-import { RecordBodyEditor } from './RecordBodyEditor'
+  type DataEditorDocument,
+} from './DataEditorPage'
 import { supportsVisualMarkdown } from './blocknote/markdownCompatibility'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
 import { repositoryBackendError } from './repositoryBackendError'
@@ -275,68 +271,91 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     </aside>
   )
 
-  return (
-    <EditorPageLayout header={header} sidebar={sidebar}>
-      <EditorPageArticle>
-        {failure != null && <p role="alert" className="mb-3 text-sm text-destructive">{repositoryBackendError(failure, t)}</p>}
-        {opening && <p role="status" className="mb-3 text-sm text-muted-foreground">{t('common.loading')}</p>}
-        {newPath !== null ? (
-          <>
-            <PageTitle value={t('repoBackend.newFile')} />
-            <EditorPageBody>
-              <form className="space-y-3" onSubmit={(event) => void createFile(event)}>
-                <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
-                <Input id="repo-markdown-path" value={newPath} placeholder="docs/guide.md" autoFocus
-                  onChange={(event) => setNewPath(event.target.value)} disabled={creating} required />
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="ghost" disabled={creating} onClick={() => { setNewPath(null); setFailure(null) }}>{t('common.cancel')}</Button>
-                  <Button type="submit" variant="primary" disabled={creating || !newPath.trim()}>{t(creating ? 'common.saving' : 'common.create')}</Button>
-                </div>
-              </form>
-            </EditorPageBody>
-          </>
-        ) : file ? (
-          <>
-            <PageTitle value={title} />
-            <EditorPageDetails>
-              <EditorPageProperty label={t('repoBackend.path')}>
-                <code className="break-all pt-0.5 text-sm">{file.path}</code>
-              </EditorPageProperty>
-            </EditorPageDetails>
-            <EditorPageBody>
-              {saveFailure != null && (
-                <div className="mb-4 space-y-2 rounded-md border border-border p-3">
-                  <p role="alert" className="text-sm text-destructive">{repositoryBackendError(saveFailure, t)}</p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {dirty && <Button type="button" size="sm" variant="secondary" onClick={() => void copyDraft()}>{t(copyState === 'copied' ? 'common.copied' : 'repoBackend.copyDraft')}</Button>}
-                    {!conflict && <Button type="button" size="sm" variant="secondary" onClick={() => setSaveFailure(null)}>{t('common.retry')}</Button>}
-                    <Button type="button" size="sm" variant="ghost" disabled={opening} onClick={() => {
-                      if (!dirty || window.confirm(t('repoBackend.leaveDraft'))) reload()
-                    }}>{t('repoBackend.reload')}</Button>
-                  </div>
-                  {copyState === 'failed' && <textarea readOnly className="w-full rounded-md border border-border p-2 font-mono text-sm" aria-label={t('repoBackend.markdownSource')} value={draft ?? ''} />}
-                </div>
-              )}
-              {!canSwitchToVisual && <p className="mb-2 text-xs text-muted-foreground">{t('repoBackend.preserveSource')}</p>}
-              <div inert={opening}>
-                {target.anonymous ? <MarkdownRenderer content={file.markdown} /> : useSource ? (
-                  <textarea aria-label={t('repoBackend.markdownSource')} value={draft ?? file.markdown} onChange={(event) => changeDraft(event.target.value)}
-                    spellCheck={false} className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
-                ) : (
-                  <RecordBodyEditor key={editorVersion} value={file.markdown} format="markdown" surface="page" markdownOnly
-                    onDraftChange={changeDraft} onCommit={setQueued} />
-                )}
+  let document: DataEditorDocument
+  if (newPath !== null) {
+    document = {
+      title: { value: t('repoBackend.newFile') },
+      body: {
+        content: (
+          <form className="space-y-3" onSubmit={(event) => void createFile(event)}>
+            <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
+            <Input id="repo-markdown-path" value={newPath} placeholder="docs/guide.md" autoFocus
+              onChange={(event) => setNewPath(event.target.value)} disabled={creating} required />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" disabled={creating} onClick={() => { setNewPath(null); setFailure(null) }}>{t('common.cancel')}</Button>
+              <Button type="submit" variant="primary" disabled={creating || !newPath.trim()}>{t(creating ? 'common.saving' : 'common.create')}</Button>
+            </div>
+          </form>
+        ),
+      },
+    }
+  } else if (file) {
+    const body: DataEditorDocument['body'] = !target.anonymous && !useSource ? {
+      editorKey: String(editorVersion),
+      editor: {
+        value: file.markdown,
+        format: 'markdown',
+        markdownOnly: true,
+        onDraftChange: changeDraft,
+        onCommit: setQueued,
+      },
+    } : {
+      content: target.anonymous ? <MarkdownRenderer content={file.markdown} /> : (
+        <textarea aria-label={t('repoBackend.markdownSource')} value={draft ?? file.markdown} onChange={(event) => changeDraft(event.target.value)}
+          spellCheck={false} className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
+      ),
+    }
+    document = {
+      title: { value: title },
+      properties: (
+        <EditorPageProperty label={t('repoBackend.path')}>
+          <code className="break-all pt-0.5 text-sm">{file.path}</code>
+        </EditorPageProperty>
+      ),
+      body,
+      bodyInert: opening,
+      beforeBody: (
+        <>
+          {saveFailure != null && (
+            <div className="mb-4 space-y-2 rounded-md border border-border p-3">
+              <p role="alert" className="text-sm text-destructive">{repositoryBackendError(saveFailure, t)}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {dirty && <Button type="button" size="sm" variant="secondary" onClick={() => void copyDraft()}>{t(copyState === 'copied' ? 'common.copied' : 'repoBackend.copyDraft')}</Button>}
+                {!conflict && <Button type="button" size="sm" variant="secondary" onClick={() => setSaveFailure(null)}>{t('common.retry')}</Button>}
+                <Button type="button" size="sm" variant="ghost" disabled={opening} onClick={() => {
+                  if (!dirty || window.confirm(t('repoBackend.leaveDraft'))) reload()
+                }}>{t('repoBackend.reload')}</Button>
               </div>
-            </EditorPageBody>
-          </>
-        ) : (
+              {copyState === 'failed' && <textarea readOnly className="w-full rounded-md border border-border p-2 font-mono text-sm" aria-label={t('repoBackend.markdownSource')} value={draft ?? ''} />}
+            </div>
+          )}
+          {!canSwitchToVisual && <p className="mb-2 text-xs text-muted-foreground">{t('repoBackend.preserveSource')}</p>}
+        </>
+      ),
+    }
+  } else {
+    document = {
+      title: { value: target.repo },
+      body: {
+        content: !opening && !loading && <p className="text-sm text-muted-foreground">{t('repoBackend.selectFile')}</p>,
+      },
+    }
+  }
+
+  return (
+    <DataEditorPage
+      header={header}
+      sidebar={sidebar}
+      document={{
+        ...document,
+        beforeTitle: (
           <>
-            <PageTitle value={target.repo} />
-            {!opening && !loading && <p className="mt-4 text-sm text-muted-foreground">{t('repoBackend.selectFile')}</p>}
+            {failure != null && <p role="alert" className="mb-3 text-sm text-destructive">{repositoryBackendError(failure, t)}</p>}
+            {opening && <p role="status" className="mb-3 text-sm text-muted-foreground">{t('common.loading')}</p>}
           </>
-        )}
-      </EditorPageArticle>
-    </EditorPageLayout>
+        ),
+      }}
+    />
   )
 }
 

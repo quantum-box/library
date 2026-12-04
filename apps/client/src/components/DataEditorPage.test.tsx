@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DataEditorPage } from './DataEditorPage'
+import { DatabaseEditorPage } from './DatabaseEditorPage'
 import type { CachedDataDetail } from '../lib/libraryReadCache'
 import type { LibraryDataItem, LibraryProperty } from '../lib/recordsApi'
 
@@ -135,7 +135,7 @@ function deferredDetail() {
 
 function renderPage() {
   return render(
-    <DataEditorPage dataId="data-1" org="acme" repo="docs" onBack={() => undefined} />
+    <DatabaseEditorPage dataId="data-1" org="acme" repo="docs" onBack={() => undefined} />
   )
 }
 
@@ -300,7 +300,7 @@ describe('DataEditorPage', () => {
       forgotten = resolve
     }))
     const onBack = vi.fn()
-    render(<DataEditorPage dataId="data-1" org="acme" repo="docs" onBack={onBack} />)
+    render(<DatabaseEditorPage dataId="data-1" org="acme" repo="docs" onBack={onBack} />)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Title' })).toBeInTheDocument()
     })
@@ -327,7 +327,7 @@ describe('DataEditorPage', () => {
     mocks.deleteLibraryData.mockResolvedValue(undefined)
     const onBack = vi.fn()
     const { rerender } = render(
-      <DataEditorPage dataId="data-1" org="acme" repo="docs" onBack={onBack} />
+      <DatabaseEditorPage dataId="data-1" org="acme" repo="docs" onBack={onBack} />
     )
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Delete data' })).not.toBeDisabled()
@@ -336,7 +336,7 @@ describe('DataEditorPage', () => {
 
     // A second detail request, still out when the record is deleted.
     const late = deferredDetail()
-    rerender(<DataEditorPage dataId="data-1" org="acme" repo="docs" repoLabel="Docs" onBack={onBack} />)
+    rerender(<DatabaseEditorPage dataId="data-1" org="acme" repo="docs" repoLabel="Docs" onBack={onBack} />)
     await waitFor(() => {
       expect(mocks.fetchLibraryDataDetail).toHaveBeenCalledTimes(2)
     })

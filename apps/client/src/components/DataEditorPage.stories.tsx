@@ -5,7 +5,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, within } from 'storybook/test'
 import { AttachmentsProvider } from '../lib/attachments/useWorkspaceAttachments'
 import type { LibraryDataItem } from '../lib/recordsApi'
-import { DataEditorPage } from './DataEditorPage'
+import { DatabaseEditorPage } from './DatabaseEditorPage'
 
 const parentId = 'data_01m1xy86q9c8wwnk6mtpgcd6rn'
 const childId = 'data_01m1xy86stfq7bw3zfyyck3ph0'
@@ -152,7 +152,7 @@ function PageStory({ initialId }: { initialId: string }) {
     <AttachmentsProvider>
       <TooltipProvider>
         <div className="flex h-[calc(100vh-3rem)] min-h-[600px] w-full overflow-hidden rounded-lg border border-border bg-background">
-          <DataEditorPage
+          <DatabaseEditorPage
             dataId={dataId}
             org="acme"
             repo="handbook"
