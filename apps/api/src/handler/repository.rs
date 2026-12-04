@@ -63,6 +63,11 @@ pub async fn view_repo(
         is_public: *output.repo.is_public(),
         organization_id: output.repo.organization_id().to_string(),
         org_username: output.repo.org_username().to_string(),
+        public_docs_navigation_property_id: output
+            .repo
+            .public_docs_navigation_property_id()
+            .as_ref()
+            .map(ToString::to_string),
     };
     Ok(Json(response))
 }
@@ -116,6 +121,10 @@ pub async fn create_repo(
         is_public: *repo.is_public(),
         organization_id: repo.organization_id().to_string(),
         org_username: repo.org_username().to_string(),
+        public_docs_navigation_property_id: repo
+            .public_docs_navigation_property_id()
+            .as_ref()
+            .map(ToString::to_string),
     };
     Ok(Json(response))
 }
@@ -181,6 +190,7 @@ pub async fn update_repo(
         description,
         is_public: payload.is_public,
         tags,
+        public_docs_navigation_property_id: None,
     };
 
     let repo = library_app.update_repo.execute(input).await?;
@@ -193,6 +203,10 @@ pub async fn update_repo(
         is_public: *repo.is_public(),
         organization_id: repo.organization_id().to_string(),
         org_username: repo.org_username().to_string(),
+        public_docs_navigation_property_id: repo
+            .public_docs_navigation_property_id()
+            .as_ref()
+            .map(ToString::to_string),
     };
     Ok(Json(response))
 }
@@ -272,6 +286,10 @@ pub async fn change_repo_username(
         is_public: *updated_repo.is_public(),
         organization_id: updated_repo.organization_id().to_string(),
         org_username: updated_repo.org_username().to_string(),
+        public_docs_navigation_property_id: updated_repo
+            .public_docs_navigation_property_id()
+            .as_ref()
+            .map(ToString::to_string),
     };
     Ok(Json(response))
 }
@@ -315,6 +333,10 @@ pub async fn search_repo(
             is_public: *repo.is_public(),
             organization_id: repo.organization_id().to_string(),
             org_username: repo.org_username().to_string(),
+            public_docs_navigation_property_id: repo
+                .public_docs_navigation_property_id()
+                .as_ref()
+                .map(ToString::to_string),
         })
         .collect();
     Ok(Json(response))

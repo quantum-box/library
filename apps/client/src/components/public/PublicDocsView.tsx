@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import {
+  fetchAllLibraryRepoTableData,
   fetchLibraryDataDetail,
   fetchLibraryRepoTableData,
   type LibraryDataItem,
@@ -40,6 +41,7 @@ import {
 } from './usePublicRepository'
 import './public-docs.css'
 import { PublicSeo } from './PublicSeo'
+import { PublicDocsNavigation } from './PublicDocsNavigation'
 import {
   publicBodyText,
   publicDescription,
@@ -110,6 +112,8 @@ function DocsReader({
 }: Props & { profile: LibraryRepositoryProfile }) {
   const { t } = useI18n()
   const [items, setItems] = useState<LibraryDataItem[]>([])
+  const [navigationProperty, setNavigationProperty] = useState<LibraryProperty>()
+  const navigationPropertyId = profile.publicDocsNavigationPropertyId
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [nextPage, setNextPage] = useState<number | null>(null)
@@ -146,11 +150,12 @@ function DocsReader({
       setLoading(true)
       setError(null)
       try {
-        const result = await fetchLibraryRepoTableData(
-          { org: organization, repo: repository, anonymous: true },
-          page,
-        )
+        const target = { org: organization, repo: repository, anonymous: true } as const
+        const result = navigationPropertyId
+          ? await fetchAllLibraryRepoTableData(target, { navigationOnly: true })
+          : await fetchLibraryRepoTableData(target, page)
         if (!alive.current) return
+        setNavigationProperty(result.properties.find((property) => property.id === navigationPropertyId))
         setItems((previous) => {
           if (page === undefined) return result.items
           const ids = new Set(previous.map((item) => item.id))
@@ -167,7 +172,7 @@ function DocsReader({
         if (alive.current) setLoading(false)
       }
     },
-    [organization, repository],
+    [organization, repository, navigationPropertyId],
   )
   useEffect(() => {
     alive.current = true
@@ -290,9 +295,14 @@ function DocsReader({
               <span>{t('docs.overview')}</span>
             </Link>
             <h2>{t('docs.articles')}</h2>
-            {rows.map((item) =>
-              articleLink(item, item.id === dataId ? 'active' : ''),
-            )}
+            {!query.trim() ? (
+              <PublicDocsNavigation
+                articles={items}
+                property={navigationProperty}
+                dataId={dataId}
+                articleLink={(item) => articleLink(item, item.id === dataId ? 'active' : '')}
+              />
+            ) : rows.map((item) => articleLink(item, item.id === dataId ? 'active' : ''))}
             {!loading && !error && !rows.length && (
               <p className="docs-muted">
                 {t(

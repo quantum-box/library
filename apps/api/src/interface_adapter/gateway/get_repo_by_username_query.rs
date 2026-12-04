@@ -22,6 +22,7 @@ pub struct RepoRow {
     description: Option<String>,
     is_public: i8,
     backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
+    public_docs_navigation_property_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +73,18 @@ fn repo_from_stored(
         databases,
         tags,
     )
-    .with_backend(row.backend.map(|value| value.0).unwrap_or_default()))
+    .with_backend(row.backend.map(|value| value.0).unwrap_or_default())
+    .with_public_docs_navigation_property(
+        row.public_docs_navigation_property_id
+            .map(|id| {
+                parse_stored(
+                    "repo",
+                    "public_docs_navigation_property_id",
+                    &id,
+                )
+            })
+            .transpose()?,
+    ))
 }
 
 #[async_trait::async_trait]
@@ -98,7 +110,7 @@ impl GetRepoByUsernameQuery for GetRepoByUsernameQueryImpl {
         operator_alias: &Identifier,
         repo_alias: &Identifier,
     ) -> Result<Option<Repo>> {
-        let row_opt = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend FROM repos WHERE platform_id = ? AND org_username = ? AND username = ?")
+        let row_opt = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id FROM repos WHERE platform_id = ? AND org_username = ? AND username = ?")
         .bind(crate::domain::LIBRARY_TENANT.to_string())
         .bind(operator_alias.to_string())
         .bind(repo_alias.to_string())
@@ -157,6 +169,7 @@ mod tests {
             description: None,
             is_public: 1,
             backend: None,
+            public_docs_navigation_property_id: None,
         }
     }
 

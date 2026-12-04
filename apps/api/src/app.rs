@@ -249,6 +249,7 @@ impl LibraryApp {
             get_repo_by_username.clone(),
             auth_app.clone(),
             repo_repo.clone(),
+            database_app.clone(),
         );
         let change_repo_username = usecase::ChangeRepoUsername::new(
             get_organization_by_username.clone(),

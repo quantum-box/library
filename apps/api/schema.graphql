@@ -2208,6 +2208,7 @@ type Repo {
 	isPublic: Boolean!
 	databases: [String!]!
 	backendKind: RepoBackendKind!
+	publicDocsNavigationPropertyId: String
 	tags: [String!]!
 	dataList(pageSize: Int, page: Int): DataList!
 	"""
@@ -2637,6 +2638,10 @@ input UpdateRepoInput {
 	Tags associated with the repository
 	"""
 	tags: [String!]
+	"""
+	Property used by the public sidebar. Null clears the setting.
+	"""
+	publicDocsNavigationPropertyId: String
 }
 
 input UpdateSourceInput {

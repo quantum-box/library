@@ -162,6 +162,7 @@ async fn test_repository_api_all() -> anyhow::Result<()> {
             is_public: test_repo_is_public,
             organization_id: "dummy_org_id".to_string(),
             org_username: test_org_username.clone(),
+            public_docs_navigation_property_id: None,
         }
     };
 

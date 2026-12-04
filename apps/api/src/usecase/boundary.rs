@@ -402,6 +402,9 @@ pub struct UpdateRepoInputData<'a> {
     pub description: Option<value_object::LongText>,
     pub is_public: Option<bool>,
     pub tags: Option<Vec<value_object::Text>>,
+    /// Omit to preserve the setting. `Some(None)` clears it.
+    pub public_docs_navigation_property_id:
+        Option<Option<database_manager::domain::PropertyId>>,
 }
 
 #[derive(Debug, Clone)]

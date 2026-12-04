@@ -170,6 +170,7 @@ mod tests {
         #[async_trait]
         impl RepoRepository for RepoRepo {
             async fn save(&self, entity: &Repo) -> errors::Result<()>;
+            async fn save_with_public_docs_navigation(&self, entity: &Repo) -> errors::Result<()>;
             async fn get_by_id(&self, tenant_id: &value_object::TenantId, id: &RepoId) -> errors::Result<Option<Repo>> {
                 Ok(None)
             }

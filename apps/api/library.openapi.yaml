@@ -1391,6 +1391,10 @@ components:
           type: string
         organization_id:
           type: string
+        public_docs_navigation_property_id:
+          type:
+          - string
+          - 'null'
         username:
           type: string
       required:

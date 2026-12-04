@@ -4,6 +4,7 @@ import {
 } from './libraryGraphql'
 import { t } from '../i18n'
 import { notifyDataTreeChanged } from './ui/workspaceEvents'
+import { legacySelectOptions } from './legacySelectOptions'
 import {
   DEFAULT_DATE_PROPERTY_OPTIONS,
   normalizeDatePropertyOptions,
@@ -85,6 +86,7 @@ export interface RepositorySettingsData {
     username: string
     description?: string | null
     isPublic: boolean
+    publicDocsNavigationPropertyId?: string | null
   }
   properties: RepositoryPropertyDefinition[]
   policies: RepositoryPolicy[]
@@ -128,6 +130,7 @@ export interface RepositoryMetadataUpdate {
   /** The API replaces the description on every settings update. */
   description: string | null
   isPublic?: boolean
+  publicDocsNavigationPropertyId?: string | null
 }
 
 export type RepositorySettingsErrorKind =
@@ -168,9 +171,16 @@ interface RepositorySettingsResponse {
     username: string
     description?: string | null
     isPublic: boolean
+    publicDocsNavigationPropertyId?: string | null
     policies?: RepositoryPolicy[]
   } | null
   properties?: RepositoryPropertyDefinition[] | null
+}
+
+function normalizeRepositoryProperty(property: RepositoryPropertyDefinition): RepositoryPropertyDefinition {
+  if (property.meta?.options || (property.typ !== 'SELECT' && property.typ !== 'MULTI_SELECT')) return property
+  const options = legacySelectOptions(property.meta?.json)
+  return options ? { ...property, meta: { ...property.meta, options } } : property
 }
 
 interface RepositoryMembersResponse {
@@ -246,6 +256,7 @@ const repositorySettingsQuery = `
       username
       description
       isPublic
+      publicDocsNavigationPropertyId
       policies {
         userId
         role
@@ -367,6 +378,7 @@ const updateRepositoryMutation = `
       username
       description
       isPublic
+      publicDocsNavigationPropertyId
     }
   }
 `
@@ -471,6 +483,25 @@ async function requestRepositoryGraphQL<TData>(
   return payload.data
 }
 
+async function requestRepositoryMetadata<TData>(
+  query: string,
+  variables: Record<string, unknown>,
+  target: RepositorySettingsTarget,
+  allowLegacy = true,
+): Promise<TData> {
+  try {
+    return await requestRepositoryGraphQL<TData>(query, variables, target)
+  } catch (error: unknown) {
+    // Pages and the API deploy separately. A schema validation error occurs
+    // before the resolver runs, so removing the field is safe for mutations.
+    if (!allowLegacy || !(error instanceof RepositorySettingsApiError) || error.kind !== 'graphql' ||
+      !/(?:unknown|cannot query) field ["']?publicDocsNavigationPropertyId\b/i.test(error.message)) throw error
+    return requestRepositoryGraphQL<TData>(
+      query.replace(/^\s+publicDocsNavigationPropertyId\n/m, '\n'), variables, target,
+    )
+  }
+}
+
 function propertyInput(
   target: RepositorySettingsTarget,
   draft: RepositoryPropertyDraft,
@@ -556,7 +587,7 @@ export function isRepositoryPermissionError(error: unknown): boolean {
 export async function fetchRepositorySettings(
   target: RepositorySettingsTarget,
 ): Promise<RepositorySettingsData> {
-  const payload = await requestRepositoryGraphQL<RepositorySettingsResponse>(
+  const payload = await requestRepositoryMetadata<RepositorySettingsResponse>(
     repositorySettingsQuery,
     {
       orgUsername: target.orgUsername,
@@ -585,8 +616,11 @@ export async function fetchRepositorySettings(
       username: payload.repo.username,
       description: payload.repo.description,
       isPublic: payload.repo.isPublic,
+      ...(payload.repo.publicDocsNavigationPropertyId !== undefined
+        ? { publicDocsNavigationPropertyId: payload.repo.publicDocsNavigationPropertyId }
+        : {}),
     },
-    properties: payload.properties,
+    properties: payload.properties.map(normalizeRepositoryProperty),
     policies: payload.repo.policies ?? [],
   }
 }
@@ -707,7 +741,7 @@ export async function createRepositoryProperty(
       'invalid-response',
     )
   }
-  return payload.addProperty
+  return normalizeRepositoryProperty(payload.addProperty)
 }
 
 export async function updateRepositoryProperty(
@@ -733,7 +767,7 @@ export async function updateRepositoryProperty(
       'invalid-response',
     )
   }
-  return payload.updateProperty
+  return normalizeRepositoryProperty(payload.updateProperty)
 }
 
 export async function deleteRepositoryProperty(
@@ -798,7 +832,7 @@ export async function updateRepositorySettings(
       'validation',
     )
   }
-  const payload = await requestRepositoryGraphQL<RepositoryUpdateResponse>(
+  const payload = await requestRepositoryMetadata<RepositoryUpdateResponse>(
     updateRepositoryMutation,
     {
       input: {
@@ -807,9 +841,11 @@ export async function updateRepositorySettings(
         ...(name ? { name } : {}),
         description,
         isPublic: update.isPublic,
+        publicDocsNavigationPropertyId: update.publicDocsNavigationPropertyId,
       },
     },
     target,
+    update.publicDocsNavigationPropertyId === undefined,
   )
   if (!payload.updateRepo) {
     throw new RepositorySettingsApiError(

@@ -28,6 +28,9 @@ pub struct UpdateRepoInput {
     pub is_public: Option<bool>,
     /// Tags associated with the repository
     pub tags: Option<Vec<String>>,
+    /// Property used by the public sidebar. Null clears the setting.
+    pub public_docs_navigation_property_id:
+        async_graphql::MaybeUndefined<String>,
 }
 
 #[derive(InputObject, Debug, Clone)]

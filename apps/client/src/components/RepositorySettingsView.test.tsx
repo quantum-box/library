@@ -49,6 +49,7 @@ const settings = {
     username: 'library',
     description: 'Knowledge workspace',
     isPublic: false,
+    publicDocsNavigationPropertyId: null,
   },
   properties: [
     {
@@ -266,6 +267,36 @@ describe('RepositorySettingsView', () => {
     )
     expect(apiMocks.updateRepositorySettings).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled()
+  })
+
+  it('saves and clears the public sidebar property using supported repository fields', async () => {
+    apiMocks.fetchRepositorySettings.mockResolvedValue({
+      ...settings,
+      properties: [
+        ...settings.properties,
+        { id: 'category', name: 'Category', typ: 'SELECT' },
+        { id: 'topics', name: 'Topics', typ: 'MULTI_SELECT' },
+        { id: 'parent', name: 'Parent', typ: 'PARENT' },
+        { id: 'relation', name: 'Related', typ: 'RELATION' },
+      ],
+    })
+    renderView()
+    const picker = await screen.findByRole('combobox', { name: 'Sidebar property' })
+    expect(within(picker).getAllByRole('option').map((option) => option.getAttribute('value')))
+      .toEqual(['', 'category', 'topics', 'parent'])
+
+    fireEvent.change(picker, { target: { value: 'category' } })
+    const save = screen.getByRole('button', { name: 'Save changes' })
+    fireEvent.click(save)
+    await waitFor(() => expect(save).toBeDisabled())
+    expect(picker).toHaveValue('category')
+    expect(apiMocks.updateRepositorySettings.mock.lastCall?.[1])
+      .toMatchObject({ publicDocsNavigationPropertyId: 'category' })
+
+    fireEvent.change(picker, { target: { value: '' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(apiMocks.updateRepositorySettings.mock.lastCall?.[1])
+      .toMatchObject({ publicDocsNavigationPropertyId: null }))
   })
 
   it('searches the schema ledger and distinguishes no matches from an empty repository', async () => {

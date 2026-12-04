@@ -17,6 +17,7 @@ pub struct RepoRowOnQuery {
     description: Option<String>,
     is_public: i8,
     backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
+    public_docs_navigation_property_id: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -78,7 +79,12 @@ impl AllRepoQueryServiceImpl {
             database_ids,
             vec![], // tags
         )
-        .with_backend(r.backend.map(|value| value.0).unwrap_or_default()))
+        .with_backend(r.backend.map(|value| value.0).unwrap_or_default())
+        .with_public_docs_navigation_property(
+            r.public_docs_navigation_property_id
+                .map(|id| id.parse())
+                .transpose()?,
+        ))
     }
 }
 
@@ -89,7 +95,7 @@ impl AllRepoQuery for AllRepoQueryServiceImpl {
         query: &AllRepoQuerySearchInOrganizationQueryData,
     ) -> Result<Vec<Repo>> {
         let mut sql = String::from(
-            "SELECT id, name, username, org_id, org_username, description, is_public, backend FROM repos
+            "SELECT id, name, username, org_id, org_username, description, is_public, backend, public_docs_navigation_property_id FROM repos
             WHERE platform_id = ? AND org_id = ?",
         );
         if query.name.is_some() {

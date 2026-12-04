@@ -3,6 +3,8 @@ use crate::usecase::{
     GetOrganizationByUsernameQuery, GetRepoByUsernameQuery,
     UpdateRepoInputData, UpdateRepoInputPort,
 };
+use database_manager::domain::PropertyType;
+use database_manager::usecase::GetDatabaseDefinitionInputData;
 use std::sync::Arc;
 use tachyon_sdk::auth::{AuthApp, CheckPolicyForResourceInput};
 
@@ -12,6 +14,7 @@ pub struct UpdateRepo {
     get_repo_by_username: Arc<dyn GetRepoByUsernameQuery>,
     auth: Arc<dyn AuthApp>,
     repo_repository: Arc<dyn RepoRepository>,
+    database: Arc<database_manager::App>,
 }
 
 impl UpdateRepo {
@@ -20,12 +23,14 @@ impl UpdateRepo {
         get_repo_by_username: Arc<dyn GetRepoByUsernameQuery>,
         auth: Arc<dyn AuthApp>,
         repo_repository: Arc<dyn RepoRepository>,
+        database: Arc<database_manager::App>,
     ) -> Arc<Self> {
         Arc::new(Self {
             get_org_by_username,
             get_repo_by_username,
             auth,
             repo_repository,
+            database,
         })
     }
 }
@@ -91,6 +96,40 @@ impl UpdateRepoInputPort for UpdateRepo {
             input.is_public,
             input.tags.clone(),
         );
+
+        if let Some(property_id) = input.public_docs_navigation_property_id
+        {
+            if let Some(id) = &property_id {
+                let (_, properties) = self
+                    .database
+                    .get_database_definition_usecase()
+                    .execute(GetDatabaseDefinitionInputData {
+                        executor: input.executor,
+                        multi_tenancy: &scope,
+                        tenant_id: org.id(),
+                        database_id: repo.first_database_id()?,
+                    })
+                    .await?;
+                if !properties.iter().any(|property| {
+                    property.id() == id
+                        && (matches!(
+                            property.property_type(),
+                            PropertyType::Select(_)
+                                | PropertyType::MultiSelect(_)
+                        ) || property.property_type().is_parent())
+                }) {
+                    return Err(errors::Error::invalid(
+                        "Choose a Select, MultiSelect, or Parent property in this repository",
+                    ));
+                }
+            }
+            let repo =
+                repo.with_public_docs_navigation_property(property_id);
+            self.repo_repository
+                .save_with_public_docs_navigation(&repo)
+                .await?;
+            return Ok(repo);
+        }
 
         self.repo_repository.save(&repo).await?;
         Ok(repo)
