@@ -358,6 +358,7 @@ describe('recordsApi', () => {
    */
   it.each([false, true])('walks every page when navigationOnly is %s', async (navigationOnly) => {
     vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    const options = [{ id: 'option-2', key: 'second', name: 'Second' }, { id: 'option-1', key: 'first', name: 'First' }]
     const page = (n: number) => ({
       data: {
         repo: {
@@ -367,7 +368,7 @@ describe('recordsApi', () => {
             items: [{ id: `data-${n}`, name: `Item ${n}`, propertyData: [] }],
             paginator: { currentPage: n, itemsPerPage: 1, totalItems: 3, totalPages: 3 },
           },
-          properties: [],
+          properties: [{ id: 'topic', name: 'Topic', typ: 'SELECT', meta: { json: JSON.stringify({ items: options }) } }],
         },
       },
     })
@@ -382,6 +383,7 @@ describe('recordsApi', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(all.items.map((item) => item.id)).toEqual(['data-1', 'data-2', 'data-3'])
+    expect(all.properties[0]?.meta?.options).toEqual(options)
     expect(all.hasMore).toBe(false)
     expect(all.nextPage).toBeUndefined()
   })

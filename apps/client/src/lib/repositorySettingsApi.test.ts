@@ -64,6 +64,17 @@ describe('repositorySettingsApi', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5)
   })
 
+  it('exposes legacy select options to the property editor with their original IDs', async () => {
+    const options = [{ id: 'option-1', key: 'staff', name: 'Staff' }]
+    const property = { id: 'category', name: 'Category', typ: 'SELECT', meta: {
+      __typename: 'JsonType', json: JSON.stringify({ items: options }),
+    } }
+    const repo = { id: 'repo-1', name: 'Library', username: 'library', description: null, isPublic: true }
+    vi.stubGlobal('fetch', vi.fn(async () => graphqlResponse({ data: { repo, properties: [property] } })))
+    const settings = await fetchRepositorySettings(target)
+    expect(settings.properties[0]?.meta?.options).toEqual(options)
+  })
+
   it('keeps the settings usable when only repo.policies is denied', async () => {
     // The API returns per-field errors alongside the data that resolved. A
     // repo Owner cannot read policy mappings, so `policies` fails for the

@@ -4,6 +4,7 @@ import {
 } from './libraryGraphql'
 import { t } from '../i18n'
 import { notifyDataTreeChanged } from './ui/workspaceEvents'
+import { legacySelectOptions } from './legacySelectOptions'
 import {
   DEFAULT_DATE_PROPERTY_OPTIONS,
   normalizeDatePropertyOptions,
@@ -174,6 +175,12 @@ interface RepositorySettingsResponse {
     policies?: RepositoryPolicy[]
   } | null
   properties?: RepositoryPropertyDefinition[] | null
+}
+
+function normalizeRepositoryProperty(property: RepositoryPropertyDefinition): RepositoryPropertyDefinition {
+  if (property.meta?.options || (property.typ !== 'SELECT' && property.typ !== 'MULTI_SELECT')) return property
+  const options = legacySelectOptions(property.meta?.json)
+  return options ? { ...property, meta: { ...property.meta, options } } : property
 }
 
 interface RepositoryMembersResponse {
@@ -613,7 +620,7 @@ export async function fetchRepositorySettings(
         ? { publicDocsNavigationPropertyId: payload.repo.publicDocsNavigationPropertyId }
         : {}),
     },
-    properties: payload.properties,
+    properties: payload.properties.map(normalizeRepositoryProperty),
     policies: payload.repo.policies ?? [],
   }
 }
@@ -734,7 +741,7 @@ export async function createRepositoryProperty(
       'invalid-response',
     )
   }
-  return payload.addProperty
+  return normalizeRepositoryProperty(payload.addProperty)
 }
 
 export async function updateRepositoryProperty(
@@ -760,7 +767,7 @@ export async function updateRepositoryProperty(
       'invalid-response',
     )
   }
-  return payload.updateProperty
+  return normalizeRepositoryProperty(payload.updateProperty)
 }
 
 export async function deleteRepositoryProperty(

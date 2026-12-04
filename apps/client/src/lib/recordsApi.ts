@@ -45,6 +45,7 @@ import {
 import { t } from '../i18n'
 import type { DateFormat, TimeFormat } from './propertyDateFormat'
 import { notifyDataTreeChanged } from './ui/workspaceEvents'
+import { legacySelectOptions } from './legacySelectOptions'
 
 export { getLibraryDataPropertyValue, propertyValueText } from './libraryTable/libraryPropertyFormat'
 
@@ -159,7 +160,11 @@ export function libraryPropertyTypeWireValue(typ: string): string {
 }
 
 function normalizeLibraryProperty(property: LibraryProperty): LibraryProperty {
-  return { ...property, typ: normalizeLibraryPropertyType(property.typ) }
+  const typ = normalizeLibraryPropertyType(property.typ)
+  const options = !property.meta?.options && (typ === 'Select' || typ === 'MultiSelect')
+    ? legacySelectOptions(property.meta?.json)
+    : undefined
+  return { ...property, typ, ...(options ? { meta: { ...property.meta, options } } : {}) }
 }
 
 /** A capped rendering of a body, in place of the body itself. */
