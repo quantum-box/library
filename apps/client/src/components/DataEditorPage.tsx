@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Button } from '@tachyon-sdk/native-ui'
 import {
-  ArrowLeft,
-  Check,
   ChevronRight,
   Clock3,
   Database,
@@ -62,6 +60,15 @@ import { FileChip } from './files/FileChip'
 import { FilePreviewModal } from './files/FilePreviewModal'
 import { DataEditorOfflineIndicator } from './DataEditorOfflineIndicator'
 import { DataEditorHeader } from './DataEditorHeader'
+import {
+  EditorPageArticle,
+  EditorPageBody,
+  EditorPageDetails,
+  EditorPageHeader,
+  EditorPageLayout,
+  EditorPageProperty,
+  EditorSaveStatus,
+} from './EditorPageLayout'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
 import { RecordBodyEditor } from './RecordBodyEditor'
 import { PageTitle } from './PageTitle'
@@ -529,14 +536,11 @@ function RecordPage({
 
   if (!item) {
     return (
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-          <Button variant="ghost" size="icon" className="size-7" onClick={onBack} aria-label={t('detail.backToData')}>
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Button>
-          <Database className="size-4 text-primary" aria-hidden="true" />
-          <span className="truncate text-sm text-muted-foreground">{org}/{repo}</span>
-        </header>
+      <EditorPageLayout
+        testId="data-editor-page"
+        header={<EditorPageHeader organization={org} repository={repo} icon={Database}
+          back={{ label: t('detail.backToData'), onClick: onBack }} />}
+      >
         <div className="flex flex-1 items-center justify-center p-6 text-center">
           <div>
             {loading ? (
@@ -558,7 +562,7 @@ function RecordPage({
             )}
           </div>
         </div>
-      </main>
+      </EditorPageLayout>
     )
   }
 
@@ -586,10 +590,9 @@ function RecordPage({
   // two cannot drift.
   // Same body in both layouts; only the box around it changes.
   const bodySection = (
-    <section
+    <EditorPageBody
       ref={bodyRef}
-      className={artifact ? 'flex min-h-0 flex-1 flex-col' : 'mt-6'}
-      aria-labelledby="data-page-body"
+      fill={artifact}
       onClickCapture={(event) => {
         if (!onOpenData || event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
@@ -601,7 +604,6 @@ function RecordPage({
         void onOpenData(childId)
       }}
     >
-    <h2 id="data-page-body" className="sr-only">{t('detail.body')}</h2>
     {bodyProperty && !bodyKnown ? (
     <div className="space-y-2.5 py-1" data-testid="data-editor-body-pending" aria-busy="true">
     <span className="sr-only">{t('detail.openingHint')}</span>
@@ -655,95 +657,79 @@ function RecordPage({
     {t('dataEditor.noBodyProperty')}
     </div>
     )}
-    </section>
+    </EditorPageBody>
   )
 
   const titleAndProperties = (
     <>
-    <PageTitle
-    value={item.name}
-    disabled={!confirmed}
-    onCommit={(name) => persistItem({ ...itemRef.current!, name })}
-    autoFocus={focusTitleOnOpen}
-    onContinue={() => {
-      bodyRef.current
-        ?.querySelector<HTMLElement>('[contenteditable="true"], textarea')
-        ?.focus()
-    }}
-    />
+      <PageTitle
+        value={item.name}
+        disabled={!confirmed}
+        onCommit={(name) => persistItem({ ...itemRef.current!, name })}
+        autoFocus={focusTitleOnOpen}
+        onContinue={() => {
+          bodyRef.current
+            ?.querySelector<HTMLElement>('[contenteditable="true"], textarea')
+            ?.focus()
+        }}
+      />
 
-    <section className="mt-8" aria-labelledby="data-page-properties">
-    <h2 id="data-page-properties" className="sr-only">{t('viewSettings.properties')}</h2>
-    <div className="space-y-0.5">
-    {pageProperties.length > 0 ? pageProperties.map((property) => (
-    <div
-    key={property.id}
-    className="-mx-2 grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]"
-    >
-    <span className="truncate pt-0.5 text-sm text-muted-foreground" title={property.displayName ?? property.name}>
-    {property.displayName ?? property.name}
-    </span>
-    <LibraryPropertyEditableCell
-    item={item}
-    property={property}
-    disabled={!confirmed}
-    activation="single"
-    relationLoader={relationLoader}
-    onCommit={(next) => persistItem(next, { editedPropertyId: property.id })}
-    />
-    </div>
-    )) : (
-    <p className="py-1.5 text-sm text-muted-foreground">{t('dataEditor.noProperties')}</p>
-    )}
+      <EditorPageDetails>
+        {pageProperties.length > 0 ? pageProperties.map((property) => (
+          <EditorPageProperty key={property.id} label={property.displayName ?? property.name}>
+            <LibraryPropertyEditableCell
+              item={item}
+              property={property}
+              disabled={!confirmed}
+              activation="single"
+              relationLoader={relationLoader}
+              onCommit={(next) => persistItem(next, { editedPropertyId: property.id })}
+            />
+          </EditorPageProperty>
+        )) : (
+          <p className="py-1.5 text-sm text-muted-foreground">{t('dataEditor.noProperties')}</p>
+        )}
 
-    <div className="-mx-2 grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]">
-    <span className="truncate pt-0.5 text-sm text-muted-foreground">
-    {t('table.column.updated')}
-    </span>
-    <span className="flex min-h-6 items-center gap-1.5 text-sm text-foreground">
-    <Clock3 className="size-3.5 text-muted-foreground" aria-hidden="true" />
-    {formatEditorDate(item.updatedAt, i18n)}
-    </span>
-    </div>
+        <EditorPageProperty label={t('table.column.updated')}>
+          <span className="flex min-h-6 items-center gap-1.5 text-sm text-foreground">
+            <Clock3 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            {formatEditorDate(item.updatedAt, i18n)}
+          </span>
+        </EditorPageProperty>
 
-    <div className="-mx-2 grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]">
-    <span className="truncate pt-0.5 text-sm text-muted-foreground">
-    {t('detail.attachments')}
-    </span>
-    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
-    {attachments.length > 0 ? (
-    <div className="flex min-w-0 flex-wrap gap-2" data-testid="record-attachments">
-    {attachments.map((attachment) => (
-    <FileChip key={attachment.id} file={attachment} onPreview={setPreviewFile} />
-    ))}
-    </div>
-    ) : null}
-    <label className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground ${confirmed ? 'cursor-pointer hover:bg-selected hover:text-primary' : 'cursor-default opacity-50'}`}>
-    <Paperclip className="size-3.5" aria-hidden="true" />
-    {attachments.length > 0 ? t('common.add') : t('dataEditor.attachFile')}
-    <input
-    data-testid="record-attach-file"
-    type="file"
-    multiple
-    disabled={!confirmed}
-    accept={appKitConfig.attachments.acceptedTypes}
-    className="hidden"
-    onChange={(event) => {
-    if (event.target.files) handleAttachFiles(event.target.files)
-    event.target.value = ''
-    }}
-    />
-    </label>
-    </div>
-    </div>
-
-    </div>
-    </section>
+        <EditorPageProperty label={t('detail.attachments')}>
+          <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
+            {attachments.length > 0 ? (
+              <div className="flex min-w-0 flex-wrap gap-2" data-testid="record-attachments">
+                {attachments.map((attachment) => (
+                  <FileChip key={attachment.id} file={attachment} onPreview={setPreviewFile} />
+                ))}
+              </div>
+            ) : null}
+            <label className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground ${confirmed ? 'cursor-pointer hover:bg-selected hover:text-primary' : 'cursor-default opacity-50'}`}>
+              <Paperclip className="size-3.5" aria-hidden="true" />
+              {attachments.length > 0 ? t('common.add') : t('dataEditor.attachFile')}
+              <input
+                data-testid="record-attach-file"
+                type="file"
+                multiple
+                disabled={!confirmed}
+                accept={appKitConfig.attachments.acceptedTypes}
+                className="hidden"
+                onChange={(event) => {
+                  if (event.target.files) handleAttachFiles(event.target.files)
+                  event.target.value = ''
+                }}
+              />
+            </label>
+          </div>
+        </EditorPageProperty>
+      </EditorPageDetails>
     </>
   )
 
-  return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
+  const dialogs = (
+    <>
       <LibraryDeleteDataDialog
         open={deleteOpen}
         dataName={item.name}
@@ -766,86 +752,80 @@ function RecordPage({
           onClose={() => setShareOpen(false)}
         />
       ) : null}
+      {previewFile ? <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} /> : null}
+    </>
+  )
 
-      <DataEditorHeader
-        organization={<Link to="/organizations/$organization" params={{ organization: org }}>{org}</Link>}
-        repository={<Link to="/$organization/$repository" params={{ organization: org, repository: repo }}>{repo}</Link>}
-        item={item}
-        dataPath={dataPath}
-        ancestors={ancestors}
-        onBack={onBack}
-        onOpenData={onOpenData}
+  const header = (
+    <DataEditorHeader
+      organization={<Link to="/organizations/$organization" params={{ organization: org }}>{org}</Link>}
+      repository={<Link to="/$organization/$repository" params={{ organization: org, repository: repo }}>{repo}</Link>}
+      item={item}
+      dataPath={dataPath}
+      ancestors={ancestors}
+      onBack={onBack}
+      onOpenData={onOpenData}
+    >
+      <DataEditorOfflineIndicator offline={liveOffline} />
+      <EditorSaveStatus
+        state={saveState === 'idle' && !liveBodyConfigured ? 'saved' : saveState}
+        error={saveError}
+      />
+      <Button
+        data-testid="data-editor-share"
+        variant="ghost"
+        size="icon"
+        className="size-7 text-muted-foreground"
+        // Every action that writes waits for the record to be confirmed:
+        // the one on screen may be a memory of a record since deleted.
+        disabled={!confirmed}
+        onClick={() => setShareOpen(true)}
+        aria-label={t('share.shareData')}
+        title={t('share.shareData')}
       >
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <DataEditorOfflineIndicator offline={liveOffline} />
-          <span
-            className={`hidden items-center gap-1 text-xs sm:flex ${saveState === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
-            title={saveError ?? undefined}
-          >
-            {saveState === 'saving' ? <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-            {saveState === 'saved' ? <Check className="size-3.5 text-status-done" aria-hidden="true" /> : null}
-            {saveState === 'failed' ? <TriangleAlert className="size-3.5" aria-hidden="true" /> : null}
-            {saveState === 'saving'
-              ? t('workflow.saving')
-              : saveState === 'failed'
-                ? t('dataEditor.saveFailedShort')
-                : saveState === 'saved' || !liveBodyConfigured
-                  ? t('common.saved')
-                  : null}
-          </span>
-          <Button
-            data-testid="data-editor-share"
-            variant="ghost"
-            size="icon"
-            className="size-7 text-muted-foreground"
-            // Every action that writes waits for the record to be confirmed:
-            // the one on screen may be a memory of a record since deleted.
-            disabled={!confirmed}
-            onClick={() => setShareOpen(true)}
-            aria-label={t('share.shareData')}
-            title={t('share.shareData')}
-          >
-            <Link2 className="size-3.5" aria-hidden="true" />
-          </Button>
-          {canDeleteData ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 text-muted-foreground hover:text-destructive"
-              disabled={!confirmed}
-              onClick={() => setDeleteOpen(true)}
-              aria-label={t('dataEditor.deleteData')}
-              title={t('dataEditor.deleteData')}
-            >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-            </Button>
-          ) : null}
-        </div>
-      </DataEditorHeader>
-
-      {loadError ? (
-        <div
-          role="status"
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground md:px-4"
-          data-testid="data-editor-stale-notice"
+        <Link2 className="size-3.5" aria-hidden="true" />
+      </Button>
+      {canDeleteData ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground hover:text-destructive"
+          disabled={!confirmed}
+          onClick={() => setDeleteOpen(true)}
+          aria-label={t('dataEditor.deleteData')}
+          title={t('dataEditor.deleteData')}
         >
-          <TriangleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
-          <p className="min-w-0 flex-1">
-            <span className="text-destructive">{loadError}</span>
-            {confirmed ? null : ` ${t('common.showingCachedCopy')}`}
-          </p>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 shrink-0"
-            onClick={() => void reload()}
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            {t('common.tryAgain')}
-          </Button>
-        </div>
+          <Trash2 className="size-3.5" aria-hidden="true" />
+        </Button>
       ) : null}
+    </DataEditorHeader>
+  )
 
+  const notice = loadError ? (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground md:px-4"
+      data-testid="data-editor-stale-notice"
+    >
+      <TriangleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+      <p className="min-w-0 flex-1">
+        <span className="text-destructive">{loadError}</span>
+        {confirmed ? null : ` ${t('common.showingCachedCopy')}`}
+      </p>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-7 shrink-0"
+        onClick={() => void reload()}
+      >
+        <RefreshCw className="size-3.5" aria-hidden="true" />
+        {t('common.tryAgain')}
+      </Button>
+    </div>
+  ) : null
+
+  return (
+    <EditorPageLayout testId="data-editor-page" header={header} notice={notice} dialogs={dialogs}>
       {artifact ? (
         <div className="flex min-h-0 flex-1 flex-col" data-testid="data-editor-artifact">
           {/* Everything the article column used to stack above the body,
@@ -869,21 +849,11 @@ function RecordPage({
           {bodySection}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <article className="min-w-0">
-            <div className="mx-auto w-full max-w-3xl px-5 pb-24 pt-8 sm:px-8 md:pt-12">
-              <div className="mb-5 flex size-9 items-center justify-center rounded-md bg-selected text-primary">
-                <FileText className="size-5" aria-hidden="true" />
-              </div>
-              {titleAndProperties}
-
-              {bodySection}
-            </div>
-          </article>
-        </div>
+        <EditorPageArticle>
+          {titleAndProperties}
+          {bodySection}
+        </EditorPageArticle>
       )}
-
-      {previewFile ? <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} /> : null}
-    </main>
+    </EditorPageLayout>
   )
 }

@@ -124,7 +124,7 @@ function RoutedPreview(props: Props) {
   const [router] = useState(() => {
     const root = createRootRoute({
       component: () => (
-        <div className="flex min-h-[min(42rem,80vh)] overflow-hidden rounded-lg border border-border">
+        <div className="flex h-[calc(100vh-3rem)] min-h-[520px] w-full overflow-hidden rounded-lg border border-border">
           <ExternalRepositoryView {...props} />
         </div>
       ),
@@ -186,11 +186,14 @@ export const ArtifactsSearchAndHistory: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
     await page.findByRole('button', { name: 'README.md' })
-    await userEvent.type(page.getByRole('searchbox', { name: ja['repoBackend.searchFiles'] }), 'checklist')
+    await userEvent.type(page.getByRole('searchbox', { name: ja['repoBackend.searchFiles'] }), 'getting-started')
     await expect(page.queryByRole('button', { name: 'README.md' })).not.toBeInTheDocument()
-    await expect(page.getByRole('button', { name: 'docs/release-checklist.md' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'docs/getting-started.md' })).toBeVisible()
     await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
     await expect(await page.findByText('Add the team handbook')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'docs/getting-started.md' }))
+    await expect(await page.findByRole('heading', { name: 'getting-started' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '開発環境のセットアップ' })).toBeVisible()
   },
 }
 
@@ -200,6 +203,8 @@ export const ArtifactsEditing: Story = {
     const page = await openMarkdown(canvasElement)
     await appendToMarkdown(page, ' 初日に確認してください。')
     await expect(await page.findByText(ja['repoBackend.saved'])).toBeVisible()
+    const showFiles = page.queryByRole('button', { name: ja['repoBackend.files'] })
+    if (showFiles) await userEvent.click(showFiles)
     await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
     await expect(await page.findByText('Save README.md')).toBeVisible()
   },

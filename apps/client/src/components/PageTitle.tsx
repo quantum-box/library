@@ -10,7 +10,7 @@ export function PageTitle({
 }: {
   value: string
   disabled?: boolean
-  onCommit: (value: string) => void
+  onCommit?: (value: string) => void
   autoFocus?: boolean
   /** Enter moves on to whatever comes after the title. */
   onContinue?: () => void
@@ -49,11 +49,11 @@ export function PageTitle({
     settledRef.current = true
     const next = draft.trim()
     setEditing(false)
-    if (next && next !== value) onCommit(next)
+    if (next && next !== value) onCommit?.(next)
     else setDraft(value)
   }
 
-  if (disabled) {
+  if (disabled || !onCommit) {
     return (
       <h1
         data-testid="data-editor-title"

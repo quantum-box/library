@@ -1,7 +1,7 @@
-import { useBlocker } from '@tanstack/react-router'
+import { Link, useBlocker } from '@tanstack/react-router'
 import { Button, Input, Label } from '@tachyon-sdk/native-ui'
-import { ChevronDown, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Braces, ChevronDown, CodeXml, GitBranch, PanelLeft, RefreshCw, Settings2 } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import {
   listRepositoryMarkdown,
@@ -14,6 +14,17 @@ import {
   type RepositoryMarkdownHistory,
   type RepositoryMarkdownTree,
 } from '../lib/recordsApi'
+import {
+  EditorPageArticle,
+  EditorPageBody,
+  EditorPageDetails,
+  EditorPageHeader,
+  EditorPageLayout,
+  EditorPageLocation,
+  EditorPageProperty,
+  EditorSaveStatus,
+} from './EditorPageLayout'
+import { PageTitle } from './PageTitle'
 import { RecordBodyEditor } from './RecordBodyEditor'
 import { supportsVisualMarkdown } from './blocknote/markdownCompatibility'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
@@ -23,6 +34,7 @@ type OpenFile = RepositoryMarkdownFile & { path: string }
 
 export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
   const { t } = useI18n()
+  const navigationId = useId()
   const [listing, setListing] = useState<RepositoryMarkdownTree | null>(null)
   const [query, setQuery] = useState('')
   const [file, setFile] = useState<OpenFile | null>(null)
@@ -32,6 +44,7 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
   const [useSource, setUseSource] = useState(false)
   const [newPath, setNewPath] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [navigationOpen, setNavigationOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [opening, setOpening] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -92,14 +105,15 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     })
   }, [target, file, dirty, draft, queued, saveFailure, saving])
 
-  function showFile(path: string, content: RepositoryMarkdownFile) {
-    setFile({ ...content, path })
+  function showFile(next: OpenFile | null) {
+    setFile(next)
     setDraft(null)
     setQueued(null)
     setSaved(false)
     setSaveFailure(null)
     setCopyState(null)
-    setUseSource(!target.anonymous && !supportsVisualMarkdown(content.markdown))
+    setUseSource(Boolean(next && !target.anonymous && !supportsVisualMarkdown(next.markdown)))
+    setNavigationOpen(false)
     setEditorVersion((version) => version + 1)
   }
 
@@ -107,7 +121,8 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     setOpening(true)
     setFailure(null)
     try {
-      showFile(path, await readRepositoryMarkdown(target, path))
+      const content = await readRepositoryMarkdown(target, path)
+      showFile({ ...content, path })
     } catch (error) {
       setFailure(error)
     } finally {
@@ -132,7 +147,7 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
       const result = await saveRepositoryMarkdown(target, {
         path, markdown: '', expected_head: listing.head, create: true,
       })
-      showFile(path, result)
+      showFile({ ...result, path })
       // A search for a different file should not hide the one just created.
       setQuery('')
       setNewPath(null)
@@ -164,101 +179,164 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     setCopyState(null)
   }
 
-  return (
-    <section className="grid min-w-0 items-start gap-5 md:grid-cols-[16rem_minmax(0,1fr)]">
-      <aside className="min-w-0 space-y-4">
-        <div className="rounded-lg border border-border">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3">
-            <h2 className="font-medium">{t('repoBackend.files')}</h2>
-            <Button type="button" size="icon" variant="ghost" onClick={reload} disabled={loading || busy || dirty || newPath !== null}
-              aria-label={t('repoBackend.reload')} title={t('repoBackend.reload')}>
-              <RefreshCw className="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-          <div className="space-y-2 p-2">
-            <Input type="search" aria-label={t('repoBackend.searchFiles')} placeholder={t('repoBackend.searchFiles')}
-              value={query} onChange={(event) => setQuery(event.target.value)} />
-            {!target.anonymous && <Button type="button" size="sm" className="w-full" disabled={!listing || loading || busy || dirty || newPath !== null} onClick={() => {
-              setFailure(null)
-              setNewPath('')
-            }}>
-              {t('repoBackend.newFile')}
-            </Button>}
-            {loading && <p role="status" className="p-2 text-sm text-muted-foreground">{t('common.loading')}</p>}
-            {!loading && listing?.paths.length === 0 && <p className="p-2 text-sm text-muted-foreground">{t('repoBackend.noFiles')}</p>}
-            {!loading && Boolean(listing?.paths.length) && shownPaths?.length === 0 && <p role="status" className="p-2 text-sm text-muted-foreground">{t('repoBackend.noMatchingFiles')}</p>}
-            <ul className="max-h-80 space-y-1 overflow-auto md:max-h-[60vh]">
-              {shownPaths?.map((path) => (
-                <li key={path}>
-                  <Button type="button" variant="ghost" disabled={busy || dirty || newPath !== null}
-                    aria-current={file?.path === path ? 'true' : undefined}
-                    className="h-auto w-full justify-start whitespace-normal break-all px-2 py-1.5 text-left aria-[current=true]:bg-surface-hover"
-                    onClick={() => { if (file?.path !== path) void open(path) }}>
-                    {path}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-        {!target.anonymous && <section className="rounded-lg border border-border" aria-label={t('repoBackend.commitHistory')}>
-          <Button type="button" variant="ghost" className="w-full justify-between" aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>
-            {t('repoBackend.commitHistory')}
-            <ChevronDown className={historyOpen ? 'size-4 rotate-180' : 'size-4'} aria-hidden="true" />
-          </Button>
-          {historyOpen && <CommitHistory key={listing?.head ?? ''} target={target} />}
-        </section>}
-      </aside>
-      <div className="min-w-0 rounded-lg border border-border p-4 sm:p-6">
-        {failure != null && <p role="alert" className="mb-3 text-sm text-destructive">{repositoryBackendError(failure, t)}</p>}
-        {opening && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
-        {newPath !== null ? (
-          <form className="space-y-3" onSubmit={(event) => void createFile(event)}>
-            <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
-            <Input id="repo-markdown-path" value={newPath} placeholder="docs/guide.md" autoFocus
-              onChange={(event) => setNewPath(event.target.value)} disabled={creating} required />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" disabled={creating} onClick={() => { setNewPath(null); setFailure(null) }}>{t('common.cancel')}</Button>
-              <Button type="submit" variant="primary" disabled={creating || !newPath.trim()}>{t(creating ? 'common.saving' : 'common.create')}</Button>
-            </div>
-          </form>
-        ) : file && !opening ? (
+  const params = { organization: target.org, repository: target.repo }
+  const filename = file?.path.split('/').at(-1)
+  const title = filename?.replace(/\.md$/i, '') || filename || target.repo
+  const modeLabel = t(useSource ? 'repoBackend.visualEditor' : 'repoBackend.markdownSource')
+
+  const header = (
+    <EditorPageHeader
+      organization={target.anonymous ? target.org : <Link to="/organizations/$organization" params={params}>{target.org}</Link>}
+      repository={target.repo}
+      location={file ? <EditorPageLocation title={filename ?? file.path} /> : undefined}
+      icon={GitBranch}
+      badge={t('repoBackend.CLOUDFLARE_ARTIFACTS')}
+      back={file ? { label: t('common.back'), disabled: busy || dirty || newPath !== null, onClick: () => {
+        setFailure(null)
+        showFile(null)
+      } } : undefined}
+    >
+      {file && newPath === null && <Button type="button" variant="ghost" size="icon"
+        className="size-7 md:hidden" aria-label={t('repoBackend.files')} aria-controls={navigationId} aria-expanded={navigationOpen}
+        onClick={() => setNavigationOpen(!navigationOpen)}>
+        <PanelLeft className="size-3.5" aria-hidden="true" />
+      </Button>}
+      {!target.anonymous && <>
+        {file && newPath === null && (
           <>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-              <h2 className="break-all font-mono text-sm font-medium">{file.path}</h2>
-              {!target.anonymous && <div className="flex items-center gap-2">
-                {saveFailure == null && (dirty || saving || saved) && (
-                  <span role="status" className="text-xs text-muted-foreground">{t(dirty || saving ? 'common.saving' : 'repoBackend.saved')}</span>
-                )}
-                {canSwitchToVisual && <Button type="button" variant="ghost" size="sm" disabled={busy || dirty}
-                  onClick={() => setUseSource(!useSource)}>{t(useSource ? 'repoBackend.visualEditor' : 'repoBackend.markdownSource')}</Button>}
-              </div>}
-            </div>
-            {saveFailure != null && (
-              <div className="mb-3 space-y-2 rounded-md border border-border p-3">
-                <p role="alert" className="text-sm text-destructive">{repositoryBackendError(saveFailure, t)}</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {dirty && <Button type="button" size="sm" variant="secondary" onClick={() => void copyDraft()}>{t(copyState === 'copied' ? 'common.copied' : 'repoBackend.copyDraft')}</Button>}
-                  {!conflict && <Button type="button" size="sm" variant="secondary" onClick={() => setSaveFailure(null)}>{t('common.retry')}</Button>}
-                  <Button type="button" size="sm" variant="ghost" disabled={opening} onClick={() => {
-                    if (!dirty || window.confirm(t('repoBackend.leaveDraft'))) reload()
-                  }}>{t('repoBackend.reload')}</Button>
-                </div>
-                {copyState === 'failed' && <textarea readOnly className="w-full rounded-md border border-border p-2 font-mono text-sm" aria-label={t('repoBackend.markdownSource')} value={draft ?? ''} />}
-              </div>
-            )}
-            {!canSwitchToVisual && <p className="mb-2 text-xs text-muted-foreground">{t('repoBackend.preserveSource')}</p>}
-            {target.anonymous ? <MarkdownRenderer content={file.markdown} /> : useSource ? (
-              <textarea aria-label={t('repoBackend.markdownSource')} value={draft ?? file.markdown} onChange={(event) => changeDraft(event.target.value)}
-                spellCheck={false} className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
-            ) : (
-              <RecordBodyEditor key={editorVersion} value={file.markdown} format="markdown" surface="page" markdownOnly
-                onDraftChange={changeDraft} onCommit={setQueued} />
-            )}
+            <EditorSaveStatus
+              state={saveFailure != null ? 'failed' : dirty || saving ? 'saving' : saved ? 'saved' : 'idle'}
+              savedLabel={t('repoBackend.saved')}
+            />
+            {canSwitchToVisual && <Button type="button" variant="ghost" size="icon" className="size-7"
+              aria-label={modeLabel} title={modeLabel} aria-pressed={useSource} disabled={busy || dirty}
+              onClick={() => setUseSource(!useSource)}>
+              <CodeXml className="size-4" aria-hidden="true" />
+            </Button>}
           </>
-        ) : !opening && !loading && <p className="text-sm text-muted-foreground">{t('repoBackend.selectFile')}</p>}
+        )}
+        <Button asChild variant="ghost" size="icon" className="size-7">
+          <Link to="/$organization/$repository/api" params={params} aria-label={t('apiKeys.title')} title={t('apiKeys.title')}>
+            <Braces className="size-4" aria-hidden="true" />
+          </Link>
+        </Button>
+        <Button asChild variant="ghost" size="icon" className="size-7">
+          <Link to="/$organization/$repository/settings" params={params} aria-label={t('common.settings')} title={t('common.settings')}>
+            <Settings2 className="size-4" aria-hidden="true" />
+          </Link>
+        </Button>
+      </>}
+    </EditorPageHeader>
+  )
+
+  const sidebar = (
+    <aside id={navigationId} className={`${file && !navigationOpen && newPath === null ? 'hidden md:flex' : 'flex'} max-h-[40vh] min-w-0 shrink-0 flex-col gap-3 overflow-y-auto border-b border-border p-3 md:max-h-none md:w-64 md:overflow-hidden md:border-b-0 md:border-r`}>
+      <div className="flex min-h-0 flex-col rounded-lg border border-border">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border p-3">
+          <h2 className="font-medium">{t('repoBackend.files')}</h2>
+          <Button type="button" size="icon" variant="ghost" onClick={reload} disabled={loading || busy || dirty || newPath !== null}
+            aria-label={t('repoBackend.reload')} title={t('repoBackend.reload')}>
+            <RefreshCw className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+        <div className="flex min-h-0 flex-col gap-2 p-2">
+          <Input type="search" aria-label={t('repoBackend.searchFiles')} placeholder={t('repoBackend.searchFiles')}
+            className="shrink-0" value={query} onChange={(event) => setQuery(event.target.value)} />
+          {!target.anonymous && <Button type="button" size="sm" className="w-full shrink-0" disabled={!listing || loading || busy || dirty || newPath !== null} onClick={() => {
+            setFailure(null)
+            setNewPath('')
+          }}>
+            {t('repoBackend.newFile')}
+          </Button>}
+          {loading && <p role="status" className="p-2 text-sm text-muted-foreground">{t('common.loading')}</p>}
+          {!loading && listing?.paths.length === 0 && <p className="p-2 text-sm text-muted-foreground">{t('repoBackend.noFiles')}</p>}
+          {!loading && Boolean(listing?.paths.length) && shownPaths?.length === 0 && <p role="status" className="p-2 text-sm text-muted-foreground">{t('repoBackend.noMatchingFiles')}</p>}
+          <ul className="min-h-0 space-y-1 overflow-y-auto">
+            {shownPaths?.map((path) => (
+              <li key={path}>
+                <Button type="button" variant="ghost" disabled={busy || dirty || newPath !== null}
+                  aria-current={file?.path === path ? 'true' : undefined}
+                  className="h-auto w-full justify-start whitespace-normal break-all px-2 py-1.5 text-left aria-[current=true]:bg-surface-hover"
+                  onClick={() => { if (file?.path !== path) void open(path) }}>
+                  {path}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
-    </section>
+      {!target.anonymous && <section className="flex max-h-[55%] min-h-0 shrink-0 flex-col rounded-lg border border-border" aria-label={t('repoBackend.commitHistory')}>
+        <Button type="button" variant="ghost" className="w-full shrink-0 justify-between" aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>
+          {t('repoBackend.commitHistory')}
+          <ChevronDown className={historyOpen ? 'size-4 rotate-180' : 'size-4'} aria-hidden="true" />
+        </Button>
+        {historyOpen && <CommitHistory key={listing?.head ?? ''} target={target} />}
+      </section>}
+    </aside>
+  )
+
+  return (
+    <EditorPageLayout header={header} sidebar={sidebar}>
+      <EditorPageArticle>
+        {failure != null && <p role="alert" className="mb-3 text-sm text-destructive">{repositoryBackendError(failure, t)}</p>}
+        {opening && <p role="status" className="mb-3 text-sm text-muted-foreground">{t('common.loading')}</p>}
+        {newPath !== null ? (
+          <>
+            <PageTitle value={t('repoBackend.newFile')} />
+            <EditorPageBody>
+              <form className="space-y-3" onSubmit={(event) => void createFile(event)}>
+                <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
+                <Input id="repo-markdown-path" value={newPath} placeholder="docs/guide.md" autoFocus
+                  onChange={(event) => setNewPath(event.target.value)} disabled={creating} required />
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="ghost" disabled={creating} onClick={() => { setNewPath(null); setFailure(null) }}>{t('common.cancel')}</Button>
+                  <Button type="submit" variant="primary" disabled={creating || !newPath.trim()}>{t(creating ? 'common.saving' : 'common.create')}</Button>
+                </div>
+              </form>
+            </EditorPageBody>
+          </>
+        ) : file ? (
+          <>
+            <PageTitle value={title} />
+            <EditorPageDetails>
+              <EditorPageProperty label={t('repoBackend.path')}>
+                <code className="break-all pt-0.5 text-sm">{file.path}</code>
+              </EditorPageProperty>
+            </EditorPageDetails>
+            <EditorPageBody>
+              {saveFailure != null && (
+                <div className="mb-4 space-y-2 rounded-md border border-border p-3">
+                  <p role="alert" className="text-sm text-destructive">{repositoryBackendError(saveFailure, t)}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {dirty && <Button type="button" size="sm" variant="secondary" onClick={() => void copyDraft()}>{t(copyState === 'copied' ? 'common.copied' : 'repoBackend.copyDraft')}</Button>}
+                    {!conflict && <Button type="button" size="sm" variant="secondary" onClick={() => setSaveFailure(null)}>{t('common.retry')}</Button>}
+                    <Button type="button" size="sm" variant="ghost" disabled={opening} onClick={() => {
+                      if (!dirty || window.confirm(t('repoBackend.leaveDraft'))) reload()
+                    }}>{t('repoBackend.reload')}</Button>
+                  </div>
+                  {copyState === 'failed' && <textarea readOnly className="w-full rounded-md border border-border p-2 font-mono text-sm" aria-label={t('repoBackend.markdownSource')} value={draft ?? ''} />}
+                </div>
+              )}
+              {!canSwitchToVisual && <p className="mb-2 text-xs text-muted-foreground">{t('repoBackend.preserveSource')}</p>}
+              <div inert={opening}>
+                {target.anonymous ? <MarkdownRenderer content={file.markdown} /> : useSource ? (
+                  <textarea aria-label={t('repoBackend.markdownSource')} value={draft ?? file.markdown} onChange={(event) => changeDraft(event.target.value)}
+                    spellCheck={false} className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
+                ) : (
+                  <RecordBodyEditor key={editorVersion} value={file.markdown} format="markdown" surface="page" markdownOnly
+                    onDraftChange={changeDraft} onCommit={setQueued} />
+                )}
+              </div>
+            </EditorPageBody>
+          </>
+        ) : (
+          <>
+            <PageTitle value={target.repo} />
+            {!opening && !loading && <p className="mt-4 text-sm text-muted-foreground">{t('repoBackend.selectFile')}</p>}
+          </>
+        )}
+      </EditorPageArticle>
+    </EditorPageLayout>
   )
 }
 
@@ -290,7 +368,7 @@ function CommitHistory({ target }: { target: LibraryRepoTarget }) {
   }
 
   return (
-    <div className="border-t border-border p-3">
+    <div className="min-h-0 overflow-y-auto border-t border-border p-3">
       {loading && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
       {failed && <div className="flex flex-wrap items-center gap-2">
         <p role="alert" className="text-sm text-destructive">{t('repoBackend.historyUnavailable')}</p>

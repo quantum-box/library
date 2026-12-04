@@ -178,6 +178,7 @@ const meta = {
   title: 'Library/DataEditorPage',
   component: RoutedPageStory,
   globals: { locale: 'ja' },
+  parameters: { layout: 'fullscreen' },
   beforeEach: stubRepository,
 } satisfies Meta<typeof RoutedPageStory>
 

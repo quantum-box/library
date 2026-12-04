@@ -22,6 +22,8 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
 }) {
   const { t } = useI18n()
   const target = useMemo(() => ({ org: organization, repo: repository, operatorId, anonymous }), [organization, repository, operatorId, anonymous])
+  if (kind === 'CLOUDFLARE_ARTIFACTS') return <GitRepositoryView target={target} />
+
   return (
     <main className="min-h-0 min-w-0 flex-1 overflow-auto bg-background">
       <div className="mx-auto flex max-w-6xl flex-col gap-6 p-4 sm:p-8">
@@ -46,7 +48,7 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
             </nav>
           ) : null}
         </header>
-        {kind === 'CLOUDFLARE_ARTIFACTS' ? <GitRepositoryView target={target} /> : <DatasetRepository target={target} />}
+        <DatasetRepository target={target} />
       </div>
     </main>
   )
