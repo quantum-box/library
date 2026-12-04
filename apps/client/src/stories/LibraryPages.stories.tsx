@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { TooltipProvider } from '@tachyon-sdk/native-ui'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { expect, userEvent, within } from 'storybook/test'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
 import { ja } from '../i18n/messages/ja'
 import { createLibraryRouter } from '../router'
 import { parentId } from './databasePageFixtures'
@@ -51,8 +51,10 @@ export const CreateRepository: Story = {
     const backend = dialog.getByRole('combobox', { name: ja['repoBackend.label'] })
     await expect(backend).toHaveTextContent(ja['repoBackend.DATABASE'])
     await userEvent.click(backend)
-    await expect(await page.findByRole('option', { name: ja['repoBackend.CLOUDFLARE_ARTIFACTS'] })).toBeVisible()
-    await expect(page.getByRole('option', { name: ja['repoBackend.DATA_PLATFORM'] })).toBeVisible()
+    await waitFor(async () => {
+      await expect(page.getByRole('option', { name: ja['repoBackend.CLOUDFLARE_ARTIFACTS'] })).toBeVisible()
+      await expect(page.getByRole('option', { name: ja['repoBackend.DATA_PLATFORM'] })).toBeVisible()
+    })
   },
 }
 

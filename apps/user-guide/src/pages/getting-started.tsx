@@ -38,7 +38,17 @@ console.log(await response.json())`,
         <h1 className='text-3xl font-bold tracking-tight'>はじめに</h1>
         <p className='text-[15px] leading-7 text-slate-600 dark:text-slate-400'>
           Library Client の画面でできることの多くは、API からも実行できます。
-          このガイドは、API キーを発行してリポジトリのデータを読み書きするまでを扱います。
+          ここでは、API キーを発行してリポジトリのデータを読み書きする手順を案内します。
+        </p>
+        <p className='text-[15px] leading-7 text-slate-600 dark:text-slate-400'>
+          画面からリポジトリを作成・編集する手順は
+          <Link
+            to='/repository-backends'
+            className='font-medium text-sky-700 hover:underline dark:text-sky-400'
+          >
+            リポジトリのバックエンド
+          </Link>
+          を参照してください。
         </p>
         <p className='text-sm text-slate-500 dark:text-slate-500'>
           このページの API 情報は{' '}

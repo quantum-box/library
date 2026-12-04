@@ -19,6 +19,10 @@ export function configuredDocsUrl(): string {
   ).replace(/\/+$/, '')
 }
 
+export function repositoryBackendsGuideUrl(): string {
+  return `${configuredDocsUrl()}/repository-backends`
+}
+
 export interface ApiReferenceLink {
   /** Product name of the destination; not translated. */
   label: string

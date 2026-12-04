@@ -4,9 +4,8 @@ Library の利用者向けドキュメントサイト。Vite + React で、`apps
 スタックです。Cloud App `library-user-guide` として Cloudflare Pages に
 デプロイされます（定義は repo ルートの `tachyon.yaml`）。
 
-対象読者は Library を API から使う人で、社内向けの仕様書 (`docs/specs/`) とは
-別物です。仕様書が「実装がどうなっているか」を記述するのに対し、こちらは
-「利用者が何をすればよいか」を記述します。
+Library の画面や API を使う人向けに、操作手順と使い分けを案内します。
+実装の仕様は `docs/specs/` にまとめています。
 
 ## 内容は API から取得する
 
@@ -49,7 +48,7 @@ src/lib/openapi.ts         OpenAPI ドキュメントの取得と整形
 src/lib/graphql-schema.ts  SDL の取得と Query/Mutation の抽出
 src/lib/use-async.ts       loading / error / data の 3 状態
 src/components/            レイアウトと表示部品
-src/pages/                 4 ページ分の本文
+src/pages/                 利用手順と API リファレンス
 ```
 
 ルーティングは react-router の SPA です。`public/_redirects` が全パスを

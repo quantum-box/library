@@ -22,6 +22,8 @@ import type {
   WorkspaceOrganization,
 } from '../contexts/DatabasesContext'
 import { useI18n } from '../i18n'
+import { handleExternalLinkClick } from '../lib/desktop/openExternalUrl'
+import { repositoryBackendsGuideUrl } from '../lib/libraryLinks'
 import type { LibraryRepoBackendInput, LibraryRepoBackendKind } from '../lib/recordsApi'
 
 interface CreateRepositoryDialogProps {
@@ -210,7 +212,18 @@ export function CreateRepositoryDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="repository-backend">{t('repoBackend.label')}</Label>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <Label htmlFor="repository-backend">{t('repoBackend.label')}</Label>
+              <a
+                href={repositoryBackendsGuideUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleExternalLinkClick}
+                className="text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {t('sidebar.footer.userGuide')}
+              </a>
+            </div>
             <Select
               value={backendKind}
               onValueChange={(value) => {
