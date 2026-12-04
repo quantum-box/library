@@ -20,6 +20,11 @@ const config: StorybookConfig = {
         '@blocknote/react',
         '@blocknote/shadcn',
         '@storybook/addon-docs',
+        '@tauri-apps/api/webview',
+        '@tauri-apps/plugin-process',
+        '@tauri-apps/plugin-updater',
+        '@xyflow/react',
+        'pdfjs-dist/legacy/build/pdf.mjs',
         'y-protocols/awareness',
       ],
     }

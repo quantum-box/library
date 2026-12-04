@@ -10,6 +10,7 @@ import {
   useNavigate,
   useMatch,
   useRouterState,
+  type RouterHistory,
 } from '@tanstack/react-router'
 import { Badge, Button } from '@tachyon-sdk/native-ui'
 import { AlertTriangle, ChevronRight, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
@@ -2205,7 +2206,11 @@ const routeTree = rootRoute.addChildren([
   sharedDataRoute,
 ])
 
-export const router = createRouter({ routeTree })
+export function createLibraryRouter(history?: RouterHistory) {
+  return createRouter({ routeTree, history })
+}
+
+export const router = createLibraryRouter()
 
 declare module '@tanstack/react-router' {
   interface Register {
