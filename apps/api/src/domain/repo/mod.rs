@@ -55,6 +55,7 @@ pub struct Repo {
     description: Option<LongText>,
     databases: Vec<DatabaseId>,
     tags: Vec<Text>,
+    backend: RepoBackend,
 }
 
 impl Repo {
@@ -80,7 +81,13 @@ impl Repo {
             description,
             databases,
             tags,
+            backend: RepoBackend::Database,
         }
+    }
+
+    pub(crate) fn with_backend(mut self, backend: RepoBackend) -> Self {
+        self.backend = backend;
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -144,6 +151,14 @@ impl Repo {
         }
     }
 
+    pub(crate) fn first_database_id(&self) -> errors::Result<&DatabaseId> {
+        self.databases.first().ok_or_else(|| {
+            errors::Error::bad_request(
+                "This operation requires a Library database",
+            )
+        })
+    }
+
     pub fn is_private(&self) -> bool {
         !self.is_public
     }
@@ -154,4 +169,58 @@ impl Repo {
     }
 
     // TODO: add English comment
+}
+
+/// Library owns the Repo identity. The selected backend owns its content.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepoBackend {
+    #[default]
+    Database,
+    CloudflareArtifacts,
+    DataPlatform {
+        dataset_id: String,
+        version_id: String,
+    },
+}
+
+impl RepoBackend {
+    pub fn kind(&self) -> RepoBackendKind {
+        match self {
+            Self::Database => RepoBackendKind::Database,
+            Self::CloudflareArtifacts => {
+                RepoBackendKind::CloudflareArtifacts
+            }
+            Self::DataPlatform { .. } => RepoBackendKind::DataPlatform,
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    async_graphql::Enum,
+    utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoBackendKind {
+    #[default]
+    Database,
+    CloudflareArtifacts,
+    DataPlatform,
 }

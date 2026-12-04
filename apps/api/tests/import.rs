@@ -134,6 +134,7 @@ async fn test_import_and_create_database() -> anyhow::Result<()> {
             is_public: true,
             description: None,
             skip_sample_data: false,
+            backend: Default::default(),
         })
         .await?;
 

@@ -1,3 +1,4 @@
+import { ExternalRepositoryView } from '../ExternalRepositoryView'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Badge, Button, Input } from '@tachyon-sdk/native-ui'
@@ -98,9 +99,9 @@ export function PublicRepositoryView({
   }, [nextPage, organization, repository])
 
   useEffect(() => {
-    if (status !== 'ready') return
+    if (status !== 'ready' || (profile?.backendKind && profile.backendKind !== 'DATABASE')) return
     void loadData()
-  }, [loadData, status])
+  }, [loadData, profile?.backendKind, status])
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -119,6 +120,10 @@ export function PublicRepositoryView({
         onRetry={reload}
       />
     )
+  }
+
+  if (profile.backendKind === 'CLOUDFLARE_ARTIFACTS' || profile.backendKind === 'DATA_PLATFORM') {
+    return <ExternalRepositoryView organization={organization} repository={repository} kind={profile.backendKind} anonymous />
   }
 
   return (

@@ -21,6 +21,7 @@ pub struct RepoRow {
     username: String,
     description: Option<String>,
     is_public: i8,
+    backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
 }
 
 #[derive(Debug, Clone)]
@@ -70,7 +71,8 @@ fn repo_from_stored(
         description,
         databases,
         tags,
-    ))
+    )
+    .with_backend(row.backend.map(|value| value.0).unwrap_or_default()))
 }
 
 #[async_trait::async_trait]
@@ -96,13 +98,10 @@ impl GetRepoByUsernameQuery for GetRepoByUsernameQueryImpl {
         operator_alias: &Identifier,
         repo_alias: &Identifier,
     ) -> Result<Option<Repo>> {
-        let row_opt = sqlx::query_as!(
-            RepoRow,
-            "SELECT id, org_id, org_username, name, username, description, is_public FROM repos WHERE platform_id = ? AND org_username = ? AND username = ?",
-            crate::domain::LIBRARY_TENANT.to_string(),
-            operator_alias.to_string(),
-            repo_alias.to_string()
-        )
+        let row_opt = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend FROM repos WHERE platform_id = ? AND org_username = ? AND username = ?")
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(operator_alias.to_string())
+        .bind(repo_alias.to_string())
         .fetch_optional(self.db.pool().as_ref())
         .await?;
 
@@ -157,6 +156,7 @@ mod tests {
             username: "test-repo".to_string(),
             description: None,
             is_public: 1,
+            backend: None,
         }
     }
 

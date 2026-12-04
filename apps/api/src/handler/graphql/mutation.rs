@@ -736,6 +736,12 @@ impl LibraryMutation {
                 database_id: input.database_id,
                 description: input.description,
                 skip_sample_data: false,
+                backend: input
+                    .backend
+                    .map(RepoBackendInput::into_domain)
+                    .transpose()
+                    .map_err(|error| error.extend())?
+                    .unwrap_or_default(),
             })
             .await
             .map_err(|e| {
@@ -2812,6 +2818,39 @@ pub struct CreateRepoInput {
     /// TODO: add English documentation
     pub database_id: Option<String>,
     pub description: Option<String>,
+    pub backend: Option<RepoBackendInput>,
+}
+
+#[derive(Debug, Clone, InputObject)]
+pub struct RepoBackendInput {
+    pub kind: crate::domain::RepoBackendKind,
+    pub dataset_id: Option<String>,
+    pub version_id: Option<String>,
+}
+
+impl RepoBackendInput {
+    fn into_domain(self) -> errors::Result<crate::domain::RepoBackend> {
+        use crate::domain::{RepoBackend, RepoBackendKind};
+        match (self.kind, self.dataset_id, self.version_id) {
+            (RepoBackendKind::Database, None, None) => {
+                Ok(RepoBackend::Database)
+            }
+            (RepoBackendKind::CloudflareArtifacts, None, None) => {
+                Ok(RepoBackend::CloudflareArtifacts)
+            }
+            (
+                RepoBackendKind::DataPlatform,
+                Some(dataset_id),
+                Some(version_id),
+            ) => Ok(RepoBackend::DataPlatform {
+                dataset_id,
+                version_id,
+            }),
+            _ => Err(errors::Error::bad_request(
+                "Invalid repository backend configuration",
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, InputObject)]

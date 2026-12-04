@@ -84,6 +84,7 @@ import { shareableUrl } from '../lib/shareUrl'
 import { useConnectionStatus } from '../lib/yjs/useYjsRecords'
 import { CreateOrganizationDialog } from './CreateOrganizationDialog'
 import { CreateRepositoryDialog } from './CreateRepositoryDialog'
+import type { LibraryRepoBackendInput } from '../lib/recordsApi'
 import { OPEN_CREATE_REPOSITORY_EVENT, openCommandPalette } from '../lib/ui/workspaceEvents'
 import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
 import { useI18n } from '../i18n'
@@ -483,6 +484,7 @@ export function Sidebar() {
     username: string,
     description: string,
     isPublic: boolean,
+    backend?: LibraryRepoBackendInput,
   ) => {
     const database = await createRepository(
       organizationId,
@@ -490,6 +492,7 @@ export function Sidebar() {
       username,
       description,
       isPublic,
+      ...(backend ? [backend] : []),
     )
     await navigate({
       to: '/$organization/$repository',
@@ -798,6 +801,7 @@ export function Sidebar() {
                     const path = database.orgUsername && database.repoUsername
                       ? `${database.orgUsername}/${database.repoUsername}`
                       : database.label
+                    const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
                     const row = (
                       <button
                         type="button"
@@ -815,12 +819,12 @@ export function Sidebar() {
                       >
                         <FolderGit2 className="size-4 shrink-0" aria-hidden="true" />
                         <span className="truncate">{path}</span>
-                        <span className="ml-auto text-2xs text-subtle-foreground">
+                        {isDatabaseRepo ? <span className="ml-auto text-2xs text-subtle-foreground">
                           {recordCountByProject.get(database.label) ?? 0}
-                        </span>
+                        </span> : null}
                       </button>
                     )
-                    if (!database.orgUsername || !database.repoUsername) {
+                    if (!isDatabaseRepo || !database.orgUsername || !database.repoUsername) {
                       return <div key={database.id}>{row}</div>
                     }
                     return (
@@ -1134,6 +1138,7 @@ export function Sidebar() {
                 const path = database.orgUsername && database.repoUsername
                   ? `${database.orgUsername}/${database.repoUsername}`
                   : database.label
+                const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
                 const count = recordCountByProject.get(database.label) ?? 0
 
                 const row = (
@@ -1151,7 +1156,7 @@ export function Sidebar() {
                         >
                           <FolderGit2 aria-hidden="true" />
                           <SidebarItemLabel>{path}</SidebarItemLabel>
-                          <span className="text-2xs text-subtle-foreground">{count}</span>
+                          {isDatabaseRepo ? <span className="text-2xs text-subtle-foreground">{count}</span> : null}
                         </SidebarItem>
                       </TooltipTrigger>
                       {!expanded && <TooltipContent side="right">{path}</TooltipContent>}
@@ -1191,7 +1196,7 @@ export function Sidebar() {
                     </DropdownMenu>
                   </SidebarItemRow>
                 )
-                if (!database.orgUsername || !database.repoUsername) {
+                if (!isDatabaseRepo || !database.orgUsername || !database.repoUsername) {
                   return <div key={database.id}>{row}</div>
                 }
                 return (

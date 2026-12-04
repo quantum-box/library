@@ -85,7 +85,7 @@ impl DeletePropertyInputPort for DeleteProperty {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
                 tenant_id: org.id(),
-                database_id: &repo.databases().first().unwrap().clone(),
+                database_id: repo.first_database_id()?,
                 property_id: &input.property_id,
             })
             .await?;

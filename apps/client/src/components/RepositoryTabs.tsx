@@ -65,10 +65,12 @@ export function RepositoryTabs({
   organization,
   repository,
   active,
+  externalRepository = false,
 }: {
   organization: string
   repository: string
   active: RepositoryTab
+  externalRepository?: boolean
 }) {
   const { t } = useI18n()
   const databaseId = `${organization}/${repository}`
@@ -96,25 +98,28 @@ export function RepositoryTabs({
         user adds inside it, so they belong to the view tabs on the data screen
         rather than to this strip.
       */}
-      <Tab active={active === 'data'} icon={LayoutList} label={t('repository.tab.data')}>
-        {(className, content) => (
-          <DataLink databaseId={databaseId} className={className}>
-            {content}
-          </DataLink>
-        )}
-      </Tab>
+      {!externalRepository ? <>
+        <Tab active={active === 'data'} icon={LayoutList} label={t('repository.tab.data')}>
+          {(className, content) => (
+            <DataLink databaseId={databaseId} className={className}>
+              {content}
+            </DataLink>
+          )}
+        </Tab>
 
-      <Tab active={active === 'properties'} icon={FileKey2} label={t('viewSettings.properties')}>
-        {(className, content) => (
-          <Link
-            to="/$organization/$repository/properties"
-            params={{ organization, repository }}
-            className={className}
-          >
-            {content}
-          </Link>
-        )}
-      </Tab>
+        <Tab active={active === 'properties'} icon={FileKey2} label={t('viewSettings.properties')}>
+          {(className, content) => (
+            <Link
+              to="/$organization/$repository/properties"
+              params={{ organization, repository }}
+              className={className}
+            >
+              {content}
+            </Link>
+          )}
+        </Tab>
+
+      </> : null}
 
       <Tab active={active === 'api'} icon={KeyRound} label={t('apiKeys.breadcrumb')}>
         {(className, content) => (

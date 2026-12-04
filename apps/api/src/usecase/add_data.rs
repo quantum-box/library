@@ -122,7 +122,7 @@ impl AddDataInputPort for AddData {
             .execute(
                 database_manager::usecase::FindAllPropertiesInputData {
                     tenant_id: org.id().clone(),
-                    database_id: repo.databases().first().unwrap().clone(),
+                    database_id: repo.first_database_id()?.clone(),
                 },
             )
             .await?;
@@ -137,7 +137,7 @@ impl AddDataInputPort for AddData {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
                 tenant_id: org.id(),
-                database_id: repo.databases().first().unwrap(),
+                database_id: repo.first_database_id()?,
                 name: input.data_name,
                 property_data,
             })

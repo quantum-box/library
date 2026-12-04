@@ -215,6 +215,7 @@ pub struct Repo {
     /// Whether the repository is public
     pub is_public: bool,
     pub databases: Vec<String>,
+    pub backend_kind: domain::RepoBackendKind,
     pub tags: Vec<String>,
     #[graphql(skip)]
     pub policies: Vec<RepoPolicy>,
@@ -883,6 +884,7 @@ impl From<domain::Repo> for Repo {
                 .into_iter()
                 .map(|d| d.to_string())
                 .collect(),
+            backend_kind: value.backend().kind(),
             tags: value.tags().iter().map(|t| t.to_string()).collect(),
             policies: vec![],
         }

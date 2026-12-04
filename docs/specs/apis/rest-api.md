@@ -77,6 +77,30 @@
 | GET | `/v1beta/repos` | 必要 | `org?`,`name?`,`limit?` | `Vec<RepoResponse>` | 所属 organization 内の一覧。対象 org は `org` (username)、省略時は `x-operator-id` で指定。未認証・非所属の場合は空配列 |
 参照: [/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/organization.rs](/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/organization.rs), [/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/repository.rs](/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/repository.rs)
 
+#### Repo バックエンド
+
+Repo の作成時に `backend.kind` を指定する。値は `database`、`cloudflare_artifacts`、
+`data_platform`。省略時は `database`。Repo レスポンスの `backend_kind` で識別する。
+
+| Method | Repo に続くパス | 用途 |
+| --- | --- | --- |
+| GET | `/markdown` | Artifacts の Markdown パスと現在の commit SHA |
+| GET | `/markdown/file?path=...` | UTF-8 の Markdown と編集の基点となる commit SHA |
+| PUT | `/markdown/file` | `path`、`markdown`、`expected_head`、`create` で Markdown を保存 |
+| GET | `/dataset` | 固定した DatasetVersion の説明、列定義、参照可能な行数 |
+| POST | `/dataset/preview` | 同じ固定版から最大 50 行を参照 |
+
+Artifacts の保存には対象 Repo の `library:UpdateRepo` が必要。1ファイル 1 MiB
+までの相対 `.md` パスを受け付ける。初回は `create: true` と
+`expected_head: null` を指定する。更新には読み取った SHA を渡し、ブランチが変わると
+409 を返す。初回保存時に、環境専用の namespace 内に Library の不変 Repo ID で
+Cloudflare リポジトリを作る。`apps/api/.env.sample` に設定項目がある。
+Git 接続は現在の `main` を浅く取得する。
+
+Data Platform の作成時に `dataset_id` と `version_id` を指定する。Library が
+Repo の閲覧を許可したあと、Data Platform が閲覧者の Bearer token と組織を検証し、
+`tenant_operations` の用途で認めた版と列を返す。Data Platform が有効な組織が対象。
+
 ### 4.4 Data
 
 | Method | Path | 認証 | 主な入力 | 主な出力 | 備考 |

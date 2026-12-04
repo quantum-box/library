@@ -258,7 +258,13 @@ interface LibraryDataResponse {
   properties?: LibraryProperty[]
 }
 
+export type LibraryRepoBackendKind = 'DATABASE' | 'CLOUDFLARE_ARTIFACTS' | 'DATA_PLATFORM'
+export type LibraryRepoBackendInput =
+  | { kind: 'DATABASE' | 'CLOUDFLARE_ARTIFACTS' }
+  | { kind: 'DATA_PLATFORM'; datasetId: string; versionId: string }
+
 export interface LibraryRepository {
+  backendKind?: LibraryRepoBackendKind
   id: string
   databases?: string[]
   username: string
@@ -270,6 +276,7 @@ export interface LibraryRepository {
 }
 
 interface LibraryRestRepository {
+  backend_kind?: 'database' | 'cloudflare_artifacts' | 'data_platform'
   id: string
   username: string
   name: string
@@ -375,6 +382,7 @@ interface LibrarySeedTenantResponse {
 }
 
 export interface CreateLibraryRepositoryInput {
+  backend?: LibraryRepoBackendInput
   orgUsername: string
   operatorId: string
   platformTenantId?: string
@@ -385,6 +393,7 @@ export interface CreateLibraryRepositoryInput {
 }
 
 export interface CreatedLibraryRepository {
+  backendKind?: LibraryRepoBackendKind
   id: string
   name: string
   username: string
@@ -653,6 +662,7 @@ const libraryOrganizationReposQuery = `
       repos {
         id
         databases
+        backendKind
         username
         name
         description
@@ -742,6 +752,7 @@ const libraryCreateRepositoryMutation = `
   mutation LibraryClientCreateRepository($input: CreateRepoInput!) {
     createRepo(input: $input) {
       id
+      backendKind
       name
       username
       description
@@ -1615,6 +1626,7 @@ export async function fetchAllLibraryRepoTableData(
 }
 
 export interface LibraryRepositoryProfile {
+  backendKind?: LibraryRepoBackendKind
   id: string
   name: string
   username: string
@@ -1624,6 +1636,7 @@ export interface LibraryRepositoryProfile {
 }
 
 interface LibraryRestRepoResponse {
+  backend_kind?: LibraryRestRepository['backend_kind']
   id: string
   name: string
   username: string
@@ -1670,6 +1683,7 @@ export async function fetchLibraryRepositoryProfile(
     orgUsername: payload.org_username,
     description: payload.description ?? null,
     isPublic: payload.is_public,
+    ...(payload.backend_kind ? { backendKind: payload.backend_kind.toUpperCase() as LibraryRepoBackendKind } : {}),
   }
 }
 
@@ -1858,6 +1872,7 @@ export async function createLibraryRepository(
         userId: configuredLibraryActor(),
         isPublic: input.isPublic,
         description: input.description?.trim() || null,
+        ...(input.backend ? { backend: input.backend } : {}),
       },
     },
     { operatorId: input.operatorId },
@@ -1934,6 +1949,7 @@ function restRepoToLibraryRepository(
     username: repo.username,
     name: repo.name,
     description: repo.description,
+    ...(repo.backend_kind ? { backendKind: repo.backend_kind.toUpperCase() as LibraryRepoBackendKind } : {}),
     orgUsername: restRepoOrgUsername(repo) ?? organization.operatorName,
     operatorId: organization.id,
     platformTenantId: organization.platformTenantId,
@@ -3458,4 +3474,85 @@ export async function fetchOrganizationMembers(
     throw new Error('Organization members were not returned')
   }
   return payload.organization.users
+}
+
+export interface RepositoryMarkdownTree {
+  head: string | null
+  paths: string[]
+}
+
+export interface RepositoryMarkdownFile {
+  head: string
+  markdown: string
+}
+
+export interface RepositoryDatasetColumn {
+  name: string
+  type: string
+  nullable: boolean
+  description?: string | null
+}
+
+export interface RepositoryDataset {
+  dataset: { id: string; name: string; description?: string | null }
+  version: string
+  row_count?: number | null
+  schema: { columns: RepositoryDatasetColumn[] }
+  sql_dialect?: unknown
+}
+
+export interface RepositoryDatasetPreview {
+  schema: { columns: RepositoryDatasetColumn[] }
+  rows: unknown[][]
+  truncated: boolean
+}
+
+async function requestRepoBackend<T>(
+  target: LibraryRepoTarget,
+  subpath: string,
+  init?: RequestInit,
+): Promise<T> {
+  const org = encodeURIComponent(target.org)
+  const repo = encodeURIComponent(target.repo)
+  const response = await fetch(
+    `${configuredLibraryApiBaseUrl()}/v1beta/repos/${org}/${repo}/${subpath}`,
+    { ...init, headers: await libraryRestHeaders(target.operatorId, { anonymous: target.anonymous }) },
+  )
+  if (!response.ok) {
+    const details = await response.json().catch(() => null) as { message?: unknown } | null
+    throw new RecordApiError(
+      typeof details?.message === 'string' ? details.message : `Library API: ${response.status}`,
+      response.status,
+    )
+  }
+  return await response.json() as T
+}
+
+export function listRepositoryMarkdown(target: LibraryRepoTarget, signal?: AbortSignal) {
+  return requestRepoBackend<RepositoryMarkdownTree>(target, 'markdown', { signal })
+}
+
+export function readRepositoryMarkdown(target: LibraryRepoTarget, path: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ path })
+  return requestRepoBackend<RepositoryMarkdownFile>(target, `markdown/file?${query}`, { signal })
+}
+
+export function saveRepositoryMarkdown(target: LibraryRepoTarget, input: {
+  path: string
+  markdown: string
+  expected_head: string | null
+  create: boolean
+}) {
+  return requestRepoBackend<RepositoryMarkdownFile>(target, 'markdown/file', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
+}
+
+export function describeRepositoryDataset(target: LibraryRepoTarget, signal?: AbortSignal) {
+  return requestRepoBackend<RepositoryDataset>(target, 'dataset', { signal })
+}
+
+export function previewRepositoryDataset(target: LibraryRepoTarget, signal?: AbortSignal) {
+  return requestRepoBackend<RepositoryDatasetPreview>(target, 'dataset/preview', { method: 'POST', signal })
 }

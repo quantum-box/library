@@ -15,6 +15,7 @@ pub mod mcp_sse;
 pub mod openapi;
 pub mod organization;
 pub mod property;
+pub(crate) mod repo_backend;
 pub mod repository;
 pub mod share_link;
 pub mod source;

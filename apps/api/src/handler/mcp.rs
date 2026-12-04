@@ -1602,6 +1602,7 @@ async fn create_repo(
         description: args.description,
         database_id: None,
         skip_sample_data: args.skip_sample_data,
+        backend: Default::default(),
     };
     let repo = library_app
         .create_repo

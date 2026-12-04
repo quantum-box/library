@@ -15,6 +15,8 @@ pub struct OrganizationResponse {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct RepoResponse {
+    #[serde(default)]
+    pub backend_kind: crate::domain::RepoBackendKind,
     pub id: String,
     pub name: String,
     pub username: String,
@@ -262,6 +264,7 @@ pub struct UpdateOrganizationRequest {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct CreateRepoRequest {
+    pub backend: Option<crate::domain::RepoBackend>,
     pub name: String,
     pub username: String,
     pub description: Option<String>,

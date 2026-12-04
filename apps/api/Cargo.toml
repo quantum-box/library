@@ -27,6 +27,8 @@ os-trust = { path = "../../packages/os-trust" }
 csv_importer = { path = "../../packages/csv_importer" }
 
 github_provider = { path = "./packages/github_provider" }
+git2 = { version = "0.20.4", default-features = false, features = ["https", "vendored-libgit2"] }
+tempfile = "3"
 
 reqwest = { workspace = true }
 tachyon-sdk = { path = "../../sdk/rust", features = ["auth", "graphql"] }
