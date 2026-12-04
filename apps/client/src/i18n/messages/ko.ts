@@ -1169,6 +1169,8 @@ export const ko: LocaleMessages = {
   'editor.mentionsFailed': '멤버를 불러오지 못했습니다. @를 입력하여 다시 시도하세요.',
   'editor.imageUploadFailed': '이미지를 업로드하지 못했습니다. 이미지를 다시 선택해 주세요.',
   'editor.zoomImage': '이미지 크게 보기',
+  'editor.videoPlaybackSpeed': '재생 속도',
+  'editor.videoPlaybackRate': '{rate}배',
   'editor.imagePreview': '이미지 미리보기',
   'editor.closeImagePreview': '확대 이미지 닫기',
   'editor.zoomInImage': '확대',

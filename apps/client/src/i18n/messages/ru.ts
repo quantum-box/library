@@ -1190,6 +1190,8 @@ export const ru: LocaleMessages = {
   'editor.mentionsFailed': 'Не удалось загрузить участников. Введите @, чтобы повторить.',
   'editor.imageUploadFailed': 'Не удалось загрузить изображение. Выберите его снова для повторной попытки.',
   'editor.zoomImage': 'Увеличить изображение',
+  'editor.videoPlaybackSpeed': 'Скорость воспроизведения',
+  'editor.videoPlaybackRate': '{rate}×',
   'editor.imagePreview': 'Просмотр изображения',
   'editor.closeImagePreview': 'Закрыть увеличенное изображение',
   'editor.zoomInImage': 'Увеличить',
