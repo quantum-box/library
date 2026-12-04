@@ -7,6 +7,9 @@ mod macos_tabs;
 #[cfg(target_os = "ios")]
 mod ios_webview;
 
+#[cfg(desktop)]
+mod local_workspace;
+
 #[cfg(target_os = "macos")]
 use tauri::{Manager, WindowEvent};
 
@@ -52,11 +55,17 @@ pub fn run() {
             Ok(())
         });
 
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .manage(local_workspace::LocalWorkspaceState::default());
+
     #[cfg(target_os = "macos")]
     let builder = builder
         .manage(macos_tabs::WindowTabsState::default())
         .invoke_handler(tauri::generate_handler![
             app_target_os,
+            local_workspace::local_workspace,
             macos_tabs::list_window_tabs,
             macos_tabs::create_window_tab,
             macos_tabs::mark_window_tab_content_ready,
@@ -112,8 +121,11 @@ pub fn run() {
         });
 
     #[cfg(not(target_os = "macos"))]
-    let builder =
-        builder.invoke_handler(tauri::generate_handler![app_target_os]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        app_target_os,
+        #[cfg(desktop)]
+        local_workspace::local_workspace,
+    ]);
 
     builder
         .run(tauri::generate_context!())

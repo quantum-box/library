@@ -72,6 +72,7 @@ export function listenWindowTabsChanged(onChange: () => void) {
 
 const STATIC_TITLE_KEYS: Record<string, MessageKey> = {
   home: 'sidebar.nav.home',
+  local: 'local.title',
   repositories: 'sidebar.repositories.heading',
   databases: 'repository.tab.data',
   chat: 'sidebar.nav.askLibrary',

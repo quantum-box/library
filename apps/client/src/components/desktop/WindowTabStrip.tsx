@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useRouterState } from '@tanstack/react-router'
 import { MacOSWindowTabs, isDesktopWindowTabOpenClick } from '@tachyon-sdk/native-ui'
 import {
   activateWindowTab,
@@ -48,10 +47,9 @@ function useModifierClickOpensTab(enabled: boolean) {
   }, [enabled])
 }
 
-export function WindowTabStrip() {
+export function WindowTabStrip({ pathname }: { pathname: string }) {
   const { t, locale } = useI18n()
   const enabled = useMacosDesktopShell()
-  const pathname = useRouterState({ select: (state) => state.location.pathname })
   const [tabs, setTabs] = useState<WindowTab[]>([])
 
   useModifierClickOpensTab(enabled)

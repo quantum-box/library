@@ -13,6 +13,23 @@
  * `src/i18n/catalogs.test.ts` fails until the translations catch up.
  */
 export const en = {
+  "local.title": "Local workspace",
+  "local.openFile": "Open file",
+  "local.openFolder": "Open folder",
+  "local.openHint": "Open a Markdown file or folder on this device.",
+  "local.cloud": "Library Cloud",
+  "local.search": "Search notes",
+  "local.notes": "Notes",
+  "local.noResults": "No matching notes.",
+  "local.empty": "No Markdown notes yet.",
+  "local.selectNote": "Choose a note to read.",
+  "local.invalidPath": "Use a relative Markdown path such as notes/today.md.",
+  "local.missing": "The file or folder could not be found.",
+  "local.tooLarge": "Markdown files can be up to 8 MiB.",
+  "local.invalidEncoding": "This file is not UTF-8 Markdown.",
+  "local.invalidManifest": "Could not load library.yaml. Set root to an existing folder in the repository.",
+  "local.folderChanged": "The workspace was changed in another window. Open the folder again to continue.",
+  "local.unavailable": "Could not access the local workspace.",
   "repoBackend.removeFromLibrary": "Remove {path} from Library. Manage the source data in its backend.",
   "repoBackend.label": "Backend",
   "repoBackend.DATABASE": "Library database",

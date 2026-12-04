@@ -121,11 +121,18 @@ function useMarkdownComponents(): Components {
   }
 }
 
-export function MarkdownRenderer({ content }: { content: string }) {
+export function MarkdownRenderer({ content, allowImages = true }: {
+  content: string
+  allowImages?: boolean
+}) {
   const components = useMarkdownComponents()
   return (
     <div className="text-sm text-foreground">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={components}
+        disallowedElements={allowImages ? undefined : ['img']}
+      >
         {content}
       </ReactMarkdown>
     </div>

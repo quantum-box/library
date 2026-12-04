@@ -2,6 +2,23 @@ import type { LocaleMessages } from '../translate'
 
 /** Traditional Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHant: LocaleMessages = {
+  "local.title": "本機工作區",
+  "local.openFile": "開啟檔案",
+  "local.openFolder": "開啟資料夾",
+  "local.openHint": "開啟此裝置上的 Markdown 檔案或資料夾。",
+  "local.cloud": "Library 雲端",
+  "local.search": "搜尋筆記",
+  "local.notes": "筆記",
+  "local.noResults": "沒有符合的筆記。",
+  "local.empty": "目前沒有 Markdown 筆記。",
+  "local.selectNote": "請選擇要閱讀的筆記。",
+  "local.invalidPath": "請使用像 notes/today.md 這樣的 Markdown 相對路徑。",
+  "local.missing": "找不到檔案或資料夾。",
+  "local.tooLarge": "Markdown 檔案上限為 8 MiB。",
+  "local.invalidEncoding": "此檔案並非 UTF-8 Markdown。",
+  "local.invalidManifest": "無法載入 library.yaml。請將 root 設為儲存庫中現有的資料夾。",
+  "local.folderChanged": "工作區已在另一個視窗切換，請重新開啟資料夾。",
+  "local.unavailable": "無法存取本機工作區。",
   "repoBackend.removeFromLibrary": "從 Library 移除 {path}。請在後端管理來源資料。",
   "repoBackend.label": "後端",
   "repoBackend.DATABASE": "Library 資料庫",

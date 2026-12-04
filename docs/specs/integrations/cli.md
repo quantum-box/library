@@ -9,10 +9,10 @@ human が触る運用コマンドであると同時に、coding agent が Librar
 | | |
 | --- | --- |
 | package | `apps/cli` (`library-cli`) |
-| バイナリ名 | `library` |
+| バイナリ名 | `library` / `ly` |
 | 通信先 | library-api の REST / GraphQL / MCP endpoint |
 
-CLI は library-api の public な HTTP interface だけを使う。DB へ直接触ることはなく、権限も API 側の policy check にそのまま従う。
+クラウドコマンドは library-api の HTTP interface を使い、API 側の権限に従う。ローカルの `list` / `search` / `read` / `write` は、リポジトリの `library.yaml` を読んで Markdown を直接扱う。設定と使用例は [ローカルワークスペース](../../../apps/cli/README.md#ローカルワークスペース) を参照。
 
 ビルド:
 
@@ -198,7 +198,7 @@ git log --oneline -20 | library data create acme/docs --name 'Recent commits' --
 
 ## 6. `library mcp`
 
-MCP server を client 無しで直接叩くためのサブコマンド。仕様は [MCP 連携仕様](mcp.md) を参照。
+Library API の MCP server を直接呼び出すか、端末上の Markdown を stdio MCP で提供する。HTTP の仕様は [MCP 連携仕様](mcp.md) を参照。
 
 | コマンド | 説明 |
 | --- | --- |
@@ -206,6 +206,7 @@ MCP server を client 無しで直接叩くためのサブコマンド。仕様�
 | `library mcp tools` | 現在の credential で使える tool 一覧 |
 | `library mcp call <name> [--arg --arg-json --arguments]` | tool を 1 つ呼ぶ |
 | `library mcp config [--transport --name --no-key]` | MCP client 設定 JSON を出力 |
+| `library mcp serve` | `library.yaml` で指定した Markdown を stdio MCP で提供 |
 
 `mcp tools` は認証の有無で結果が変わる。key なしなら read tool だけ、key ありなら write tool も並ぶので、権限の確認に使える。
 

@@ -35,7 +35,7 @@ function formatProgress({ downloaded, total }: UpdateDownloadProgress, locale: L
   return `${formatMegabytes(downloaded, locale)} / ${formatMegabytes(total, locale)}`
 }
 
-export function AppUpdateNotice() {
+export function AppUpdateNotice({ automatic = true }: { automatic?: boolean }) {
   const { t, locale } = useI18n()
   const [phase, setPhase] = useState<Phase>('idle')
   const [update, setUpdate] = useState<Update | null>(null)
@@ -65,7 +65,7 @@ export function AppUpdateNotice() {
 
   useEffect(() => {
     if (!isDesktopApp()) return
-    const timer = setTimeout(() => void runCheck(false), startupCheckDelayMs)
+    const timer = automatic ? setTimeout(() => void runCheck(false), startupCheckDelayMs) : undefined
     const onRequest = () => void runCheck(true)
     window.addEventListener(CHECK_FOR_UPDATES_EVENT, onRequest)
 
@@ -84,7 +84,7 @@ export function AppUpdateNotice() {
       clearTimeout(timer)
       window.removeEventListener(CHECK_FOR_UPDATES_EVENT, onRequest)
     }
-  }, [runCheck])
+  }, [automatic, runCheck])
 
   const dismiss = useCallback(() => {
     if (phase === 'downloading') return

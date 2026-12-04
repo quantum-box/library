@@ -2,6 +2,23 @@ import type { LocaleMessages } from '../translate'
 
 /** German catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const de: LocaleMessages = {
+  "local.title": "Lokaler Arbeitsbereich",
+  "local.openFile": "Datei öffnen",
+  "local.openFolder": "Ordner öffnen",
+  "local.openHint": "Öffne eine Markdown-Datei oder einen Ordner auf diesem Gerät.",
+  "local.cloud": "Library Cloud",
+  "local.search": "Notizen suchen",
+  "local.notes": "Notizen",
+  "local.noResults": "Keine passenden Notizen.",
+  "local.empty": "Noch keine Markdown-Notizen.",
+  "local.selectNote": "Wähle eine Notiz zum Lesen aus.",
+  "local.invalidPath": "Verwende einen relativen Markdown-Pfad wie notes/today.md.",
+  "local.missing": "Die Datei oder der Ordner wurde nicht gefunden.",
+  "local.tooLarge": "Markdown-Dateien dürfen höchstens 8 MiB groß sein.",
+  "local.invalidEncoding": "Diese Datei ist kein UTF-8-Markdown.",
+  "local.invalidManifest": "library.yaml konnte nicht geladen werden. Gib für root einen vorhandenen Ordner im Repository an.",
+  "local.folderChanged": "Der Arbeitsbereich wurde in einem anderen Fenster gewechselt. Öffne den Ordner erneut.",
+  "local.unavailable": "Der lokale Arbeitsbereich ist nicht erreichbar.",
   "repoBackend.removeFromLibrary": "{path} aus Library entfernen. Verwalten Sie die Quelldaten im Backend.",
   "repoBackend.label": "Backend",
   "repoBackend.DATABASE": "Library-Datenbank",
