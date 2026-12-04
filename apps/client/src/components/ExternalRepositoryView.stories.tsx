@@ -9,7 +9,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ComponentProps } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 import { ja } from '../i18n/messages/ja'
-import type { RepositoryDataset, RepositoryDatasetPreview } from '../lib/recordsApi'
+import type { RepositoryDataset, RepositoryDatasetPreview, RepositoryMarkdownCommit } from '../lib/recordsApi'
 import { ExternalRepositoryView } from './ExternalRepositoryView'
 
 type Props = ComponentProps<typeof ExternalRepositoryView>
@@ -70,7 +70,11 @@ function stubBackend({ empty = false, conflict = false } = {}) {
     const original = window.fetch
     const files = new Map<string, string>(empty ? [] : markdownFiles)
     let revision = 1
-    const head = () => files.size === 0 ? null : revision.toString(16).padStart(40, '0')
+    const sha = () => revision.toString(16).padEnd(40, '0')
+    const head = () => files.size === 0 ? null : sha()
+    const commits: RepositoryMarkdownCommit[] = empty ? [] : [{
+      sha: sha(), message: 'Add the team handbook', author: 'Library', committed_at: 1796342400,
+    }]
     const gitPath = `/v1beta/repos/${organization}/${artifactsRepo}/markdown`
     const dataPath = `/v1beta/repos/${organization}/${dataRepo}/dataset`
 
@@ -80,6 +84,9 @@ function stubBackend({ empty = false, conflict = false } = {}) {
       init?.signal?.throwIfAborted()
       if (url.pathname === gitPath && method === 'GET') {
         return Response.json({ head: head(), paths: [...files.keys()].sort() })
+      }
+      if (url.pathname === `${gitPath}/commits` && method === 'GET') {
+        return Response.json({ commits, next_before: null })
       }
       if (url.pathname === `${gitPath}/file` && method === 'GET') {
         const markdown = files.get(url.searchParams.get('path') ?? '')
@@ -102,6 +109,7 @@ function stubBackend({ empty = false, conflict = false } = {}) {
         }
         files.set(path, markdown)
         revision++
+        commits.unshift({ sha: sha(), message: `Save ${path}`, author: 'Library', committed_at: 1796346000 })
         return Response.json({ markdown, head: head() })
       }
       if (url.pathname === dataPath && method === 'GET') return Response.json(dataset)
@@ -124,8 +132,9 @@ function RoutedPreview(props: Props) {
     const repository = createRoute({ getParentRoute: () => root, path: '/$organization/$repository' })
     const org = createRoute({ getParentRoute: () => root, path: '/organizations/$organization' })
     const settings = createRoute({ getParentRoute: () => root, path: '/$organization/$repository/settings' })
+    const api = createRoute({ getParentRoute: () => root, path: '/$organization/$repository/api' })
     return createRouter({
-      routeTree: root.addChildren([repository, org, settings]),
+      routeTree: root.addChildren([repository, org, settings, api]),
       history: createMemoryHistory({ initialEntries: [`/${props.organization}/${props.repository}`] }),
     })
   })
@@ -156,6 +165,15 @@ async function openMarkdown(canvasElement: HTMLElement) {
   return page
 }
 
+async function appendToMarkdown(page: ReturnType<typeof within>, text: string) {
+  const paragraph = page.getByText('新しいメンバーが作業を始めるときの案内です。')
+  await userEvent.click(paragraph)
+  paragraph.ownerDocument.getSelection()?.collapse(paragraph, paragraph.childNodes.length)
+  const clipboardData = new DataTransfer()
+  clipboardData.setData('text/plain', text)
+  paragraph.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+}
+
 export const ArtifactsReading: Story = {
   name: 'Library Git Server の Markdown 閲覧',
   play: async ({ canvasElement }) => {
@@ -163,13 +181,27 @@ export const ArtifactsReading: Story = {
   },
 }
 
+export const ArtifactsSearchAndHistory: Story = {
+  name: 'Library Git Server のファイル検索とコミット履歴',
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await page.findByRole('button', { name: 'README.md' })
+    await userEvent.type(page.getByRole('searchbox', { name: ja['repoBackend.searchFiles'] }), 'checklist')
+    await expect(page.queryByRole('button', { name: 'README.md' })).not.toBeInTheDocument()
+    await expect(page.getByRole('button', { name: 'docs/release-checklist.md' })).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
+    await expect(await page.findByText('Add the team handbook')).toBeVisible()
+  },
+}
+
 export const ArtifactsEditing: Story = {
-  name: 'Library Git Server の Markdown 編集',
+  name: 'Library Git Server のビジュアル編集と自動保存',
   play: async ({ canvasElement }) => {
     const page = await openMarkdown(canvasElement)
-    await userEvent.click(page.getByRole('button', { name: ja['common.edit'] }))
-    await expect(page.getByRole('textbox', { name: ja['repoBackend.markdown'] }))
-      .toHaveValue(markdownFiles[0][1])
+    await appendToMarkdown(page, ' 初日に確認してください。')
+    await expect(await page.findByText(ja['repoBackend.saved'])).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
+    await expect(await page.findByText('Save README.md')).toBeVisible()
   },
 }
 
@@ -189,14 +221,9 @@ export const ArtifactsConflict: Story = {
   beforeEach: stubBackend({ conflict: true }),
   play: async ({ canvasElement }) => {
     const page = await openMarkdown(canvasElement)
-    await userEvent.click(page.getByRole('button', { name: ja['common.edit'] }))
-    const editor = page.getByRole('textbox', { name: ja['repoBackend.markdown'] })
-    const draft = '# 更新したチームハンドブック'
-    await userEvent.clear(editor)
-    await userEvent.type(editor, draft)
-    await userEvent.click(page.getByRole('button', { name: ja['common.save'] }))
+    await appendToMarkdown(page, ' unsaved draft')
     await expect(await page.findByRole('alert')).toHaveTextContent(ja['repoBackend.conflict'])
-    await expect(editor).toHaveValue(draft)
+    await expect(page.getByText(/unsaved draft/)).toBeVisible()
   },
 }
 

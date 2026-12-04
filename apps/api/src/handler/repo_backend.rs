@@ -14,7 +14,10 @@ use crate::{
     domain::{Repo, RepoBackend},
     handler::library_executor_extractor::LibraryExecutor,
     repo_backend::{
-        artifacts::{Artifacts, MarkdownFile, MarkdownTree, SaveMarkdown},
+        artifacts::{
+            Artifacts, MarkdownFile, MarkdownHistory, MarkdownTree,
+            SaveMarkdown,
+        },
         data_platform::{DataPlatform, Dataset, DatasetRows},
     },
     sdk_auth::SdkAuthApp,
@@ -93,6 +96,35 @@ pub(crate) async fn read_markdown(
     let repo = view(&app, &executor, &scope, target).await?;
     Ok(no_store(
         artifacts(&repo)?.read(repo.id(), query.path).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryQuery {
+    before: Option<String>,
+}
+
+/// List the main branch's first-parent commits, starting with the newest.
+#[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/markdown/commits",
+    params(("org" = String, Path), ("repo" = String, Path), ("before" = Option<String>, Query, description = "The next_before cursor from the preceding page")),
+    responses((status = 200, body = MarkdownHistory), (status = 409, description = "The commit cursor is no longer in the main branch history")))]
+pub(crate) async fn list_markdown_commits(
+    Path(target): Path<(String, String)>,
+    Query(query): Query<HistoryQuery>,
+    Extension(app): Extension<Arc<LibraryApp>>,
+    executor: LibraryExecutor,
+    scope: LibraryOrg,
+) -> Result<NoStore<MarkdownHistory>> {
+    if executor.is_none() {
+        return Err(Error::unauthorized(
+            "A Library session is required to read commit history",
+        ));
+    }
+    let repo = view(&app, &executor, &scope, target).await?;
+    Ok(no_store(
+        artifacts(&repo)?
+            .history(repo.id(), query.before.as_deref())
+            .await?,
     ))
 }
 

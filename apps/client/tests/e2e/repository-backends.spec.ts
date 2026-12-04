@@ -8,23 +8,80 @@ async function createRepository(page: Page, name: string, backend: string) {
   await page.getByRole('option', { name: backend, exact: true }).click()
 }
 
-test('creates a Library Git Server repo, saves a Markdown file, and edits it after reload', async ({ page }) => {
+test('creates and searches files, autosaves serially, shows commits, and guides Git API calls', async ({ page }) => {
   await createRepository(page, 'Git handbook', 'Library Git Server (Beta)')
   await page.getByRole('button', { name: 'Create repository' }).click()
   await expect(page.getByText('Library Git Server (Beta)', { exact: true }).filter({ visible: true })).toBeVisible()
   await page.getByRole('button', { name: 'New Markdown file' }).click()
   await page.getByLabel('File path').fill('docs/guide.md')
-  await page.getByLabel('Markdown', { exact: true }).fill('# Original guide')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Original guide' })).toBeVisible()
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+
+  const editor = page.locator('.bn-editor[contenteditable="true"]')
+  let releaseFirst = () => {}
+  const delayFirst = new Promise<void>((resolve) => { releaseFirst = resolve })
+  const writes: Array<{ markdown: string; expected_head: string }> = []
+  let firstSavedHead: string | undefined
+  await page.route('**/markdown/file', async (route) => {
+    const input = route.request().postDataJSON()
+    if (route.request().method() !== 'PUT' || input.create) return route.continue()
+    writes.push(input)
+    if (writes.length === 1) {
+      await delayFirst
+      const response = await route.fetch()
+      firstSavedHead = (await response.json()).head
+      await route.fulfill({ response })
+      return
+    }
+    await route.continue()
+  })
+  try {
+    await editor.fill('Original guide')
+    await expect.poll(() => writes.length).toBe(1)
+    await editor.fill('Updated guide')
+    await expect(page.getByRole('button', { name: 'docs/guide.md' })).toBeDisabled()
+  } finally {
+    releaseFirst()
+  }
+  await expect(page.getByText('Saved as a Git commit.')).toBeVisible()
+  expect(writes).toHaveLength(2)
+  expect(writes[1].expected_head).toBe(firstSavedHead)
+  expect(writes[1].markdown).toContain('Updated guide')
+
+  await page.getByRole('searchbox', { name: 'Search files' }).fill('missing')
+  await expect(page.getByText('No matching files.')).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Search files' }).fill('GUIDE')
+  await expect(page.getByRole('button', { name: 'docs/guide.md' })).toBeVisible()
+  await page.getByRole('button', { name: 'Commit history' }).click()
+  await expect(page.getByText('Save docs/guide.md', { exact: true })).toHaveCount(3)
 
   await page.reload()
   await page.getByRole('button', { name: 'docs/guide.md' }).click()
-  await expect(page.getByRole('heading', { name: 'Original guide' })).toBeVisible()
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await page.getByLabel('Markdown', { exact: true }).fill('# Updated guide')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Updated guide' })).toBeVisible()
+  await expect(editor).toHaveText('Updated guide')
+  await page.getByRole('link', { name: 'API access' }).click()
+  await expect(page.getByText('/markdown/commits', { exact: true })).toBeVisible()
+  await expect(page.getByText('/data-list', { exact: true })).toHaveCount(0)
+})
+
+test('keeps the local Git draft and stops autosaving after a stale head', async ({ page }) => {
+  await createRepository(page, 'Conflicting handbook', 'Library Git Server (Beta)')
+  await page.getByRole('button', { name: 'Create repository' }).click()
+  await page.getByRole('button', { name: 'New Markdown file' }).click()
+  await page.getByLabel('File path').fill('README.md')
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  const editor = page.locator('.bn-editor[contenteditable="true"]')
+  await expect(editor).toBeVisible()
+  let writeCount = 0
+  await page.route('**/markdown/file', (route) => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    writeCount++
+    return route.fulfill({ status: 409, json: { message: 'Git branch changed' } })
+  })
+  await editor.fill('Local draft')
+  await expect(page.getByRole('alert')).toContainText('The Git branch changed')
+  await editor.fill('Preserved local draft')
+  await expect(editor).toHaveText('Preserved local draft')
+  await expect(page.getByRole('button', { name: 'Copy draft' })).toBeVisible()
+  expect(writeCount).toBe(1)
 })
 
 test('creates a Data Platform repo with a pinned version and previews rows', async ({ page }) => {

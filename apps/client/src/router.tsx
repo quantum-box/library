@@ -1092,16 +1092,18 @@ function RepositoryApiKeysPage() {
   // Keys are verified against the organization that issued them, which
   // /v1/graphql cannot read off the path, so the operator travels as a
   // header. Resolved the same way repository settings resolves it.
-  const operatorId = databases.find(
+  const workspace = databases.find(
     (database) =>
       database.orgUsername === organization && database.repoUsername === repository,
-  )?.operatorId
+  )
 
   return (
     <ApiKeysView
+      key={`${organization}/${repository}/${workspace?.operatorId ?? ''}`}
       organization={organization}
       repository={repository}
-      operatorId={operatorId}
+      operatorId={workspace?.operatorId}
+      backendKind={workspace && (workspace.backendKind ?? 'DATABASE')}
     />
   )
 }

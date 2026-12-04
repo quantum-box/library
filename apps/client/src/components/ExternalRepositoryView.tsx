@@ -1,22 +1,17 @@
 import { Link } from '@tanstack/react-router'
-import { Button, Input, Label } from '@tachyon-sdk/native-ui'
+import { Button } from '@tachyon-sdk/native-ui'
 import { useEffect, useMemo, useState } from 'react'
 import { useI18n } from '../i18n'
 import {
   describeRepositoryDataset,
-  listRepositoryMarkdown,
   previewRepositoryDataset,
-  readRepositoryMarkdown,
-  RecordApiError,
-  saveRepositoryMarkdown,
   type LibraryRepoBackendKind,
+  type LibraryRepoTarget,
   type RepositoryDataset,
   type RepositoryDatasetPreview,
-  type RepositoryMarkdownTree,
 } from '../lib/recordsApi'
-import { MarkdownRenderer } from './chat/MarkdownRenderer'
-
-type Target = { org: string; repo: string; operatorId?: string; anonymous?: boolean }
+import { GitRepositoryView } from './GitRepositoryView'
+import { repositoryBackendError } from './repositoryBackendError'
 
 export function ExternalRepositoryView({ organization, repository, operatorId, kind, anonymous }: {
   organization: string
@@ -40,171 +35,24 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
             <h1 className="break-words text-2xl font-semibold">{repository}</h1>
             <p className="mt-1 text-sm text-muted-foreground">{t(`repoBackend.${kind}`)}</p>
           </div>
-          {!anonymous ? <Link to="/$organization/$repository/settings" params={{ organization, repository }} className="text-sm text-muted-foreground hover:underline">
-            {t('common.settings')}
-          </Link> : null}
+          {!anonymous ? (
+            <nav className="flex gap-4 text-sm text-muted-foreground">
+              <Link to="/$organization/$repository/api" params={{ organization, repository }} className="hover:underline">
+                {t('apiKeys.title')}
+              </Link>
+              <Link to="/$organization/$repository/settings" params={{ organization, repository }} className="hover:underline">
+                {t('common.settings')}
+              </Link>
+            </nav>
+          ) : null}
         </header>
-        {kind === 'CLOUDFLARE_ARTIFACTS' ? <MarkdownRepository target={target} /> : <DatasetRepository target={target} />}
+        {kind === 'CLOUDFLARE_ARTIFACTS' ? <GitRepositoryView target={target} /> : <DatasetRepository target={target} />}
       </div>
     </main>
   )
 }
 
-interface MarkdownDraft {
-  path: string
-  markdown: string
-  head: string | null
-  create: boolean
-}
-
-function MarkdownRepository({ target }: { target: Target }) {
-  const { t } = useI18n()
-  const [listing, setListing] = useState<RepositoryMarkdownTree | null>(null)
-  const [selected, setSelected] = useState<MarkdownDraft | null>(null)
-  const [draft, setDraft] = useState<MarkdownDraft | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [opening, setOpening] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [failure, setFailure] = useState<unknown>(null)
-  const [saved, setSaved] = useState(false)
-  const [refresh, setRefresh] = useState(0)
-
-  useEffect(() => {
-    const request = new AbortController()
-    void listRepositoryMarkdown(target, request.signal)
-      .then((tree) => {
-        if (!request.signal.aborted) setListing(tree)
-      })
-      .catch((error: unknown) => {
-        if (!request.signal.aborted) setFailure(error)
-      })
-      .finally(() => {
-        if (!request.signal.aborted) setLoading(false)
-      })
-    return () => request.abort()
-  }, [target, refresh])
-
-  async function open(path: string) {
-    setOpening(true)
-    setFailure(null)
-    setSaved(false)
-    try {
-      const file = await readRepositoryMarkdown(target, path)
-      setSelected({ ...file, path, create: false })
-    } catch (error) {
-      setFailure(error)
-    } finally {
-      setOpening(false)
-    }
-  }
-
-  function reload() {
-    setFailure(null)
-    setLoading(true)
-    setRefresh((current) => current + 1)
-    if (selected) void open(selected.path)
-  }
-
-  async function save(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!draft || saving) return
-    setSaving(true)
-    setFailure(null)
-    const path = draft.create ? draft.path.trim() : draft.path
-    try {
-      const file = await saveRepositoryMarkdown(target, {
-        path,
-        markdown: draft.markdown,
-        expected_head: draft.head,
-        create: draft.create,
-      })
-      setSelected({ ...file, path, create: false })
-      setDraft(null)
-      setSaved(true)
-      setLoading(true)
-      setRefresh((current) => current + 1)
-    } catch (error) {
-      setFailure(error)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <section className="grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
-      <div className="min-w-0 rounded-lg border border-border">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3">
-          <h2 className="font-medium">{t('repoBackend.files')}</h2>
-          <Button type="button" size="sm" onClick={reload} disabled={loading || opening || Boolean(draft)}>
-            {t('repoBackend.reload')}
-          </Button>
-        </div>
-        <div className="p-2">
-          {!target.anonymous ? <Button type="button" size="sm" className="w-full" disabled={!listing || loading || opening || Boolean(draft)} onClick={() => {
-            setSaved(false)
-            setFailure(null)
-            setDraft({ path: '', markdown: '', head: listing?.head ?? null, create: true })
-          }}>
-            {t('repoBackend.newFile')}
-          </Button> : null}
-          {loading ? <p role="status" className="p-2 text-sm text-muted-foreground">{t('common.loading')}</p> : null}
-          {listing?.paths.length === 0 && !loading ? <p className="p-2 text-sm text-muted-foreground">{t('repoBackend.noFiles')}</p> : null}
-          <ul className="mt-1 max-h-80 space-y-1 overflow-auto md:max-h-[60vh]">
-            {listing?.paths.map((path) => (
-              <li key={path}>
-                <Button type="button" variant="ghost" disabled={opening || Boolean(draft)}
-                  aria-current={selected?.path === path ? 'true' : undefined}
-                  className="h-auto w-full justify-start whitespace-normal break-all px-2 py-1.5 text-left"
-                  onClick={() => void open(path)}>
-                  {path}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-      <div className="min-w-0 rounded-lg border border-border p-4 sm:p-6">
-        {failure != null ? <p role="alert" className="mb-4 text-sm text-destructive">{backendError(failure, t, Boolean(draft))}</p> : null}
-        {saved ? <p role="status" className="mb-3 text-sm text-muted-foreground">{t('repoBackend.saved')}</p> : null}
-        {opening ? <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p> : null}
-        {draft ? (
-          <form className="space-y-4" onSubmit={(event) => void save(event)}>
-            {draft.create ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
-                <Input id="repo-markdown-path" value={draft.path} placeholder="docs/guide.md"
-                  onChange={(event) => setDraft({ ...draft, path: event.target.value })} disabled={saving} required />
-              </div>
-            ) : <h2 className="break-words font-mono text-sm font-medium">{draft.path}</h2>}
-            <div className="space-y-1.5">
-              <Label htmlFor="repo-markdown-content">{t('repoBackend.markdown')}</Label>
-              <textarea id="repo-markdown-content" value={draft.markdown}
-                onChange={(event) => setDraft({ ...draft, markdown: event.target.value })}
-                spellCheck={false} disabled={saving}
-                className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => { setDraft(null); setFailure(null) }} disabled={saving}>{t('common.cancel')}</Button>
-              <Button type="submit" variant="primary" disabled={saving || !draft.path.trim()}>{t(saving ? 'common.saving' : 'common.save')}</Button>
-            </div>
-          </form>
-        ) : selected && !opening ? (
-          <>
-            <div className="mb-4 flex justify-between gap-2">
-              <h2 className="break-all font-mono text-sm font-medium">{selected.path}</h2>
-              {!target.anonymous ? <Button type="button" size="sm" onClick={() => { setDraft(selected); setSaved(false); setFailure(null) }}>
-                {t('common.edit')}
-              </Button> : null}
-            </div>
-            <MarkdownRenderer content={selected.markdown} />
-          </>
-        ) : null}
-      </div>
-    </section>
-  )
-}
-
-function DatasetRepository({ target }: { target: Target }) {
+function DatasetRepository({ target }: { target: LibraryRepoTarget }) {
   const { t, formatCount } = useI18n()
   const [dataset, setDataset] = useState<RepositoryDataset | null>(null)
   const [preview, setPreview] = useState<RepositoryDatasetPreview | null>(null)
@@ -238,7 +86,7 @@ function DatasetRepository({ target }: { target: Target }) {
     <section className="min-w-0 space-y-4">
       {failure != null ? (
         <div className="flex items-center gap-3">
-          <p role="alert" className="text-sm text-destructive">{backendError(failure, t, false)}</p>
+          <p role="alert" className="text-sm text-destructive">{repositoryBackendError(failure, t)}</p>
           {!dataset ? <Button type="button" size="sm" onClick={() => {
             setFailure(null)
             setLoading(true)
@@ -300,14 +148,4 @@ function DatasetRepository({ target }: { target: Target }) {
       ) : null}
     </section>
   )
-}
-
-function backendError(error: unknown, t: ReturnType<typeof useI18n>['t'], editing: boolean) {
-  if (error instanceof RecordApiError) {
-    if (error.status === 401 || error.status === 403) return t('repoBackend.denied')
-    if (error.status === 404) return t('repoBackend.missing')
-    if (error.status === 409 && editing) return t('repoBackend.conflict')
-    if (error.status === 400) return t('repoBackend.invalidFile')
-  }
-  return t('repoBackend.unavailable')
 }

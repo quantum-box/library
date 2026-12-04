@@ -1434,7 +1434,7 @@ export function libraryDataToRecord(
   }
 }
 
-interface LibraryRepoTarget {
+export interface LibraryRepoTarget {
   org: string
   repo: string
   operatorId?: string
@@ -3526,6 +3526,18 @@ export interface RepositoryMarkdownFile {
   markdown: string
 }
 
+export interface RepositoryMarkdownCommit {
+  sha: string
+  message: string
+  author: string | null
+  committed_at: number
+}
+
+export interface RepositoryMarkdownHistory {
+  commits: RepositoryMarkdownCommit[]
+  next_before: string | null
+}
+
 export interface RepositoryDatasetColumn {
   name: string
   type: string
@@ -3575,6 +3587,11 @@ export function listRepositoryMarkdown(target: LibraryRepoTarget, signal?: Abort
 export function readRepositoryMarkdown(target: LibraryRepoTarget, path: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ path })
   return requestRepoBackend<RepositoryMarkdownFile>(target, `markdown/file?${query}`, { signal })
+}
+
+export function listRepositoryMarkdownCommits(target: LibraryRepoTarget, before?: string, signal?: AbortSignal) {
+  const query = before ? `?${new URLSearchParams({ before })}` : ''
+  return requestRepoBackend<RepositoryMarkdownHistory>(target, `markdown/commits${query}`, { signal })
 }
 
 export function saveRepositoryMarkdown(target: LibraryRepoTarget, input: {

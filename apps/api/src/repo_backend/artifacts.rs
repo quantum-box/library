@@ -12,6 +12,7 @@ use crate::domain::RepoId;
 const BRANCH: &str = "refs/heads/main";
 const LOCAL_REF: &str = "refs/heads/library-edit";
 const MAX_MARKDOWN_BYTES: usize = 1024 * 1024;
+const COMMIT_PAGE_SIZE: usize = 25;
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -52,6 +53,20 @@ pub(crate) struct MarkdownTree {
 pub(crate) struct MarkdownFile {
     head: String,
     markdown: String,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct MarkdownCommit {
+    sha: String,
+    message: String,
+    author: Option<String>,
+    committed_at: i64,
+}
+
+#[derive(Default, Serialize, utoipa::ToSchema)]
+pub(crate) struct MarkdownHistory {
+    commits: Vec<MarkdownCommit>,
+    next_before: Option<String>,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -256,6 +271,28 @@ impl Artifacts {
         .await
     }
 
+    pub async fn history(
+        &self,
+        repo: &RepoId,
+        before: Option<&str>,
+    ) -> Result<MarkdownHistory> {
+        let before = before
+            .map(|sha| {
+                Oid::from_str(sha)
+                    .ok()
+                    .filter(|oid| sha.len() == 40 && !oid.is_zero())
+                    .ok_or_else(|| {
+                        Error::bad_request("Expected a full Git commit SHA")
+                    })
+            })
+            .transpose()?;
+        let Some(remote) = self.repository(repo).await? else {
+            return Ok(MarkdownHistory::default());
+        };
+        let git = self.access(repo, remote, "read").await?;
+        run_git(move || git.fetch()?.history(before)).await
+    }
+
     pub async fn save(
         &self,
         repo: &RepoId,
@@ -300,6 +337,38 @@ struct Checkout {
     repo: Repository,
     head: Option<Oid>,
     _dir: tempfile::TempDir,
+}
+
+impl Checkout {
+    fn history(&self, before: Option<Oid>) -> Result<MarkdownHistory> {
+        let mut history = MarkdownHistory::default();
+        let mut next = self.head;
+        let mut reached_cursor = before.is_none();
+        while let Some(sha) = next {
+            let commit = self.repo.find_commit(sha).map_err(unavailable)?;
+            next = commit.parent_ids().next();
+            if !reached_cursor {
+                reached_cursor = before == Some(sha);
+                continue;
+            }
+            history.commits.push(MarkdownCommit {
+                sha: sha.to_string(),
+                message: commit.summary().unwrap_or_default().to_owned(),
+                author: commit.author().name().map(str::to_owned),
+                committed_at: commit.time().seconds(),
+            });
+            if history.commits.len() == COMMIT_PAGE_SIZE {
+                history.next_before = next.map(|_| sha.to_string());
+                break;
+            }
+        }
+        if !reached_cursor {
+            return Err(Error::conflict(
+                "The Git history changed. Reload the commit list.",
+            ));
+        }
+        Ok(history)
+    }
 }
 
 impl GitRemote {
@@ -663,6 +732,15 @@ mod tests {
             let latest = git.fetch()?;
             let latest_head = latest.head.unwrap();
             assert_eq!(latest_head.to_string(), updated.head);
+            let commits = latest.history(None)?;
+            assert_eq!(commits.commits.len(), 2);
+            assert_eq!(commits.commits[0].sha, updated.head);
+            assert_eq!(commits.commits[0].message, format!("Save {path}"));
+            assert_eq!(
+                commits.commits[0].author.as_deref(),
+                Some("Library")
+            );
+            assert_eq!(commits.commits[1].sha, first.head);
             let tree = latest
                 .repo
                 .find_commit(latest_head)
@@ -680,5 +758,62 @@ mod tests {
         .unwrap();
         assert!(!saved_head.is_zero());
         server.abort();
+    }
+
+    #[test]
+    fn commit_history_cursor_stays_stable_when_main_advances() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init_bare(dir.path()).unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let author =
+            git2::Signature::now("Library", "library@example.test")
+                .unwrap();
+        let mut head = None;
+        let mut commits = Vec::new();
+        for i in 0..=COMMIT_PAGE_SIZE {
+            let parent = head.map(|sha| repo.find_commit(sha).unwrap());
+            let parents: Vec<_> = parent.iter().collect();
+            let sha = repo
+                .commit(
+                    None,
+                    &author,
+                    &author,
+                    &format!("Commit {i}"),
+                    &tree,
+                    &parents,
+                )
+                .unwrap();
+            commits.push(sha);
+            head = Some(sha);
+        }
+        let parent = repo.find_commit(head.unwrap()).unwrap();
+        let newer = repo
+            .commit(None, &author, &author, "Concurrent", &tree, &[&parent])
+            .unwrap();
+        drop(parent);
+        drop(tree);
+        let mut checkout = Checkout {
+            repo,
+            head,
+            _dir: dir,
+        };
+        let first = checkout.history(None).unwrap();
+        assert_eq!(first.commits.len(), COMMIT_PAGE_SIZE);
+        let cursor = Oid::from_str(&first.next_before.unwrap()).unwrap();
+        assert_eq!(cursor, commits[1]);
+
+        checkout.head = Some(newer);
+        let second = checkout.history(Some(cursor)).unwrap();
+        assert_eq!(second.commits.len(), 1);
+        assert_eq!(second.commits[0].sha, commits[0].to_string());
+        assert!(second.next_before.is_none());
+
+        checkout.head = Some(commits[0]);
+        assert!(matches!(
+            checkout.history(Some(cursor)),
+            Err(Error::Conflict { .. })
+        ));
     }
 }

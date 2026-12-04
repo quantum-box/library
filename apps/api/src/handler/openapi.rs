@@ -35,6 +35,7 @@ use crate::handler::{
         change_repo_username,
         search_repo,
         list_markdown,
+        list_markdown_commits,
         read_markdown,
         save_markdown,
         describe_dataset,
@@ -169,6 +170,7 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(change_repo_username))
         .routes(routes!(search_repo))
         .routes(routes!(list_markdown))
+        .routes(routes!(list_markdown_commits))
         .routes(routes!(read_markdown))
         .routes(
             routes!(save_markdown)

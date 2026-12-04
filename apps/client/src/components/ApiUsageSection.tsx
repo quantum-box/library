@@ -8,8 +8,10 @@ import {
   commonEndpoints,
   curlExample,
   graphqlCurlExample,
+  markdownSaveCurlExample,
   repositoryBasePath,
 } from '../lib/libraryLinks'
+import type { LibraryRepoBackendKind } from '../lib/recordsApi'
 import { useI18n } from '../i18n'
 
 const METHOD_STYLES: Record<string, string> = {
@@ -92,13 +94,16 @@ export function QuickStartCard({
   organization,
   repository,
   operatorId,
+  backendKind = 'DATABASE',
 }: {
   organization: string
   repository: string
   operatorId?: string
+  backendKind?: LibraryRepoBackendKind
 }) {
   const { t } = useI18n()
   const apiBaseUrl = configuredLibraryApiBaseUrl()
+  const [firstEndpoint] = commonEndpoints(backendKind)
 
   return (
     <ApiCard
@@ -117,9 +122,9 @@ export function QuickStartCard({
         </div>
 
         <div className="space-y-1.5">
-          <span className="text-xs font-medium">{t('apiUsage.listRepositoryData')}</span>
+          <span className="text-xs font-medium">{t(backendKind === 'DATABASE' ? 'apiUsage.listRepositoryData' : firstEndpoint.summaryKey)}</span>
           <Snippet
-            code={curlExample(apiBaseUrl, organization, repository)}
+            code={curlExample(apiBaseUrl, organization, repository, backendKind)}
             label={t('apiUsage.copyCurl')}
           />
           <p className="text-2xs text-muted-foreground">
@@ -128,6 +133,14 @@ export function QuickStartCard({
             {t('apiUsage.keyEnvHintAfter')}
           </p>
         </div>
+
+        {backendKind === 'CLOUDFLARE_ARTIFACTS' && (
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium">{t('repoBackend.apiSaveFile')}</span>
+            <Snippet code={markdownSaveCurlExample(apiBaseUrl, organization, repository)} label={t('apiUsage.copyCurl')} />
+            <p className="text-2xs text-muted-foreground">{t('repoBackend.apiSaveHint')}</p>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
@@ -152,13 +165,15 @@ export function QuickStartCard({
 export function EndpointsCard({
   organization,
   repository,
+  backendKind,
 }: {
   organization: string
   repository: string
+  backendKind?: LibraryRepoBackendKind
 }) {
   const { t } = useI18n()
   const basePath = repositoryBasePath(organization, repository)
-  const endpoints = commonEndpoints()
+  const endpoints = commonEndpoints(backendKind)
 
   return (
     <ApiCard

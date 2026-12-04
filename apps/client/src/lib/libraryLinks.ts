@@ -1,5 +1,6 @@
 import { configuredLibraryApiBaseUrl } from './libraryGraphql'
 import type { MessageKey } from '../i18n'
+import type { LibraryRepoBackendKind } from './recordsApi'
 
 const libraryGuideBaseUrl = 'https://planetlibrary.txcloud.app/public/library/userguide'
 
@@ -72,7 +73,21 @@ export function repositoryBasePath(org: string, repo: string): string {
  * organization out on every row buries the part that differs, and these
  * organization names run long.
  */
-export function commonEndpoints(): ApiEndpointExample[] {
+export function commonEndpoints(kind: LibraryRepoBackendKind = 'DATABASE'): ApiEndpointExample[] {
+  if (kind === 'CLOUDFLARE_ARTIFACTS') {
+    return [
+      { method: 'GET', path: '/markdown', summaryKey: 'repoBackend.apiListFiles' },
+      { method: 'GET', path: '/markdown/file?path=README.md', summaryKey: 'repoBackend.apiReadFile' },
+      { method: 'PUT', path: '/markdown/file', summaryKey: 'repoBackend.apiSaveFile' },
+      { method: 'GET', path: '/markdown/commits', summaryKey: 'repoBackend.apiListCommits' },
+    ]
+  }
+  if (kind === 'DATA_PLATFORM') {
+    return [
+      { method: 'GET', path: '/dataset', summaryKey: 'repoBackend.dataset' },
+      { method: 'POST', path: '/dataset/preview', summaryKey: 'repoBackend.previewRows' },
+    ]
+  }
   return [
     { method: 'GET', path: '/data-list', summaryKey: 'apiEndpoint.listData' },
     { method: 'GET', path: '/data/{id}', summaryKey: 'apiEndpoint.getEntry' },
@@ -84,9 +99,17 @@ export function commonEndpoints(): ApiEndpointExample[] {
   ]
 }
 
-export function curlExample(apiBaseUrl: string, org: string, repo: string): string {
-  return `curl "${apiBaseUrl}/v1beta/repos/${org}/${repo}/data-list" \\
+export function curlExample(apiBaseUrl: string, org: string, repo: string, kind?: LibraryRepoBackendKind): string {
+  const [endpoint] = commonEndpoints(kind)
+  return `curl "${apiBaseUrl}${repositoryBasePath(org, repo)}${endpoint.path}" \\
   -H "Authorization: Bearer $LIBRARY_API_KEY"`
+}
+
+export function markdownSaveCurlExample(apiBaseUrl: string, org: string, repo: string): string {
+  return `curl -X PUT "${apiBaseUrl}${repositoryBasePath(org, repo)}/markdown/file" \\
+  -H "Authorization: Bearer $LIBRARY_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  --data '{"path":"README.md","markdown":"# Hello\\n","expected_head":"<head>","create":false}'`
 }
 
 export function graphqlCurlExample(

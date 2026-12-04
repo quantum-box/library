@@ -140,6 +140,8 @@ export interface RecordBodyEditorProps {
   onCommit: (value: string, options?: { keepalive?: boolean }) => void | Promise<boolean>
   /** Receive the current local draft without committing it to storage. */
   onDraftChange?: (value: string) => void
+  /** Hide Library-only blocks when the document is stored as a Markdown file. */
+  markdownOnly?: boolean
   /**
    * Save a Live body only if the record is still at `expectedRecordVersion`,
    * in a request that outlives the page (see LiveBodySession). A page that
@@ -442,6 +444,7 @@ function BlockRecordBodyEditor({
   format = 'markdown',
   onCommit,
   onDraftChange,
+  markdownOnly,
   editable = true,
   surface = 'panel',
   theme,
@@ -1010,7 +1013,7 @@ function BlockRecordBodyEditor({
             filterSuggestionItems(
               [
                 ...getDefaultReactSlashMenuItems(editor),
-                insertHtmlPreviewItem(editor),
+                ...(markdownOnly ? [] : [insertHtmlPreviewItem(editor)]),
                 ...(editable && format === 'richText' && onCreateChildPage ? [{
                   title: t('editor.childPageTitle'),
                   subtext: t('editor.childPageDescription'),
