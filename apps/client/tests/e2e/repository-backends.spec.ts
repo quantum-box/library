@@ -5,12 +5,13 @@ async function createRepository(page: Page, name: string, backend: string) {
   await page.getByRole('button', { name: 'New repository' }).click()
   await page.getByLabel('Repository name').fill(name)
   await page.getByRole('combobox', { name: 'Backend' }).click()
-  await page.getByRole('option', { name: backend }).click()
+  await page.getByRole('option', { name: backend, exact: true }).click()
 }
 
 test('creates a Library Git Server repo, saves a Markdown file, and edits it after reload', async ({ page }) => {
-  await createRepository(page, 'Git handbook', 'Library Git Server')
+  await createRepository(page, 'Git handbook', 'Library Git Server (Beta)')
   await page.getByRole('button', { name: 'Create repository' }).click()
+  await expect(page.getByText('Library Git Server (Beta)', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'New Markdown file' }).click()
   await page.getByLabel('File path').fill('docs/guide.md')
   await page.getByLabel('Markdown', { exact: true }).fill('# Original guide')
@@ -27,11 +28,12 @@ test('creates a Library Git Server repo, saves a Markdown file, and edits it aft
 })
 
 test('creates a Data Platform repo with a pinned version and previews rows', async ({ page }) => {
-  await createRepository(page, 'Catalog dataset', 'Tachyon Data Platform')
+  await createRepository(page, 'Catalog dataset', 'Tachyon Data Platform (Beta)')
   await expect(page.getByRole('button', { name: 'Create repository' })).toBeDisabled()
   await page.getByLabel('Dataset ID', { exact: true }).fill('ds_products')
   await page.getByLabel('Dataset version ID').fill('dsv_20261203')
   await page.getByRole('button', { name: 'Create repository' }).click()
+  await expect(page.getByText('Tachyon Data Platform (Beta)', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Product catalogue' })).toBeVisible()
   await expect(page.getByText('dsv_20261203')).toBeVisible()
   await page.getByRole('button', { name: 'Preview rows' }).click()
