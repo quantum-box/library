@@ -1152,6 +1152,8 @@ export const ptBR: LocaleMessages = {
   'editor.mentionsFailed': 'Não foi possível carregar os membros. Digite @ para tentar novamente.',
   'editor.imageUploadFailed': 'Falha ao enviar a imagem. Selecione-a novamente para tentar de novo.',
   'editor.zoomImage': 'Ampliar imagem',
+  'editor.videoPlaybackSpeed': 'Velocidade de reprodução',
+  'editor.videoPlaybackRate': '{rate}×',
   'editor.imagePreview': 'Pré-visualização da imagem',
   'editor.closeImagePreview': 'Fechar imagem ampliada',
   'editor.zoomInImage': 'Ampliar',

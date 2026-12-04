@@ -1159,6 +1159,8 @@ export const ja: LocaleMessages = {
   'editor.mentionsFailed': 'メンバーを取得できませんでした。@を入力して再試行してください。',
   'editor.imageUploadFailed': '画像をアップロードできませんでした。画像を選び直して再試行してください。',
   'editor.zoomImage': '画像を拡大して表示',
+  'editor.videoPlaybackSpeed': '再生速度',
+  'editor.videoPlaybackRate': '{rate}倍',
   'editor.imagePreview': '画像プレビュー',
   'editor.closeImagePreview': '拡大画像を閉じる',
   'editor.zoomInImage': '拡大',

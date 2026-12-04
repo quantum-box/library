@@ -1152,6 +1152,8 @@ export const zhHans: LocaleMessages = {
   'editor.mentionsFailed': '无法加载成员。输入 @ 重试。',
   'editor.imageUploadFailed': '图片上传失败。请重新选择图片后重试。',
   'editor.zoomImage': '放大查看图片',
+  'editor.videoPlaybackSpeed': '播放速度',
+  'editor.videoPlaybackRate': '{rate} 倍',
   'editor.imagePreview': '图片预览',
   'editor.closeImagePreview': '关闭放大图片',
   'editor.zoomInImage': '放大',

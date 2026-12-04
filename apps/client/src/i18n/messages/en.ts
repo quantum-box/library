@@ -1250,6 +1250,8 @@ export const en = {
   'editor.mentionsFailed': 'Could not load members. Type @ to try again.',
   'editor.imageUploadFailed': 'Image upload failed. Choose the image again to retry.',
   'editor.zoomImage': 'View image larger',
+  'editor.videoPlaybackSpeed': 'Playback speed',
+  'editor.videoPlaybackRate': '{rate}×',
   'editor.imagePreview': 'Image preview',
   'editor.closeImagePreview': 'Close image preview',
   'editor.zoomInImage': 'Zoom in',
