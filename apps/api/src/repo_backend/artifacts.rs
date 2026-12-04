@@ -312,10 +312,11 @@ impl GitRemote {
             let mut remote =
                 repo.remote_anonymous(&self.url).map_err(unavailable)?;
             let mut options = git2::FetchOptions::new();
+            // Artifacts returns an invalid packet line to libgit2's shallow
+            // fetch. Fetch the main branch without tags.
             options
                 .custom_headers(&[&auth])
                 .follow_redirects(git2::RemoteRedirect::None)
-                .depth(1)
                 .download_tags(git2::AutotagOption::None);
             remote
                 .fetch(
@@ -559,6 +560,11 @@ mod tests {
         headers: HeaderMap,
         body: Bytes,
     ) -> axum::response::Response {
+        if uri.path().ends_with("/git-upload-pack") {
+            assert!(!body
+                .windows(b"deepen ".len())
+                .any(|packet| packet == b"deepen "));
+        }
         tokio::task::spawn_blocking(move || {
             let mut child = Command::new("git")
                 .arg("http-backend")

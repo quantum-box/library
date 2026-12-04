@@ -76,6 +76,14 @@ spec:
               value: dual_write_legacy_read
             - name: LIBRARY_PHOTON_LIVE_ENABLED
               value: "true"
+            - name: LIBRARY_ARTIFACTS_ACCOUNT_ID
+              value: "fef3f6ef891ab3e121deb43eeb57318a"
+            - name: LIBRARY_ARTIFACTS_NAMESPACE
+              value: "library-production"
+            - name: LIBRARY_ARTIFACTS_API_TOKEN
+              type: credential
+              valueFrom:
+                secret: library-api/LIBRARY_ARTIFACTS_API_TOKEN
             # OpenAI Apps domain verification is production-only. The portal-
             # issued value must be provisioned in Tachyon before deployment;
             # never commit it to this repository.
