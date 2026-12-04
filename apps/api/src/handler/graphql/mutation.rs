@@ -769,7 +769,20 @@ impl LibraryMutation {
             description,
             is_public,
             tags,
+            public_docs_navigation_property_id,
         } = input;
+
+        let public_docs_navigation_property_id =
+            match public_docs_navigation_property_id {
+                async_graphql::MaybeUndefined::Undefined => None,
+                async_graphql::MaybeUndefined::Null => Some(None),
+                async_graphql::MaybeUndefined::Value(id) => Some(Some(
+                    id.parse::<database_manager::domain::PropertyId>()
+                        .map_err(|err| {
+                            errors::Error::invalid(err.to_string()).extend()
+                        })?,
+                )),
+            };
 
         let name = name
             .map(|value| value.parse())
@@ -801,6 +814,7 @@ impl LibraryMutation {
                 description,
                 is_public,
                 tags,
+                public_docs_navigation_property_id,
             })
             .await?
             .into())

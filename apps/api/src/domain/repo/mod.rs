@@ -11,7 +11,7 @@ pub use source::*;
 use tachyon_sdk::auth::UserId;
 pub use visibility::*;
 
-use database_manager::domain::DatabaseId;
+use database_manager::domain::{DatabaseId, PropertyId};
 use util::macros::*;
 use value_object::{Identifier, LongText, OperatorId, TenantId, Text};
 
@@ -24,6 +24,12 @@ pub trait RepoRepository:
 {
     // TODO: add English comment
     async fn save(&self, entity: &Repo) -> errors::Result<()>;
+
+    /// Save an explicitly changed navigation setting together with repo metadata.
+    async fn save_with_public_docs_navigation(
+        &self,
+        entity: &Repo,
+    ) -> errors::Result<()>;
 
     #[allow(dead_code)]
     async fn get_by_id(
@@ -56,6 +62,7 @@ pub struct Repo {
     databases: Vec<DatabaseId>,
     tags: Vec<Text>,
     backend: RepoBackend,
+    public_docs_navigation_property_id: Option<PropertyId>,
 }
 
 impl Repo {
@@ -82,11 +89,20 @@ impl Repo {
             databases,
             tags,
             backend: RepoBackend::Database,
+            public_docs_navigation_property_id: None,
         }
     }
 
     pub(crate) fn with_backend(mut self, backend: RepoBackend) -> Self {
         self.backend = backend;
+        self
+    }
+
+    pub(crate) fn with_public_docs_navigation_property(
+        mut self,
+        property_id: Option<PropertyId>,
+    ) -> Self {
+        self.public_docs_navigation_property_id = property_id;
         self
     }
 

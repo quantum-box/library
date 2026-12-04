@@ -615,6 +615,31 @@ const libraryRepoDataQuery = `
   }
 `
 
+const libraryPublicDocsNavigationQuery = `
+  query LibraryPublicDocsNavigation($org: String!, $repo: String!, $pageSize: Int, $page: Int) {
+    repo(orgUsername: $org, repoUsername: $repo) {
+      id
+      name
+      dataList(pageSize: $pageSize, page: $page) {
+        items {
+          id
+          name
+          propertyData {
+            propertyId
+            value {
+              ... on SelectValue { optionId }
+              ... on MultiSelectValue { optionIds }
+              ... on RelationValue { dataIds }
+            }
+          }
+        }
+        paginator { totalPages totalItems }
+      }
+      properties { ${libraryListingPropertyFields} }
+    }
+  }
+`
+
 const libraryRepoTreeQuery = `
   query LibraryClientRepoTree($org: String!, $repo: String!, $parentId: String, $pageSize: Int, $page: Int, $includeProperties: Boolean!) {
     repo(orgUsername: $org, repoUsername: $repo) {
@@ -1531,11 +1556,12 @@ function configuredLibraryPageSize(): number {
 
 async function fetchLibraryGraphqlRepoTableData(
   target: LibraryRepoTarget,
-  page: number
+  page: number,
+  query: string,
 ): Promise<LibraryRepoTableData> {
   const repoName = target.repoName ?? target.repo
   const payload = await requestLibraryGraphQL<LibraryRepoDataResponse>(
-    libraryRepoDataQuery,
+    query,
     {
       org: target.org,
       repo: target.repo,
@@ -1589,10 +1615,13 @@ function paginationTail(
  */
 export async function fetchLibraryRepoTableData(
   target: LibraryRepoTarget,
-  page = 1
+  page = 1,
+  { navigationOnly = false }: { navigationOnly?: boolean } = {},
 ): Promise<LibraryRepoTableData> {
   try {
-    return await fetchLibraryGraphqlRepoTableData(target, page)
+    return await fetchLibraryGraphqlRepoTableData(
+      target, page, navigationOnly ? libraryPublicDocsNavigationQuery : libraryRepoDataQuery,
+    )
   } catch (error: unknown) {
     if (!shouldFallbackLibraryRequest(error, 'read')) throw error
     return fetchLibraryRestRepoTableData(target, page)
@@ -1608,16 +1637,17 @@ export async function fetchLibraryRepoTableData(
  * `fetchLibraryRepoTableData` instead -- this walks the entire repository.
  */
 export async function fetchAllLibraryRepoTableData(
-  target: LibraryRepoTarget
+  target: LibraryRepoTarget,
+  options?: { navigationOnly?: boolean },
 ): Promise<LibraryRepoTableData> {
-  const first = await fetchLibraryRepoTableData(target)
+  const first = await fetchLibraryRepoTableData(target, 1, options)
   const items = [...first.items]
   let page = first.nextPage
   // A page that reports itself as having more but hands back nothing would
   // otherwise spin forever; stopping on an empty page keeps this bounded by
   // the repository rather than by the server's honesty.
   while (page !== undefined) {
-    const next = await fetchLibraryRepoTableData(target, page)
+    const next = await fetchLibraryRepoTableData(target, page, options)
     if (next.items.length === 0) break
     items.push(...next.items)
     page = next.nextPage
@@ -1633,6 +1663,7 @@ export interface LibraryRepositoryProfile {
   orgUsername: string
   description: string | null
   isPublic: boolean
+  publicDocsNavigationPropertyId?: string
 }
 
 interface LibraryRestRepoResponse {
@@ -1642,6 +1673,7 @@ interface LibraryRestRepoResponse {
   username: string
   description?: string | null
   is_public: boolean
+  public_docs_navigation_property_id?: string | null
   organization_id: string
   org_username: string
 }
@@ -1683,6 +1715,9 @@ export async function fetchLibraryRepositoryProfile(
     orgUsername: payload.org_username,
     description: payload.description ?? null,
     isPublic: payload.is_public,
+    ...(payload.public_docs_navigation_property_id
+      ? { publicDocsNavigationPropertyId: payload.public_docs_navigation_property_id }
+      : {}),
     ...(payload.backend_kind ? { backendKind: payload.backend_kind.toUpperCase() as LibraryRepoBackendKind } : {}),
   }
 }

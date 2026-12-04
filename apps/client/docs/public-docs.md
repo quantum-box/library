@@ -12,6 +12,8 @@ All profile, list, and detail requests explicitly use `anonymous: true`. A profi
 
 Navigation preserves the API's ordering. Search covers loaded article names, with a visible load-more control and scope hint when more pages exist. Pagination appends and deduplicates Data IDs. Previous/next links cover the loaded navigation only. The heading outline observes rendered body headings, including the editor's asynchronous document initialization.
 
+In **Repository settings → Public page**, editors can choose a sidebar property. Select groups articles in option order. Multi-select includes an article in every assigned category. Articles without a valid option appear under **Other articles**. Parent page follows article parent links within the repository, with missing parents shown at the top level. The current article's branches open automatically. A configured sidebar reads all pages of navigation data so groups, parent relationships, and title search can span the whole repository. Clearing the setting restores the paginated article list.
+
 PLT-4350 introduced the public reader UI without SSR, custom domains, article-level publishing, category/order properties, or full-repository search. Public-route response rendering added in PLT-4364 is described below. Public repos remain wholly public. The standalone design prototype lives under `prototypes/public-docs` and is not shipped in the client.
 
 Validation:

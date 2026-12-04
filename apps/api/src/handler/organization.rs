@@ -54,6 +54,10 @@ pub async fn view_organization(
             is_public: *repo.is_public(),
             organization_id: repo.organization_id().to_string(),
             org_username: repo.org_username().to_string(),
+            public_docs_navigation_property_id: repo
+                .public_docs_navigation_property_id()
+                .as_ref()
+                .map(ToString::to_string),
         })
         .collect();
 

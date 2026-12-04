@@ -1641,6 +1641,7 @@ async fn update_repo(
         description,
         is_public: args.is_public,
         tags,
+        public_docs_navigation_property_id: None,
     };
     let repo = library_app
         .update_repo

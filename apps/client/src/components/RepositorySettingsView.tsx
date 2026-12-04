@@ -39,11 +39,13 @@ import {
   type RepositorySettingsData,
   type RepositorySettingsTarget,
 } from '../lib/repositorySettingsApi'
+import { propertyTypeLabel } from '../lib/repositoryPropertyTypes'
 import { ExternalSyncSection } from './ExternalSyncSection'
 import { RepositoryAccessSection } from './RepositoryAccessSection'
 import { RepositoryPropertiesSection } from './RepositoryPropertiesSection'
 import { RichTextTemplatesSection } from './RichTextTemplatesSection'
 import { RepositoryTabs } from './RepositoryTabs'
+import { PublicDocsActions } from './public/PublicDocsActions'
 import { useI18n, t as translate } from '../i18n'
 
 interface RepositorySettingsViewProps {
@@ -218,6 +220,7 @@ export function RepositorySettingsView({
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [isPublic, setIsPublic] = useState(false)
+  const [navigationPropertyId, setNavigationPropertyId] = useState('')
   const [metadataBusy, setMetadataBusy] = useState(false)
   const [metadataError, setMetadataError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -254,6 +257,7 @@ export function RepositorySettingsView({
       setName(next.repository.name)
       setDescription(next.repository.description ?? '')
       setIsPublic(next.repository.isPublic)
+      setNavigationPropertyId(next.repository.publicDocsNavigationPropertyId ?? '')
       setWritePermissionDenied(false)
     } catch (error) {
       if (revision !== loadRevision.current) return
@@ -283,7 +287,14 @@ export function RepositorySettingsView({
   const nameChanged = name !== currentName && nextName !== currentName
   const descriptionChanged = description !== currentDescription && nextDescription !== currentDescription
   const visibilityChanged = settings != null && isPublic !== settings.repository.isPublic
-  const metadataDirty = nameChanged || descriptionChanged || visibilityChanged
+  const navigationProperties = settings?.properties.filter(({ typ }) =>
+    typ === 'SELECT' || typ === 'MULTI_SELECT' || typ === 'PARENT',
+  ) ?? []
+  const navigationPropertyMissing = Boolean(navigationPropertyId) &&
+    !navigationProperties.some(({ id }) => id === navigationPropertyId)
+  const navigationChanged = !externalRepository && settings != null &&
+    navigationPropertyId !== (settings.repository.publicDocsNavigationPropertyId ?? '')
+  const metadataDirty = nameChanged || descriptionChanged || visibilityChanged || navigationChanged
   const metadataDisabled = loading || metadataBusy || writePermissionDenied
 
   const handleMetadataSave = async (event: FormEvent<HTMLFormElement>) => {
@@ -307,11 +318,13 @@ export function RepositorySettingsView({
         ...(nameChanged ? { name: nextName } : {}),
         description: descriptionChanged ? nextDescription : settings.repository.description ?? null,
         ...(visibilityChanged ? { isPublic } : {}),
+        ...(navigationChanged ? { publicDocsNavigationPropertyId: navigationPropertyId || null } : {}),
       })
       setSettings((current) => current ? { ...current, repository: updated } : current)
       setName(updated.name)
       setDescription(updated.description ?? '')
       setIsPublic(updated.isPublic)
+      setNavigationPropertyId(updated.publicDocsNavigationPropertyId ?? '')
       setNotice(t('repoSettings.saved'))
     } catch (error) {
       setMetadataError(markMutationFailure(error))
@@ -534,6 +547,39 @@ export function RepositorySettingsView({
                       </button>
                     </div>
                   </fieldset>
+
+                  {!externalRepository && settings.repository.publicDocsNavigationPropertyId !== undefined && (
+                    <fieldset className="space-y-2 border-t border-border pt-3">
+                      <legend className="pr-2 text-xs font-medium">{t('repoSettings.publicPage')}</legend>
+                      <Label htmlFor="public-docs-navigation-property">{t('repoSettings.publicNavigationProperty')}</Label>
+                      <select
+                        id="public-docs-navigation-property"
+                        value={navigationPropertyId}
+                        disabled={metadataDisabled}
+                        aria-describedby="public-docs-navigation-help"
+                        className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+                        onChange={(event) => setNavigationPropertyId(event.target.value)}
+                      >
+                        <option value="">{t('repoSettings.publicNavigationFlat')}</option>
+                        {navigationPropertyMissing && (
+                          <option value={navigationPropertyId} disabled>{t('repoSettings.publicNavigationUnavailable')}</option>
+                        )}
+                        {navigationProperties.map((property) => {
+                          const name = property.displayName || property.name
+                          const type = propertyTypeLabel(property.typ)
+                          return (
+                            <option key={property.id} value={property.id}>
+                              {name === type ? name : `${name} (${type})`}
+                            </option>
+                          )
+                        })}
+                      </select>
+                      <p id="public-docs-navigation-help" className="text-2xs text-muted-foreground">
+                        {t('repoSettings.publicNavigationHelp')}
+                      </p>
+                      {settings.repository.isPublic && <PublicDocsActions organization={organization} repository={repository} />}
+                    </fieldset>
+                  )}
 
                   {metadataError ? (
                     <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">

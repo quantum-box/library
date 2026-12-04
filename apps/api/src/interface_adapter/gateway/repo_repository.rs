@@ -19,6 +19,7 @@ pub struct RepoRow {
     description: Option<String>,
     is_public: i8,
     backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
+    public_docs_navigation_property_id: Option<String>,
 }
 
 #[derive(Debug, Clone, new)]
@@ -76,13 +77,26 @@ fn repo_from_stored(
         databases,
         tags,
     )
-    .with_backend(row.backend.map(|value| value.0).unwrap_or_default()))
+    .with_backend(row.backend.map(|value| value.0).unwrap_or_default())
+    .with_public_docs_navigation_property(
+        row.public_docs_navigation_property_id
+            .map(|id| {
+                parse_stored(
+                    "repo",
+                    "public_docs_navigation_property_id",
+                    &id,
+                )
+            })
+            .transpose()?,
+    ))
 }
 
-#[async_trait::async_trait]
-impl RepoRepository for RepoRepositoryImpl {
-    // TODO: add English comment
-    async fn save(&self, entity: &Repo) -> errors::Result<()> {
+impl RepoRepositoryImpl {
+    async fn save_repo(
+        &self,
+        entity: &Repo,
+        write_navigation: bool,
+    ) -> errors::Result<()> {
         let mut tx = self
             .db
             .pool()
@@ -126,7 +140,10 @@ impl RepoRepository for RepoRepositoryImpl {
         }
 
         sqlx::query(
-            "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id, backend) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id)",
+            "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id, backend, public_docs_navigation_property_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE \
+             org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id), \
+             public_docs_navigation_property_id = IF(?, VALUES(public_docs_navigation_property_id), public_docs_navigation_property_id)",
         )
         .bind(entity.id().to_string())
         .bind(entity.organization_id().to_string())
@@ -140,6 +157,8 @@ impl RepoRepository for RepoRepositoryImpl {
             crate::domain::RepoBackend::Database => None,
             backend => Some(sqlx::types::Json(backend)),
         })
+        .bind(entity.public_docs_navigation_property_id().as_ref().map(ToString::to_string))
+        .bind(write_navigation)
         .execute(&mut *tx)
         .await
         .map_err(errors::Error::internal_server_error)?;
@@ -222,6 +241,20 @@ impl RepoRepository for RepoRepositoryImpl {
             .map_err(errors::Error::internal_server_error)?;
         Ok(())
     }
+}
+
+#[async_trait::async_trait]
+impl RepoRepository for RepoRepositoryImpl {
+    async fn save(&self, entity: &Repo) -> errors::Result<()> {
+        self.save_repo(entity, false).await
+    }
+
+    async fn save_with_public_docs_navigation(
+        &self,
+        entity: &Repo,
+    ) -> errors::Result<()> {
+        self.save_repo(entity, true).await
+    }
 
     async fn get_by_id(
         &self,
@@ -231,7 +264,7 @@ impl RepoRepository for RepoRepositoryImpl {
         // `fetch_optional`, not `fetch_one`: the signature promises an
         // `Option`, and a caller asking for a repo that is not there
         // deserves its own 404 rather than a 500 from `RowNotFound`.
-        let Some(row) = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend FROM repos WHERE platform_id = ? AND id = ?")
+        let Some(row) = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id FROM repos WHERE platform_id = ? AND id = ?")
         .bind(crate::domain::LIBRARY_TENANT.to_string())
         .bind(id.to_string())
         .fetch_optional(self.db.pool().as_ref())
@@ -304,7 +337,7 @@ impl RepoRepository for RepoRepositoryImpl {
         &self,
         org_id: &TenantId,
     ) -> errors::Result<Vec<Repo>> {
-        let rows = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend FROM repos WHERE platform_id = ? AND org_id = ?")
+        let rows = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id FROM repos WHERE platform_id = ? AND org_id = ?")
         .bind(crate::domain::LIBRARY_TENANT.to_string())
         .bind(org_id.to_string())
         .fetch_all(self.db.pool().as_ref())
@@ -372,6 +405,7 @@ mod tests {
             description: None,
             is_public: 1,
             backend: None,
+            public_docs_navigation_property_id: None,
         }
     }
 

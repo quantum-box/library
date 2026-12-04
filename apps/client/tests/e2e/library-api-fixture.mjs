@@ -15,6 +15,7 @@ const repositoryTemplate = {
   name: 'Photon Core',
   description: 'Library E2E repository',
   isPublic: false,
+  publicDocsNavigationPropertyId: null,
   policies: [{ userId: 'library-e2e-user', role: 'owner' }],
 }
 
@@ -348,6 +349,7 @@ function restRepository(repository = state.repository) {
   return {
     ...publicRepository(repository),
     backend_kind: repository.backend?.kind.toLowerCase() ?? 'database',
+    public_docs_navigation_property_id: repository.publicDocsNavigationPropertyId ?? null,
     organization_id: 'org-1',
     org_username: 'quantum-box',
   }
@@ -617,7 +619,7 @@ function graphqlResponse(query, variables) {
     }
   }
 
-  if (query.includes('LibraryClientRepoData')) {
+  if (query.includes('LibraryClientRepoData') || query.includes('LibraryPublicDocsNavigation')) {
     const readable = readableRepository(variables.org, variables.repo)
     return {
       repo: readable
@@ -751,6 +753,9 @@ function graphqlResponse(query, variables) {
     if (typeof input.name === 'string') state.repository.name = input.name
     state.repository.description = typeof input.description === 'string' ? input.description : null
     if (typeof input.isPublic === 'boolean') state.repository.isPublic = input.isPublic
+    if ('publicDocsNavigationPropertyId' in input) {
+      state.repository.publicDocsNavigationPropertyId = input.publicDocsNavigationPropertyId
+    }
     return { updateRepo: clone(state.repository) }
   }
 

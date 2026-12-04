@@ -356,7 +356,7 @@ describe('recordsApi', () => {
    * helper had to keep doing it -- a one-page listing called complete would
    * have every later record reconciled as deleted locally.
    */
-  it('walks every page when the whole collection is asked for', async () => {
+  it.each([false, true])('walks every page when navigationOnly is %s', async (navigationOnly) => {
     vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
     const page = (n: number) => ({
       data: {
@@ -371,14 +371,16 @@ describe('recordsApi', () => {
         },
       },
     })
-    let seen = 0
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => {
-      seen += 1
-      return Response.json(page(seen))
-    }))
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+      const { query, variables } = JSON.parse(String(init?.body))
+      expect(query.includes('... on RichTextValue')).toBe(!navigationOnly)
+      return Response.json(page(variables.page))
+    })
+    vi.stubGlobal('fetch', fetchMock)
 
-    const all = await fetchAllLibraryRepoTableData({ org: 'acme', repo: 'docs' })
+    const all = await fetchAllLibraryRepoTableData({ org: 'acme', repo: 'docs' }, { navigationOnly })
 
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(all.items.map((item) => item.id)).toEqual(['data-1', 'data-2', 'data-3'])
     expect(all.hasMore).toBe(false)
     expect(all.nextPage).toBeUndefined()

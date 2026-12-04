@@ -24,6 +24,7 @@ pub struct RepoResponse {
     pub is_public: bool,
     pub organization_id: String,
     pub org_username: String,
+    pub public_docs_navigation_property_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
