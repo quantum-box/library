@@ -23,14 +23,13 @@ export interface DataEditorDocument {
 interface DataEditorPageProps {
   document: DataEditorDocument | null
   header: ReactNode
-  sidebar?: ReactNode
   notice?: ReactNode
   empty?: ReactNode
   dialogs?: ReactNode
 }
 
 /** Render a document page from either a database record or a Git file. */
-export function DataEditorPage({ document, header, sidebar, notice, empty, dialogs }: DataEditorPageProps) {
+export function DataEditorPage({ document, header, notice, empty, dialogs }: DataEditorPageProps) {
   const { t } = useI18n()
   const propertiesId = useId()
   const bodyId = useId()
@@ -109,8 +108,7 @@ export function DataEditorPage({ document, header, sidebar, notice, empty, dialo
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
       {header}
       {notice}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-        {sidebar}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {document ? renderDocument(document) : empty}
       </div>
       {dialogs}

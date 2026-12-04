@@ -19,6 +19,9 @@ test('creates and searches files, autosaves serially, shows commits, and guides 
   const documentPage = page.getByTestId('data-editor-page')
   await expect(documentPage.getByTestId('data-editor-title')).toHaveText('guide')
   const editor = documentPage.locator('.bn-editor[contenteditable="true"]')
+  const filesButton = page.getByRole('button', { name: 'Markdown files' })
+  const filesDialog = page.getByRole('dialog', { name: 'Markdown files' })
+  await expect(documentPage.getByRole('searchbox', { name: 'Search files' })).toHaveCount(0)
   let releaseFirst = () => {}
   const delayFirst = new Promise<void>((resolve) => { releaseFirst = resolve })
   const writes: Array<{ markdown: string; expected_head: string }> = []
@@ -40,7 +43,9 @@ test('creates and searches files, autosaves serially, shows commits, and guides 
     await editor.fill('Original guide')
     await expect.poll(() => writes.length).toBe(1)
     await editor.fill('Updated guide')
-    await expect(page.getByRole('button', { name: 'docs/guide.md' })).toBeDisabled()
+    await filesButton.click()
+    await expect(filesDialog.getByRole('button', { name: 'docs/guide.md' })).toBeDisabled()
+    await page.keyboard.press('Escape')
   } finally {
     releaseFirst()
   }
@@ -49,12 +54,19 @@ test('creates and searches files, autosaves serially, shows commits, and guides 
   expect(writes[1].expected_head).toBe(firstSavedHead)
   expect(writes[1].markdown).toContain('Updated guide')
 
-  await page.getByRole('searchbox', { name: 'Search files' }).fill('missing')
-  await expect(page.getByText('No matching files.')).toBeVisible()
-  await page.getByRole('searchbox', { name: 'Search files' }).fill('GUIDE')
-  await expect(page.getByRole('button', { name: 'docs/guide.md' })).toBeVisible()
+  await filesButton.click()
+  const fileSearch = filesDialog.getByRole('searchbox', { name: 'Search files' })
+  await fileSearch.fill('missing')
+  await expect(filesDialog.getByText('No matching files.')).toBeVisible()
+  await fileSearch.fill('GUIDE')
+  await expect(filesDialog.getByRole('button', { name: 'docs/guide.md' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(filesButton).toBeFocused()
   await page.getByRole('button', { name: 'Commit history' }).click()
-  await expect(page.getByText('Save docs/guide.md', { exact: true })).toHaveCount(3)
+  const historyDialog = page.getByRole('dialog', { name: 'Commit history' })
+  await expect(historyDialog.getByText('Save docs/guide.md', { exact: true })).toHaveCount(3)
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveText('Updated guide')
 
   await page.reload()
   await page.getByRole('button', { name: 'docs/guide.md' }).click()
@@ -83,6 +95,10 @@ test('keeps the local Git draft and stops autosaving after a stale head', async 
   await editor.fill('Preserved local draft')
   await expect(editor).toHaveText('Preserved local draft')
   await expect(page.getByRole('button', { name: 'Copy draft' })).toBeVisible()
+  await page.getByRole('button', { name: 'Commit history' }).click()
+  await expect(page.getByRole('dialog', { name: 'Commit history' }).getByText('Save README.md')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveText('Preserved local draft')
   expect(writeCount).toBe(1)
 })
 

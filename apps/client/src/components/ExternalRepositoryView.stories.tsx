@@ -184,16 +184,21 @@ export const ArtifactsReading: Story = {
 export const ArtifactsSearchAndHistory: Story = {
   name: 'Library Git Server のファイル検索とコミット履歴',
   play: async ({ canvasElement }) => {
-    const page = within(canvasElement)
-    await page.findByRole('button', { name: 'README.md' })
-    await userEvent.type(page.getByRole('searchbox', { name: ja['repoBackend.searchFiles'] }), 'getting-started')
-    await expect(page.queryByRole('button', { name: 'README.md' })).not.toBeInTheDocument()
-    await expect(page.getByRole('button', { name: 'docs/getting-started.md' })).toBeVisible()
-    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
-    await expect(await page.findByText('Add the team handbook')).toBeVisible()
-    await userEvent.click(page.getByRole('button', { name: 'docs/getting-started.md' }))
+    const page = await openMarkdown(canvasElement)
+    const portal = within(canvasElement.ownerDocument.body)
+    await expect(page.queryByRole('searchbox', { name: ja['repoBackend.searchFiles'] })).not.toBeInTheDocument()
+    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.files'] }))
+    const files = within(await portal.findByRole('dialog', { name: ja['repoBackend.files'] }))
+    await userEvent.type(files.getByRole('searchbox', { name: ja['repoBackend.searchFiles'] }), 'getting-started')
+    await expect(files.queryByRole('button', { name: 'README.md' })).not.toBeInTheDocument()
+    await userEvent.click(files.getByRole('button', { name: 'docs/getting-started.md' }))
     await expect(await page.findByRole('heading', { name: 'getting-started' })).toBeVisible()
     await expect(page.getByRole('heading', { name: '開発環境のセットアップ' })).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
+    const history = within(await portal.findByRole('dialog', { name: ja['repoBackend.commitHistory'] }))
+    await expect(await history.findByText('Add the team handbook')).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect(await page.findByRole('heading', { name: 'getting-started' })).toBeVisible()
   },
 }
 
@@ -203,10 +208,6 @@ export const ArtifactsEditing: Story = {
     const page = await openMarkdown(canvasElement)
     await appendToMarkdown(page, ' 初日に確認してください。')
     await expect(await page.findByText(ja['repoBackend.saved'])).toBeVisible()
-    const showFiles = page.queryByRole('button', { name: ja['repoBackend.files'] })
-    if (showFiles) await userEvent.click(showFiles)
-    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commitHistory'] }))
-    await expect(await page.findByText('Save README.md')).toBeVisible()
   },
 }
 
@@ -229,6 +230,7 @@ export const ArtifactsConflict: Story = {
     await appendToMarkdown(page, ' unsaved draft')
     await expect(await page.findByRole('alert')).toHaveTextContent(ja['repoBackend.conflict'])
     await expect(page.getByText(/unsaved draft/)).toBeVisible()
+    await expect(page.queryByRole('searchbox', { name: ja['repoBackend.searchFiles'] })).not.toBeInTheDocument()
   },
 }
 
