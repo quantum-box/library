@@ -86,6 +86,7 @@ export function RepositoryTabs({
           <Link
             to="/$organization/$repository"
             params={{ organization, repository }}
+            activeOptions={{ exact: true }}
             className={className}
           >
             {content}
@@ -98,15 +99,15 @@ export function RepositoryTabs({
         user adds inside it, so they belong to the view tabs on the data screen
         rather than to this strip.
       */}
-      {!externalRepository ? <>
-        <Tab active={active === 'data'} icon={LayoutList} label={t('repository.tab.data')}>
-          {(className, content) => (
-            <DataLink databaseId={databaseId} className={className}>
-              {content}
-            </DataLink>
-          )}
-        </Tab>
+      <Tab active={active === 'data'} icon={LayoutList} label={t('repository.tab.data')}>
+        {(className, content) => (
+          <DataLink databaseId={databaseId} className={className}>
+            {content}
+          </DataLink>
+        )}
+      </Tab>
 
+      {!externalRepository && (
         <Tab active={active === 'properties'} icon={FileKey2} label={t('viewSettings.properties')}>
           {(className, content) => (
             <Link
@@ -118,8 +119,7 @@ export function RepositoryTabs({
             </Link>
           )}
         </Tab>
-
-      </> : null}
+      )}
 
       <Tab active={active === 'api'} icon={KeyRound} label={t('apiKeys.breadcrumb')}>
         {(className, content) => (

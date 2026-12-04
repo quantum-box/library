@@ -1,6 +1,7 @@
 const RECORD_SEARCH_SELECTOR = [
   '[data-testid="library-table-global-filter"]',
   '[data-testid="records-global-filter"]',
+  '[data-testid="git-file-filter"]',
 ].join(', ')
 
 /** Focus the search field for either repository-backed or local data tables. */

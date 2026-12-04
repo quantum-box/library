@@ -564,7 +564,7 @@ function graphqlResponse(query, variables) {
       const repository = {
         id: randomUUID(), username: input.repoUsername, name: input.repoName,
         isPublic: input.isPublic, description: input.description,
-        backend: input.backend, markdown: {}, head: null,
+        backend: input.backend, markdown: {}, head: null, commits: [],
       }
       state.externalRepositories.push(repository)
       return { createRepo: { ...publicRepository(repository), orgUsername: input.orgUsername, isPublic: repository.isPublic } }
@@ -895,7 +895,7 @@ const server = createServer(async (request, response) => {
       return
     }
 
-    const providerRoute = url.pathname.match(/^\/v1beta\/repos\/quantum-box\/([^/]+)\/(markdown(?:\/file)?|dataset(?:\/preview)?)$/)
+    const providerRoute = url.pathname.match(/^\/v1beta\/repos\/quantum-box\/([^/]+)\/(markdown(?:\/(?:file|commits))?|dataset(?:\/preview)?)$/)
     if (providerRoute) {
       const [, slug, route] = providerRoute
       const repository = state.externalRepositories.find((entry) => entry.username === slug)
@@ -907,6 +907,10 @@ const server = createServer(async (request, response) => {
         sendJson(response, 200, { head: repository.head, paths: Object.keys(repository.markdown) })
         return
       }
+      if (route === 'markdown/commits' && request.method === 'GET') {
+        sendJson(response, 200, { commits: repository.commits, next_before: null })
+        return
+      }
       if (route === 'markdown/file' && request.method === 'PUT') {
         const input = await readJson(request)
         if (input.expected_head !== repository.head) {
@@ -915,6 +919,12 @@ const server = createServer(async (request, response) => {
         }
         repository.markdown[input.path] = input.markdown
         repository.head = randomUUID().replaceAll('-', '') + 'deadbeef'
+        repository.commits.unshift({
+          sha: repository.head,
+          message: `Save ${input.path}`,
+          author: 'Library',
+          committed_at: Math.floor(Date.now() / 1000),
+        })
         sendJson(response, 200, { head: repository.head, markdown: input.markdown })
         return
       }

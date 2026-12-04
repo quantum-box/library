@@ -10,9 +10,10 @@ import {
   useNavigate,
   useMatch,
   useRouterState,
+  type RouterHistory,
 } from '@tanstack/react-router'
 import { Badge, Button } from '@tachyon-sdk/native-ui'
-import { AlertTriangle, ChevronRight, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { useMemo, useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { AuthGate } from './components/AuthGate'
@@ -25,14 +26,14 @@ import { KanbanView } from './components/KanbanView'
 import { WorkflowView } from './components/WorkflowView'
 import { TimelineView } from './components/TimelineView'
 import { DatabaseViewTabs } from './components/DatabaseViewTabs'
-import { RepositoryTabs } from './components/RepositoryTabs'
+import { RepositoryDataHeader } from './components/RepositoryDataHeader'
 import {
   DeleteDatabaseViewDialog,
   RenameDatabaseViewDialog,
 } from './components/DatabaseViewDialogs'
 import { DatabaseViewSettingsPanel } from './components/DatabaseViewSettingsPanel'
 import { DetailPanel } from './components/DetailPanel'
-import { DataEditorPage } from './components/DataEditorPage'
+import { DatabaseEditorPage } from './components/DatabaseEditorPage'
 import { ExternalRepositoryView } from './components/ExternalRepositoryView'
 import { CreateRecordModal } from './components/CreateRecordModal'
 import { isPendingRecordId } from './lib/pendingRecordId'
@@ -195,8 +196,9 @@ function validateRecordSearch(search: Record<string, unknown>): RecordSearchPara
 
 function validateRepoDataSearch(
   search: Record<string, unknown>
-): Omit<RecordSearchParams, 'database'> {
+): Omit<RecordSearchParams, 'database'> & { file?: string } {
   return {
+    file: typeof search.file === 'string' && search.file ? search.file : undefined,
     view: typeof search.view === 'string' ? search.view : undefined,
     status: parseRecordStatus(search.status),
     sort: typeof search.sort === 'string' ? search.sort : undefined,
@@ -275,36 +277,7 @@ function DatabaseHeader({
 
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
-        <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-1 text-sm">
-          {organization && repository ? (
-            <>
-              <Link
-                to="/organizations/$organization"
-                params={{ organization }}
-                className="max-w-28 truncate text-muted-foreground no-underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {organization}
-              </Link>
-              <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
-              <Link
-                to="/$organization/$repository"
-                params={{ organization, repository }}
-                className="max-w-36 truncate text-muted-foreground no-underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {repository}
-              </Link>
-              <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
-              <h1 className="truncate font-semibold">{t('repository.tab.data')}</h1>
-            </>
-          ) : (
-            <h1 className="truncate font-semibold">{title}</h1>
-          )}
-        </div>
-        <Badge data-testid="selected-database-pill" variant="outline" className="hidden sm:inline-flex">
-          {organization && repository ? t('databaseHeader.repositoryData') : databaseLabel}
-        </Badge>
+      <RepositoryDataHeader title={title} badge={databaseLabel} organization={organization} repository={repository}>
         {status && (
           <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
             {t(statusConfig[status].labelKey)}
@@ -350,14 +323,7 @@ function DatabaseHeader({
             </Button>
           )}
         </div>
-      </header>
-      {organization && repository ? (
-        <RepositoryTabs
-          organization={organization}
-          repository={repository}
-          active="data"
-        />
-      ) : null}
+      </RepositoryDataHeader>
       <DatabaseViewTabs
         nested={Boolean(organization && repository)}
         views={views}
@@ -517,7 +483,7 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const goModeTimerRef = useRef<number | null>(null)
   const location = useRouterState({ select: (state) => state.location })
-  const search = location.search as RecordSearchParams
+  const search = location.search as RecordSearchParams & { file?: string }
   const hasDatabase = Boolean(databaseIdFromLocation(location.pathname, search.database))
 
   const closeGoMode = useCallback(() => {
@@ -554,7 +520,7 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
   const focusRecordSearch = useCallback(() => {
     const database = databaseIdFromLocation(location.pathname, search.database)
     if (!database) return
-    const isDatabaseRoute = isDataListPath(location.pathname)
+    const isDatabaseRoute = isDataListPath(location.pathname) && !search.file
     const isDefaultTable =
       !search.view || search.view === 'table' || search.view.includes(':table')
     if (isDatabaseRoute && isDefaultTable) {
@@ -564,10 +530,10 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
     if (isDatabaseRoute && focusRecordSearchInput()) return
 
     void navigateToDatabaseView('table').then(() => focusRecordSearchInputWhenReady())
-  }, [location.pathname, navigateToDatabaseView, search.database, search.view])
+  }, [location.pathname, navigateToDatabaseView, search.database, search.file, search.view])
 
   const openCreateDataAtDatabaseIndex = useCallback(() => {
-    if (isDataListPath(location.pathname)) {
+    if (isDataListPath(location.pathname) && !search.file) {
       setCreateModalOpen(true)
       return
     }
@@ -582,7 +548,7 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
       return
     }
     void navigateToData(navigate, database, {}).then(() => setCreateModalOpen(true))
-  }, [location.pathname, navigate, search.database, setCreateModalOpen])
+  }, [location.pathname, navigate, search.database, search.file, setCreateModalOpen])
 
   useEffect(() => {
     const openCommandPalette = () => {
@@ -912,7 +878,11 @@ const rootRoute = createRootRoute({
         }
         const detail = state.matches.find((match) => match.routeId === repoDataRecordRoute.id)
         const dataId = (detail?.params as { recordId?: string } | undefined)?.recordId
-        return { organization, repository, dataId }
+        const { file } = state.location.search as { file?: unknown }
+        return {
+          organization, repository, dataId,
+          filePath: match.routeId === repoDataRoute.id && typeof file === 'string' ? file : undefined,
+        }
       },
     })
 
@@ -1000,17 +970,6 @@ const repositoryRoute = createRoute({
 
 function RepositoryPage() {
   const { organization, repository } = repositoryRoute.useParams()
-  const { databases } = useWorkspaceDatabases()
-  const workspace = databases.find((item) => item.orgUsername === organization && item.repoUsername === repository)
-  if (workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM') {
-    return <ExternalRepositoryView
-      key={workspace.databaseId ?? workspace.id}
-      organization={organization}
-      repository={repository}
-      operatorId={workspace.operatorId}
-      kind={workspace.backendKind}
-    />
-  }
   return <RepositoryOverview organization={organization} repository={repository} />
 }
 
@@ -1092,16 +1051,18 @@ function RepositoryApiKeysPage() {
   // Keys are verified against the organization that issued them, which
   // /v1/graphql cannot read off the path, so the operator travels as a
   // header. Resolved the same way repository settings resolves it.
-  const operatorId = databases.find(
+  const workspace = databases.find(
     (database) =>
       database.orgUsername === organization && database.repoUsername === repository,
-  )?.operatorId
+  )
 
   return (
     <ApiKeysView
+      key={`${organization}/${repository}/${workspace?.operatorId ?? ''}`}
       organization={organization}
       repository={repository}
-      operatorId={operatorId}
+      operatorId={workspace?.operatorId}
+      backendKind={workspace && (workspace.backendKind ?? 'DATABASE')}
     />
   )
 }
@@ -1897,7 +1858,7 @@ function RecordDetailPanel({
     selectedDatabase.repoUsername
   ) {
     return (
-      <DataEditorPage
+      <DatabaseEditorPage
         key={recordId}
         dataId={record?.id ?? recordId}
         org={selectedDatabase.orgUsername}
@@ -1950,13 +1911,44 @@ const repoDataRoute = createRoute({
 })
 
 function RepoDataLayout() {
+  const { t } = useI18n()
   const { organization, repository } = repoDataRoute.useParams()
   const search = repoDataRoute.useSearch()
+  const { databases, repositoriesLoading } = useWorkspaceDatabases()
+  const { open: createRequested, setOpen: setCreateOpen } = useCreateModal()
+  const navigate = repoDataRoute.useNavigate()
+  const onFileChange = useCallback((file: string | undefined) => {
+    void navigate({ to: '/$organization/$repository/data', params: { organization, repository }, search: { file } })
+  }, [navigate, organization, repository])
+  const onCreateRequestHandled = useCallback(() => setCreateOpen(false), [setCreateOpen])
   const detailMatch = useMatch({
     from: repoDataRecordRoute.id,
     shouldThrow: false,
   })
   const recordId = (detailMatch?.params as { recordId?: string })?.recordId
+  const workspace = databases.find((item) => item.orgUsername === organization && item.repoUsername === repository)
+  // The DB view would canonicalize its own search parameters while the
+  // repository is hydrating, dropping a Git deep link before its kind is known.
+  if (search.file && !workspace && repositoriesLoading) {
+    return <RouteState
+      title={t('repository.loading')}
+      description={t('repository.loadingDetail', { path: `${organization}/${repository}` })}
+    />
+  }
+  if (workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM') {
+    return <ExternalRepositoryView
+      key={JSON.stringify([workspace.id, search.file])}
+      organization={organization}
+      repository={repository}
+      operatorId={workspace.operatorId}
+      kind={workspace.backendKind}
+      workspace
+      initialPath={search.file}
+      onFileChange={onFileChange}
+      createRequested={createRequested}
+      onCreateRequestHandled={onCreateRequestHandled}
+    />
+  }
   return (
     <DataWorkspace
       database={`${organization}/${repository}`}
@@ -2203,7 +2195,11 @@ const routeTree = rootRoute.addChildren([
   sharedDataRoute,
 ])
 
-export const router = createRouter({ routeTree })
+export function createLibraryRouter(history?: RouterHistory) {
+  return createRouter({ routeTree, history })
+}
+
+export const router = createLibraryRouter()
 
 declare module '@tanstack/react-router' {
   interface Register {

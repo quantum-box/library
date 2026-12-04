@@ -28,7 +28,9 @@ const preview: Preview = {
     (Story, context) => (
       <LocalizedStory locale={(context.globals.locale as Locale) ?? 'en'}>
         <ThemeProvider>
-          <div className="min-h-screen bg-canvas p-6 text-foreground">
+          <div className={context.parameters.workspacePage
+            ? 'h-dvh overflow-hidden bg-background text-foreground'
+            : 'min-h-screen bg-canvas p-6 text-foreground'}>
             <Story />
           </div>
         </ThemeProvider>
@@ -36,6 +38,9 @@ const preview: Preview = {
     ),
   ],
   parameters: {
+    options: {
+      storySort: (a, b) => Number(b.title.startsWith('Pages/')) - Number(a.title.startsWith('Pages/')),
+    },
     controls: {
       matchers: {
         color: /(background|color)$/i,

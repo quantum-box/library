@@ -48,7 +48,7 @@ import {
   publicDocsPath,
 } from './publicSeoMetadata'
 
-type Props = { organization: string; repository: string; dataId?: string }
+type Props = { organization: string; repository: string; dataId?: string; filePath?: string }
 
 export function PublicDocsView(props: Props) {
   // A different repository must never inherit a previously authorized profile.
@@ -99,7 +99,7 @@ function RepositoryGate(props: Props) {
       </>
     )
   if (state.profile.backendKind === 'CLOUDFLARE_ARTIFACTS' || state.profile.backendKind === 'DATA_PLATFORM') {
-    return <ExternalRepositoryView {...props} kind={state.profile.backendKind} anonymous />
+    return <ExternalRepositoryView {...props} kind={state.profile.backendKind} initialPath={props.filePath} anonymous />
   }
   return <DocsReader {...props} profile={state.profile} />
 }

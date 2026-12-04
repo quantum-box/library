@@ -54,11 +54,13 @@ import {
   QuickStartCard,
 } from './ApiUsageSection'
 import { useI18n, t as translate, type I18nContextValue, type MessageKey } from '../i18n'
+import { fetchLibraryRepositoryProfile, type LibraryRepoBackendKind } from '../lib/recordsApi'
 
 interface ApiKeysViewProps {
   organization: string
   repository: string
   operatorId?: string
+  backendKind?: LibraryRepoBackendKind
 }
 
 function errorMessage(error: unknown): string {
@@ -93,7 +95,7 @@ const ROLE_DESCRIPTION: Record<RoleChoice, MessageKey> = {
   OWNER: 'apiKeys.roleOwnerDescription',
 }
 
-export function ApiKeysView({ organization, repository, operatorId }: ApiKeysViewProps) {
+export function ApiKeysView({ organization, repository, operatorId, backendKind }: ApiKeysViewProps) {
   const { t, tPlural, formatDate } = useI18n()
   const target = useMemo<ApiKeyTarget>(
     () => ({ orgUsername: organization, operatorId }),
@@ -103,6 +105,9 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
   const [apiKeys, setApiKeys] = useState<ApiKeySummary[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<unknown>(null)
+  const [resolvedBackend, setResolvedBackend] = useState<LibraryRepoBackendKind>()
+  const [backendFailed, setBackendFailed] = useState(false)
+  const kind = backendKind ?? resolvedBackend
   const [notice, setNotice] = useState<string | null>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -142,6 +147,15 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
   useEffect(() => {
     void loadApiKeys()
   }, [loadApiKeys])
+
+  useEffect(() => {
+    if (backendKind) return
+    let active = true
+    void fetchLibraryRepositoryProfile({ org: organization, repo: repository, operatorId })
+      .then((profile) => { if (active) setResolvedBackend(profile.backendKind ?? 'DATABASE') })
+      .catch(() => { if (active) setBackendFailed(true) })
+    return () => { active = false }
+  }, [backendKind, organization, repository, operatorId])
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault()
@@ -255,7 +269,7 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
         </Button>
       </header>
 
-      <RepositoryTabs organization={organization} repository={repository} active="api" />
+      <RepositoryTabs organization={organization} repository={repository} active="api" externalRepository={kind !== 'DATABASE'} />
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface/50">
         <div className="mx-auto w-full max-w-5xl px-4 py-5 md:px-6 md:py-6">
@@ -394,15 +408,18 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
                 )}
               </ApiCard>
 
-              <EndpointsCard organization={organization} repository={repository} />
+              {kind && <EndpointsCard organization={organization} repository={repository} backendKind={kind} />}
             </div>
 
             <div className="flex flex-col gap-5">
-              <QuickStartCard
+              {kind ? <QuickStartCard
                 organization={organization}
                 repository={repository}
                 operatorId={operatorId}
-              />
+                backendKind={kind}
+              /> : <p role={backendFailed ? 'alert' : 'status'} className="text-sm text-muted-foreground">
+                {t(backendFailed ? 'repoBackend.unavailable' : 'common.loading')}
+              </p>}
               <DocumentationCard />
             </div>
           </div>

@@ -93,7 +93,7 @@ import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
 import { SidebarGuideLinks } from './SidebarGuideLinks'
-import { SidebarRepositoryTree } from './SidebarPageTree'
+import { SidebarGitFileTree, SidebarRepositoryTree } from './SidebarPageTree'
 import { useDialogFocus } from './useDialogFocus'
 
 type WorkspaceLink = {
@@ -298,6 +298,7 @@ export function Sidebar() {
     database?: string
     status?: Status
     view?: string
+    file?: string
   }
   const connectionStatus = useConnectionStatus()
   const [pinned, setPinned] = useSidebarPinned(viewerId)
@@ -325,7 +326,9 @@ export function Sidebar() {
       )
     : undefined
   const selectedDatabaseId = search.database ?? pathDatabase?.id
-  const currentPageId = repositoryPathSegments[2] === 'data' ? repositoryPathSegments[3] : undefined
+  const currentPageId = repositoryPathSegments[2] === 'data'
+    ? pathDatabase?.backendKind === 'CLOUDFLARE_ARTIFACTS' ? search.file : repositoryPathSegments[3]
+    : undefined
   const currentDatabaseViewType: DatabaseViewType =
     search.view === 'workflow' || search.view?.includes(':workflow')
       ? 'workflow'
@@ -831,11 +834,12 @@ export function Sidebar() {
                         </span> : null}
                       </button>
                     )
-                    if (!isDatabaseRepo || !database.orgUsername || !database.repoUsername) {
+                    if (database.backendKind === 'DATA_PLATFORM' || !database.orgUsername || !database.repoUsername) {
                       return <div key={database.id}>{row}</div>
                     }
+                    const RepositoryTree = isDatabaseRepo ? SidebarRepositoryTree : SidebarGitFileTree
                     return (
-                      <SidebarRepositoryTree
+                      <RepositoryTree
                         key={sidebarRepositoryKey(database, viewerId)}
                         org={database.orgUsername}
                         repo={database.repoUsername}
@@ -849,7 +853,7 @@ export function Sidebar() {
                         onNavigate={closeMobileNav}
                       >
                         {row}
-                      </SidebarRepositoryTree>
+                      </RepositoryTree>
                     )
                   })}
 
@@ -1203,11 +1207,12 @@ export function Sidebar() {
                     </DropdownMenu>
                   </SidebarItemRow>
                 )
-                if (!isDatabaseRepo || !database.orgUsername || !database.repoUsername) {
+                if (database.backendKind === 'DATA_PLATFORM' || !database.orgUsername || !database.repoUsername) {
                   return <div key={database.id}>{row}</div>
                 }
+                const RepositoryTree = isDatabaseRepo ? SidebarRepositoryTree : SidebarGitFileTree
                 return (
-                  <SidebarRepositoryTree
+                  <RepositoryTree
                     key={sidebarRepositoryKey(database, viewerId)}
                     org={database.orgUsername}
                     repo={database.repoUsername}
@@ -1219,7 +1224,7 @@ export function Sidebar() {
                     visible={expanded && !isMobileViewport}
                   >
                     {row}
-                  </SidebarRepositoryTree>
+                  </RepositoryTree>
                 )
               })}
 

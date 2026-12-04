@@ -59,6 +59,8 @@ export const BackendChoices: Story = {
     const page = within(canvasElement.ownerDocument.body)
     const backend = await page.findByRole('combobox', { name: ja['repoBackend.label'] })
     await expect(backend).toHaveTextContent(ja['repoBackend.DATABASE'])
+    await expect(page.getByRole('link', { name: ja['sidebar.footer.userGuide'] }))
+      .toHaveAttribute('href', expect.stringMatching(/\/repository-backends$/))
   },
 }
 

@@ -4,6 +4,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 
 const NAV = [
   { to: '/', label: 'はじめに', end: true },
+  { to: '/repository-backends', label: 'リポジトリのバックエンド' },
   { to: '/api-keys', label: 'API キーの発行と失効' },
   { to: '/rest', label: 'REST API' },
   { to: '/graphql', label: 'GraphQL API' },
