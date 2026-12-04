@@ -1152,6 +1152,8 @@ export const it: LocaleMessages = {
   'editor.mentionsFailed': 'Impossibile caricare i membri. Digita @ per riprovare.',
   'editor.imageUploadFailed': 'Caricamento non riuscito. Seleziona di nuovo l’immagine per riprovare.',
   'editor.zoomImage': 'Ingrandisci immagine',
+  'editor.videoPlaybackSpeed': 'Velocità di riproduzione',
+  'editor.videoPlaybackRate': '{rate}×',
   'editor.imagePreview': 'Anteprima immagine',
   'editor.closeImagePreview': 'Chiudi immagine ingrandita',
   'editor.zoomInImage': 'Ingrandisci',

@@ -4,6 +4,7 @@ import { userMention } from './mention'
 import { htmlPreviewBlock } from './htmlPreviewBlock'
 import { createRecordImageBlockSpec } from './imageBlock'
 import { paragraphBlock } from './paragraphBlock'
+import { createRecordVideoBlockSpec } from './videoBlock'
 
 /**
  * The schema every record body editor mounts. One schema, not per-format
@@ -19,6 +20,7 @@ export const recordBodySchema = BlockNoteSchema.create().extend({
   blockSpecs: {
     paragraph: paragraphBlock,
     image: createRecordImageBlockSpec(),
+    video: createRecordVideoBlockSpec(),
     htmlPreview: htmlPreviewBlock(),
     // Add highlighting, a language picker, and diagram previews while
     // persisting each block's language and code theme. The package's own default

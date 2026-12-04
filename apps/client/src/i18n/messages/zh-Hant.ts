@@ -1152,6 +1152,8 @@ export const zhHant: LocaleMessages = {
   'editor.mentionsFailed': '無法載入成員。輸入 @ 重試。',
   'editor.imageUploadFailed': '圖片上傳失敗。請重新選擇圖片後重試。',
   'editor.zoomImage': '放大檢視圖片',
+  'editor.videoPlaybackSpeed': '播放速度',
+  'editor.videoPlaybackRate': '{rate} 倍',
   'editor.imagePreview': '圖片預覽',
   'editor.closeImagePreview': '關閉放大圖片',
   'editor.zoomInImage': '放大',

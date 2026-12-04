@@ -1152,6 +1152,8 @@ export const de: LocaleMessages = {
   'editor.mentionsFailed': 'Mitglieder konnten nicht geladen werden. Zum Wiederholen @ eingeben.',
   'editor.imageUploadFailed': 'Das Bild konnte nicht hochgeladen werden. Wählen Sie es erneut aus.',
   'editor.zoomImage': 'Bild vergrößern',
+  'editor.videoPlaybackSpeed': 'Wiedergabegeschwindigkeit',
+  'editor.videoPlaybackRate': '{rate}×',
   'editor.imagePreview': 'Bildvorschau',
   'editor.closeImagePreview': 'Vergrößertes Bild schließen',
   'editor.zoomInImage': 'Vergrößern',

@@ -1152,6 +1152,8 @@ export const fr: LocaleMessages = {
   'editor.mentionsFailed': 'Impossible de charger les membres. Saisissez @ pour réessayer.',
   'editor.imageUploadFailed': 'Échec du téléversement. Sélectionnez à nouveau l’image pour réessayer.',
   'editor.zoomImage': 'Agrandir l’image',
+  'editor.videoPlaybackSpeed': 'Vitesse de lecture',
+  'editor.videoPlaybackRate': '{rate}×',
   'editor.imagePreview': 'Aperçu de l’image',
   'editor.closeImagePreview': 'Fermer l’image agrandie',
   'editor.zoomInImage': 'Zoom avant',
