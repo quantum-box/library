@@ -7,7 +7,7 @@ import { ja } from '../i18n/messages/ja'
 import { createLibraryRouter } from '../router'
 import { parentId } from './databasePageFixtures'
 import { databaseDataPath, stubLibraryWorkspace } from './libraryWorkspaceFixture'
-import { appendToMarkdown, artifactsRepo, dataRepo, dataset, openMarkdown, organization } from './repositoryBackendFixtures'
+import { appendToMarkdown, artifactsRepo, dataRepo, dataset, organization } from './repositoryBackendFixtures'
 
 function LibraryPage({ path }: { path: string }) {
   const [router] = useState(() => createLibraryRouter(createMemoryHistory({ initialEntries: [path] })))
@@ -19,6 +19,7 @@ function LibraryPage({ path }: { path: string }) {
 }
 
 const gitPath = `/${organization}/${artifactsRepo}`
+const gitFilePath = `${gitPath}/data?file=README.md`
 
 const meta = {
   title: 'Pages/Library',
@@ -55,21 +56,42 @@ export const CreateRepository: Story = {
   },
 }
 
+export const DatabaseOverview: Story = {
+  name: 'DB リポジトリ · 概要',
+  args: { path: databaseDataPath.replace(/\/data\/$/, '') },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('heading', { name: 'release-notes' })).toBeVisible()
+    await expect(canvas.getByTestId('repository-tabs').querySelector('[aria-current="page"]')).toHaveTextContent(ja['repository.overview'])
+    await expect(canvas.getByTestId('repository-open-data')).toBeVisible()
+  },
+}
+
+export const GitOverview: Story = {
+  name: 'Git リポジトリ · 概要',
+  args: { path: gitPath },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText(ja['repoBackend.CLOUDFLARE_ARTIFACTS'])).toBeVisible()
+    await expect(canvas.getByTestId('repository-open-data')).toBeVisible()
+  },
+}
+
 export const GitRepository: Story = {
   name: 'Git リポジトリ · ファイル一覧',
   args: { path: gitPath },
   play: async ({ canvas }) => {
+    await canvas.findByText(ja['repoBackend.CLOUDFLARE_ARTIFACTS'])
+    await userEvent.click(canvas.getByTestId('repository-open-data'))
     await expect(await canvas.findByRole('button', { name: 'README.md' })).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'docs/getting-started.md' })).toBeVisible()
-    await expect(canvas.getByTestId('side-nav')).toBeInTheDocument()
+    await expect(canvas.getByTestId('repository-tabs').querySelector('[aria-current="page"]')).toHaveTextContent(ja['repository.tab.data'])
   },
 }
 
 export const GitDocument: Story = {
   name: 'Git 文書 · 編集と自動保存',
-  args: { path: gitPath },
-  play: async ({ canvasElement }) => {
-    const page = await openMarkdown(canvasElement)
+  args: { path: gitFilePath },
+  play: async ({ canvas: page }) => {
+    await page.findByRole('heading', { name: 'チームハンドブック' })
     await appendToMarkdown(page, ' 初日に確認してください。')
     await expect(await page.findByText(ja['repoBackend.saved'])).toBeVisible()
     await expect(page.getByRole('button', { name: ja['repoBackend.files'] })).toBeVisible()
@@ -79,10 +101,10 @@ export const GitDocument: Story = {
 
 export const GitSaveConflict: Story = {
   name: 'Git 文書 · 保存競合',
-  args: { path: gitPath },
+  args: { path: gitFilePath },
   beforeEach: stubLibraryWorkspace({ conflict: true }),
-  play: async ({ canvasElement }) => {
-    const page = await openMarkdown(canvasElement)
+  play: async ({ canvas: page }) => {
+    await page.findByRole('heading', { name: 'チームハンドブック' })
     await appendToMarkdown(page, ' 初日に確認してください。')
     await expect(await page.findByText(ja['repoBackend.conflict'])).toBeVisible()
     await expect(page.queryByRole('searchbox', { name: ja['repoBackend.searchFiles'] })).not.toBeInTheDocument()
@@ -111,8 +133,10 @@ export const DatasetPreview: Story = {
   name: 'Data Platform · 固定版とプレビュー',
   args: { path: `/${organization}/${dataRepo}` },
   play: async ({ canvas }) => {
+    await canvas.findByText(ja['repoBackend.DATA_PLATFORM'])
+    await userEvent.click(canvas.getByTestId('repository-open-data'))
     await expect(await canvas.findByText(dataset.version)).toBeVisible()
-    await userEvent.click(canvas.getByRole('button', { name: ja['repoBackend.previewRows'] }))
+    await expect(canvas.getByText(ja['public.readOnly'], { exact: true })).toBeVisible()
     await expect(await canvas.findByRole('cell', { name: '有機煎茶' })).toBeVisible()
   },
 }

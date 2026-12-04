@@ -1,7 +1,7 @@
 import { Link, useBlocker } from '@tanstack/react-router'
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, Input, Label } from '@tachyon-sdk/native-ui'
 import { Braces, CodeXml, FileText, FolderOpen, GitBranch, History, Plus, RefreshCw, Settings2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import {
   listRepositoryMarkdown,
@@ -24,11 +24,23 @@ import {
 } from './DataEditorPage'
 import { supportsVisualMarkdown } from './blocknote/markdownCompatibility'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
+import { RepositoryDataHeader } from './RepositoryDataHeader'
+import { useDocumentTitle } from '../lib/ui/useDocumentTitle'
+import { notifyDataTreeChanged } from '../lib/ui/workspaceEvents'
 import { repositoryBackendError } from './repositoryBackendError'
 
 type OpenFile = RepositoryMarkdownFile & { path: string }
 
-export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
+export interface GitFileNavigation {
+  initialPath?: string
+  onFileChange?: (path: string | undefined) => void
+  createRequested?: boolean
+  onCreateRequestHandled?: () => void
+}
+
+export function GitRepositoryView({
+  target, initialPath, onFileChange, createRequested, onCreateRequestHandled,
+}: GitFileNavigation & { target: LibraryRepoTarget }) {
   const { t } = useI18n()
   const [listing, setListing] = useState<RepositoryMarkdownTree | null>(null)
   const [query, setQuery] = useState('')
@@ -41,8 +53,9 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
   const [filesOpen, setFilesOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [listingFailure, setListingFailure] = useState<unknown>(null)
-  const [opening, setOpening] = useState(false)
+  const [opening, setOpening] = useState(Boolean(initialPath))
   const [creating, setCreating] = useState(false)
+  const [createdPath, setCreatedPath] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
@@ -104,7 +117,7 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     })
   }, [target, file, dirty, draft, queued, saveFailure, saving])
 
-  function showFile(next: OpenFile | null) {
+  const showFile = useCallback((next: OpenFile | null) => {
     setFile(next)
     setDraft(null)
     setQueued(null)
@@ -113,7 +126,26 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     setCopyState(null)
     setUseSource(Boolean(next && !target.anonymous && !supportsVisualMarkdown(next.markdown)))
     setEditorVersion((version) => version + 1)
-  }
+  }, [target.anonymous])
+
+  useEffect(() => {
+    if (!initialPath) return
+    const request = new AbortController()
+    setOpening(true)
+    setFailure(null)
+    void readRepositoryMarkdown(target, initialPath, request.signal)
+      .then((content) => { if (!request.signal.aborted) showFile({ ...content, path: initialPath }) })
+      .catch((error: unknown) => { if (!request.signal.aborted) setFailure(error) })
+      .finally(() => { if (!request.signal.aborted) setOpening(false) })
+    return () => request.abort()
+  }, [initialPath, showFile, target])
+
+  useEffect(() => {
+    if (creating || !createdPath || !onFileChange) return
+    // Wait for creation to settle so normal navigation runs through the blocker.
+    setCreatedPath(undefined)
+    onFileChange(createdPath)
+  }, [createdPath, creating, onFileChange])
 
   async function open(path: string) {
     setFilesOpen(false)
@@ -155,7 +187,9 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
       setQuery('')
       setNewPath(null)
       setSaved(true)
+      if (onFileChange) setCreatedPath(path)
       setListing({ head: result.head, paths: [...listing.paths, path].sort() })
+      notifyDataTreeChanged(target)
       setRefresh((current) => current + 1)
     } catch (error) {
       setFailure(error)
@@ -185,24 +219,35 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
   const params = { organization: target.org, repository: target.repo }
   const filename = file?.path.split('/').at(-1)
   const title = filename?.replace(/\.md$/i, '') || filename || target.repo
+  useDocumentTitle(onFileChange ? title : undefined)
+  const workspaceList = Boolean(onFileChange && !initialPath && !file && newPath === null)
+  const canCreate = !target.anonymous && Boolean(listing) && !loading && !busy && !dirty
+  const startCreating = useCallback(() => {
+    setFilesOpen(false)
+    setFailure(null)
+    setNewPath('')
+  }, [])
+
+  useEffect(() => {
+    if (!createRequested || !workspaceList || loading) return
+    if (canCreate) startCreating()
+    onCreateRequestHandled?.()
+  }, [canCreate, createRequested, loading, onCreateRequestHandled, startCreating, workspaceList])
+
   const modeLabel = t(useSource ? 'repoBackend.visualEditor' : 'repoBackend.markdownSource')
 
   const fileList = (
     <div className="flex min-h-0 flex-col gap-3">
       <div className="flex shrink-0 items-center gap-2">
-        <Input type="search" aria-label={t('repoBackend.searchFiles')} placeholder={t('repoBackend.searchFiles')}
+        <Input type="search" data-testid={workspaceList ? 'git-file-filter' : undefined} aria-label={t('repoBackend.searchFiles')} placeholder={t('repoBackend.searchFiles')}
           className="min-w-0 flex-1" value={query} onChange={(event) => setQuery(event.target.value)} />
         <Button type="button" size="icon" variant="ghost" onClick={reloadFiles} disabled={loading || busy || dirty}
           aria-label={t('repoBackend.reload')} title={t('repoBackend.reload')}>
           <RefreshCw className="size-4" aria-hidden="true" />
         </Button>
       </div>
-      {!target.anonymous && <Button type="button" size="sm" variant="secondary" className="shrink-0 self-start"
-        disabled={!listing || loading || busy || dirty} onClick={() => {
-          setFilesOpen(false)
-          setFailure(null)
-          setNewPath('')
-        }}>
+      {!target.anonymous && !workspaceList && <Button type="button" size="sm" variant="secondary" className="shrink-0 self-start"
+        disabled={!canCreate} onClick={startCreating}>
         <Plus className="size-4" aria-hidden="true" />
         {t('repoBackend.newFile')}
       </Button>}
@@ -219,6 +264,7 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
                 className="h-auto w-full justify-start whitespace-normal break-all px-3 py-2 text-left aria-[current=true]:bg-surface-hover"
                 onClick={() => {
                   if (file?.path === path) setFilesOpen(false)
+                  else if (onFileChange) onFileChange(path)
                   else void open(path)
                 }}>
                 <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -231,6 +277,42 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
     </div>
   )
 
+  const historyAction = !target.anonymous && (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" className="size-7"
+          aria-label={t('repoBackend.commitHistory')} title={t('repoBackend.commitHistory')}>
+          <History className="size-4" aria-hidden="true" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-lg" aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{t('repoBackend.commitHistory')}</DialogTitle>
+        </DialogHeader>
+        <CommitHistory key={listing?.head ?? ''} target={target} />
+      </DialogContent>
+    </Dialog>
+  )
+
+  if (workspaceList) {
+    return (
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <RepositoryDataHeader title={target.repo} organization={target.org} repository={target.repo} backendKind="CLOUDFLARE_ARTIFACTS">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {historyAction}
+            <Button type="button" size="sm" variant="primary" disabled={!canCreate} onClick={startCreating}>
+              <Plus aria-hidden="true" />
+              {t('repoBackend.newFile')}
+            </Button>
+          </div>
+        </RepositoryDataHeader>
+        <section aria-label={t('repoBackend.files')} className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4">
+          {fileList}
+        </section>
+      </main>
+    )
+  }
+
   const header = (
     <EditorPageHeader
       organization={target.anonymous ? target.org : <Link to="/organizations/$organization" params={params}>{target.org}</Link>}
@@ -238,9 +320,10 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
       location={file ? <EditorPageLocation title={filename ?? file.path} /> : undefined}
       icon={GitBranch}
       badge={t('repoBackend.CLOUDFLARE_ARTIFACTS')}
-      back={file ? { label: t('common.back'), disabled: busy || dirty || newPath !== null, onClick: () => {
+      back={file || (onFileChange && initialPath) ? { label: t('common.back'), disabled: busy || dirty || newPath !== null, onClick: () => {
         setFailure(null)
-        showFile(null)
+        if (onFileChange) onFileChange(undefined)
+        else showFile(null)
       } } : undefined}
     >
       {file && newPath === null && (
@@ -261,20 +344,7 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
         </Dialog>
       )}
       {!target.anonymous && <>
-        <Dialog>
-          <DialogTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-7"
-              aria-label={t('repoBackend.commitHistory')} title={t('repoBackend.commitHistory')}>
-              <History className="size-4" aria-hidden="true" />
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-lg" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>{t('repoBackend.commitHistory')}</DialogTitle>
-            </DialogHeader>
-            <CommitHistory key={listing?.head ?? ''} target={target} />
-          </DialogContent>
-        </Dialog>
+        {historyAction}
         {file && newPath === null && (
           <>
             <EditorSaveStatus
@@ -367,7 +437,7 @@ export function GitRepositoryView({ target }: { target: LibraryRepoTarget }) {
   } else {
     document = {
       title: { value: target.repo },
-      body: { content: fileList },
+      body: { content: initialPath && onFileChange ? null : fileList },
     }
   }
 

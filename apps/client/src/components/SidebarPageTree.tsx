@@ -12,7 +12,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { appendLibraryChildPageBlock, moveLibraryDataToParent } from '../lib/libraryTable/childData'
-import { fetchLibraryDataTree, type LibraryDataTreeEntry } from '../lib/recordsApi'
+import { fetchLibraryDataTree, listRepositoryMarkdown, type LibraryDataTreeEntry } from '../lib/recordsApi'
 import { useSidebarTreeExpansion } from '../lib/ui/useSidebarPreferences'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 
@@ -85,12 +85,89 @@ function BranchToggle({ name, open, controls, onClick }: {
   )
 }
 
-export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tree }: TreeProps & {
+type RepositoryTreeProps = TreeProps & {
   name: string
   visible: boolean
   children: ReactNode
   viewerId?: string
-}) {
+}
+
+export function SidebarGitFileTree({ name, visible, children, viewerId, ...tree }: RepositoryTreeProps) {
+  const { open, toggleRepository } = useSidebarTreeExpansion({ ...tree, viewerId })
+  const id = useId()
+  return (
+    <div>
+      <div className="flex min-w-0 items-center">
+        {visible && <BranchToggle name={name} open={Boolean(open)} controls={id} onClick={toggleRepository} />}
+        <div className="min-w-0 flex-1">{children}</div>
+      </div>
+      <div id={id} hidden={!visible || !open}>
+        {visible && open && <SidebarGitFiles {...tree} />}
+      </div>
+    </div>
+  )
+}
+
+function SidebarGitFiles({ org, repo, operatorId, currentPageId, mobile, onNavigate }: TreeProps) {
+  const { t } = useI18n()
+  const [paths, setPaths] = useState<string[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const { detail } = event as CustomEvent<{ org: string; repo: string }>
+      if (detail.org === org && detail.repo === repo) setRevision((value) => value + 1)
+    }
+    window.addEventListener(DATA_TREE_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(DATA_TREE_CHANGED_EVENT, refresh)
+  }, [org, repo])
+
+  useEffect(() => {
+    const request = new AbortController()
+    void listRepositoryMarkdown({ org, repo, operatorId }, request.signal)
+      .then((tree) => {
+        if (request.signal.aborted) return
+        setPaths(tree.paths)
+        setFailed(false)
+      })
+      .catch(() => { if (!request.signal.aborted) setFailed(true) })
+    return () => request.abort()
+  }, [org, repo, operatorId, revision])
+
+  return (
+    <ul className="min-w-0 pl-5 max-md:pl-8">
+      {failed ? (
+        <li className="px-2 py-1 text-xs text-muted-foreground">
+          <button type="button" className="underline" onClick={() => setRevision((value) => value + 1)}>
+            {t('common.retry')}
+          </button>
+        </li>
+      ) : !paths ? (
+        <li role="status" className="px-2 py-1 text-xs text-muted-foreground">{t('common.loading')}</li>
+      ) : paths.length === 0 ? (
+        <li className="px-2 py-1 text-xs text-muted-foreground">{t('repoBackend.noFiles')}</li>
+      ) : paths.map((path) => (
+        <li key={path}>
+          <Link
+            to="/$organization/$repository/data"
+            params={{ organization: org, repository: repo }}
+            search={{ file: path }}
+            aria-current={currentPageId === path ? 'page' : undefined}
+            title={path}
+            onClick={onNavigate}
+            className={`flex min-w-0 items-center gap-1.5 rounded-md px-1.5 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${mobile ? 'h-10 text-sm' : 'h-7 text-xs'} ${currentPageId === path ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'}`}
+          >
+            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{path}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tree }: RepositoryTreeProps) {
   const { t } = useI18n()
   const { open, opened, toggleRepository, updatePage } = useSidebarTreeExpansion({ ...tree, viewerId })
   const [revision, setRevision] = useState(0)

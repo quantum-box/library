@@ -162,6 +162,8 @@ export function RepositoryOverview({
     )
   }
 
+  const backendKind = database?.backendKind ?? 'DATABASE'
+  const isDatabase = backendKind === 'DATABASE'
   const databaseId = database?.id ?? `${organization}/${repository}`
 
   return (
@@ -183,7 +185,7 @@ export function RepositoryOverview({
           <span className="truncate font-semibold">{repository}</span>
         </div>
         <Badge variant="outline" className="hidden sm:inline-flex">
-          {t('palette.repository.detail')}
+          {t(isDatabase ? 'palette.repository.detail' : `repoBackend.${backendKind}`)}
         </Badge>
         <Button className="ml-auto" variant="ghost" size="sm" asChild>
           <Link
@@ -202,7 +204,7 @@ export function RepositoryOverview({
         </Button>
       </header>
 
-      <RepositoryTabs organization={organization} repository={repository} active="overview" />
+      <RepositoryTabs organization={organization} repository={repository} active="overview" externalRepository={!isDatabase} />
 
       {/* Only the body waits on the repository list: the header and the
           section strip stay put so switching tabs never blanks the screen. */}
@@ -237,18 +239,18 @@ export function RepositoryOverview({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h1 className="truncate text-xl font-semibold tracking-tight">{repository}</h1>
-                    <Badge variant="neutral">
+                    {isDatabase && <Badge variant="neutral">
                       {tPlural('table.rowCount', repositoryRecords.length)}
-                    </Badge>
+                    </Badge>}
                   </div>
-                  <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+                  {(database.description || isDatabase) && <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
                     {database.description || t('repository.defaultDescription')}
-                  </p>
+                  </p>}
                 </div>
               </div>
             </section>
 
-            <div className="grid items-start xl:grid-cols-[minmax(0,1fr)_280px]">
+            {isDatabase && <div className="grid items-start xl:grid-cols-[minmax(0,1fr)_280px]">
               <div className="min-w-0">
                 <section className="border-b border-border bg-background" aria-labelledby="repository-overview-heading">
                   <div className="flex h-10 items-center gap-2 bg-surface/60 px-4 md:px-5">
@@ -436,7 +438,7 @@ export function RepositoryOverview({
                   </div>
                 </section>
               </aside>
-            </div>
+            </div>}
           </div>
         </div>
       )}

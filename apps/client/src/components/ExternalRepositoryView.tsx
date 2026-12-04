@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Button } from '@tachyon-sdk/native-ui'
+import { Badge, Button } from '@tachyon-sdk/native-ui'
 import { useEffect, useMemo, useState } from 'react'
 import { useI18n } from '../i18n'
 import {
@@ -10,19 +10,34 @@ import {
   type RepositoryDataset,
   type RepositoryDatasetPreview,
 } from '../lib/recordsApi'
-import { GitRepositoryView } from './GitRepositoryView'
+import { GitRepositoryView, type GitFileNavigation } from './GitRepositoryView'
+import { RepositoryDataHeader } from './RepositoryDataHeader'
 import { repositoryBackendError } from './repositoryBackendError'
 
-export function ExternalRepositoryView({ organization, repository, operatorId, kind, anonymous }: {
+export function ExternalRepositoryView({
+  organization, repository, operatorId, kind, anonymous, workspace = false, ...fileNavigation
+}: GitFileNavigation & {
   organization: string
   repository: string
   operatorId?: string
   anonymous?: boolean
+  workspace?: boolean
   kind: Exclude<LibraryRepoBackendKind, 'DATABASE'>
 }) {
   const { t } = useI18n()
   const target = useMemo(() => ({ org: organization, repo: repository, operatorId, anonymous }), [organization, repository, operatorId, anonymous])
-  if (kind === 'CLOUDFLARE_ARTIFACTS') return <GitRepositoryView target={target} />
+  if (kind === 'CLOUDFLARE_ARTIFACTS') return <GitRepositoryView target={target} {...fileNavigation} />
+
+  if (workspace) {
+    return (
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <RepositoryDataHeader title={repository} organization={organization} repository={repository} backendKind={kind} />
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4">
+          <DatasetRepository target={target} openRows />
+        </div>
+      </main>
+    )
+  }
 
   return (
     <main className="min-h-0 min-w-0 flex-1 overflow-auto bg-background">
@@ -54,12 +69,15 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
   )
 }
 
-function DatasetRepository({ target }: { target: LibraryRepoTarget }) {
+function DatasetRepository({ target, openRows = false }: { target: LibraryRepoTarget; openRows?: boolean }) {
   const { t, formatCount } = useI18n()
   const [dataset, setDataset] = useState<RepositoryDataset | null>(null)
-  const [preview, setPreview] = useState<RepositoryDatasetPreview | null>(null)
+  const [previewResponse, setPreviewResponse] = useState<
+    { request: number; preview: RepositoryDatasetPreview } | { request: number; error: unknown }
+  >()
   const [loading, setLoading] = useState(true)
-  const [previewing, setPreviewing] = useState(false)
+  const [showRows, setShowRows] = useState(openRows)
+  const [previewRequest, setPreviewRequest] = useState(0)
   const [failure, setFailure] = useState<unknown>(null)
   const [refresh, setRefresh] = useState(0)
 
@@ -72,18 +90,29 @@ function DatasetRepository({ target }: { target: LibraryRepoTarget }) {
     return () => request.abort()
   }, [target, refresh])
 
-  async function showPreview() {
-    setPreviewing(true)
-    setFailure(null)
-    try {
-      setPreview(await previewRepositoryDataset(target))
-    } catch (error) {
-      setFailure(error)
-    } finally {
-      setPreviewing(false)
-    }
+  const canPreview = Boolean(dataset?.sql_dialect)
+  const response = previewResponse?.request === previewRequest ? previewResponse : undefined
+  const previewFailure = response && 'error' in response ? response.error : null
+  const previewing = showRows && canPreview && !response
+  useEffect(() => {
+    if (!previewing) return
+    const request = new AbortController()
+    void previewRepositoryDataset(target, request.signal)
+      .then((preview) => {
+        if (!request.signal.aborted) setPreviewResponse({ request: previewRequest, preview })
+      })
+      .catch((error: unknown) => {
+        if (!request.signal.aborted) setPreviewResponse({ request: previewRequest, error })
+      })
+    return () => request.abort()
+  }, [previewing, previewRequest, target])
+
+  function showPreview() {
+    if (showRows) setPreviewRequest((current) => current + 1)
+    else setShowRows(true)
   }
 
+  const visiblePreview = showRows && response && 'preview' in response ? response.preview : null
   return (
     <section className="min-w-0 space-y-4">
       {failure != null ? (
@@ -101,7 +130,10 @@ function DatasetRepository({ target }: { target: LibraryRepoTarget }) {
         <>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 space-y-2">
-              <h2 className="text-lg font-semibold">{dataset.dataset.name}</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold">{dataset.dataset.name}</h2>
+                {openRows && <Badge variant="neutral">{t('public.readOnly')}</Badge>}
+              </div>
               {dataset.dataset.description ? <p className="text-sm">{dataset.dataset.description}</p> : null}
               <dl className="space-y-1 text-sm text-muted-foreground">
                 <div className="flex flex-wrap gap-x-2"><dt>{t('repoBackend.dataset')}</dt><dd className="break-all font-mono">{dataset.dataset.id}</dd></div>
@@ -111,17 +143,23 @@ function DatasetRepository({ target }: { target: LibraryRepoTarget }) {
                 ) : null}
               </dl>
             </div>
-            {dataset.sql_dialect ? (
-              <Button type="button" onClick={() => void showPreview()} disabled={previewing}>
-                {t(previewing ? 'common.loading' : 'repoBackend.previewRows')}
+            {canPreview && (showRows && !previewFailure ? (
+              <Button type="button" size="sm" variant="secondary" onClick={() => setShowRows(false)}>
+                {t('viewSettings.properties')}
               </Button>
-            ) : null}
+            ) : (
+              <Button type="button" size="sm" onClick={showPreview}>
+                {t('repoBackend.previewRows')}
+              </Button>
+            ))}
           </div>
+          {previewFailure != null && <p role="alert" className="text-sm text-destructive">{repositoryBackendError(previewFailure, t)}</p>}
+          {showRows && previewing && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
           <div className="overflow-x-auto rounded-lg border border-border">
-            {preview ? (
+            {visiblePreview ? (
               <table className="w-full text-left text-sm">
-                <thead><tr>{preview.schema.columns.map((column) => <th key={column.name} scope="col" className="bg-surface px-3 py-2">{column.name}</th>)}</tr></thead>
-                <tbody>{preview.rows.map((row, index) => (
+                <thead><tr>{visiblePreview.schema.columns.map((column) => <th key={column.name} scope="col" className="bg-surface px-3 py-2">{column.name}</th>)}</tr></thead>
+                <tbody>{visiblePreview.rows.map((row, index) => (
                   <tr key={index} className="border-t border-border">
                     {row.map((value, cell) => <td key={cell} className="max-w-md break-words px-3 py-2 align-top">
                       {value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value)}
@@ -144,8 +182,8 @@ function DatasetRepository({ target }: { target: LibraryRepoTarget }) {
               </table>
             )}
           </div>
-          {preview?.truncated ? <p className="text-sm text-muted-foreground">{t('repoBackend.previewLimit')}</p> : null}
-          {preview?.rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('repoBackend.noRows')}</p> : null}
+          {visiblePreview?.truncated ? <p className="text-sm text-muted-foreground">{t('repoBackend.previewLimit')}</p> : null}
+          {visiblePreview?.rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('repoBackend.noRows')}</p> : null}
         </>
       ) : null}
     </section>
