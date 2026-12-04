@@ -13,11 +13,6 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: (...args: unknown[]) => listen(...args),
 }))
 
-vi.mock('@tanstack/react-router', () => ({
-  useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
-    select({ location: { pathname: '/acme/handbook/data' } }),
-}))
-
 const tabs = [
   { label: 'main', title: 'Home', selected: true },
   { label: 'library-tab-1', title: 'acme/handbook · Data', selected: false },
@@ -48,7 +43,7 @@ afterEach(() => {
 describe('WindowTabStrip', () => {
   it('stays out of the layout outside the macOS desktop shell', async () => {
     mockCommands('windows')
-    render(<WindowTabStrip />)
+    render(<WindowTabStrip pathname="/acme/handbook/data" />)
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('app_target_os'))
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
@@ -57,7 +52,7 @@ describe('WindowTabStrip', () => {
 
   it('renders the native tabs and reports the route as the tab title', async () => {
     mockCommands('macos')
-    render(<WindowTabStrip />)
+    render(<WindowTabStrip pathname="/acme/handbook/data" />)
 
     expect(await screen.findByRole('tab', { name: 'Home' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'acme/handbook · Data' })).toBeInTheDocument()
@@ -73,7 +68,7 @@ describe('WindowTabStrip', () => {
 
   it('selects, closes, and creates tabs through the native shell', async () => {
     mockCommands('macos')
-    render(<WindowTabStrip />)
+    render(<WindowTabStrip pathname="/acme/handbook/data" />)
 
     fireEvent.click(await screen.findByRole('tab', { name: 'acme/handbook · Data' }))
     expect(invoke).toHaveBeenCalledWith('activate_window_tab', { label: 'library-tab-1' })
@@ -89,7 +84,7 @@ describe('WindowTabStrip', () => {
     mockCommands('macos')
     render(
       <>
-        <WindowTabStrip />
+        <WindowTabStrip pathname="/acme/handbook/data" />
         <a href="/acme/handbook/docs">Docs</a>
         <a href="https://example.com">External</a>
       </>

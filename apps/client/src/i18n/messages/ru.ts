@@ -5,6 +5,23 @@ import type { LocaleMessages } from '../translate'
  * and `many` plural categories Russian needs and English has no form for.
  */
 export const ru: LocaleMessages = {
+  "local.title": "Локальное рабочее пространство",
+  "local.openFile": "Открыть файл",
+  "local.openFolder": "Открыть папку",
+  "local.openHint": "Откройте файл Markdown или папку на этом устройстве.",
+  "local.cloud": "Library Cloud",
+  "local.search": "Поиск заметок",
+  "local.notes": "Заметки",
+  "local.noResults": "Подходящих заметок нет.",
+  "local.empty": "Пока нет заметок Markdown.",
+  "local.selectNote": "Выберите заметку, чтобы прочитать её.",
+  "local.invalidPath": "Укажите относительный путь к файлу Markdown, например notes/today.md.",
+  "local.missing": "Файл или папка не найдены.",
+  "local.tooLarge": "Размер файла Markdown не должен превышать 8 МиБ.",
+  "local.invalidEncoding": "Этот файл не является Markdown в UTF-8.",
+  "local.invalidManifest": "Не удалось загрузить library.yaml. Укажите в root существующую папку репозитория.",
+  "local.folderChanged": "Рабочее пространство изменилось в другом окне. Откройте папку снова.",
+  "local.unavailable": "Не удалось получить доступ к локальному рабочему пространству.",
   "repoBackend.removeFromLibrary": "Удалите {path} из Library. Управляйте исходными данными на сервере.",
   "repoBackend.label": "Серверная часть",
   "repoBackend.DATABASE": "База данных Library",

@@ -18,7 +18,7 @@ Organization
 | --- | --- | --- | --- |
 | [`apps/api`](apps/api) | library-api | Rust (axum) API。REST / GraphQL / MCP を提供する v1 / v2 共通バックエンド | AWS Lambda |
 | [`apps/client`](apps/client/README.md) | library v2 | React 19 + Tauri v2 のクライアント。desktop / web / mobile シェルはすべてこれ（コード内の別名は "Photon"） | Cloudflare Pages |
-| [`apps/cli`](apps/cli/README.md) | library CLI | 端末と自動化から Library を操作する Rust CLI。バイナリ名は `library` | ローカルビルド |
+| [`apps/cli`](apps/cli/README.md) | library CLI | 端末と自動化から Library を操作する Rust CLI。バイナリ名は `library` と `ly` | ローカルビルド |
 | [`apps/web`](apps/web/README.md) | library web (v1) | Vite + React 18 の旧クライアント | Cloudflare Pages |
 | [`apps/user-guide`](apps/user-guide/README.md) | — | 利用者向けドキュメントサイト。API の OpenAPI / GraphQL schema を読んで生成する | Cloudflare Pages |
 | [`packages/`](packages) | — | database-manager をはじめとする Rust の共有クレート群 | — |
@@ -66,6 +66,14 @@ library --json repo list <org>
 ```
 
 詳細は [apps/cli/README.md](apps/cli/README.md)。
+
+## ローカルワークスペース
+
+デスクトップ版は起動するとローカルワークスペースを表示します。端末上の Markdown ファイルやフォルダを選ぶだけで、サインインやネット接続なしで閲覧できます。
+
+リポジトリの `library.yaml` で Markdown のルートを指定できます。このリポジトリの設定は `root: docs` です。リポジトリ内で `ly list` や `ly read specs/index.md` を実行するか、`ly mcp serve` で MCP クライアントにつなぎます。デスクトップ版の「フォルダを開く」でリポジトリを選んだ場合も同じ設定が適用されます。
+
+CLI コマンドと MCP の設定例は [ローカルワークスペースの使い方](apps/cli/README.md#ローカルワークスペース) を参照してください。
 
 ## Claude Code / Codex プラグイン
 

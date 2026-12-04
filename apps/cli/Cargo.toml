@@ -4,10 +4,15 @@ version = "0.1.0"
 edition = "2021"
 license.workspace = true
 description = "Command line client for the Library REST API and MCP server"
+default-run = "library"
 
 [[bin]]
 name = "library"
 path = "src/main.rs"
+
+[[bin]]
+name = "ly"
+path = "src/bin/ly.rs"
 
 [dependencies]
 anyhow = { workspace = true }
@@ -35,6 +40,8 @@ calamine = "0.36"
 chrono = { workspace = true }
 futures = { workspace = true }
 ingredient_notation = { path = "../../packages/ingredient_notation" }
+library-local-workspace = { path = "../../packages/local_workspace" }
+rmcp = { version = "3.11.0", default-features = false, features = ["macros", "server", "transport-io"] }
 sha2 = { workspace = true }
 ulid = { workspace = true }
 url = { workspace = true }

@@ -1,5 +1,5 @@
 import { Badge, Button, Input, Label, Separator } from '@tachyon-sdk/native-ui'
-import { GitBranch, LoaderCircle, LockKeyhole, Network } from 'lucide-react'
+import { FolderOpen, GitBranch, LoaderCircle, LockKeyhole, Network } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import libraryAppIcon from '../assets/brand/library-logo/app-icon.svg'
 import {
@@ -9,6 +9,7 @@ import {
   type AuthTokens,
 } from '../lib/auth'
 import { useI18n } from '../i18n'
+import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
 
 interface AuthGateProps {
   children: ReactNode
@@ -208,6 +209,12 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
                 {busy ? t('auth.signingIn') : t('auth.signIn')}
               </Button>
             </form>
+          )}
+
+          {supportsLocalWorkspace() && (
+            <Button asChild variant="secondary" className="mt-3 w-full">
+              <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>
+            </Button>
           )}
 
           {developmentTokenSignInEnabled && !checkingSession && (

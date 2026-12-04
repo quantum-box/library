@@ -1,10 +1,4 @@
-//! `library mcp` — talk to the Library MCP server, and set up clients
-//! that will.
-//!
-//! Library's MCP server is remote: it lives at `/mcp` on the API rather
-//! than being spawned as a subprocess. These commands let an operator
-//! see exactly what an agent will see, and print the client
-//! configuration that points an agent at it.
+//! MCP subcommands for the repository's files and the Library API.
 
 use anyhow::Result;
 use clap::{Subcommand, ValueEnum};
@@ -27,6 +21,14 @@ pub enum McpTransport {
 
 #[derive(Subcommand)]
 pub enum McpCommand {
+    /// Serve the Markdown workspace to an MCP client over stdin and stdout
+    Serve,
+    #[command(flatten)]
+    Remote(RemoteMcpCommand),
+}
+
+#[derive(Subcommand)]
+pub enum RemoteMcpCommand {
     /// Show the server info the MCP handshake returns
     Info,
     /// List the tools the server offers for the current credentials
@@ -63,12 +65,12 @@ pub enum McpCommand {
 }
 
 pub async fn run(
-    command: McpCommand,
+    command: RemoteMcpCommand,
     client: &LibraryClient,
     format: Format,
 ) -> Result<()> {
     match command {
-        McpCommand::Info => {
+        RemoteMcpCommand::Info => {
             let result = client
                 .mcp_rpc(
                     "initialize",
@@ -85,12 +87,12 @@ pub async fn run(
             render_info(&result, format);
             Ok(())
         }
-        McpCommand::Tools => {
+        RemoteMcpCommand::Tools => {
             let result = client.mcp_rpc("tools/list", None).await?;
             render_tools(&result, client.has_mcp_credential(), format);
             Ok(())
         }
-        McpCommand::Call {
+        RemoteMcpCommand::Call {
             name,
             args,
             json_args,
@@ -109,7 +111,7 @@ pub async fn run(
             render_tool_result(&result, format);
             Ok(())
         }
-        McpCommand::Config {
+        RemoteMcpCommand::Config {
             transport,
             name,
             no_key,

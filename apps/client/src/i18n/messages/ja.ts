@@ -5,6 +5,23 @@ import type { LocaleMessages } from '../translate'
  * text differs. `src/i18n/catalogs.test.ts` fails if the two drift apart.
  */
 export const ja: LocaleMessages = {
+  "local.title": "ローカルワークスペース",
+  "local.openFile": "ファイルを開く",
+  "local.openFolder": "フォルダを開く",
+  "local.openHint": "この端末にある Markdown ファイルやフォルダを開いて読むことができます。",
+  "local.cloud": "Library クラウド",
+  "local.search": "ノートを検索",
+  "local.notes": "ノート",
+  "local.noResults": "一致するノートがありません。",
+  "local.empty": "Markdown ノートがありません。",
+  "local.selectNote": "読むノートを選択してください。",
+  "local.invalidPath": "notes/today.md のように Markdown ファイルの相対パスを入力してください。",
+  "local.missing": "ファイルまたはフォルダが見つかりません。",
+  "local.tooLarge": "Markdown ファイルの上限は 8 MiB です。",
+  "local.invalidEncoding": "このファイルは UTF-8 の Markdown ではありません。",
+  "local.invalidManifest": "library.yaml を読み込めません。root にリポジトリ内の既存のフォルダを指定してください。",
+  "local.folderChanged": "別のウィンドウでワークスペースが切り替わりました。フォルダを開き直してください。",
+  "local.unavailable": "ローカルワークスペースにアクセスできません。",
   "repoBackend.removeFromLibrary": "{path} を Library から削除します。元データはバックエンドで管理します。",
   "repoBackend.label": "バックエンド",
   "repoBackend.DATABASE": "Library データベース",

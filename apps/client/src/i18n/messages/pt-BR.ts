@@ -2,6 +2,23 @@ import type { LocaleMessages } from '../translate'
 
 /** Brazilian Portuguese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ptBR: LocaleMessages = {
+  "local.title": "Espaço de trabalho local",
+  "local.openFile": "Abrir arquivo",
+  "local.openFolder": "Abrir pasta",
+  "local.openHint": "Abra um arquivo Markdown ou uma pasta neste dispositivo.",
+  "local.cloud": "Library Cloud",
+  "local.search": "Buscar notas",
+  "local.notes": "Notas",
+  "local.noResults": "Nenhuma nota encontrada.",
+  "local.empty": "Ainda não há notas em Markdown.",
+  "local.selectNote": "Escolha uma nota para ler.",
+  "local.invalidPath": "Use um caminho Markdown relativo, como notes/today.md.",
+  "local.missing": "O arquivo ou a pasta não foi encontrado.",
+  "local.tooLarge": "Arquivos Markdown podem ter até 8 MiB.",
+  "local.invalidEncoding": "Este arquivo não é Markdown em UTF-8.",
+  "local.invalidManifest": "Não foi possível carregar library.yaml. Em root, indique uma pasta existente no repositório.",
+  "local.folderChanged": "O espaço de trabalho mudou em outra janela. Abra a pasta novamente.",
+  "local.unavailable": "Não foi possível acessar o espaço de trabalho local.",
   "repoBackend.removeFromLibrary": "Remova {path} do Library. Gerencie os dados de origem no backend.",
   "repoBackend.label": "Backend",
   "repoBackend.DATABASE": "Banco de dados do Library",

@@ -1,18 +1,58 @@
 # Library CLI
 
-Library の org / repo / data / property / source を端末と自動化から操作する CLI です。バイナリ名は `library`。
+Library の org / repo / data / property / source を端末と自動化から操作する CLI です。`library` と短縮名の `ly` で同じコマンドを使えます。
 
 human が触る運用コマンドであると同時に、coding agent が Library を読み書きするための実行系でもあります。後者を想定しているため、出力は `--json` で機械可読にでき、対話が必要な操作は非対話環境では黙って進まず失敗します。
 
-通信先は library-api の REST / GraphQL / MCP endpoint です。DB へ直接触ることはなく、権限は API 側の policy check にそのまま従います。
+`library list`、`search`、`read`、`write` は端末上の Markdown を扱います。クラウドコマンドは library-api の REST / GraphQL / MCP endpoint に接続し、API 側の権限に従います。
 
 ## インストール
 
 ```bash
-cargo build -p library-cli --release
+cargo install --path apps/cli --locked
 ```
 
-`target/release/library` が生成されます。
+`library` と `ly` が Cargo の `bin` ディレクトリにインストールされます。ビルドだけ行う場合は `cargo build -p library-cli --release` で `target/release/` に両方のバイナリが生成されます。
+
+## ローカルワークスペース
+
+各リポジトリのルートに `library.yaml` を置き、読む Markdown フォルダを `root` に指定します。パスは設定ファイルからの相対パスです。リポジトリ全体を使う場合は `root: .` を指定します。
+
+```yaml
+root: docs
+```
+
+リポジトリ内でコマンドを実行すると、現在のディレクトリから Git のルートまで探して最も近い `library.yaml` を読み込みます。コマンドに渡す Markdown のパスは `root` からの相対パスです。認証や API サーバーは不要です。
+
+```bash
+ly list
+ly search '今日のメモ'
+ly write '日誌/今日.md' --markdown '# 今日のメモ'
+ly --json read '日誌/今日.md'
+```
+
+任意の場所から開く場合は `ly --workspace /path/to/repo list` のようにフォルダを指定します。そのフォルダに `library.yaml` があれば設定が適用されます。設定のないフォルダはそのまま指定できます。
+
+`write` は `--markdown @file.md` や `--markdown @-` も受け付けます。既存ノートを更新するときは、`read --json` が返す `revision` を `write --revision <revision>` で渡します。読み込み後に他のエディタで内容が変わっていれば、保存は競合エラーになります。
+
+フォルダ階層と Markdown 本文（YAML frontmatter を含む）はそのまま保存されます。対象は UTF-8 の `.md` ファイルで、本文の上限は 8 MiB です。ドットから始まるファイル・フォルダとシンボリックリンクは対象外です。Library は書き込みの調停にフォルダ直下の `.library-lock` を使います。
+
+### ローカル MCP
+
+リポジトリ内で `ly mcp serve` を起動します。stdio 対応クライアントの設定にはバイナリとリポジトリの絶対パスを指定できます。
+
+```json
+{
+  "mcpServers": {
+    "library-local": {
+      "command": "/absolute/path/to/ly",
+      "args": ["--workspace", "/absolute/path/to/repo", "mcp", "serve"]
+    }
+  }
+}
+```
+
+`list_notes` と `search_notes` は、続きがあれば `next_offset` を返します。次の呼び出しの `offset` に渡してください。`read_note` で返った `revision` は `write_note` で同じファイルを更新するときに使います。
 
 ## 認証
 
@@ -148,7 +188,7 @@ library data upsert acme/artifacts data_01k4qz3v8m2x7h9d1c5n6p8r0t \
 
 ## MCP
 
-`library mcp` は MCP server を client 無しで直接叩けます。
+`library mcp tools` や `library mcp call` で Library API の MCP server を直接呼べます。端末上の Markdown を提供するには [ローカル MCP](#ローカル-mcp) の `library mcp serve` を使います。
 
 ```bash
 library mcp tools

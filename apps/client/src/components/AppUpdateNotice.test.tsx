@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppUpdateNotice } from './AppUpdateNotice'
 import { requestUpdateCheck } from '../lib/appUpdate'
@@ -86,6 +86,22 @@ describe('AppUpdateNotice', () => {
     await waitFor(() => expect(menuListener).not.toBeNull())
     menuListener!()
 
+    await screen.findByText('Library is up to date')
+  })
+
+  it('keeps the local reader offline until a manual check', async () => {
+    pretendDesktopBuild()
+    check.mockResolvedValue(null)
+    vi.useFakeTimers()
+    try {
+      render(<AppUpdateNotice automatic={false} />)
+      await act(() => vi.advanceTimersByTimeAsync(6000))
+      expect(check).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+
+    requestUpdateCheck()
     await screen.findByText('Library is up to date')
   })
 })

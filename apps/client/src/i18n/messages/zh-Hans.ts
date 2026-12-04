@@ -2,6 +2,23 @@ import type { LocaleMessages } from '../translate'
 
 /** Simplified Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHans: LocaleMessages = {
+  "local.title": "本地工作区",
+  "local.openFile": "打开文件",
+  "local.openFolder": "打开文件夹",
+  "local.openHint": "打开此设备上的 Markdown 文件或文件夹。",
+  "local.cloud": "Library 云端",
+  "local.search": "搜索笔记",
+  "local.notes": "笔记",
+  "local.noResults": "没有匹配的笔记。",
+  "local.empty": "还没有 Markdown 笔记。",
+  "local.selectNote": "请选择一条笔记阅读。",
+  "local.invalidPath": "请使用 notes/today.md 之类的 Markdown 相对路径。",
+  "local.missing": "找不到文件或文件夹。",
+  "local.tooLarge": "Markdown 文件最大为 8 MiB。",
+  "local.invalidEncoding": "此文件不是 UTF-8 Markdown。",
+  "local.invalidManifest": "无法加载 library.yaml。请将 root 设置为仓库中已有的文件夹。",
+  "local.folderChanged": "另一个窗口已切换工作区，请重新打开文件夹。",
+  "local.unavailable": "无法访问本地工作区。",
   "repoBackend.removeFromLibrary": "从 Library 移除 {path}。请在后端管理源数据。",
   "repoBackend.label": "后端",
   "repoBackend.DATABASE": "Library 数据库",

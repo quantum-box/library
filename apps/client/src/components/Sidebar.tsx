@@ -41,6 +41,7 @@ import {
   Cloud,
   Copy,
   FolderGit2,
+  FolderOpen,
   Home,
   Loader2,
   LogOut,
@@ -87,6 +88,7 @@ import { CreateRepositoryDialog } from './CreateRepositoryDialog'
 import type { LibraryRepoBackendInput } from '../lib/recordsApi'
 import { OPEN_CREATE_REPOSITORY_EVENT, openCommandPalette } from '../lib/ui/workspaceEvents'
 import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
+import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
@@ -212,6 +214,11 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
         <DropdownMenuSeparator />
         <LanguageMenuSection />
         <DropdownMenuSeparator />
+        {supportsLocalWorkspace() && (
+          <DropdownMenuItem asChild>
+            <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>
+          </DropdownMenuItem>
+        )}
         {isDesktopApp() && (
           <DropdownMenuItem data-testid="account-check-updates" onSelect={requestUpdateCheck}>
             <RefreshCw aria-hidden="true" />

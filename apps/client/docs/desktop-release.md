@@ -124,8 +124,8 @@ repository secret. Both halves must ship together.
 ## Client behaviour
 
 `src/lib/appUpdate.ts` and `src/components/AppUpdateNotice.tsx` implement the flow:
-a background check five seconds after launch, plus a manual "Check for updates"
-entry in the account menu. On macOS the same check also sits in the native menu
+a background check five seconds after opening Library Cloud, plus a manual "Check for updates"
+entry in the account menu. The local workspace starts without a background check. On macOS the same check also sits in the native menu
 bar under `Library ▸ Check for Updates…`; `src-tauri/src/macos_menu.rs`
 builds that item and emits `library-check-for-updates` to the front tab, which
 `listenForMenuUpdateCheck()` bridges onto the in-app path. When an update exists

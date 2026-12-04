@@ -2,6 +2,23 @@ import type { LocaleMessages } from '../translate'
 
 /** Korean catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ko: LocaleMessages = {
+  "local.title": "로컬 작업 공간",
+  "local.openFile": "파일 열기",
+  "local.openFolder": "폴더 열기",
+  "local.openHint": "이 기기에서 Markdown 파일이나 폴더를 열어 보세요.",
+  "local.cloud": "Library 클라우드",
+  "local.search": "노트 검색",
+  "local.notes": "노트",
+  "local.noResults": "일치하는 노트가 없습니다.",
+  "local.empty": "아직 Markdown 노트가 없습니다.",
+  "local.selectNote": "읽을 노트를 선택하세요.",
+  "local.invalidPath": "notes/today.md 같은 Markdown 상대 경로를 사용하세요.",
+  "local.missing": "파일 또는 폴더를 찾을 수 없습니다.",
+  "local.tooLarge": "Markdown 파일은 최대 8 MiB까지 지원됩니다.",
+  "local.invalidEncoding": "이 파일은 UTF-8 Markdown이 아닙니다.",
+  "local.invalidManifest": "library.yaml을 불러올 수 없습니다. root에 저장소 내의 기존 폴더를 지정하세요.",
+  "local.folderChanged": "다른 창에서 작업 공간이 변경되었습니다. 폴더를 다시 열어 주세요.",
+  "local.unavailable": "로컬 작업 공간에 접근할 수 없습니다.",
   "repoBackend.removeFromLibrary": "Library에서 {path}을(를) 삭제합니다. 원본 데이터는 백엔드에서 관리하세요.",
   "repoBackend.label": "백엔드",
   "repoBackend.DATABASE": "Library 데이터베이스",
