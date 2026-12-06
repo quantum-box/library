@@ -7,6 +7,7 @@ const NAV = [
   { to: '/api-keys', label: 'API キーの発行と失効' },
   { to: '/rest', label: 'REST API' },
   { to: '/graphql', label: 'GraphQL API' },
+  { to: '/cli', label: 'CLI' },
 ]
 
 const EXTERNAL = [

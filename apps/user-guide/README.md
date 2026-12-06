@@ -49,7 +49,7 @@ src/lib/openapi.ts         OpenAPI ドキュメントの取得と整形
 src/lib/graphql-schema.ts  SDL の取得と Query/Mutation の抽出
 src/lib/use-async.ts       loading / error / data の 3 状態
 src/components/            レイアウトと表示部品
-src/pages/                 4 ページ分の本文
+src/pages/                 5 ページ分の本文
 ```
 
 ルーティングは react-router の SPA です。`public/_redirects` が全パスを
