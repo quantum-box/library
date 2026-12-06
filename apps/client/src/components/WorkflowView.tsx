@@ -1121,7 +1121,7 @@ export function WorkflowView({
             onInit={setReactFlowInstance}
             fitView
             fitViewOptions={{ padding: 0.25 }}
-            minZoom={0.35}
+            minZoom={0.05}
             maxZoom={1.6}
           >
             <Background

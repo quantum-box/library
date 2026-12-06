@@ -70,11 +70,25 @@ export function layoutWorkflowNodes(nodes: { id: string }[], edges: Pick<Edge, '
     }
   }
   const cycleDepth = visited.size ? Math.max(...[...visited].map((id) => depth.get(id)!)) + 1 : 0
-  const rows = new Map<number, number>()
+  const layerOf = (id: string) => (visited.has(id) ? depth.get(id)! : cycleDepth)
+  // A layer taller than about the square root of the graph wraps into extra
+  // columns, so hundreds of roots or unlinked nodes do not form one tall strip.
+  const maxRows = Math.max(8, Math.ceil(Math.sqrt(nodes.length)))
+  const layerSizes = new Map<number, number>()
+  for (const { id } of nodes) layerSizes.set(layerOf(id), (layerSizes.get(layerOf(id)) ?? 0) + 1)
+  const firstColumn = new Map<number, number>()
+  let nextColumn = 0
+  for (const layer of [...layerSizes.keys()].sort((a, b) => a - b)) {
+    firstColumn.set(layer, nextColumn)
+    nextColumn += Math.ceil(layerSizes.get(layer)! / maxRows)
+  }
+  const placed = new Map<number, number>()
   return new Map(nodes.map(({ id }) => {
-    const column = visited.has(id) ? depth.get(id)! : cycleDepth
-    const row = rows.get(column) ?? 0
-    rows.set(column, row + 1)
+    const layer = layerOf(id)
+    const index = placed.get(layer) ?? 0
+    placed.set(layer, index + 1)
+    const column = firstColumn.get(layer)! + Math.floor(index / maxRows)
+    const row = index % maxRows
     return [id, { x: 80 + column * 340, y: 80 + row * rowHeight }]
   }))
 }
