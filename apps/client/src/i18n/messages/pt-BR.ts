@@ -530,6 +530,7 @@ export const ptBR: LocaleMessages = {
   'workflow.searchLibraryData': 'Buscar nos dados do Library',
   'workflow.searchItems': 'Buscar itens',
   'workflow.showingRange': 'Mostrando {from}-{to} de {total} itens correspondentes',
+  'workflow.addAll': 'Adicionar todos os itens correspondentes ({count})',
   'workflow.noItems': 'Ainda não há itens nesta base de dados.',
   'workflow.noMatchingItems': 'Nenhum item corresponde a esta busca.',
   'workflow.previousPage': 'Página anterior dos dados do Library',

@@ -586,6 +586,7 @@ export const en = {
   'workflow.searchLibraryData': 'Search Library data',
   'workflow.searchItems': 'Search items',
   'workflow.showingRange': 'Showing {from}-{to} of {total} matching items',
+  'workflow.addAll': 'Add all matching data ({count})',
   'workflow.noItems': 'No items in this database yet.',
   'workflow.noMatchingItems': 'No items match this search.',
   'workflow.previousPage': 'Previous Library data page',

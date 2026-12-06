@@ -533,6 +533,7 @@ export const ja: LocaleMessages = {
   'workflow.searchLibraryData': 'Library データを検索',
   'workflow.searchItems': '項目を検索',
   'workflow.showingRange': '該当 {total} 件のうち {from}〜{to} 件を表示',
+  'workflow.addAll': '該当する Data をすべて追加（{count} 件）',
   'workflow.noItems': 'このデータベースにはまだ項目がありません。',
   'workflow.noMatchingItems': '検索条件に一致する項目がありません。',
   'workflow.previousPage': 'Library データの前のページ',

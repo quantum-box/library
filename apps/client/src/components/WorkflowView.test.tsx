@@ -359,4 +359,29 @@ describe('WorkflowView', () => {
     expect(remove).not.toHaveBeenCalled()
   })
 
+  it('adds every matching record that is not on the canvas yet, with its relation edges', async () => {
+    const first = record('one', 'First decision')
+    const second = record('two', 'Second decision')
+    const third = record('three', 'Unrelated note')
+    workflowMocks.canvas = {
+      databaseId: 'bulk', selectedTemplateId: 'business-flow',
+      nodes: [{ id: 'node-one', recordId: 'one', templateId: 'business-flow', position: { x: 0, y: 0 } }],
+      edges: [], updatedAt: '',
+    }
+    render(<WorkflowView databaseId="bulk" records={[first, second, third]} repositoryId="repo"
+      properties={[{ id: 'related', name: 'Related', typ: 'Relation', meta: { databaseId: 'repo' } }]}
+      items={[{ id: second.id, name: second.title, propertyData: [{ propertyId: 'related', value: { dataIds: [first.id] } }] }]} />)
+    await screen.findByTestId('mock-workflow-node-node-one')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Connections' }), { target: { value: 'related' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Library data' }), { target: { value: 'decision' } })
+
+    const addAll = screen.getByTestId('workflow-add-all-records')
+    expect(addAll).toHaveTextContent('Add all matching data (1)')
+    fireEvent.click(addAll)
+
+    await waitFor(() => expect(workflowMocks.flowProps?.nodes.map((node) => node.data.recordId)).toEqual(['one', 'two']))
+    expect(workflowMocks.flowProps?.edges.some((edge) => edge.id.startsWith('relation:related:'))).toBe(true)
+    expect(screen.getByTestId('workflow-add-all-records')).toBeDisabled()
+  })
+
 })

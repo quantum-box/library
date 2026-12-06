@@ -530,6 +530,7 @@ export const zhHans: LocaleMessages = {
   'workflow.searchLibraryData': '搜索 Library 数据',
   'workflow.searchItems': '搜索条目',
   'workflow.showingRange': '共 {total} 个匹配条目，显示第 {from}–{to} 个',
+  'workflow.addAll': '添加所有匹配条目（{count} 个）',
   'workflow.noItems': '该数据库中还没有条目。',
   'workflow.noMatchingItems': '没有符合此搜索的条目。',
   'workflow.previousPage': 'Library 数据上一页',
