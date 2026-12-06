@@ -1,5 +1,5 @@
 import { Button, Input } from '@tachyon-sdk/native-ui'
-import { Cloud, FileText, FolderOpen, RefreshCw, Search } from 'lucide-react'
+import { FileText, FolderOpen, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useI18n, type MessageKey } from '../../i18n'
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../lib/desktop/localWorkspace'
 import { MarkdownRenderer } from '../chat/MarkdownRenderer'
 import { WindowTabStrip } from './WindowTabStrip'
+import { WorkspaceModeSwitch } from './WorkspaceModeSwitch'
 
 const errors = new Map<unknown, MessageKey>([
   ['invalid_path', 'local.invalidPath'],
@@ -123,9 +124,7 @@ export function LocalWorkspace() {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {hasSelection && openActions}
-            <Button size="sm" variant="ghost" asChild>
-              <a href="/home"><Cloud aria-hidden="true" />{t('local.cloud')}</a>
-            </Button>
+            <WorkspaceModeSwitch current="local" className="w-48" />
           </div>
         </header>
 

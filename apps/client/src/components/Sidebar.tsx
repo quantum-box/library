@@ -89,6 +89,7 @@ import type { LibraryRepoBackendInput } from '../lib/recordsApi'
 import { OPEN_CREATE_REPOSITORY_EVENT, openCommandPalette } from '../lib/ui/workspaceEvents'
 import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
 import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
+import { WorkspaceModeSwitch } from './desktop/WorkspaceModeSwitch'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
@@ -1002,6 +1003,8 @@ export function Sidebar() {
               </div>
             </>
           )}
+
+          {expanded && <WorkspaceModeSwitch current="cloud" className="mx-1.5 mt-1.5" />}
 
           <TenantWorkspaceSwitcher />
 
