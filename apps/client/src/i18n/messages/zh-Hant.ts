@@ -527,6 +527,7 @@ export const zhHant: LocaleMessages = {
   'workflow.searchLibraryData': '搜尋 Library 資料',
   'workflow.searchItems': '搜尋項目',
   'workflow.showingRange': '共 {total} 個相符項目，顯示第 {from}–{to} 個',
+  'workflow.addAll': '新增所有相符項目（{count} 個）',
   'workflow.noItems': '此資料庫尚無項目。',
   'workflow.noMatchingItems': '沒有符合此搜尋的項目。',
   'workflow.previousPage': 'Library 資料上一頁',

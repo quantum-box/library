@@ -527,6 +527,7 @@ export const it: LocaleMessages = {
   'workflow.searchLibraryData': 'Cerca nei dati di Library',
   'workflow.searchItems': 'Cerca elementi',
   'workflow.showingRange': 'Da {from} a {to} di {total} elementi corrispondenti',
+  'workflow.addAll': 'Aggiungi tutti gli elementi corrispondenti ({count})',
   'workflow.noItems': 'In questo database non ci sono ancora elementi.',
   'workflow.noMatchingItems': 'Nessun elemento corrisponde a questa ricerca.',
   'workflow.previousPage': 'Pagina precedente dei dati di Library',

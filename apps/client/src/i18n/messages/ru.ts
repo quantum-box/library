@@ -538,6 +538,7 @@ export const ru: LocaleMessages = {
   'workflow.searchLibraryData': 'Поиск по данным Library',
   'workflow.searchItems': 'Поиск элементов',
   'workflow.showingRange': 'Показаны {from}–{to} из {total} подходящих элементов',
+  'workflow.addAll': 'Добавить все подходящие элементы ({count})',
   'workflow.noItems': 'В этой базе данных пока нет элементов.',
   'workflow.noMatchingItems': 'Ни один элемент не подходит под этот запрос.',
   'workflow.previousPage': 'Предыдущая страница данных Library',

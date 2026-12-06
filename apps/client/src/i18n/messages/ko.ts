@@ -527,6 +527,7 @@ export const ko: LocaleMessages = {
   'workflow.searchLibraryData': 'Library 데이터 검색',
   'workflow.searchItems': '항목 검색',
   'workflow.showingRange': '일치 항목 {total}개 중 {from}–{to}개 표시',
+  'workflow.addAll': '일치 항목 모두 추가 ({count}개)',
   'workflow.noItems': '이 데이터베이스에는 아직 항목이 없습니다.',
   'workflow.noMatchingItems': '이 검색과 일치하는 항목이 없습니다.',
   'workflow.previousPage': 'Library 데이터 이전 페이지',
