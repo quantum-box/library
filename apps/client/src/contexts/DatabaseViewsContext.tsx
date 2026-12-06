@@ -10,6 +10,7 @@ import {
 } from 'react'
 import * as Y from 'yjs'
 import { useWorkspaceDatabases } from './DatabasesContext'
+import { setIfChanged } from '../lib/yjs/setIfChanged'
 import {
   databaseViewsArray,
   initialSyncReady,
@@ -229,7 +230,7 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
       ydoc.transact(() => {
         if (view.type === 'workflow') {
           const canvas = workflowCanvasesMap.get(view.workflowCanvasKey)
-          if (canvas) workflowCanvasesMap.set(nextView.workflowCanvasKey, canvas)
+          if (canvas) setIfChanged(workflowCanvasesMap, nextView.workflowCanvasKey, canvas)
         }
         upsertYDatabaseView(nextView)
       })

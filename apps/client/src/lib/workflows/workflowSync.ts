@@ -1,4 +1,5 @@
 import { normalizeWorkflowSettings, normalizeWorkflowTemplateId, type WorkflowSettings } from './workflowGraph'
+import { setIfChanged } from '../yjs/setIfChanged'
 import { ydoc, workflowCanvasesMap } from '../yjs/yjsProvider'
 import type { PersistedWorkflowCanvasNode, WorkflowCanvas, WorkflowCanvasTemplateId } from './workflowDb'
 import type { Edge } from '@xyflow/react'
@@ -69,7 +70,7 @@ export function saveSyncedWorkflowCanvas(input: {
   }
 
   ydoc.transact(() => {
-    workflowCanvasesMap.set(input.databaseId, JSON.stringify(canvas))
+    setIfChanged(workflowCanvasesMap, input.databaseId, JSON.stringify(canvas))
   }, WORKFLOW_CANVAS_LOCAL_ORIGIN)
 
   getBroadcastChannel()?.postMessage({
@@ -92,7 +93,7 @@ export function subscribeWorkflowCanvases(listener: WorkflowCanvasListener) {
   const broadcastObserver = (event: MessageEvent<WorkflowCanvasBroadcastMessage>) => {
     if (event.data?.type !== 'workflow-canvas-updated') return
     ydoc.transact(() => {
-      workflowCanvasesMap.set(event.data.databaseId, JSON.stringify(event.data.canvas))
+      setIfChanged(workflowCanvasesMap, event.data.databaseId, JSON.stringify(event.data.canvas))
     }, WORKFLOW_CANVAS_LOCAL_ORIGIN)
     listener()
   }
