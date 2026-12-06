@@ -527,6 +527,7 @@ export const de: LocaleMessages = {
   'workflow.searchLibraryData': 'Library-Daten durchsuchen',
   'workflow.searchItems': 'Einträge suchen',
   'workflow.showingRange': '{from}–{to} von {total} passenden Einträgen',
+  'workflow.addAll': 'Alle passenden Einträge hinzufügen ({count})',
   'workflow.noItems': 'In dieser Datenbank gibt es noch keine Einträge.',
   'workflow.noMatchingItems': 'Keine Einträge passen zu dieser Suche.',
   'workflow.previousPage': 'Vorherige Seite der Library-Daten',

@@ -668,6 +668,32 @@ export function WorkflowView({
     [selectedTemplateId]
   )
 
+  // Records that match the current search and are not on the canvas yet.
+  const recordsToAdd = useMemo(() => {
+    const onCanvas = new Set(nodes.map((node) => node.data.recordId))
+    return matchingRecords.filter((record) => !onCanvas.has(record.id))
+  }, [matchingRecords, nodes])
+  const arrangeAfterAdd = useRef(false)
+  const addAllRecords = () => {
+    if (recordsToAdd.length === 0) return
+    hasLocalCanvasChanges.current = true
+    const added = recordsToAdd.map((record) => {
+      nodeSequence.current += 1
+      return createRecordNode(record, selectedTemplateId, { x: 0, y: 0 }, nodeSequence.current)
+    })
+    arrangeAfterAdd.current = true
+    setNodes((current) => [...current, ...added])
+  }
+  // Lay the canvas out once the added nodes and their relation edges exist,
+  // so a bulk add never leaves the nodes stacked at one point.
+  useEffect(() => {
+    if (!arrangeAfterAdd.current) return
+    arrangeAfterAdd.current = false
+    const positions = layoutWorkflowNodes(nodes, allEdges, 220 + settings.visiblePropertyIds.length * 28)
+    setNodes((current) => current.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })))
+    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
+  }, [allEdges, nodes, reactFlowInstance, settings.visiblePropertyIds.length])
+
   const handleDragStart = (event: DragEvent, record: DatabaseRecord) => {
     event.dataTransfer.setData('application/photon-workflow-record', record.id)
     event.dataTransfer.effectAllowed = 'move'
@@ -873,6 +899,15 @@ export function WorkflowView({
               total: matchingRecords.length,
             })}
           </p>
+          <button
+            type="button"
+            data-testid="workflow-add-all-records"
+            className="mt-1 w-full rounded bg-surface-hover px-2 py-1 text-[11px] font-medium text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={!workflowLoaded || recordsToAdd.length === 0}
+            onClick={addAllRecords}
+          >
+            {t('workflow.addAll', { count: recordsToAdd.length })}
+          </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           <div className="flex flex-col gap-1">
@@ -1086,7 +1121,7 @@ export function WorkflowView({
             onInit={setReactFlowInstance}
             fitView
             fitViewOptions={{ padding: 0.25 }}
-            minZoom={0.35}
+            minZoom={0.05}
             maxZoom={1.6}
           >
             <Background

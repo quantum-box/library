@@ -23,6 +23,15 @@ describe('workflow graph', () => {
     expect(positions.get('left')!.y).not.toBe(positions.get('right')!.y)
     expect(layoutWorkflowNodes(nodes, edges)).toEqual(positions)
   })
+  it('wraps a tall layer into extra columns and keeps later layers to its right', () => {
+    const roots = Array.from({ length: 100 }, (_, index) => ({ id: `root-${index}` }))
+    const positions = layoutWorkflowNodes([...roots, { id: 'child' }], [{ source: 'root-0', target: 'child' }])
+    const rootPositions = roots.map((root) => positions.get(root.id)!)
+    const rowsPerColumn = new Set(rootPositions.map((position) => position.y)).size
+    expect(rowsPerColumn).toBe(11)
+    expect(new Set(rootPositions.map((position) => position.x)).size).toBe(Math.ceil(100 / 11))
+    expect(positions.get('child')!.x).toBeGreaterThan(Math.max(...rootPositions.map((position) => position.x)))
+  })
   it('terminates and retains every node for legacy graphs containing a cycle', () => {
     const cyclic = [...edges, { source: 'leaf', target: 'root' }]
     expect(layoutWorkflowNodes(nodes, cyclic).size).toBe(nodes.length)
