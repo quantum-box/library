@@ -2,9 +2,8 @@
  * Bridge to `tauri-plugin-opener` for links that leave the app.
  *
  * The desktop WebView has no browser chrome to put a new tab in, so an anchor
- * with `target="_blank"` simply does nothing there. Every external link routes
- * its click through here instead, which hands the URL to the OS default
- * browser. On the web the anchor keeps its own behaviour untouched.
+ * with `target="_blank"` does nothing there. This hands an http(s) URL to the
+ * OS default browser. On the web the anchor keeps its own behaviour.
  */
 import type { MouseEvent } from 'react'
 import { openUrl } from '@tauri-apps/plugin-opener'

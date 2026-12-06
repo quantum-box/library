@@ -4,6 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import { externalBlankTarget } from './eslint/external-blank-target.js'
 
 export default defineConfig([
   globalIgnores(['dist', '.wrangler', 'storybook-static', 'test-results', 'playwright-report', '**/target/**', 'workers/*/build/**']),
@@ -18,6 +19,16 @@ export default defineConfig([
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,
+    },
+    plugins: {
+      library: {
+        rules: {
+          'external-blank-target': externalBlankTarget,
+        },
+      },
+    },
+    rules: {
+      'library/external-blank-target': 'error',
     },
   },
 ])
