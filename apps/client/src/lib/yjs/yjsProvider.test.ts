@@ -121,6 +121,22 @@ describe('records room connection', () => {
     provider.disconnectWs()
   })
 
+  it('waits for the workspace before joining on a page opened on a public route', async () => {
+    mocks.sync.backend = 'rust-server'
+    window.history.pushState({}, '', '/public/quantumbox/guide')
+    try {
+      const provider = await import('./yjsProvider')
+      window.dispatchEvent(new Event('online'))
+      expect(mocks.sockets).toEqual([])
+
+      provider.startWorkspaceSync()
+      expect(mocks.sockets).toEqual([roomUrl])
+      provider.disconnectWs()
+    } finally {
+      window.history.pushState({}, '', '/')
+    }
+  })
+
   it('connects a Rust server directly, since it has no ticket endpoint', async () => {
     mocks.sync.backend = 'rust-server'
     const provider = await import('./yjsProvider')

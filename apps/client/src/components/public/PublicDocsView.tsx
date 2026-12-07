@@ -397,6 +397,11 @@ function DocsReader({
             <div className="docs-cards">
               {rows.map((item) => articleLink(item, 'docs-card'))}
             </div>
+            {loading && rows.length === 0 && (
+              <p className="docs-muted" aria-hidden="true">
+                {t('common.loading')}
+              </p>
+            )}
             {!loading && !error && rows.length === 0 && (
               <p>
                 {t(
