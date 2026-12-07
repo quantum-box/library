@@ -98,10 +98,12 @@ export function Header({ lang }: { lang: LpLanguage }) {
 			}`}
 		>
 			<div className='mx-auto flex h-14 max-w-6xl items-stretch justify-between gap-6 px-4 sm:px-6 lg:px-8'>
-				<a href={landingPages[lang].path} className='flex items-center gap-2.5' aria-label='Library'>
+				<a href={landingPages[lang].path} className='flex items-center gap-2.5'>
 					<img
-						src='/brand/library-logo-appbar.png'
-						alt='Library'
+						src='/brand/planet-library-logo-header.png'
+						alt='Planet Library'
+						width={348}
+						height={84}
 						className='h-7 w-auto'
 					/>
 					<span className='hidden items-center gap-2.5 md:flex'>

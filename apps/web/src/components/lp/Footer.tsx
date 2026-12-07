@@ -59,7 +59,7 @@ const copy: Record<LpLanguage, FooterContent> = {
 			{ label: 'Terms', href: 'https://quantum-box.com/terms' },
 			{ label: 'Privacy', href: 'https://quantum-box.com/privacy' },
 			{ label: 'Commercial Disclosure', href: 'https://quantum-box.com/legal' },
-			{ label: 'Security', href: '/security' },
+			{ label: 'Security', href: 'https://quantum-box.com/security' },
 		],
 	},
 	ja: {
@@ -96,7 +96,7 @@ const copy: Record<LpLanguage, FooterContent> = {
 			{ label: '利用規約', href: 'https://quantum-box.com/terms' },
 			{ label: 'プライバシー', href: 'https://quantum-box.com/privacy' },
 			{ label: '特定商取引法に基づく表記', href: 'https://quantum-box.com/legal' },
-			{ label: 'セキュリティ', href: '/security' },
+			{ label: 'セキュリティ', href: 'https://quantum-box.com/security' },
 		],
 	},
 }

@@ -6,6 +6,11 @@ import {
 	landingPages,
 	type LpLanguage,
 } from './components/lp/seo'
+import {
+	LIBRARY_APP_URL,
+	LIBRARY_MCP_GUIDE_URL,
+	LIBRARY_USER_GUIDE_URL,
+} from './components/lp/links'
 
 function escapeHtml(value: string) {
 	return value
@@ -15,6 +20,8 @@ function escapeHtml(value: string) {
 }
 
 const siteName = 'Planet Library'
+const logo = `${landingOrigin}/brand/planet-library-logo-512.png`
+const applicationId = `${landingOrigin}/#software`
 const publisher = {
 	'@type': 'Organization',
 	'@id': 'https://quantum-box.com/#organization',
@@ -46,6 +53,22 @@ export function renderLanding(lang: LpLanguage) {
 				publisher: { '@id': publisher['@id'] },
 			},
 			{
+				'@type': 'SoftwareApplication',
+				'@id': applicationId,
+				name: siteName,
+				alternateName: 'Library',
+				url: `${landingOrigin}/`,
+				image: logo,
+				description: page.description,
+				applicationCategory: 'BusinessApplication',
+				applicationSubCategory: 'Knowledge management',
+				operatingSystem: 'Web',
+				inLanguage: landingLanguages,
+				installUrl: LIBRARY_APP_URL,
+				softwareHelp: { '@type': 'CreativeWork', url: LIBRARY_USER_GUIDE_URL },
+				publisher: { '@id': publisher['@id'] },
+			},
+			{
 				'@type': 'WebPage',
 				'@id': url,
 				url,
@@ -53,6 +76,7 @@ export function renderLanding(lang: LpLanguage) {
 				description: page.description,
 				inLanguage: lang,
 				isPartOf: { '@id': `${landingOrigin}/#website` },
+				about: { '@id': applicationId },
 				primaryImageOfPage: { '@type': 'ImageObject', url: image },
 			},
 		],
@@ -64,6 +88,7 @@ export function renderLanding(lang: LpLanguage) {
 			`<title>${title}</title>`,
 			`<meta name="description" content="${description}" />`,
 			'<meta name="robots" content="index, follow, max-image-preview:large" />',
+			'<meta name="theme-color" content="#ffffff" />',
 			`<link rel="canonical" href="${url}" />`,
 			...alternateLinks,
 			`<link rel="alternate" hreflang="x-default" href="${landingOrigin}/" />`,
@@ -89,15 +114,47 @@ export function renderLanding(lang: LpLanguage) {
 }
 
 export function renderSitemap() {
-	const urls = landingLanguages.map(
-		lang =>
-			`  <url><loc>${landingOrigin + landingPages[lang].path}</loc></url>`,
-	)
+	const alternates = [
+		...landingLanguages.map(
+			language =>
+				`    <xhtml:link rel="alternate" hreflang="${language}" href="${landingOrigin + landingPages[language].path}" />`,
+		),
+		`    <xhtml:link rel="alternate" hreflang="x-default" href="${landingOrigin}/" />`,
+	]
+	const urls = landingLanguages.flatMap(lang => [
+		'  <url>',
+		`    <loc>${landingOrigin + landingPages[lang].path}</loc>`,
+		...alternates,
+		'  </url>',
+	])
 	return [
 		'<?xml version="1.0" encoding="UTF-8"?>',
-		'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+		'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
 		...urls,
 		'</urlset>',
+		'',
+	].join('\n')
+}
+
+// A plain-text summary for AI search tools (https://llmstxt.org).
+export function renderLlmsTxt() {
+	return [
+		`# ${siteName}`,
+		'',
+		`> ${landingPages.en.description}`,
+		'',
+		landingPages.ja.description,
+		'',
+		'## Pages',
+		'',
+		`- [Planet Library (日本語)](${landingOrigin}/): ${landingPages.ja.title}`,
+		`- [Planet Library (English)](${landingOrigin}/en/): ${landingPages.en.title}`,
+		'',
+		'## Docs',
+		'',
+		`- [User guide](${LIBRARY_USER_GUIDE_URL}): How to organize and share documents in Library`,
+		`- [MCP setup](${LIBRARY_MCP_GUIDE_URL}): Connect AI tools to Library through MCP`,
+		`- [Sign in](${LIBRARY_APP_URL}): Open the Library app`,
 		'',
 	].join('\n')
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import worker from '../public/_worker.js'
-import { renderLanding, renderSitemap } from './landing-prerender'
+import { renderLanding, renderLlmsTxt, renderSitemap } from './landing-prerender'
 
 const publicOrigin = 'https://planet-library.txcloud.app'
 const pagesOrigin = 'https://deployment.planet-library.pages.dev'
@@ -13,7 +13,9 @@ const indexablePaths = [
   '/',
   '/en/',
   '/sitemap.xml',
+  '/llms.txt',
   '/favicon.ico',
+  '/brand/planet-library-logo-512.png',
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
 ]
@@ -45,6 +47,31 @@ describe('public landing SEO', () => {
     expect(head).toContain(`hreflang="en" href="${publicOrigin}/en/"`)
     expect(head).toContain(`/brand/planet-library-share-${lang}.png`)
     expect(renderSitemap()).toContain(`<loc>${publicOrigin + path}</loc>`)
+  })
+
+  it('describes the product as a SoftwareApplication in JSON-LD', () => {
+    const { head } = renderLanding('ja')
+    const json = head.match(/<script type="application\/ld\+json">(.*)<\/script>/)[1]
+    const graph = JSON.parse(json)['@graph']
+    const app = graph.find(node => node['@type'] === 'SoftwareApplication')
+    expect(app).toMatchObject({ name: 'Planet Library', operatingSystem: 'Web' })
+    expect(app.image).toBe(`${publicOrigin}/brand/planet-library-logo-512.png`)
+    const page = graph.find(node => node['@type'] === 'WebPage')
+    expect(page.about).toEqual({ '@id': app['@id'] })
+  })
+
+  it('lists hreflang alternates for every page in the sitemap', () => {
+    const sitemap = renderSitemap()
+    expect(sitemap).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"')
+    expect(sitemap.match(/hreflang="en"/g)).toHaveLength(2)
+    expect(sitemap.match(/hreflang="x-default"/g)).toHaveLength(2)
+  })
+
+  it('summarizes both pages and the guides in llms.txt', () => {
+    const text = renderLlmsTxt()
+    expect(text).toMatch(/^# Planet Library\n/)
+    expect(text).toContain(`(${publicOrigin}/en/)`)
+    expect(text).toContain('/public/library/userguide/')
   })
 
   it.each(indexablePaths)('replaces Pages preview noindex on the public host for %s', async path => {
