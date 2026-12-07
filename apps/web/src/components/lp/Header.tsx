@@ -98,7 +98,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 			}`}
 		>
 			<div className='mx-auto flex h-14 max-w-6xl items-stretch justify-between gap-6 px-4 sm:px-6 lg:px-8'>
-				<a href={landingPages[lang].path} className='flex items-center gap-2.5'>
+				<a href={landingPages[lang].path} className='flex shrink-0 items-center gap-2.5'>
 					<img
 						src='/brand/planet-library-logo-header.png'
 						alt='Planet Library'
@@ -106,7 +106,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 						height={84}
 						className='h-7 w-auto'
 					/>
-					<span className='hidden items-center gap-2.5 md:flex'>
+					<span className='hidden items-center gap-2.5 whitespace-nowrap md:flex'>
 						<span className='h-4 w-px bg-slate-200' />
 						<span className='font-mono text-[10px] uppercase tracking-[0.25em] text-slate-400'>
 							{t.tagline}
@@ -114,14 +114,14 @@ export function Header({ lang }: { lang: LpLanguage }) {
 					</span>
 				</a>
 
-				<nav className='hidden items-stretch lg:flex'>
+				<nav className='hidden items-stretch xl:flex'>
 					{navOrder.map((key, index) => {
 						const isActive = activeSection === key
 						return (
 							<a
 								key={key}
 								href={`#${key}`}
-								className='group relative flex items-center gap-1.5 px-3'
+								className='group relative flex items-center gap-1.5 whitespace-nowrap px-3'
 							>
 								<span
 									className={`font-mono text-[10px] transition-colors ${
@@ -151,7 +151,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 					})}
 				</nav>
 
-				<div className='hidden items-center gap-4 lg:flex'>
+				<div className='hidden items-center gap-4 whitespace-nowrap xl:flex'>
 					<div className='flex items-center gap-1.5 font-mono text-xs'>
 						{landingLanguages.map((option, index) => (
 							<span key={option} className='flex items-center gap-1.5'>
@@ -192,7 +192,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 					type='button'
 					aria-expanded={mobileMenuOpen}
 					aria-label={lang === 'ja' ? 'メニュー' : 'Menu'}
-					className='inline-flex items-center self-center rounded-md p-2 text-slate-700 transition hover:bg-slate-50 lg:hidden'
+					className='inline-flex items-center self-center rounded-md p-2 text-slate-700 transition hover:bg-slate-50 xl:hidden'
 					onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
 				>
 					{mobileMenuOpen ? (
@@ -204,7 +204,7 @@ export function Header({ lang }: { lang: LpLanguage }) {
 			</div>
 
 			{mobileMenuOpen && (
-				<div className='border-t border-slate-200 bg-white px-4 pb-6 pt-3 lg:hidden'>
+				<div className='border-t border-slate-200 bg-white px-4 pb-6 pt-3 xl:hidden'>
 					<nav className='flex flex-col'>
 						{navOrder.map((key, index) => (
 							<a
