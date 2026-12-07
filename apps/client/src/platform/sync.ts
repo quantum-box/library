@@ -7,6 +7,7 @@ export {
   initialSyncReady,
   recordsArray,
   persistence,
+  startWorkspaceSync,
   syncPresence,
   ydoc,
 } from '../lib/yjs/yjsProvider.js'

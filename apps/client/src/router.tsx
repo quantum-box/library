@@ -48,6 +48,8 @@ import { ChatView } from './components/chat/ChatView'
 import { EngineSyncDashboard } from './components/sync/EngineSyncDashboard'
 import { CommandPalette } from './components/CommandPalette'
 import { WindowTabStrip } from './components/desktop/WindowTabStrip'
+import { isPublicRoutePathname } from './lib/publicRoutePath'
+import { startWorkspaceSync } from './platform/sync'
 import { useDesktopShell } from './lib/desktop/useDesktopShell'
 import { useCopyPageUrlShortcut, type CopyLinkStatus } from './lib/desktop/useCopyPageUrl'
 import { useDialogFocus } from './components/useDialogFocus'
@@ -716,6 +718,10 @@ function AuthenticatedWorkspaceRoot() {
   useLayoutEffect(() => {
     locationPathnameRef.current = location.pathname
   }, [location.pathname])
+  // A page first opened on a public route has not joined the records room yet.
+  useEffect(() => {
+    startWorkspaceSync()
+  }, [])
 
   const {
     shortcutsOpen,
@@ -882,19 +888,8 @@ function RouteState({
  *
  * `/s/<token>` joins them: a share link is handed to people who have no
  * Library account at all, and the token in the URL is the whole credential.
- *
- * Matching on the literal prefix means an organization whose username is
- * "public" is unreachable at /public/<repo> — a static segment outranks
- * $organization. That org is still reachable everywhere else in the app.
- * `/s` costs nothing in the same way: a username is at least three
- * characters, so no organization can be named `s`.
+ * `isPublicRoutePathname` says which paths these are.
  */
-function isPublicRoutePathname(pathname: string): boolean {
-  return pathname === '/public' ||
-    pathname.startsWith('/public/') ||
-    pathname.startsWith('/s/')
-}
-
 const rootRoute = createRootRoute({
   component: function RootLayout() {
     const pathname = useRouterState({ select: (state) => state.location.pathname })
