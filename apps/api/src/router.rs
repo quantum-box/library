@@ -743,6 +743,14 @@ pub async fn router(
             "/docs/:org/:repo/:data_id/md",
             get(handler::docs::view_doc_markdown),
         )
+        .route(
+            "/docs/:org/:repo/:data_id/og.png",
+            get(handler::docs::view_doc_og_image),
+        )
+        .route(
+            "/docs/:org/:repo/og.png",
+            get(handler::docs::view_repo_og_image),
+        )
         // Registered before the `:data_id` route would ever be tried
         // for it; axum matches static segments ahead of captures, so
         // `languages` cannot be mistaken for a document id.

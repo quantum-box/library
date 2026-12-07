@@ -12,6 +12,7 @@ pub mod library_org_extractor;
 pub mod live;
 pub mod mcp;
 pub mod mcp_sse;
+pub mod og_image;
 pub mod openapi;
 pub mod organization;
 pub mod property;

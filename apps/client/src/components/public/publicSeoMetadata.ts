@@ -7,6 +7,28 @@ export const publicDocsOrigin = 'https://planetlibrary.txcloud.app'
  */
 const publicSocialImagePath = '/apple-touch-icon.png'
 
+/**
+ * Per-document 1200×630 card rendered by library-api. `v` changes with the
+ * text on the card so a renamed page gets a fresh image past preview caches;
+ * the Rust response worker computes the same URL.
+ */
+export function publicSocialImage(input: {
+  apiBase: string
+  org: string
+  repo: string
+  dataId?: string
+  title: string
+  site: string
+}) {
+  let hash = 0x811c9dc5
+  const bytes = new TextEncoder().encode(`${input.title}\0${input.site}`)
+  for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0
+  const path = [input.org, input.repo, ...(input.dataId ? [input.dataId] : [])]
+    .map(encodeURIComponent)
+    .join('/')
+  return `${input.apiBase.replace(/\/+$/, '')}/docs/${path}/og.png?v=${hash.toString(16).padStart(8, '0')}`
+}
+
 /** Longest description a preview keeps; the rest is elided on a word break. */
 const descriptionLimit = 160
 
@@ -94,10 +116,14 @@ export function publicSeo(input: {
   description: string
   url: string
   article: boolean
+  /** Large preview card; without one the square app mark is used. */
+  image?: string
 }) {
-  const image = new URL(publicSocialImagePath, input.url).href
+  const card = Boolean(input.image)
+  const image = input.image || new URL(publicSocialImagePath, input.url).href
   return {
     ...input,
+    card,
     title: input.article ? `${input.title} · ${input.site}` : input.title,
     image,
     structuredData: {
@@ -145,7 +171,7 @@ export function publicMetadata(
       name: 'robots',
       content: indexable ? 'index, follow' : 'noindex, nofollow',
     },
-    { name: 'twitter:card', content: 'summary' },
+    { name: 'twitter:card', content: seo.card ? 'summary_large_image' : 'summary' },
     { name: 'twitter:title', content: seo.title },
     { name: 'twitter:description', content: seo.description },
     { name: 'twitter:image', content: seo.image },
@@ -155,6 +181,8 @@ export function publicMetadata(
     { property: 'og:url', content: seo.url },
     { property: 'og:site_name', content: seo.site },
     { property: 'og:image', content: seo.image },
-    { property: 'og:image:alt', content: seo.site },
+    { property: 'og:image:width', content: seo.card ? '1200' : '' },
+    { property: 'og:image:height', content: seo.card ? '630' : '' },
+    { property: 'og:image:alt', content: seo.card ? seo.title : seo.site },
   ]
 }
