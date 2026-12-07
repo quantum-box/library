@@ -3,7 +3,9 @@ const indexablePaths = new Set([
   '/',
   '/en/',
   '/sitemap.xml',
+  '/llms.txt',
   '/favicon.ico',
+  '/brand/planet-library-logo-512.png',
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
 ])
