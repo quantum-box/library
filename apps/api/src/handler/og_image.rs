@@ -425,7 +425,8 @@ mod tests {
             std::fs::write(format!("{dir}/og-ja.png"), &png).unwrap();
             let en = render_png(&OgCard {
                 kicker: "Library",
-                title: "Getting started with local workspaces and the ly CLI",
+                title:
+                    "Getting started with local workspaces and the ly CLI",
                 host: "planetlibrary.txcloud.app",
             })
             .unwrap();
