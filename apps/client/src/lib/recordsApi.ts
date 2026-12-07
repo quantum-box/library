@@ -965,7 +965,7 @@ function normalizeLabels(value: ServerRecord['labels']): string[] {
   return []
 }
 
-function configuredLibraryApiBaseUrl(): string {
+export function configuredLibraryApiBaseUrl(): string {
   return (
     import.meta.env.VITE_LIBRARY_API_BASE_URL ??
     import.meta.env.VITE_BACKEND_API_URL ??

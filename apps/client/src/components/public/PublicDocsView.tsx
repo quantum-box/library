@@ -19,6 +19,7 @@ import {
   type LibraryDataItem,
   type LibraryProperty,
   type LibraryRepositoryProfile,
+  configuredLibraryApiBaseUrl,
 } from '../../lib/recordsApi'
 import {
   getBodyProperty,
@@ -46,6 +47,7 @@ import {
   publicBodyText,
   publicDescription,
   publicDocsPath,
+  publicSocialImage,
 } from './publicSeoMetadata'
 
 type Props = { organization: string; repository: string; dataId?: string }
@@ -228,6 +230,13 @@ function DocsReader({
             ).href
           }
           article={false}
+          image={publicSocialImage({
+            apiBase: configuredLibraryApiBaseUrl(),
+            org: organization,
+            repo: repository,
+            title: profile.name || profile.username,
+            site: profile.name || profile.username,
+          })}
         />
       )}
       <header className="docs-header">
@@ -542,6 +551,18 @@ function DocsArticle({
           }
           article={true}
           indexable={Boolean(detail) && !failure}
+          image={
+            detail
+              ? publicSocialImage({
+                  apiBase: configuredLibraryApiBaseUrl(),
+                  org,
+                  repo,
+                  dataId,
+                  title: detail.item.name || profile.name || profile.username,
+                  site: profile.name || profile.username,
+                })
+              : undefined
+          }
         />
       )}
       <main ref={contentRef} className="docs-content" tabIndex={-1}>

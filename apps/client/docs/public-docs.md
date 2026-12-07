@@ -114,8 +114,17 @@ rather than mid-word; Japanese and Chinese bodies have no break to find and
 keep the hard 160-character limit. A page with nothing to summarise removes
 the description, `og:description` and `twitter:description` tags instead of
 publishing empty ones or leaving the previous document's behind. Link previews
-carry `og:image`/`twitter:image` pointing at `/apple-touch-icon.png` on the
-page's own origin.
+use a 1200×630 card per page (`twitter:card` = `summary_large_image`):
+library-api renders it at `/docs/{org}/{repo}[/{id}]/og.png` with the title,
+the repository name and the Library mark, set in the Noto Sans JP Bold it
+bundles. The worker has neither fonts nor a rasteriser, so `og:image` points
+at the API origin; its `v` query is a hash of the text on the card, computed
+the same way by the worker and the reader, so a renamed page gets a new image
+past preview caches. Share links (`/s/`) keep the square
+`/apple-touch-icon.png`, since their documents are not public. In production txcloud-proxy fronts the `*.pages.dev`
+deployment, so the worker takes that origin from `X-Forwarded-Host`
+(falling back to the request URL); otherwise canonical, `og:url` and
+`og:image` would name the deployment host and the page would stay unindexed.
 
 Structured data is only emitted for a page that is offered for indexing, so
 preview deployments, `noindex` states and failed loads no longer ship a

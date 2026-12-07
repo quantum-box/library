@@ -13,9 +13,10 @@ use worker::*;
 
 const PUBLIC_ORIGIN: &str = "https://planetlibrary.txcloud.app";
 const LIMIT: usize = 2 * 1024 * 1024;
-/// Square mark used for link previews, resolved against the page's own
-/// origin so a preview deployment never advertises production's asset.
-const SOCIAL_IMAGE_PATH: &str = "/apple-touch-icon.png";
+/// Per-document 1200×630 card rendered by library-api
+/// (`GET /docs/{org}/{repo}[/{id}]/og.png`). The worker has no fonts or
+/// rasteriser of its own, so the image is served from the API origin.
+const SOCIAL_IMAGE_FILE: &str = "og.png";
 /// Longest description a preview keeps; the rest is elided on a word break.
 const DESCRIPTION_LIMIT: usize = 160;
 // Set by the build script from the same resolved Vite environment as the SPA.
@@ -232,6 +233,27 @@ fn document_text(data: &Data, properties: &[Property]) -> String {
     }
     String::new()
 }
+/// URL of the link-preview card. `v` changes with the text on the card, so
+/// a renamed document gets a fresh image past every preview cache.
+fn social_image(
+    org: &str,
+    repo: &str,
+    id: Option<&str>,
+    title: &str,
+    site: &str,
+) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in title.bytes().chain([0]).chain(site.bytes()) {
+        hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    }
+    format!(
+        "{}/docs/{}/{}{}/{SOCIAL_IMAGE_FILE}?v={hash:08x}",
+        API_BASE.trim_end_matches('/'),
+        encode(org),
+        encode(repo),
+        id.map(|s| format!("/{}", encode(s))).unwrap_or_default()
+    )
+}
 fn public_path(org: &str, repo: &str, id: Option<&str>) -> String {
     format!(
         "/public/{}/{}{}",
@@ -320,9 +342,37 @@ async fn shell(env: &Env, url: &Url) -> Result<Response> {
         .fetch_request(Request::new(url.join("/")?.as_str(), Method::Get)?)
         .await
 }
+/// Origin the visitor actually requested. txcloud-proxy fronts the Pages
+/// deployment and forwards the public host in `X-Forwarded-Host`, so the
+/// worker itself only ever sees the `*.pages.dev` deployment URL.
+fn request_origin(request: &Request, url: &Url) -> String {
+    let forwarded = request
+        .headers()
+        .get("x-forwarded-host")
+        .ok()
+        .flatten()
+        .and_then(|value| {
+            value
+                .split(',')
+                .next()
+                .map(|h| h.trim().to_ascii_lowercase())
+        })
+        .filter(|host| {
+            !host.is_empty()
+                && host.chars().all(|c| {
+                    c.is_ascii_alphanumeric()
+                        || matches!(c, '.' | '-' | ':')
+                })
+        });
+    match forwarded {
+        Some(host) => format!("https://{host}"),
+        None => url.origin().ascii_serialization(),
+    }
+}
 async fn render(
     env: &Env,
     url: &Url,
+    origin: &str,
     parts: &[String],
     public_document: bool,
 ) -> PublicResult<(String, &'static str)> {
@@ -335,7 +385,7 @@ async fn render(
     if !profile.is_public {
         return Err(404);
     }
-    let origin = url.origin().ascii_serialization();
+    let origin = origin.to_string();
     if id == Some("sitemap.xml") {
         let page_text = url
             .query_pairs()
@@ -428,7 +478,7 @@ async fn render(
     };
     let description = description_of(&text, &profile.description);
     let canonical = origin.clone() + &public_path(org, repo, id);
-    let image = origin.clone() + SOCIAL_IMAGE_PATH;
+    let image = social_image(org, repo, id, &title, site);
     let indexed = public_document && origin == PUBLIC_ORIGIN;
     let seo_title = if id.is_some() {
         format!("{title} · {site}")
@@ -456,7 +506,7 @@ async fn render(
                 "noindex, nofollow"
             },
         ),
-        ("name", "twitter:card", "summary"),
+        ("name", "twitter:card", "summary_large_image"),
         ("name", "twitter:title", &seo_title),
         ("name", "twitter:description", &description),
         ("name", "twitter:image", &image),
@@ -470,7 +520,9 @@ async fn render(
         ("property", "og:url", &canonical),
         ("property", "og:site_name", site),
         ("property", "og:image", &image),
-        ("property", "og:image:alt", site),
+        ("property", "og:image:width", "1200"),
+        ("property", "og:image:height", "630"),
+        ("property", "og:image:alt", &seo_title),
     ] {
         // An undescribed repository gets no description tag at all; an empty
         // one only tells a crawler the summary is blank.
@@ -554,12 +606,13 @@ pub async fn fetch(
     _ctx: Context,
 ) -> Result<Response> {
     let url = request.url()?;
+    let origin = request_origin(&request, &url);
     let head = request.method() == Method::Head;
     if url.path() == "/robots.txt" {
         let headers = Headers::new();
         headers.set("content-type", "text/plain; charset=utf-8")?;
         return response(
-            if url.origin().ascii_serialization() == PUBLIC_ORIGIN {
+            if origin == PUBLIC_ORIGIN {
                 "User-agent: *\nAllow: /public/\nDisallow: /\n"
             } else {
                 "User-agent: *\nDisallow: /\n"
@@ -575,7 +628,7 @@ pub async fn fetch(
         if matches!(request.method(), Method::Get | Method::Head) {
             if let Some(parts) = repository_route(url.path()) {
                 if let Ok((html, content_type)) =
-                    render(&env, &url, &parts, false).await
+                    render(&env, &url, &origin, &parts, false).await
                 {
                     let headers = Headers::new();
                     headers.set("content-type", content_type)?;
@@ -604,11 +657,11 @@ pub async fn fetch(
     let headers = Headers::new();
     headers.set("cache-control", "no-store")?;
     headers.set("content-type", "text/html; charset=utf-8")?;
-    if url.origin().ascii_serialization() != PUBLIC_ORIGIN {
+    if origin != PUBLIC_ORIGIN {
         headers.set("x-robots-tag", "noindex, nofollow")?;
     }
     let result = match parts {
-        Some(parts) => render(&env, &url, &parts, true).await,
+        Some(parts) => render(&env, &url, &origin, &parts, true).await,
         None => Err(404),
     };
     match result {
