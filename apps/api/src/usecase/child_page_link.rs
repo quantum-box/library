@@ -27,7 +27,7 @@ pub(crate) fn parent_data_id(
     parent_properties.iter().find_map(|property| {
         match data
             .get_property_data(property.id())
-            .and_then(|property_data| property_data.value())
+            .and_then(|property_data| property_data.value().as_ref())
         {
             Some(PropertyDataValue::Relation(_, ids)) => {
                 ids.first().cloned()
@@ -79,7 +79,7 @@ pub(crate) async fn append_child_page_link(
 
         let document = parent
             .get_property_data(body_property.id())
-            .and_then(|property_data| property_data.value())
+            .and_then(|property_data| property_data.value().as_ref())
             .and_then(|value| match value {
                 PropertyDataValue::RichText(document) => {
                     Some(document.clone())

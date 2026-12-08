@@ -708,7 +708,7 @@ async fn call_tool(
             Ok(tool_text_result(output))
         }
         "upsert_data" => {
-            let args: UpdateDataArgs = parse_tool_args(params.arguments)?;
+            let args: UpsertDataArgs = parse_tool_args(params.arguments)?;
             let output = upsert_data(library_app, auth, args).await?;
             Ok(tool_text_result(output))
         }
