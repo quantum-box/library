@@ -227,6 +227,7 @@ export interface LibraryDataTreeEntry {
   id: string
   name: string
   hasChildren: boolean
+  createdAt?: string
 }
 
 export interface LibraryDataTreeRow {

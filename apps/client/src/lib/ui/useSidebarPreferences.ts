@@ -56,6 +56,11 @@ interface TreeExpansion {
   openedPageIds: string[]
 }
 
+interface SidebarOrderPage {
+  id: string
+  createdAt?: string
+}
+
 function parseTreeExpansion(value: string | null): TreeExpansion {
   try {
     const stored = JSON.parse(value ?? 'null') as { open?: unknown; openedPageIds?: unknown } | null
@@ -68,6 +73,84 @@ function parseTreeExpansion(value: string | null): TreeExpansion {
   } catch {
     return { openedPageIds: [] }
   }
+}
+
+function parseTreeOrders(value: string | null): Record<string, string[]> {
+  try {
+    const stored = JSON.parse(value ?? 'null') as Record<string, unknown> | null
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
+    const orders: Record<string, string[]> = {}
+    for (const [key, ids] of Object.entries(stored)) {
+      if (Array.isArray(ids)) orders[key] = ids.filter((id): id is string => typeof id === 'string')
+    }
+    return orders
+  } catch {
+    return {}
+  }
+}
+
+const treeOrderKey = (parentId: string | null | undefined) => JSON.stringify(parentId ?? null)
+
+export function useSidebarTreeOrder({ viewerId, operatorId, databaseId, org, repo }: {
+  viewerId?: string
+  operatorId?: string
+  databaseId?: string
+  org: string
+  repo: string
+}) {
+  const identity = JSON.stringify([viewerId ?? null, operatorId ?? null, databaseId || [org, repo]])
+  const [value, update] = useSidebarPreference(`${prefix}:tree-order:${identity}`)
+  const orders = useMemo(() => parseTreeOrders(value), [value])
+
+  const sortPages = useCallback(<T extends SidebarOrderPage>(parentId: string | null | undefined, items: T[]) => {
+    const positions = new Map((orders[treeOrderKey(parentId)] ?? []).map((id, index) => [id, index]))
+    const dated = items.map((item, index) => ({
+      item,
+      index,
+      position: positions.get(item.id),
+      createdAt: item.createdAt ? Date.parse(item.createdAt) : Number.NaN,
+    }))
+    const byDate = (left: typeof dated[number], right: typeof dated[number]) => {
+      if (Number.isFinite(left.createdAt) && Number.isFinite(right.createdAt) && left.createdAt !== right.createdAt) {
+        return left.createdAt - right.createdAt
+      }
+      return left.index - right.index
+    }
+    const manuallyOrdered = dated.filter((entry) => entry.position !== undefined)
+      .sort((left, right) => (left.position ?? 0) - (right.position ?? 0))
+    const notYetOrdered = dated.filter((entry) => entry.position === undefined).sort(byDate)
+    if (manuallyOrdered.length === 0) return notYetOrdered.map(({ item }) => item)
+
+    const manualDates = manuallyOrdered.map(({ createdAt }) => createdAt).filter(Number.isFinite)
+    if (manualDates.length === 0) {
+      return [...manuallyOrdered, ...notYetOrdered].map(({ item }) => item)
+    }
+    const oldestManualDate = manualDates.reduce((oldest, createdAt) => Math.min(oldest, createdAt), Number.POSITIVE_INFINITY)
+    const isOlder = ({ createdAt }: typeof dated[number]) => Number.isFinite(createdAt) && createdAt < oldestManualDate
+    const older = notYetOrdered.filter(isOlder)
+    const remaining = notYetOrdered.filter((entry) => !isOlder(entry))
+    return [...older, ...manuallyOrdered, ...remaining].map(({ item }) => item)
+  }, [orders])
+
+  const reorderPages = useCallback((
+    parentId: string | null | undefined,
+    sourceId: string,
+    targetId: string,
+    after: boolean,
+    siblingIds: string[],
+  ) => update((current) => {
+    const currentOrders = parseTreeOrders(current)
+    const key = treeOrderKey(parentId)
+    const knownIds = currentOrders[key] ?? []
+    const ids = [...new Set([...knownIds, ...siblingIds])]
+    const next = ids.filter((id) => id !== sourceId)
+    const targetIndex = next.indexOf(targetId)
+    if (targetIndex < 0 || sourceId === targetId) return current ?? JSON.stringify(currentOrders)
+    next.splice(targetIndex + (after ? 1 : 0), 0, sourceId)
+    return JSON.stringify({ ...currentOrders, [key]: next })
+  }), [update])
+
+  return { sortPages, reorderPages }
 }
 
 export function useSidebarTreeExpansion({ viewerId, operatorId, databaseId, org, repo }: {

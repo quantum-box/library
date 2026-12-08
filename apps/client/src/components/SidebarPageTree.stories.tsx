@@ -109,9 +109,10 @@ function stubTreeApi() {
     await new Promise((resolve) => setTimeout(resolve, 450))
     init?.signal?.throwIfAborted()
     return Response.json({
-      items: records.filter((page) => page.parent === parent).map(({ id, name }) => ({
+      items: records.filter((page) => page.parent === parent).map(({ id, name }, index) => ({
         id,
         name,
+        createdAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString(),
         hasChildren: records.some((page) => page.parent === id),
       })),
       paginator: { total_pages: 1 },
