@@ -5,6 +5,7 @@ components:
         name:
           type: string
         property_data:
+          description: When this includes a Parent relation, the child-page link is also appended to the parent's RichText body.
           items:
             $ref: '#/components/schemas/PropertyDataRequest'
           type: array
@@ -1824,6 +1825,11 @@ components:
           items:
             $ref: '#/components/schemas/PropertyDataRequest'
           type: array
+        append_child_page_block:
+          description: Append a child-page link when `property_data` sets a Parent relation. Omitted for API callers defaults to true; Library's editor opts out because it already inserts the link into the open body document.
+          type:
+          - boolean
+          - 'null'
       required:
       - name
       - property_data
@@ -3406,6 +3412,9 @@ paths:
   /v1beta/repos/{org}/{repo}/data/{data_id}/upsert:
     put:
       description: |-
+        When `property_data` sets a Parent relation, a child-page link is appended
+        to the parent's RichText body unless `append_child_page_block` is false.
+
         `PUT /data/{data_id}` deliberately keeps its update-only meaning — a caller
         that edits a record it believes exists still wants a 404 when it does not.
         This route is for the other caller: one that assigned the record id itself

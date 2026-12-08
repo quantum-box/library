@@ -530,6 +530,9 @@ pub async fn upsert_data(
         data_id: &data_id,
         data_name: &payload.name,
         property_data,
+        append_child_page_block: payload
+            .append_child_page_block
+            .unwrap_or(true),
     };
 
     let (data, properties, outcome) =

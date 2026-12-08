@@ -8,6 +8,7 @@ mod change_org_member_role;
 mod change_repo_member_role;
 mod change_repo_policy;
 pub mod change_repo_username;
+mod child_page_link;
 mod computed_properties;
 mod create_api_key;
 mod create_global_id_mapping;

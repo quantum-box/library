@@ -153,6 +153,33 @@ impl AddDataInputPort for AddData {
         )
         .await?;
         let data = computed.remove(0);
+        if let Some(parent_id) =
+            super::child_page_link::parent_data_id(&data, &properties)
+        {
+            if let Err(error) =
+                super::child_page_link::append_child_page_link(
+                    super::child_page_link::ChildPageLinkContext {
+                        database: &self.database_client,
+                        executor: input.executor,
+                        multi_tenancy: input.multi_tenancy,
+                        tenant_id: org.id(),
+                        database_id: repo.first_database_id()?,
+                        org_username: input.org_username,
+                        repo_username: input.repo_username,
+                    },
+                    &parent_id,
+                    &data,
+                )
+                .await
+            {
+                tracing::warn!(
+                    child_id = %data.id(),
+                    parent_id = %parent_id,
+                    error = %error,
+                    "could not append child-page link to the parent body"
+                );
+            }
+        }
         Ok((data, properties))
     }
 }

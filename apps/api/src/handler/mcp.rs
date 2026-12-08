@@ -223,6 +223,23 @@ struct UpdateDataArgs {
 }
 
 #[derive(Debug, Deserialize)]
+struct UpsertDataArgs {
+    org: String,
+    repo: String,
+    data_id: String,
+    #[serde(default)]
+    name: Option<String>,
+    /// A Markdown document with YAML frontmatter, in the shape `get_data`
+    /// returns.
+    #[serde(default)]
+    markdown: Option<String>,
+    #[serde(default)]
+    property_data: Vec<CreateDataPropertyArgs>,
+    #[serde(default)]
+    append_child_page_block: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
 struct DeleteDataArgs {
     org: String,
     repo: String,
@@ -691,7 +708,7 @@ async fn call_tool(
             Ok(tool_text_result(output))
         }
         "upsert_data" => {
-            let args: UpdateDataArgs = parse_tool_args(params.arguments)?;
+            let args: UpsertDataArgs = parse_tool_args(params.arguments)?;
             let output = upsert_data(library_app, auth, args).await?;
             Ok(tool_text_result(output))
         }
@@ -1039,7 +1056,7 @@ async fn rename_repo(
 async fn upsert_data(
     library_app: Arc<LibraryApp>,
     auth: McpAuthContext,
-    args: UpdateDataArgs,
+    args: UpsertDataArgs,
 ) -> Result<Value, Value> {
     let executor = require_executor(auth, "upsert_data")?;
     let library_org = resolve_library_org(&library_app, &args.org)
@@ -1069,6 +1086,9 @@ async fn upsert_data(
             data_id: &args.data_id,
             data_name: &write.name,
             property_data: write.property_data,
+            append_child_page_block: args
+                .append_child_page_block
+                .unwrap_or(true),
         })
         .await
         .map_err(tool_execution_error)?;
@@ -2646,8 +2666,8 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "upsert_data",
-                "description": "Create or update a record at a caller-supplied valid data_id, from typed property_data or from a Markdown document with YAML frontmatter. Reusing the same id avoids duplicate records on retry; this is not a compare-and-swap operation.",
-                "inputSchema": data_write_schema(["org", "repo", "data_id"])
+                "description": "Create or update a record at a caller-supplied valid data_id, from typed property_data or from a Markdown document with YAML frontmatter. When property_data sets a Parent relation, a child-page link is appended to the parent's RichText body. Reusing the same id avoids duplicate records on retry; this is not a compare-and-swap operation.",
+                "inputSchema": upsert_data_schema(["org", "repo", "data_id"])
             }),
             json!({
                 "name": "create_share_link",
@@ -2756,7 +2776,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "create_data",
-                "description": "Create a Library data record, from typed property_data or from a Markdown document with YAML frontmatter.",
+                "description": "Create a Library data record, from typed property_data or from a Markdown document with YAML frontmatter. When property_data sets a Parent relation, a child-page link is appended to the parent's RichText body.",
                 "inputSchema": data_write_schema(["org", "repo"])
             }),
             json!({
@@ -3342,6 +3362,15 @@ fn data_write_schema<const N: usize>(required: [&str; N]) -> Value {
         },
         "required": required
     })
+}
+
+fn upsert_data_schema<const N: usize>(required: [&str; N]) -> Value {
+    let mut schema = data_write_schema(required);
+    schema["properties"]["append_child_page_block"] = json!({
+        "type": "boolean",
+        "description": "Append a child-page link to the parent's RichText body when property_data sets a Parent relation. Defaults to true. Set false only when another editor will insert that block."
+    });
+    schema
 }
 
 fn property_write_schema<const N: usize>(
