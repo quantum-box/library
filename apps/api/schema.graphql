@@ -1487,6 +1487,10 @@ type Mutation {
 	"""
 	updateRepo(input: UpdateRepoInput!): Repo!
 	"""
+	Save a repository's shared sidebar page order.
+	"""
+	updateRepoSidebarPageOrder(orgUsername: String!, repoUsername: String!, orderJson: String!): Repo!
+	"""
 	TODO: add English documentation
 	"""
 	deleteRepo(orgUsername: String!, repoUsername: String!): String!
@@ -2209,6 +2213,7 @@ type Repo {
 	databases: [String!]!
 	backendKind: RepoBackendKind!
 	publicDocsNavigationPropertyId: String
+	sidebarPageOrder: String
 	tags: [String!]!
 	dataList(pageSize: Int, page: Int): DataList!
 	"""
