@@ -210,6 +210,7 @@ export const de: LocaleMessages = {
   'sidebar.tree.dropUnder': 'Ablegen, um die Seite unter {parent} zu verschieben.',
   'sidebar.tree.dropReorder': 'In der Nähe von {name} ablegen, um neu anzuordnen.',
   'sidebar.tree.reordered': '{name} wurde neu angeordnet.',
+  'sidebar.tree.reorderFailed': 'Die Seitenreihenfolge konnte nicht gespeichert werden. Bitte erneut versuchen.',
   'sidebar.tree.moveCancelled': 'Verschieben abgebrochen.',
   'sidebar.tree.moved': '{name} wurde unter {parent} verschoben.',
   'sidebar.tree.moveFailed': '{name} konnte nicht verschoben werden.',

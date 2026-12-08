@@ -61,7 +61,7 @@ interface TreeInteraction {
   startMove: (source: PageReference) => void
   chooseDestination: (parent: PageReference) => void
   sortPages: (parentId: string | undefined, items: LibraryDataTreeEntry[]) => LibraryDataTreeEntry[]
-  reorderPages: (parentId: string | undefined, sourceId: string, targetId: string, after: boolean, siblingIds: string[]) => void
+  reorderPages: (parentId: string | undefined, sourceId: string, targetId: string, after: boolean, siblingIds: string[]) => Promise<void>
   dropIndicator: { pageId: string; position: 'before' | 'after' | 'under' } | null
 }
 
@@ -96,11 +96,12 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
 }) {
   const { t } = useI18n()
   const { open, opened, toggleRepository, updatePage } = useSidebarTreeExpansion({ ...tree, viewerId })
-  const { sortPages, reorderPages } = useSidebarTreeOrder({ ...tree, viewerId })
+  const { sortPages, reorderPages } = useSidebarTreeOrder(tree)
   const [revision, setRevision] = useState(0)
   const [dragName, setDragName] = useState<string | null>(null)
   const [dropIndicator, setDropIndicator] = useState<TreeInteraction['dropIndicator']>(null)
   const [reorderFeedback, setReorderFeedback] = useState<string | null>(null)
+  const [reorderFailed, setReorderFailed] = useState(false)
   const [moveSource, setMoveSource] = useState<PageReference | null>(null)
   const [moveFeedback, setMoveFeedback] = useState<{
     status: 'moving' | 'moved' | 'failed' | 'linkFailed'
@@ -156,8 +157,11 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
         ? active.data.current.siblingIds as string[]
         : []
       const pageName = String(active.data.current?.name ?? t('common.untitled'))
-      reorderPages(sourceParentId, String(active.id), String(over.id), delta.y > 0, siblingIds)
-      setReorderFeedback(pageName)
+      setReorderFeedback(null)
+      setReorderFailed(false)
+      void reorderPages(sourceParentId, String(active.id), String(over.id), delta.y > 0, siblingIds)
+        .then(() => setReorderFeedback(pageName))
+        .catch(() => setReorderFailed(true))
       return
     }
     if (!canDropOn(active.id, over.id, over.data.current?.ancestors ?? [])) return
@@ -233,6 +237,7 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
           onDragStart={({ active }) => {
             setMoveFeedback(null)
             setReorderFeedback(null)
+            setReorderFailed(false)
             setDragName(String(active.data.current?.name ?? t('common.untitled')))
           }}
           onDragCancel={() => {
@@ -310,6 +315,9 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
       )}
       {reorderFeedback !== null && (
         <p role="status" className="sr-only">{t('sidebar.tree.reordered', { name: reorderFeedback })}</p>
+      )}
+      {reorderFailed && (
+        <p role="alert" className="px-2 py-1 text-xs text-destructive">{t('sidebar.tree.reorderFailed')}</p>
       )}
     </div>
   )

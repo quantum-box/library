@@ -210,6 +210,7 @@ export const zhHant: LocaleMessages = {
   'sidebar.tree.dropUnder': '放下後將移至 {parent} 下。',
   'sidebar.tree.dropReorder': '放在 {name} 附近以調整順序。',
   'sidebar.tree.reordered': '已調整 {name} 的順序。',
+  'sidebar.tree.reorderFailed': '無法儲存頁面順序，請重試。',
   'sidebar.tree.moveCancelled': '已取消移動。',
   'sidebar.tree.moved': '已將 {name} 移至 {parent} 下。',
   'sidebar.tree.moveFailed': '無法移動 {name}。',

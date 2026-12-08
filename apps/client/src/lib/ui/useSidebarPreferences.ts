@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appKitConfig } from '../../app/kitConfig'
+import { fetchLibrarySidebarPageOrder, updateLibrarySidebarPageOrder, type LibrarySidebarPageOrder } from '../recordsApi'
+import { SIDEBAR_PAGE_ORDER_CHANGED_EVENT } from './workspaceEvents'
 
 const prefix = appKitConfig.storage.sidebarPreferencesKeyPrefix
 const unsaved = new Map<string, string>()
@@ -91,15 +93,71 @@ function parseTreeOrders(value: string | null): Record<string, string[]> {
 
 const treeOrderKey = (parentId: string | null | undefined) => JSON.stringify(parentId ?? null)
 
-export function useSidebarTreeOrder({ viewerId, operatorId, databaseId, org, repo }: {
-  viewerId?: string
+export function useSidebarTreeOrder({ operatorId, org, repo }: {
   operatorId?: string
-  databaseId?: string
   org: string
   repo: string
 }) {
-  const identity = JSON.stringify([viewerId ?? null, operatorId ?? null, databaseId || [org, repo]])
-  const [value, update] = useSidebarPreference(`${prefix}:tree-order:${identity}`)
+  const target = useMemo(() => ({ org, repo, operatorId }), [operatorId, org, repo])
+  const [value, setValue] = useState<string | null>(null)
+  const orderRef = useRef<LibrarySidebarPageOrder>({})
+  const persistedRef = useRef<LibrarySidebarPageOrder>({})
+  const loadedRef = useRef(false)
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const revisionRef = useRef(0)
+  const orderRevisionRef = useRef(0)
+  const loadPromiseRef = useRef<{ key: string; promise: Promise<void> } | null>(null)
+  const targetKey = JSON.stringify([org, repo, operatorId ?? null])
+  const loadOrder = useCallback(async (signal?: AbortSignal) => {
+    let promise = loadPromiseRef.current?.key === targetKey
+      ? loadPromiseRef.current.promise
+      : undefined
+    if (!promise) {
+      const revision = orderRevisionRef.current
+      promise = fetchLibrarySidebarPageOrder(target, signal).then((order) => {
+        if (orderRevisionRef.current !== revision) return
+        orderRef.current = order
+        persistedRef.current = order
+        loadedRef.current = true
+        setValue(JSON.stringify(order))
+      })
+      loadPromiseRef.current = { key: targetKey, promise }
+    }
+    try {
+      await promise
+    } finally {
+      if (loadPromiseRef.current?.promise === promise) loadPromiseRef.current = null
+    }
+  }, [target, targetKey])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    orderRef.current = {}
+    persistedRef.current = {}
+    loadedRef.current = false
+    orderRevisionRef.current += 1
+    setValue(null)
+    void loadOrder(controller.signal).catch(() => {})
+    const onOrderChanged = (event: Event) => {
+      const { detail } = event as CustomEvent<{
+        org: string
+        repo: string
+        order: LibrarySidebarPageOrder
+      }>
+      if (detail.org !== org || detail.repo !== repo) return
+      orderRevisionRef.current += 1
+      orderRef.current = detail.order
+      persistedRef.current = detail.order
+      loadedRef.current = true
+      setValue(JSON.stringify(detail.order))
+    }
+    window.addEventListener(SIDEBAR_PAGE_ORDER_CHANGED_EVENT, onOrderChanged)
+    return () => {
+      controller.abort()
+      window.removeEventListener(SIDEBAR_PAGE_ORDER_CHANGED_EVENT, onOrderChanged)
+    }
+  }, [loadOrder, org, repo])
+
   const orders = useMemo(() => parseTreeOrders(value), [value])
 
   const sortPages = useCallback(<T extends SidebarOrderPage>(parentId: string | null | undefined, items: T[]) => {
@@ -132,23 +190,43 @@ export function useSidebarTreeOrder({ viewerId, operatorId, databaseId, org, rep
     return [...older, ...manuallyOrdered, ...remaining].map(({ item }) => item)
   }, [orders])
 
-  const reorderPages = useCallback((
+  const reorderPages = useCallback(async (
     parentId: string | null | undefined,
     sourceId: string,
     targetId: string,
     after: boolean,
     siblingIds: string[],
-  ) => update((current) => {
-    const currentOrders = parseTreeOrders(current)
+  ): Promise<void> => {
+    if (!loadedRef.current) await loadOrder()
+    const currentOrders = orderRef.current
     const key = treeOrderKey(parentId)
     const knownIds = currentOrders[key] ?? []
     const ids = [...new Set([...knownIds, ...siblingIds])]
     const next = ids.filter((id) => id !== sourceId)
     const targetIndex = next.indexOf(targetId)
-    if (targetIndex < 0 || sourceId === targetId) return current ?? JSON.stringify(currentOrders)
+    if (targetIndex < 0 || sourceId === targetId) return
     next.splice(targetIndex + (after ? 1 : 0), 0, sourceId)
-    return JSON.stringify({ ...currentOrders, [key]: next })
-  }), [update])
+    const nextOrders = { ...currentOrders, [key]: next }
+    orderRef.current = nextOrders
+    orderRevisionRef.current += 1
+    setValue(JSON.stringify(nextOrders))
+    const revision = ++revisionRef.current
+    const save = saveQueueRef.current
+      .catch(() => {})
+      .then(() => updateLibrarySidebarPageOrder(target, nextOrders))
+    saveQueueRef.current = save
+    try {
+      await save
+      persistedRef.current = nextOrders
+    } catch (error) {
+      if (revisionRef.current === revision) {
+        orderRef.current = persistedRef.current
+        orderRevisionRef.current += 1
+        setValue(JSON.stringify(persistedRef.current))
+      }
+      throw error
+    }
+  }, [loadOrder, target])
 
   return { sortPages, reorderPages }
 }

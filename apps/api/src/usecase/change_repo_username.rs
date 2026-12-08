@@ -171,6 +171,7 @@ mod tests {
         impl RepoRepository for RepoRepo {
             async fn save(&self, entity: &Repo) -> errors::Result<()>;
             async fn save_with_public_docs_navigation(&self, entity: &Repo) -> errors::Result<()>;
+            async fn update_sidebar_page_order(&self, id: &RepoId, order: &str) -> errors::Result<()>;
             async fn get_by_id(&self, tenant_id: &value_object::TenantId, id: &RepoId) -> errors::Result<Option<Repo>> {
                 Ok(None)
             }

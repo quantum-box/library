@@ -210,6 +210,7 @@ export const it: LocaleMessages = {
   'sidebar.tree.dropUnder': 'Rilascia la pagina per spostarla sotto {parent}.',
   'sidebar.tree.dropReorder': 'Rilascia vicino a {name} per riordinare.',
   'sidebar.tree.reordered': 'Ordine di {name} aggiornato.',
+  'sidebar.tree.reorderFailed': 'Impossibile salvare l’ordine delle pagine. Riprova.',
   'sidebar.tree.moveCancelled': 'Spostamento annullato.',
   'sidebar.tree.moved': '{name} è stata spostata sotto {parent}.',
   'sidebar.tree.moveFailed': 'Impossibile spostare {name}.',

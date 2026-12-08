@@ -230,6 +230,7 @@ export const en = {
   'sidebar.tree.dropUnder': 'Drop to move under {parent}.',
   'sidebar.tree.dropReorder': 'Drop near {name} to reorder.',
   'sidebar.tree.reordered': 'Reordered {name}.',
+  'sidebar.tree.reorderFailed': "Couldn't save the page order. Try again.",
   'sidebar.tree.moveCancelled': 'Move cancelled.',
   'sidebar.tree.moved': 'Moved {name} under {parent}.',
   'sidebar.tree.moveFailed': 'Could not move {name}.',

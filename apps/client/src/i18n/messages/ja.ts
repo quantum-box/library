@@ -213,6 +213,7 @@ export const ja: LocaleMessages = {
   'sidebar.tree.dropUnder': 'ドロップすると {parent} の子ページになります。',
   'sidebar.tree.dropReorder': '{name} の近くにドロップして並べ替えます。',
   'sidebar.tree.reordered': '{name} の順番を変更しました。',
+  'sidebar.tree.reorderFailed': 'ページの順番を保存できませんでした。もう一度お試しください。',
   'sidebar.tree.moveCancelled': '移動をキャンセルしました。',
   'sidebar.tree.moved': '{name} を {parent} の子ページに移動しました。',
   'sidebar.tree.moveFailed': '{name} を移動できませんでした。',

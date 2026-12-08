@@ -44,7 +44,7 @@ import {
 } from './auth'
 import { t } from '../i18n'
 import type { DateFormat, TimeFormat } from './propertyDateFormat'
-import { notifyDataTreeChanged } from './ui/workspaceEvents'
+import { notifyDataTreeChanged, notifySidebarPageOrderChanged } from './ui/workspaceEvents'
 import { legacySelectOptions } from './legacySelectOptions'
 
 export { getLibraryDataPropertyValue, propertyValueText } from './libraryTable/libraryPropertyFormat'
@@ -659,6 +659,27 @@ const libraryRepoTreeQuery = `
       properties @include(if: $includeProperties) {
         ${libraryListingPropertyFields}
       }
+    }
+  }
+`
+
+const librarySidebarPageOrderQuery = `
+  query LibraryClientSidebarPageOrder($org: String!, $repo: String!) {
+    repo(orgUsername: $org, repoUsername: $repo) {
+      sidebarPageOrder
+    }
+  }
+`
+
+const updateLibrarySidebarPageOrderMutation = `
+  mutation LibraryClientUpdateSidebarPageOrder($org: String!, $repo: String!, $orderJson: String!) {
+    updateRepoSidebarPageOrder(
+      orgUsername: $org
+      repoUsername: $repo
+      orderJson: $orderJson
+    ) {
+      id
+      sidebarPageOrder
     }
   }
 `
@@ -1523,6 +1544,52 @@ export async function fetchLibraryDataTree(
   }
   const payload = await response.json() as { items: LibraryDataTreeEntry[]; paginator: { total_pages: number } }
   return { items: payload.items, nextPage: page < payload.paginator.total_pages ? page + 1 : undefined }
+}
+
+export type LibrarySidebarPageOrder = Record<string, string[]>
+
+function parseLibrarySidebarPageOrder(value: string | null | undefined): LibrarySidebarPageOrder {
+  try {
+    const parsed = JSON.parse(value ?? 'null') as Record<string, unknown> | null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).flatMap(([key, ids]) =>
+      Array.isArray(ids) ? [[key, ids.filter((id): id is string => typeof id === 'string')]] : [],
+    ))
+  } catch {
+    return {}
+  }
+}
+
+export async function fetchLibrarySidebarPageOrder(
+  target: LibraryRepoTarget,
+  signal?: AbortSignal,
+): Promise<LibrarySidebarPageOrder> {
+  const payload = await requestLibraryGraphQL<{
+    repo?: { sidebarPageOrder?: string | null } | null
+  }>(librarySidebarPageOrderQuery, {
+    org: target.org,
+    repo: target.repo,
+  }, { operatorId: target.operatorId, signal })
+  if (!payload.repo) throw new RecordApiError(t('errors.dataNotFound'), 404)
+  return parseLibrarySidebarPageOrder(payload.repo.sidebarPageOrder)
+}
+
+export async function updateLibrarySidebarPageOrder(
+  target: LibraryRepoTarget,
+  order: LibrarySidebarPageOrder,
+): Promise<void> {
+  const orderJson = JSON.stringify(order)
+  const payload = await requestLibraryGraphQL<{
+    updateRepoSidebarPageOrder?: { id: string; sidebarPageOrder?: string | null } | null
+  }>(updateLibrarySidebarPageOrderMutation, {
+    org: target.org,
+    repo: target.repo,
+    orderJson,
+  }, { operatorId: target.operatorId })
+  if (!payload.updateRepoSidebarPageOrder) {
+    throw new RecordApiError('Library API did not confirm the sidebar page order.', 200, 'invalid-response')
+  }
+  notifySidebarPageOrderChanged({ ...target, order })
 }
 
 /** One branch of table rows, with the same property values as the flat list. */

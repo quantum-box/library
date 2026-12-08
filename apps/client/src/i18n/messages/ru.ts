@@ -213,6 +213,7 @@ export const ru: LocaleMessages = {
   'sidebar.tree.dropUnder': 'Отпустите, чтобы переместить страницу в {parent}.',
   'sidebar.tree.dropReorder': 'Переместите страницу рядом с {name}, чтобы изменить порядок.',
   'sidebar.tree.reordered': 'Порядок страницы {name} изменён.',
+  'sidebar.tree.reorderFailed': 'Не удалось сохранить порядок страниц. Попробуйте ещё раз.',
   'sidebar.tree.moveCancelled': 'Перемещение отменено.',
   'sidebar.tree.moved': 'Страница {name} перемещена в {parent}.',
   'sidebar.tree.moveFailed': 'Не удалось переместить страницу {name}.',

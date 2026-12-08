@@ -210,6 +210,7 @@ export const ptBR: LocaleMessages = {
   'sidebar.tree.dropUnder': 'Solte para mover a página para dentro de {parent}.',
   'sidebar.tree.dropReorder': 'Solte perto de {name} para reordenar.',
   'sidebar.tree.reordered': 'A ordem de {name} foi alterada.',
+  'sidebar.tree.reorderFailed': 'Não foi possível salvar a ordem das páginas. Tente novamente.',
   'sidebar.tree.moveCancelled': 'Movimento cancelado.',
   'sidebar.tree.moved': '{name} foi movida para dentro de {parent}.',
   'sidebar.tree.moveFailed': 'Não foi possível mover {name}.',

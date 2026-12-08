@@ -210,6 +210,7 @@ export const ko: LocaleMessages = {
   'sidebar.tree.dropUnder': '놓으면 {parent}의 하위 페이지로 이동합니다.',
   'sidebar.tree.dropReorder': '{name} 근처에 놓아 순서를 바꾸세요.',
   'sidebar.tree.reordered': '{name}의 순서를 바꿨습니다.',
+  'sidebar.tree.reorderFailed': '페이지 순서를 저장하지 못했습니다. 다시 시도하세요.',
   'sidebar.tree.moveCancelled': '이동을 취소했습니다.',
   'sidebar.tree.moved': '{name} 페이지를 {parent} 아래로 이동했습니다.',
   'sidebar.tree.moveFailed': '{name} 페이지를 이동하지 못했습니다.',

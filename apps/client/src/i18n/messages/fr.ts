@@ -210,6 +210,7 @@ export const fr: LocaleMessages = {
   'sidebar.tree.dropUnder': 'Déposez la page pour la placer sous {parent}.',
   'sidebar.tree.dropReorder': 'Déposez près de {name} pour réorganiser.',
   'sidebar.tree.reordered': 'Ordre de {name} modifié.',
+  'sidebar.tree.reorderFailed': 'Impossible d’enregistrer l’ordre des pages. Réessayez.',
   'sidebar.tree.moveCancelled': 'Déplacement annulé.',
   'sidebar.tree.moved': '{name} a été déplacée sous {parent}.',
   'sidebar.tree.moveFailed': 'Impossible de déplacer {name}.',
