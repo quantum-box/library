@@ -3420,14 +3420,11 @@ paths:
   /v1beta/repos/{org}/{repo}/data/{data_id}/upsert:
     put:
       description: |-
-        `PUT /data/{data_id}` deliberately keeps its update-only meaning — a caller
-        that edits a record it believes exists still wants a 404 when it does not.
-        This route is for the other caller: one that assigned the record id itself
-        and cannot tell its first write from an edit, because both look the same
-        from its side. Answering that with a 404 drops the record.
+        `PUT /data/{data_id}` deliberately keeps its update-only meaning — a caller that edits a record it believes exists still wants a 404 when it does not. This route is for the other caller: one that assigned the record id itself and cannot tell its first write from an edit, because both look the same from its side. Answering that with a 404 drops the record.
 
-        `property_data` is a patch on the existing branch, exactly as
-        `update_data` treats it: a Property left out keeps whatever it holds.
+        `property_data` is a patch on the existing branch, exactly as `update_data` treats it: a Property left out keeps whatever it holds.
+
+        When `property_data` sets a Parent relation, a child-page link is appended to the parent's RichText body unless `append_child_page_block` is false.
       operationId: upsert_data
       parameters:
       - description: Organization username
