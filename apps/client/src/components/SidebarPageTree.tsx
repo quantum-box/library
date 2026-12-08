@@ -29,6 +29,24 @@ interface TreeProps {
 const canDropOn = (source: UniqueIdentifier, target: UniqueIdentifier, ancestors: readonly string[]) =>
   source !== target && !ancestors.includes(String(source))
 
+type SidebarDropPosition = 'before' | 'after' | 'under'
+
+function getSameParentDropPosition(
+  active: DragEndEvent['active'],
+  over: NonNullable<DragEndEvent['over']>,
+  deltaY: number,
+  pointerDrag: boolean,
+): SidebarDropPosition {
+  if (!pointerDrag) return deltaY < 0 ? 'before' : 'after'
+  const dragged = active.rect.current.translated
+  if (!dragged || over.rect.height <= 0) return deltaY < 0 ? 'before' : 'after'
+  const offset = dragged.top + dragged.height / 2 - over.rect.top
+  const edge = over.rect.height * 0.25
+  if (offset < edge) return 'before'
+  if (offset > over.rect.height - edge) return 'after'
+  return 'under'
+}
+
 const pageCollisions: CollisionDetection = (args) => {
   const candidates = args.droppableContainers.filter(({ id, data }) =>
     canDropOn(args.active.id, id, data.current?.ancestors ?? []),
@@ -109,6 +127,7 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
     destination: PageReference
   } | null>(null)
   const moving = useRef(false)
+  const pointerDrag = useRef(true)
   const movePrompt = useRef<HTMLDivElement>(null)
   const id = useId()
   const { org, repo, operatorId, databaseId } = tree
@@ -151,15 +170,18 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
     if (!over || active.id === over.id) return
     const sourceParentId = active.data.current?.parentId as string | null | undefined
     const targetParentId = over.data.current?.parentId as string | null | undefined
-    if ((sourceParentId ?? null) === (targetParentId ?? null)) {
-      if (delta.y === 0) return
+    const sameParent = (sourceParentId ?? null) === (targetParentId ?? null)
+    const position = sameParent
+      ? getSameParentDropPosition(active, over, delta.y, pointerDrag.current)
+      : 'under'
+    if (sameParent && position !== 'under') {
       const siblingIds = Array.isArray(active.data.current?.siblingIds)
         ? active.data.current.siblingIds as string[]
         : []
       const pageName = String(active.data.current?.name ?? t('common.untitled'))
       setReorderFeedback(null)
       setReorderFailed(false)
-      void reorderPages(sourceParentId, String(active.id), String(over.id), delta.y > 0, siblingIds)
+      void reorderPages(sourceParentId, String(active.id), String(over.id), position === 'after', siblingIds)
         .then(() => setReorderFeedback(pageName))
         .catch(() => setReorderFailed(true))
       return
@@ -182,7 +204,9 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
     const sameParent = (sourceParentId ?? null) === (targetParentId ?? null)
     setDropIndicator({
       pageId: String(over.id),
-      position: sameParent ? (delta.y < 0 ? 'before' : 'after') : 'under',
+      position: sameParent
+        ? getSameParentDropPosition(active, over, delta.y, pointerDrag.current)
+        : 'under',
     })
   }
 
@@ -234,7 +258,8 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
           sensors={sensors}
           collisionDetection={pageCollisions}
           onDragOver={handleDragOver}
-          onDragStart={({ active }) => {
+          onDragStart={({ active, activatorEvent }) => {
+            pointerDrag.current = activatorEvent.type !== 'keydown'
             setMoveFeedback(null)
             setReorderFeedback(null)
             setReorderFailed(false)
@@ -254,7 +279,10 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
                 const sourceParentId = active.data.current?.parentId as string | null | undefined
                 const targetParentId = over.data.current?.parentId as string | null | undefined
                 if ((sourceParentId ?? null) === (targetParentId ?? null)) {
-                  return t('sidebar.tree.dropReorder', { name: String(over.data.current?.name ?? '') })
+                  const position = getSameParentDropPosition(active, over, 0, pointerDrag.current)
+                  return position === 'under'
+                    ? t('sidebar.tree.dropUnder', { parent: String(over.data.current?.name ?? '') })
+                    : t('sidebar.tree.dropReorder', { name: String(over.data.current?.name ?? '') })
                 }
                 return t('sidebar.tree.dropUnder', { parent: String(over.data.current?.name ?? '') })
               },
