@@ -1,4 +1,5 @@
 import type { Edge, XYPosition } from '@xyflow/react'
+import { normalizeMaintenanceSettings, type WorkflowMaintenanceSettings } from './workflowMaintenance'
 
 /** Accept the former preview template id without exposing domain terminology. */
 export function normalizeWorkflowTemplateId(value: unknown): 'business-flow' | 'tree' {
@@ -9,6 +10,12 @@ export interface WorkflowSettings {
   visiblePropertyIds: string[]
   relationPropertyId: string
   collapsedNodeIds: string[]
+  /** Relations drawn as extra, read-only lines beside the editable one. */
+  overlayRelationPropertyIds: string[]
+  /** Status options whose records are hidden from the canvas. */
+  hiddenStatusOptionIds: string[]
+  /** Choices made in the maintenance menu; unset fields are inferred. */
+  maintenance: Partial<WorkflowMaintenanceSettings>
 }
 
 export function normalizeWorkflowSettings(value?: Partial<WorkflowSettings> | null): WorkflowSettings {
@@ -18,6 +25,9 @@ export function normalizeWorkflowSettings(value?: Partial<WorkflowSettings> | nu
     visiblePropertyIds: strings(value?.visiblePropertyIds),
     relationPropertyId: typeof value?.relationPropertyId === 'string' ? value.relationPropertyId : '',
     collapsedNodeIds: strings(value?.collapsedNodeIds),
+    overlayRelationPropertyIds: strings(value?.overlayRelationPropertyIds),
+    hiddenStatusOptionIds: strings(value?.hiddenStatusOptionIds),
+    maintenance: normalizeMaintenanceSettings(value?.maintenance),
   }
 }
 

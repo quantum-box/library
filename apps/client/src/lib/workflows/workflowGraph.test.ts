@@ -38,7 +38,7 @@ describe('workflow graph', () => {
     expect(hiddenWorkflowNodes(cyclic, ['root'])).toEqual(new Set(['left', 'right', 'leaf']))
   })
   it('restores a legacy canvas with defaults and filters malformed settings', () => {
-    expect(normalizeWorkflowSettings()).toEqual({ visiblePropertyIds: [], collapsedNodeIds: [], relationPropertyId: '' })
-    expect(normalizeWorkflowSettings({ visiblePropertyIds: ['a', 'a'], relationPropertyId: 'parent' })).toEqual({ visiblePropertyIds: ['a'], relationPropertyId: 'parent', collapsedNodeIds: [] })
+    expect(normalizeWorkflowSettings()).toEqual({ visiblePropertyIds: [], collapsedNodeIds: [], relationPropertyId: '', overlayRelationPropertyIds: [], hiddenStatusOptionIds: [], maintenance: {} })
+    expect(normalizeWorkflowSettings({ visiblePropertyIds: ['a', 'a'], relationPropertyId: 'parent' })).toEqual({ visiblePropertyIds: ['a'], relationPropertyId: 'parent', collapsedNodeIds: [], overlayRelationPropertyIds: [], hiddenStatusOptionIds: [], maintenance: {} })
   })
 })
