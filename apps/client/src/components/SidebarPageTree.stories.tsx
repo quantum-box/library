@@ -46,6 +46,7 @@ const pages = [
 
 function stubTreeApi() {
   const original = window.fetch
+  let sharedOrder: Record<string, string[]> = {}
   const records = pages.map((page) => ({
     ...page, version: 1, body: JSON.stringify([
       { type: 'paragraph', content: [{ type: 'text', text: page.description, styles: {} }] },
@@ -66,12 +67,19 @@ function stubTreeApi() {
     if (url.pathname === '/v1/graphql') {
       const { query, variables } = JSON.parse(String(init?.body)) as {
         query: string
-        variables: { dataId?: string; input?: {
+        variables: { dataId?: string; orderJson?: string; input?: {
           dataId: string
           propertyData: Array<{ propertyId: string; value: { relation?: string[]; richText?: string } }>
         } }
       }
       const properties = [parentProperty, { ...bodyProperty, typ: 'RICH_TEXT' }]
+      if (query.includes('LibraryClientSidebarPageOrder')) {
+        return Response.json({ data: { repo: { sidebarPageOrder: JSON.stringify(sharedOrder) } } })
+      }
+      if (query.includes('LibraryClientUpdateSidebarPageOrder')) {
+        sharedOrder = JSON.parse(variables.orderJson ?? '{}') as Record<string, string[]>
+        return Response.json({ data: { updateRepoSidebarPageOrder: { id: 'demo-repo', sidebarPageOrder: JSON.stringify(sharedOrder) } } })
+      }
       if (query.includes('LibraryClientProperties')) return Response.json({ data: { properties } })
       if (query.includes('LibraryClientDataDetail')) {
         const page = records.find((record) => record.id === variables.dataId)
@@ -109,9 +117,10 @@ function stubTreeApi() {
     await new Promise((resolve) => setTimeout(resolve, 450))
     init?.signal?.throwIfAborted()
     return Response.json({
-      items: records.filter((page) => page.parent === parent).map(({ id, name }) => ({
+      items: records.filter((page) => page.parent === parent).map(({ id, name }, index) => ({
         id,
         name,
+        createdAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString(),
         hasChildren: records.some((page) => page.parent === id),
       })),
       paginator: { total_pages: 1 },

@@ -58,7 +58,9 @@ function snapshot(): DatabaseRecord[] {
 // useYjsRecords — React hook
 // ---------------------------------------------------------------------------
 
-export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
+export function useYjsRecords(
+  onSnapshot?: (records: readonly DatabaseRecord[]) => void,
+): { records: DatabaseRecord[]; ready: boolean } {
   const [records, setRecords] = useState<DatabaseRecord[]>([])
   const [ready, setReady] = useState(false)
 
@@ -72,7 +74,11 @@ export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
       if (rafId !== null) cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(() => {
         rafId = null
-        if (!unmounted) setRecords(snapshot())
+        if (!unmounted) {
+          const next = snapshot()
+          onSnapshot?.(next)
+          setRecords(next)
+        }
       })
     }
 
@@ -82,7 +88,9 @@ export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
     // background.
     idbSynced.then(() => {
       if (unmounted) return
-      setRecords(snapshot())
+      const initial = snapshot()
+      onSnapshot?.(initial)
+      setRecords(initial)
       setReady(true)
       recordsArray.observeDeep(debouncedSnapshot)
       observing = true
@@ -95,7 +103,7 @@ export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
         recordsArray.unobserveDeep(debouncedSnapshot)
       }
     }
-  }, [])
+  }, [onSnapshot])
 
   return { records, ready }
 }

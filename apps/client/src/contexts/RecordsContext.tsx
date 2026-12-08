@@ -258,10 +258,23 @@ function createOptimisticDatabaseRecord(data: CreateRecordData): DatabaseRecord 
 // ---------------------------------------------------------------------------
 
 export function RecordsProvider({ children }: { children: ReactNode }) {
-  const { records: projectedRecords, ready } = useYjsRecords()
   const [pendingDeleteIds, setPendingDeleteIds] = useState<ReadonlySet<string>>(
     () => new Set()
   )
+  const pruneSettledDeletes = useCallback((snapshot: readonly DatabaseRecord[]) => {
+    const presentIds = new Set(snapshot.map((record) => record.id))
+    setPendingDeleteIds((current) => {
+      let changed = false
+      const next = new Set(current)
+      for (const recordId of current) {
+        if (presentIds.has(recordId)) continue
+        next.delete(recordId)
+        changed = true
+      }
+      return changed ? next : current
+    })
+  }, [])
+  const { records: projectedRecords, ready } = useYjsRecords(pruneSettledDeletes)
   const records = useMemo(
     () => projectedRecords.filter((record) => !pendingDeleteIds.has(record.id)),
     [pendingDeleteIds, projectedRecords]
@@ -289,22 +302,6 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
    */
   const unsentRecordIdsRef = useRef(new Set<string>())
   const recordsSnapshotRequestGenerationRef = useRef(0)
-
-  // A successful delete removes the Yjs row on the next animation frame.
-  // Keep it hidden until that projection catches up, so it cannot flash back
-  // between the request resolving and the React snapshot updating.
-  useEffect(() => {
-    setPendingDeleteIds((current) => {
-      let changed = false
-      const next = new Set(current)
-      for (const recordId of current) {
-        if (projectedRecords.some((record) => record.id === recordId)) continue
-        next.delete(recordId)
-        changed = true
-      }
-      return changed ? next : current
-    })
-  }, [projectedRecords])
 
   /** Every record a server listing is not entitled to delete. */
   const protectedRecordIds = useCallback((): Set<string> => new Set([

@@ -17,6 +17,25 @@ interface Branch {
   cached?: boolean
 }
 
+type BranchMap = Map<string | null, Branch>
+
+function branchesWithCachedFlatRoot(
+  branches: BranchMap,
+  enabled: boolean,
+  cachedItems: LibraryDataItem[],
+  properties: LibraryProperty[],
+): BranchMap {
+  if (!enabled || branches.has(null) || cachedItems.length === 0) return branches
+  const roots = cachedItems
+    .filter((item) => !selectLibraryDataParent(item, properties))
+    // The flat cache cannot say whether a root has children. Treat it as
+    // expandable until the tree endpoint refreshes this branch.
+    .map((item) => ({ item, hasChildren: true }))
+  return roots.length > 0
+    ? new Map(branches).set(null, { items: roots, cached: true })
+    : branches
+}
+
 export interface LibraryTableRow extends LibraryDataItem {
   hasChildren?: boolean
   children?: LibraryTableRow[]
@@ -29,8 +48,7 @@ export function useLibraryTableTree(
   cachedItems: LibraryDataItem[],
   properties: LibraryProperty[],
 ) {
-  const targetKey = target.databaseId ?? `${target.org}/${target.repo}`
-  const [branches, setBranches] = useState(() => {
+  const [storedBranches, setStoredBranches] = useState<BranchMap>(() => {
     const root = peekRepoTreeBranch(target, null)
     return root
       ? new Map<string | null, Branch>([[null, {
@@ -40,7 +58,16 @@ export function useLibraryTableTree(
         }]])
       : new Map<string | null, Branch>()
   })
-  const [branchTargetKey, setBranchTargetKey] = useState(targetKey)
+  const branches = useMemo(
+    () => branchesWithCachedFlatRoot(storedBranches, enabled, cachedItems, properties),
+    [cachedItems, enabled, properties, storedBranches],
+  )
+  const setBranches = useCallback((update: BranchMap | ((current: BranchMap) => BranchMap)) => {
+    setStoredBranches((current) => {
+      const currentWithCache = branchesWithCachedFlatRoot(current, enabled, cachedItems, properties)
+      return typeof update === 'function' ? update(currentWithCache) : update
+    })
+  }, [cachedItems, enabled, properties])
   const [opened, setOpened] = useState(new Set<string>())
   const requests = useRef(new Map<string | null, AbortController>())
   const optimisticItems = useRef(new Map<string, LibraryDataItem>())
@@ -64,21 +91,6 @@ export function useLibraryTableTree(
     }
     return { rows: readBranch(null), visibleBranches }
   }, [branches, opened])
-
-  useEffect(() => {
-    if (!enabled || branchTargetKey !== targetKey || cachedItems.length === 0) return
-    setBranches((current) => {
-      if (current.has(null)) return current
-      const roots = cachedItems
-        .filter((item) => !selectLibraryDataParent(item, properties))
-        // The flat cache cannot say whether a root has children. Treat it as
-        // expandable until the tree endpoint refreshes this branch.
-        .map((item) => ({ item, hasChildren: true }))
-      return roots.length > 0
-        ? new Map(current).set(null, { items: roots, cached: true })
-        : current
-    })
-  }, [branchTargetKey, cachedItems, enabled, properties, targetKey])
 
   const load = useCallback((parent: string | null, page: number) => {
     if (requests.current.has(parent)) return
@@ -143,10 +155,10 @@ export function useLibraryTableTree(
     }).finally(() => {
       if (requests.current.get(parent) === controller) requests.current.delete(parent)
     })
-  }, [setProperties, target])
+  }, [setBranches, setProperties, target])
 
   useEffect(() => {
-    if (!enabled || branchTargetKey !== targetKey || properties.length === 0) return
+    if (!enabled || properties.length === 0) return
     for (const [parent, branch] of branches) {
       if (branch.items.length === 0 && branch.nextPage === undefined) continue
       const pageSize = libraryPageSize()
@@ -157,38 +169,20 @@ export function useLibraryTableTree(
         nextPage: branch.items.length > pageSize ? 2 : branch.nextPage ?? null,
       })
     }
-  }, [branchTargetKey, branches, enabled, properties, target, targetKey])
+  }, [branches, enabled, properties, target])
 
   useEffect(() => {
-    if (branchTargetKey !== targetKey) return
     if (!enabled) return
     for (const parent of visibleBranches) {
       const branch = branches.get(parent)
       if (!branch || branch.cached) load(parent, 1)
     }
-  }, [branchTargetKey, branches, enabled, load, targetKey, visibleBranches])
+  }, [branches, enabled, load, visibleBranches])
 
   const cancelLoads = useCallback(() => {
     for (const controller of requests.current.values()) controller.abort()
     requests.current.clear()
   }, [])
-
-  useEffect(() => {
-    if (branchTargetKey === targetKey) return
-    cancelLoads()
-    optimisticItems.current.clear()
-    deletedItems.current.clear()
-    setOpened(new Set())
-    const root = peekRepoTreeBranch(target, null)
-    setBranches(root
-      ? new Map<string | null, Branch>([[null, {
-          items: root.items,
-          ...(root.nextPage === null ? {} : { nextPage: root.nextPage }),
-          cached: true,
-        }]])
-      : new Map<string | null, Branch>())
-    setBranchTargetKey(targetKey)
-  }, [branchTargetKey, cancelLoads, target, targetKey])
 
   useEffect(() => cancelLoads, [cancelLoads])
 
@@ -197,7 +191,7 @@ export function useLibraryTableTree(
     optimisticItems.current.clear()
     deletedItems.current.clear()
     setBranches(new Map())
-  }, [cancelLoads])
+  }, [cancelLoads, setBranches])
 
   const toggle = useCallback((id: string) => {
     setOpened((current) => {
@@ -214,7 +208,7 @@ export function useLibraryTableTree(
     if (!branch || page === undefined || requests.current.has(parent)) return
     setBranches((current) => new Map(current).set(parent, { ...branch, loadingMore: true, failedPage: undefined }))
     load(parent, page)
-  }, [branches, load])
+  }, [branches, load, setBranches])
 
   const updateItem = useCallback((item: LibraryDataItem) => {
     optimisticItems.current.set(item.id, item)
@@ -229,7 +223,7 @@ export function useLibraryTableTree(
       }
       return current
     })
-  }, [])
+  }, [setBranches])
 
   const insertRootItem = useCallback((item: LibraryDataItem) => {
     optimisticItems.current.set(item.id, item)
@@ -242,7 +236,7 @@ export function useLibraryTableTree(
         items: [{ item, hasChildren: false }, ...root.items],
       })
     })
-  }, [])
+  }, [setBranches])
 
   const replaceItem = useCallback((previousId: string, item: LibraryDataItem) => {
     optimisticItems.current.delete(previousId)
@@ -264,7 +258,7 @@ export function useLibraryTableTree(
       }
       return changed ? next : current
     })
-  }, [])
+  }, [setBranches])
 
   const removeItem = useCallback((itemId: string) => {
     optimisticItems.current.delete(itemId)
@@ -282,7 +276,7 @@ export function useLibraryTableTree(
       }
       return changed ? next : current
     })
-  }, [])
+  }, [setBranches])
 
   const restoreItem = useCallback((item: LibraryDataItem) => {
     deletedItems.current.delete(item.id)
@@ -297,7 +291,7 @@ export function useLibraryTableTree(
         : [{ item, hasChildren: false }, ...branch.items]
       return new Map(current).set(parent, { ...branch, items })
     })
-  }, [properties])
+  }, [properties, setBranches])
 
   return {
     rows,

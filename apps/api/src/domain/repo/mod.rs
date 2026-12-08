@@ -31,6 +31,13 @@ pub trait RepoRepository:
         entity: &Repo,
     ) -> errors::Result<()>;
 
+    /// Update the shared page order without rewriting repository metadata.
+    async fn update_sidebar_page_order(
+        &self,
+        id: &RepoId,
+        order: &str,
+    ) -> errors::Result<()>;
+
     #[allow(dead_code)]
     async fn get_by_id(
         &self,
@@ -63,6 +70,7 @@ pub struct Repo {
     tags: Vec<Text>,
     backend: RepoBackend,
     public_docs_navigation_property_id: Option<PropertyId>,
+    sidebar_page_order: Option<String>,
 }
 
 impl Repo {
@@ -90,6 +98,7 @@ impl Repo {
             tags,
             backend: RepoBackend::Database,
             public_docs_navigation_property_id: None,
+            sidebar_page_order: None,
         }
     }
 
@@ -103,6 +112,14 @@ impl Repo {
         property_id: Option<PropertyId>,
     ) -> Self {
         self.public_docs_navigation_property_id = property_id;
+        self
+    }
+
+    pub(crate) fn with_sidebar_page_order(
+        mut self,
+        order: Option<String>,
+    ) -> Self {
+        self.sidebar_page_order = order;
         self
     }
 
