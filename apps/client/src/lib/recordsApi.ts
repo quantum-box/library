@@ -2290,7 +2290,8 @@ export async function upsertLibraryRestData(
   dataName: string,
   target: LibraryRepoTarget,
   properties: LibraryProperty[],
-  propertyData: LibraryDataItem['propertyData']
+  propertyData: LibraryDataItem['propertyData'],
+  appendChildPageBlock = true
 ): Promise<LibraryDataItem> {
   const response = await fetch(
     `${configuredLibraryApiBaseUrl()}/v1beta/repos/${target.org}/${target.repo}/data/${dataId}/upsert`,
@@ -2300,6 +2301,7 @@ export async function upsertLibraryRestData(
       body: JSON.stringify({
         name: dataName,
         property_data: restPropertyData(properties, propertyData),
+        append_child_page_block: appendChildPageBlock,
       }),
     }
   )

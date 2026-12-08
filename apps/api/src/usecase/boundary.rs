@@ -433,6 +433,8 @@ pub struct UpsertDataInputData<'a> {
     pub data_id: &'a str,
     pub data_name: &'a str,
     pub property_data: Vec<PropertyDataInputData>,
+    /// Append a child-page block when this record has a Parent relation.
+    pub append_child_page_block: bool,
 }
 
 #[derive(Debug, Clone, InputObject)]

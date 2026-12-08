@@ -151,6 +151,33 @@ impl UpsertDataInputPort for UpsertData {
         )
         .await?;
         let data = computed.remove(0);
+        if input.append_child_page_block {
+            if let Some(parent_id) =
+                super::child_page_link::parent_data_id(&data, &properties)
+            {
+                if let Err(error) =
+                    super::child_page_link::append_child_page_link(
+                        &self.database,
+                        input.executor,
+                        input.multi_tenancy,
+                        org.id(),
+                        &database_id,
+                        &parent_id,
+                        &data,
+                        input.org_username,
+                        input.repo_username,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        child_id = %data.id(),
+                        parent_id = %parent_id,
+                        error = %error,
+                        "could not append child-page link to the parent body"
+                    );
+                }
+            }
+        }
         Ok((data, properties, outcome))
     }
 }
