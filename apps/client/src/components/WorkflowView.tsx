@@ -107,6 +107,7 @@ function WorkflowRecordNode({ data, selected }: NodeProps<WorkflowRecordNode>) {
         selected ? 'border-accent' : 'border-border'
       } ${data.replaced ? 'opacity-50' : ''}`}
       style={data.statusColor ? { borderLeft: `4px solid ${data.statusColor}` } : undefined}
+      title={data.statusLabel}
       data-testid="workflow-node-record"
     >
       <Handle
@@ -115,14 +116,11 @@ function WorkflowRecordNode({ data, selected }: NodeProps<WorkflowRecordNode>) {
         className="!-left-2 !z-20 !h-4 !w-4 !border-2 !border-panel !bg-accent"
         data-testid="workflow-handle-target"
       />
-      {(data.statusLabel || Boolean(data.issueCount)) && <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium">
-        {data.statusLabel && <span className="rounded px-1.5 py-0.5 text-white" style={{ background: data.statusColor ?? 'var(--status-todo)' }}>
-          {data.statusLabel}
-        </span>}
-        {Boolean(data.issueCount) && <span className="ml-auto rounded bg-status-progress px-1.5 py-0.5 text-white"
-          title={t('workflow.maintenance.nodeIssues', { count: data.issueCount! })}>
+      {/* The state shows as the border color only; card text is limited to the chosen properties. */}
+      {Boolean(data.issueCount) && <div className="mb-1.5 flex justify-end text-[10px] font-medium">
+        <span className="rounded bg-status-progress px-1.5 py-0.5 text-white">
           {t('workflow.maintenance.nodeIssues', { count: data.issueCount! })}
-        </span>}
+        </span>
       </div>}
       <div className="min-w-0">
         <div className={`line-clamp-2 text-sm font-semibold text-foreground ${data.replaced ? 'line-through' : ''}`}>{data.title}</div>
