@@ -2,7 +2,7 @@ import { useState, useEffect, useSyncExternalStore } from 'react'
 import * as Y from 'yjs'
 import {
   recordsArray,
-  initialSyncReady,
+  idbSynced,
   connectionStatus,
   syncPresence,
   type ConnectionStatus,
@@ -76,8 +76,11 @@ export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
       })
     }
 
-    // Wait for initial sync, then take first snapshot and start observing
-    initialSyncReady.then(() => {
+    // Show the persisted local snapshot as soon as IndexedDB has restored it.
+    // The WebSocket's first remote update can arrive later; observing from this
+    // point keeps that update live while RecordsContext revalidates in the
+    // background.
+    idbSynced.then(() => {
       if (unmounted) return
       setRecords(snapshot())
       setReady(true)

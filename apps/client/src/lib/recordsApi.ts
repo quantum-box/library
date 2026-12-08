@@ -1727,6 +1727,8 @@ export async function fetchLibraryRepositoryProfile(
   }
 }
 
+const repositoryListsInFlight = new Map<string, Promise<LibraryRepository[]>>()
+
 export async function fetchLibraryRepositories(): Promise<LibraryRepository[]> {
   const org = import.meta.env.VITE_LIBRARY_ORG
   if (!org) {
@@ -1741,6 +1743,26 @@ export async function fetchLibraryRepositories(): Promise<LibraryRepository[]> {
     )
   }
 
+  const configuredRepo = import.meta.env.VITE_LIBRARY_REPO
+  const requestKey = `${loadStoredAuthIdentity()?.userId ?? 'anonymous'}:${org}:${configuredRepo ?? ''}`
+  const pending = repositoryListsInFlight.get(requestKey)
+  if (pending) return pending
+
+  const request = loadConfiguredLibraryRepositories(org, configuredRepo)
+  repositoryListsInFlight.set(requestKey, request)
+  try {
+    return await request
+  } finally {
+    if (repositoryListsInFlight.get(requestKey) === request) {
+      repositoryListsInFlight.delete(requestKey)
+    }
+  }
+}
+
+async function loadConfiguredLibraryRepositories(
+  org: string,
+  configuredRepo: string | undefined,
+): Promise<LibraryRepository[]> {
   const payload = await requestLibraryGraphQL<LibraryOrganizationReposResponse>(
     libraryOrganizationReposQuery,
     { org }
@@ -1753,7 +1775,6 @@ export async function fetchLibraryRepositories(): Promise<LibraryRepository[]> {
     operatorId,
     platformTenantId,
   }))
-  const configuredRepo = import.meta.env.VITE_LIBRARY_REPO
   if (!configuredRepo || repos.some((repo) => repo.username === configuredRepo)) {
     return repos
   }
@@ -1771,6 +1792,8 @@ export async function fetchLibraryRepositories(): Promise<LibraryRepository[]> {
   ]
 }
 
+const organizationListsInFlight = new Map<string, Promise<LibraryOrganization[]>>()
+
 export async function fetchLibraryOrganizations(): Promise<LibraryOrganization[]> {
   // Repository discovery is scoped to the signed-in user's organizations. Without a
   // token there is nothing of the caller's own to show, and listing whatever the API
@@ -1778,6 +1801,25 @@ export async function fetchLibraryOrganizations(): Promise<LibraryOrganization[]
   const token = await validLibraryAccessToken()
   if (!token) return []
 
+  // The shell and record hydration both discover repositories at startup.
+  // Share the same in-flight organization request so they don't each fan out
+  // to the REST listing, GraphQL organization list, and every organization.
+  const requestKey = `${loadStoredAuthIdentity()?.userId ?? 'unknown'}:${token}`
+  const pending = organizationListsInFlight.get(requestKey)
+  if (pending) return pending
+
+  const request = loadLibraryOrganizations(token)
+  organizationListsInFlight.set(requestKey, request)
+  try {
+    return await request
+  } finally {
+    if (organizationListsInFlight.get(requestKey) === request) {
+      organizationListsInFlight.delete(requestKey)
+    }
+  }
+}
+
+async function loadLibraryOrganizations(token: string): Promise<LibraryOrganization[]> {
   const restListing = await fetchLibraryRestRepositories(token)
   const restRepos = restListing ?? []
 
@@ -2838,6 +2880,11 @@ async function cachedLibraryRecords(): Promise<DatabaseRecord[]> {
   return [...byId.values()]
 }
 
+/** The PGlite snapshot to draw while a fresh server listing is requested. */
+export function readCachedLibraryRecords(): Promise<DatabaseRecord[]> {
+  return validLibraryAccessToken().then((token) => token ? cachedLibraryRecords() : [])
+}
+
 /**
  * Read each repository's records into its own collection.
  *
@@ -2847,7 +2894,8 @@ async function cachedLibraryRecords(): Promise<DatabaseRecord[]> {
  * construction.
  */
 async function fetchRepositoryRecords(
-  targets: readonly LibraryRepoTarget[]
+  targets: readonly LibraryRepoTarget[],
+  onFirstPage?: (records: DatabaseRecord[]) => void,
 ): Promise<DatabaseRecord[]> {
   // One repository the caller cannot read must not take every other one down
   // with it: an organization whose upstream scope is refused (a 403 for that
@@ -2855,14 +2903,36 @@ async function fetchRepositoryRecords(
   // settles on its own, and only when none can be read does the error stand.
   const settled = await Promise.allSettled(
     targets.map(async (target) => {
-      const table = await fetchAllLibraryRepoTableData(target)
-      const records = table.items.map((item) =>
-        libraryDataToRecord(item, table.properties, table.repoName, {
+      const firstPage = await fetchLibraryRepoTableData(target)
+      const mapRecords = (items: readonly LibraryDataItem[]) => items.map((item) =>
+        libraryDataToRecord(item, firstPage.properties, firstPage.repoName, {
           orgUsername: target.org,
           repoUsername: target.repo,
           operatorId: target.operatorId,
         })
       )
+      const firstPageRecords = mapRecords(firstPage.items)
+      if (firstPageRecords.length > 0) {
+        try {
+          onFirstPage?.(firstPageRecords)
+        } catch (error) {
+          console.warn('Failed to show the first page of Library records', error)
+        }
+      }
+
+      // Get the first page onto the screen as soon as it arrives, then keep
+      // walking the repository for the complete snapshot used to reconcile
+      // deletions and cache the full collection.
+      const items = [...firstPage.items]
+      let nextPage = firstPage.nextPage
+      while (nextPage !== undefined) {
+        const page = await fetchLibraryRepoTableData(target, nextPage)
+        if (page.items.length === 0) break
+        items.push(...page.items)
+        nextPage = page.nextPage
+      }
+      const table = { ...firstPage, items, hasMore: false, nextPage: undefined }
+      const records = mapRecords(table.items)
       const repository: LibraryRecordsRepository | undefined = table.repoId
         ? {
             databaseId: table.repoId,
@@ -2907,11 +2977,14 @@ async function fetchRepositoryRecords(
   return [...fetched.flatMap((entry) => entry.records), ...kept]
 }
 
-export async function fetchServerRecords(): Promise<DatabaseRecord[]> {
+export async function fetchServerRecords(options: {
+  /** Draw each repository's first page before fetching its remaining pages. */
+  onFirstPage?: (records: DatabaseRecord[]) => void
+} = {}): Promise<DatabaseRecord[]> {
   const configured = configuredRepoTarget()
   if (configured) {
     try {
-      return await fetchRepositoryRecords([configured])
+      return await fetchRepositoryRecords([configured], options.onFirstPage)
     } catch (error) {
       const cached = await cachedLibraryRecords()
       if (cached.length > 0) return cached
@@ -2933,7 +3006,8 @@ export async function fetchServerRecords(): Promise<DatabaseRecord[]> {
                 databaseId: repository.id,
               }]
             : []
-        )
+        ),
+        options.onFirstPage,
       )
     } catch (error) {
       const cached = await cachedLibraryRecords()

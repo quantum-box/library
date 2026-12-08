@@ -163,7 +163,7 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
     return counts
   }, [organizationRecords])
 
-  if (repositoriesLoading) {
+  if (repositoriesLoading && !organization) {
     return (
       <OrganizationState
         icon={RefreshCw}
