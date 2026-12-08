@@ -39,17 +39,30 @@ pub(crate) fn parent_data_id(
 
 /// Add a child-page link to the parent's RichText body without replacing edits
 /// made by another writer since the parent was read.
+pub(crate) struct ChildPageLinkContext<'a> {
+    pub(crate) database: &'a database_manager::App,
+    pub(crate) executor: &'a dyn ExecutorAction,
+    pub(crate) multi_tenancy: &'a dyn MultiTenancyAction,
+    pub(crate) tenant_id: &'a TenantId,
+    pub(crate) database_id: &'a database_manager::domain::DatabaseId,
+    pub(crate) org_username: &'a str,
+    pub(crate) repo_username: &'a str,
+}
+
 pub(crate) async fn append_child_page_link(
-    database: &database_manager::App,
-    executor: &dyn ExecutorAction,
-    multi_tenancy: &dyn MultiTenancyAction,
-    tenant_id: &TenantId,
-    database_id: &database_manager::domain::DatabaseId,
+    context: ChildPageLinkContext<'_>,
     parent_id: &DataId,
     child: &Data,
-    org_username: &str,
-    repo_username: &str,
 ) -> errors::Result<()> {
+    let ChildPageLinkContext {
+        database,
+        executor,
+        multi_tenancy,
+        tenant_id,
+        database_id,
+        org_username,
+        repo_username,
+    } = context;
     let properties = database
         .find_all_properties()
         .execute(FindAllPropertiesInputData {

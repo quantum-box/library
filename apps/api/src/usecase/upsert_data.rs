@@ -157,15 +157,17 @@ impl UpsertDataInputPort for UpsertData {
             {
                 if let Err(error) =
                     super::child_page_link::append_child_page_link(
-                        &self.database,
-                        input.executor,
-                        input.multi_tenancy,
-                        org.id(),
-                        &database_id,
+                        super::child_page_link::ChildPageLinkContext {
+                            database: &self.database,
+                            executor: input.executor,
+                            multi_tenancy: input.multi_tenancy,
+                            tenant_id: org.id(),
+                            database_id: &database_id,
+                            org_username: input.org_username,
+                            repo_username: input.repo_username,
+                        },
                         &parent_id,
                         &data,
-                        input.org_username,
-                        input.repo_username,
                     )
                     .await
                 {

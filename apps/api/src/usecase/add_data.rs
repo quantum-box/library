@@ -158,15 +158,17 @@ impl AddDataInputPort for AddData {
         {
             if let Err(error) =
                 super::child_page_link::append_child_page_link(
-                    &self.database_client,
-                    input.executor,
-                    input.multi_tenancy,
-                    org.id(),
-                    repo.first_database_id()?,
+                    super::child_page_link::ChildPageLinkContext {
+                        database: &self.database_client,
+                        executor: input.executor,
+                        multi_tenancy: input.multi_tenancy,
+                        tenant_id: org.id(),
+                        database_id: repo.first_database_id()?,
+                        org_username: input.org_username,
+                        repo_username: input.repo_username,
+                    },
                     &parent_id,
                     &data,
-                    input.org_username,
-                    input.repo_username,
                 )
                 .await
             {
