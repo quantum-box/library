@@ -112,6 +112,14 @@ pub trait UpdateRepoInputPort: Debug + Send + Sync {
     ) -> errors::Result<Repo>;
 }
 
+#[async_trait::async_trait]
+pub trait UpdateRepoSidebarPageOrderInputPort: Debug + Send + Sync {
+    async fn execute<'a>(
+        &self,
+        input: UpdateRepoSidebarPageOrderInputData<'a>,
+    ) -> errors::Result<Repo>;
+}
+
 /// TODO: add English documentation
 #[async_trait::async_trait]
 pub trait AddDataInputPort: Debug + Send + Sync {
@@ -405,6 +413,15 @@ pub struct UpdateRepoInputData<'a> {
     /// Omit to preserve the setting. `Some(None)` clears it.
     pub public_docs_navigation_property_id:
         Option<Option<database_manager::domain::PropertyId>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateRepoSidebarPageOrderInputData<'a> {
+    pub executor: &'a dyn ExecutorAction,
+    pub multi_tenancy: &'a dyn MultiTenancyAction,
+    pub org_username: String,
+    pub repo_username: String,
+    pub order_json: String,
 }
 
 #[derive(Debug, Clone)]

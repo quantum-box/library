@@ -20,6 +20,7 @@ pub struct RepoRow {
     is_public: i8,
     backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
     public_docs_navigation_property_id: Option<String>,
+    sidebar_page_order: Option<String>,
 }
 
 #[derive(Debug, Clone, new)]
@@ -88,7 +89,8 @@ fn repo_from_stored(
                 )
             })
             .transpose()?,
-    ))
+    )
+    .with_sidebar_page_order(row.sidebar_page_order))
 }
 
 impl RepoRepositoryImpl {
@@ -256,6 +258,36 @@ impl RepoRepository for RepoRepositoryImpl {
         self.save_repo(entity, true).await
     }
 
+    async fn update_sidebar_page_order(
+        &self,
+        id: &RepoId,
+        order: &str,
+    ) -> errors::Result<()> {
+        let result = sqlx::query(
+            "UPDATE repos SET sidebar_page_order = ? WHERE platform_id = ? AND id = ?",
+        )
+        .bind(order)
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(id.to_string())
+        .execute(self.db.pool().as_ref())
+        .await
+        .map_err(errors::Error::internal_server_error)?;
+        if result.rows_affected() == 0 {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND id = ?)",
+            )
+            .bind(crate::domain::LIBRARY_TENANT.to_string())
+            .bind(id.to_string())
+            .fetch_one(self.db.pool().as_ref())
+            .await
+            .map_err(errors::Error::internal_server_error)?;
+            if !exists {
+                return Err(errors::Error::not_found("repo"));
+            }
+        }
+        Ok(())
+    }
+
     async fn get_by_id(
         &self,
         _tenant_id: &TenantId,
@@ -264,7 +296,7 @@ impl RepoRepository for RepoRepositoryImpl {
         // `fetch_optional`, not `fetch_one`: the signature promises an
         // `Option`, and a caller asking for a repo that is not there
         // deserves its own 404 rather than a 500 from `RowNotFound`.
-        let Some(row) = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id FROM repos WHERE platform_id = ? AND id = ?")
+        let Some(row) = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id, sidebar_page_order FROM repos WHERE platform_id = ? AND id = ?")
         .bind(crate::domain::LIBRARY_TENANT.to_string())
         .bind(id.to_string())
         .fetch_optional(self.db.pool().as_ref())
@@ -337,7 +369,7 @@ impl RepoRepository for RepoRepositoryImpl {
         &self,
         org_id: &TenantId,
     ) -> errors::Result<Vec<Repo>> {
-        let rows = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id FROM repos WHERE platform_id = ? AND org_id = ?")
+        let rows = sqlx::query_as::<_, RepoRow>("SELECT id, org_id, org_username, name, username, description, is_public, backend, public_docs_navigation_property_id, sidebar_page_order FROM repos WHERE platform_id = ? AND org_id = ?")
         .bind(crate::domain::LIBRARY_TENANT.to_string())
         .bind(org_id.to_string())
         .fetch_all(self.db.pool().as_ref())
@@ -406,6 +438,7 @@ mod tests {
             is_public: 1,
             backend: None,
             public_docs_navigation_property_id: None,
+            sidebar_page_order: None,
         }
     }
 

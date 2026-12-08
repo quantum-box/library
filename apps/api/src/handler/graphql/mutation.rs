@@ -820,6 +820,35 @@ impl LibraryMutation {
             .into())
     }
 
+    /// Save a repository's shared sidebar page order.
+    #[tracing::instrument(
+        name = "update_repo_sidebar_page_order",
+        skip(self, ctx)
+    )]
+    async fn update_repo_sidebar_page_order(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        org_username: String,
+        repo_username: String,
+        order_json: String,
+    ) -> Result<Repo> {
+        let executor = ctx.data::<tachyon_sdk::auth::Executor>()?;
+        let multi_tenancy =
+            ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
+        let app = ctx.data::<Arc<LibraryApp>>()?;
+        Ok(app
+            .update_repo_sidebar_page_order
+            .execute(usecase::UpdateRepoSidebarPageOrderInputData {
+                executor,
+                multi_tenancy,
+                org_username,
+                repo_username,
+                order_json,
+            })
+            .await?
+            .into())
+    }
+
     /// TODO: add English documentation
     #[tracing::instrument(name = "delete_repo", skip(self, ctx))]
     async fn delete_repo(
