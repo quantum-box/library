@@ -60,18 +60,21 @@ export const LIBRARY_REPOSITORIES_COLLECTION = 'library_repositories'
  * is built, and `client` never imports what reads through it.
  */
 export const LIBRARY_READ_TABLES_COLLECTION = 'library_read_tables'
+export const LIBRARY_READ_TREES_COLLECTION = 'library_read_trees'
 export const LIBRARY_READ_DETAILS_COLLECTION = 'library_read_details'
 export const LIBRARY_READ_WORKSPACE_COLLECTION = 'library_read_workspace'
 
 /**
  * Collections the client loads when something first reads them, not at start.
  *
- * The read caches hold whole tables and whole record bodies. Loading them with
- * everything else would put every record this device has ever opened between
- * the app starting and its first screen -- the very wait they exist to remove.
+ * The read caches hold tables, tree branches, record bodies and workspace
+ * lists. Loading them with everything else would put every record this device
+ * has ever opened between the app starting and its first screen -- the very
+ * wait they exist to remove.
  */
 export const LAZY_LIBRARY_COLLECTIONS: readonly string[] = [
   LIBRARY_READ_TABLES_COLLECTION,
+  LIBRARY_READ_TREES_COLLECTION,
   LIBRARY_READ_DETAILS_COLLECTION,
   LIBRARY_READ_WORKSPACE_COLLECTION,
 ]

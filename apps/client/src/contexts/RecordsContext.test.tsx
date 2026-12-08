@@ -1,5 +1,5 @@
 import { act, render, waitFor } from '@testing-library/react'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import * as Y from 'yjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DatabaseRecord } from '../data/mock'
@@ -72,6 +72,7 @@ const mocks = vi.hoisted(() => {
     MockYMap,
     transact: vi.fn((fn: () => void) => fn()),
     fetchServerRecords: vi.fn(),
+    readCachedLibraryRecords: vi.fn(async () => []),
     createServerRecord: vi.fn(),
     updateServerRecord: vi.fn(),
     deleteServerRecord: vi.fn(),
@@ -98,6 +99,7 @@ vi.mock('../lib/yjs/useYjsRecords', () => ({
 
 vi.mock('../lib/recordsApi', () => ({
   fetchServerRecords: mocks.fetchServerRecords,
+  readCachedLibraryRecords: mocks.readCachedLibraryRecords,
   createServerRecord: mocks.createServerRecord,
   createServerRecordWithDelivery: async (data: unknown) => ({
     record: await mocks.createServerRecord(data),
@@ -163,8 +165,11 @@ function seedYDatabaseRecord(record: DatabaseRecord) {
 
 function Probe({ action }: { action: (context: ReturnType<typeof useRecords>) => void }) {
   const context = useRecords()
+  const actionStarted = useRef(false)
 
   useEffect(() => {
+    if (actionStarted.current) return
+    actionStarted.current = true
     action(context)
   }, [action, context])
 
