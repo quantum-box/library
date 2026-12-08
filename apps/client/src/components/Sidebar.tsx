@@ -80,7 +80,9 @@ import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
-import { clearAuthTokens, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
+import { listAuthAccounts, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
+import { signOutActiveAccount, switchToAccount } from '../lib/accountSwitching'
+import { AccountSwitchItems, AddAccountDialog } from './AccountSwitcher'
 import { shareableUrl } from '../lib/shareUrl'
 import { useConnectionStatus } from '../lib/yjs/useYjsRecords'
 import { CreateOrganizationDialog } from './CreateOrganizationDialog'
@@ -149,12 +151,17 @@ function sidebarRepositoryKey(database: WorkspaceDatabase, viewerId: string | un
 
 function AccountMenu({ mobile = false }: { mobile?: boolean }) {
   const [session, setSession] = useState(() => loadAuthTokens())
+  const [accounts, setAccounts] = useState(listAuthAccounts)
+  const [addingAccount, setAddingAccount] = useState(false)
   const { mode, setMode } = useTheme()
   const { t } = useI18n()
   const safeArea = useSafeAreaInsets()
 
   useEffect(() => {
-    const reload = () => setSession(loadAuthTokens())
+    const reload = () => {
+      setSession(loadAuthTokens())
+      setAccounts(listAuthAccounts())
+    }
     window.addEventListener('library-auth-change', reload)
     return () => window.removeEventListener('library-auth-change', reload)
   }, [])
@@ -163,81 +170,87 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
   const accountDetail = session?.email ? session.username : t('account.signedIn')
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        {mobile ? (
-          <Button variant="ghost" size="icon" aria-label={t('account.openMenu')}>
-            <span className="flex size-6 items-center justify-center rounded-full bg-selected text-2xs font-medium text-primary">
-              {initials(accountName)}
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          {mobile ? (
+            <Button variant="ghost" size="icon" aria-label={t('account.openMenu')}>
+              <span className="flex size-6 items-center justify-center rounded-full bg-selected text-2xs font-medium text-primary">
+                {initials(accountName)}
+              </span>
+            </Button>
+          ) : (
+            <SidebarAccount className="h-8 px-1.5">
+              <SidebarAvatar>{initials(accountName)}</SidebarAvatar>
+              <SidebarAccountInfo name={accountName} detail={accountDetail} />
+              <ChevronsUpDown aria-hidden="true" />
+            </SidebarAccount>
+          )}
+        </DropdownMenuTrigger>
+        {/*
+          Three themes and eleven languages make this the tallest menu in the
+          app, and on a small phone it does not fit. Capping it at the room Radix
+          measured turns the overflow into a scroll instead of a menu that runs
+          off the screen. The collision padding is the other half: the notch and
+          the home indicator are inside the viewport, and Radix places from
+          JavaScript, so it cannot read `env()` for itself.
+        */}
+        <DropdownMenuContent
+          side={mobile ? 'bottom' : 'right'}
+          align="end"
+          collisionPadding={collisionPaddingFor(safeArea)}
+          className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-56 overflow-y-auto overscroll-contain"
+        >
+          <DropdownMenuLabel className="normal-case tracking-normal">
+            <span className="block truncate text-sm font-medium text-foreground">{accountName}</span>
+            <span className="mt-0.5 block truncate text-2xs font-normal text-muted-foreground">
+              {session?.userId ?? t('account.authenticated')}
             </span>
-          </Button>
-        ) : (
-          <SidebarAccount className="h-8 px-1.5">
-            <SidebarAvatar>{initials(accountName)}</SidebarAvatar>
-            <SidebarAccountInfo name={accountName} detail={accountDetail} />
-            <ChevronsUpDown aria-hidden="true" />
-          </SidebarAccount>
-        )}
-      </DropdownMenuTrigger>
-      {/*
-        Three themes and eleven languages make this the tallest menu in the
-        app, and on a small phone it does not fit. Capping it at the room Radix
-        measured turns the overflow into a scroll instead of a menu that runs
-        off the screen. The collision padding is the other half: the notch and
-        the home indicator are inside the viewport, and Radix places from
-        JavaScript, so it cannot read `env()` for itself.
-      */}
-      <DropdownMenuContent
-        side={mobile ? 'bottom' : 'right'}
-        align="end"
-        collisionPadding={collisionPaddingFor(safeArea)}
-        className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-56 overflow-y-auto overscroll-contain"
-      >
-        <DropdownMenuLabel className="normal-case tracking-normal">
-          <span className="block truncate text-sm font-medium text-foreground">{accountName}</span>
-          <span className="mt-0.5 block truncate text-2xs font-normal text-muted-foreground">
-            {session?.userId ?? t('account.authenticated')}
-          </span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t('account.appearance')}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={mode}
-          onValueChange={(value) => setMode(value as ThemeMode)}
-        >
-          {themeOptions.map(({ mode: optionMode, labelKey, icon: Icon }) => (
-            <DropdownMenuRadioItem key={optionMode} value={optionMode}>
-              <Icon aria-hidden="true" />
-              {t(labelKey)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <LanguageMenuSection />
-        <DropdownMenuSeparator />
-        {supportsLocalWorkspace() && (
-          <DropdownMenuItem asChild>
-            <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <AccountSwitchItems
+            accounts={accounts}
+            onSwitch={(userId) => switchToAccount(userId)}
+            onAdd={() => setAddingAccount(true)}
+          />
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>{t('account.appearance')}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={mode}
+            onValueChange={(value) => setMode(value as ThemeMode)}
+          >
+            {themeOptions.map(({ mode: optionMode, labelKey, icon: Icon }) => (
+              <DropdownMenuRadioItem key={optionMode} value={optionMode}>
+                <Icon aria-hidden="true" />
+                {t(labelKey)}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <LanguageMenuSection />
+          <DropdownMenuSeparator />
+          {supportsLocalWorkspace() && (
+            <DropdownMenuItem asChild>
+              <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>
+            </DropdownMenuItem>
+          )}
+          {isDesktopApp() && (
+            <DropdownMenuItem data-testid="account-check-updates" onSelect={requestUpdateCheck}>
+              <RefreshCw aria-hidden="true" />
+              {t('account.checkForUpdates')}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            className="text-destructive focus:text-destructive"
+            onSelect={() => signOutActiveAccount()}
+          >
+            <LogOut aria-hidden="true" />
+            {t('account.signOut')}
           </DropdownMenuItem>
-        )}
-        {isDesktopApp() && (
-          <DropdownMenuItem data-testid="account-check-updates" onSelect={requestUpdateCheck}>
-            <RefreshCw aria-hidden="true" />
-            {t('account.checkForUpdates')}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem
-          className="text-destructive focus:text-destructive"
-          onSelect={() => {
-            clearAuthTokens()
-            window.location.reload()
-          }}
-        >
-          <LogOut aria-hidden="true" />
-          {t('account.signOut')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AddAccountDialog open={addingAccount} onOpenChange={setAddingAccount} />
+    </>
   )
 }
 
