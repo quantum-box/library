@@ -33,8 +33,20 @@ interface LibraryUser {
   email?: string | null
 }
 
-/** The localStorage key holding the session; other tabs see it change. */
-export const authStorageKey = 'library_auth'
+/**
+ * Every signed-in account and which one is active, in one localStorage entry
+ * so a switch is a single write; other tabs see it change.
+ */
+export const authStorageKey = 'library_auth_accounts'
+/** The single-account entry older versions wrote; read once and migrated. */
+export const legacyAuthStorageKey = 'library_auth'
+
+interface StoredAuthAccounts {
+  version: 1
+  activeUserId: string | null
+  accounts: AuthTokens[]
+}
+
 const authChangeEvent = 'library-auth-change'
 const refreshEarlySeconds = 5 * 60
 const maximumTimerDelay = 2_147_483_647
@@ -176,35 +188,141 @@ function isAuthTokens(value: unknown): value is AuthTokens {
   )
 }
 
-function readStoredAuthTokens(): AuthTokens | null {
+const emptyAccounts = (): StoredAuthAccounts => ({
+  version: 1,
+  activeUserId: null,
+  accounts: [],
+})
+
+function removeStorageItem(storage: AuthTokenStorage, key: string) {
+  try {
+    storage.removeItem(key)
+  } catch {
+    // Storage can be unavailable in restricted browser contexts.
+  }
+}
+
+function parseStoredAccounts(value: unknown): StoredAuthAccounts | null {
+  if (!value || typeof value !== 'object') return null
+  const candidate = value as Partial<StoredAuthAccounts>
+  if (candidate.version !== 1 || !Array.isArray(candidate.accounts)) return null
+
+  // One malformed account must not cost the user every other session.
+  const accounts: AuthTokens[] = []
+  for (const account of candidate.accounts) {
+    if (isAuthTokens(account) && !accounts.some((kept) => kept.userId === account.userId)) {
+      accounts.push(account)
+    }
+  }
+  const activeUserId =
+    typeof candidate.activeUserId === 'string' &&
+    accounts.some((account) => account.userId === candidate.activeUserId)
+      ? candidate.activeUserId
+      : null
+  return { version: 1, activeUserId, accounts }
+}
+
+/**
+ * Turns the single session older versions stored under `library_auth` into
+ * the first account. Runs on the first read, so nobody is signed out by the
+ * upgrade.
+ */
+function migrateLegacyAuthTokens(storage: AuthTokenStorage): StoredAuthAccounts | null {
+  let legacy: string | null
+  try {
+    legacy = storage.getItem(legacyAuthStorageKey)
+  } catch {
+    return null
+  }
+  if (!legacy) return null
+
+  let parsed: unknown = null
+  try {
+    parsed = JSON.parse(legacy)
+  } catch {
+    // An unreadable legacy session is dropped like any other malformed one.
+  }
+  removeStorageItem(storage, legacyAuthStorageKey)
+  if (!isAuthTokens(parsed)) return null
+
+  const migrated: StoredAuthAccounts = {
+    version: 1,
+    activeUserId: parsed.userId,
+    accounts: [parsed],
+  }
+  storage.setItem(authStorageKey, JSON.stringify(migrated))
+  return migrated
+}
+
+function readStoredAccounts(): StoredAuthAccounts {
   const storage = tokenStorage()
-  if (!storage) return null
+  if (!storage) return emptyAccounts()
 
   try {
     const stored = storage.getItem(authStorageKey)
-    if (!stored) return null
-    const parsed: unknown = JSON.parse(stored)
-    if (isAuthTokens(parsed)) return parsed
-    storage.removeItem(authStorageKey)
+    if (!stored) return migrateLegacyAuthTokens(storage) ?? emptyAccounts()
+    const parsed = parseStoredAccounts(JSON.parse(stored))
+    if (parsed) return parsed
+    removeStorageItem(storage, authStorageKey)
   } catch {
-    try {
-      storage.removeItem(authStorageKey)
-    } catch {
-      // Storage can be unavailable in restricted browser contexts.
-    }
+    removeStorageItem(storage, authStorageKey)
   }
 
-  return null
+  return emptyAccounts()
 }
 
-function clearStoredAuthTokens(reason: AuthChangeReason) {
-  cancelExpiryTimer()
-  sessionRevision += 1
-  transientFailureCount = 0
+function writeStoredAccounts(state: StoredAuthAccounts) {
+  const storage = tokenStorage()
+  if (!storage) {
+    throw new Error(
+      'Authentication token storage is unavailable; configure an AuthTokenStorage adapter',
+    )
+  }
+  if (state.accounts.length === 0) {
+    storage.removeItem(authStorageKey)
+    return
+  }
+  storage.setItem(authStorageKey, JSON.stringify(state))
+}
+
+function activeAccount(state: StoredAuthAccounts): AuthTokens | null {
+  if (!state.activeUserId) return null
+  return state.accounts.find((account) => account.userId === state.activeUserId) ?? null
+}
+
+function readStoredAuthTokens(): AuthTokens | null {
+  return activeAccount(readStoredAccounts())
+}
+
+/** The active account's user id, or null when nobody is signed in. */
+function readActiveUserId(): string | null {
+  return readStoredAccounts().activeUserId
+}
+
+/**
+ * Removes one account - the active one unless another is named, as when a
+ * refresh started for an account that is no longer active fails for good.
+ */
+function clearStoredAuthTokens(reason: AuthChangeReason, userId?: string) {
+  const state = readStoredAccounts()
+  const targetUserId = userId ?? state.activeUserId
+  const removesActive = targetUserId !== null && targetUserId === state.activeUserId
+
+  if (removesActive || userId === undefined) {
+    cancelExpiryTimer()
+    sessionRevision += 1
+    transientFailureCount = 0
+  }
   try {
-    tokenStorage()?.removeItem(authStorageKey)
+    if (targetUserId) {
+      writeStoredAccounts({
+        version: 1,
+        activeUserId: removesActive ? null : state.activeUserId,
+        accounts: state.accounts.filter((account) => account.userId !== targetUserId),
+      })
+    }
   } finally {
-    emitAuthChange(reason)
+    if (removesActive || userId === undefined) emitAuthChange(reason)
   }
 }
 
@@ -253,19 +371,56 @@ function scheduleSessionExpiry(tokens: AuthTokens) {
   )
 }
 
-function persistAuthTokens(tokens: AuthTokens, reason: AuthChangeReason) {
+/**
+ * Puts `tokens` in place of the account `replaceUserId` names (its own user
+ * id by default), or adds it. Only a refresh passes `activate: false`: it
+ * keeps whichever account is active, so a refresh that finishes after a
+ * switch cannot switch back.
+ */
+function upsertStoredAccount(
+  tokens: AuthTokens,
+  { activate, replaceUserId = tokens.userId }: { activate: boolean; replaceUserId?: string },
+): boolean {
   if (!isAuthTokens(tokens)) {
     throw new Error('Cannot store an invalid Library authentication session')
   }
 
-  const storage = tokenStorage()
-  if (!storage) {
-    throw new Error(
-      'Authentication token storage is unavailable; configure an AuthTokenStorage adapter',
-    )
+  const state = readStoredAccounts()
+  // Keep the account where it was in the list, so the menu does not reshuffle.
+  const accounts: AuthTokens[] = []
+  let placed = false
+  for (const account of state.accounts) {
+    if (account.userId !== replaceUserId && account.userId !== tokens.userId) {
+      accounts.push(account)
+    } else if (!placed) {
+      accounts.push(tokens)
+      placed = true
+    }
   }
+  if (!placed) accounts.push(tokens)
 
-  storage.setItem(authStorageKey, JSON.stringify(tokens))
+  const wasActive =
+    state.activeUserId === replaceUserId || state.activeUserId === tokens.userId
+  const isActive = activate || wasActive
+  writeStoredAccounts({
+    version: 1,
+    activeUserId: isActive ? tokens.userId : state.activeUserId,
+    accounts,
+  })
+  return isActive
+}
+
+function persistAuthTokens(
+  tokens: AuthTokens,
+  reason: AuthChangeReason,
+  replaceUserId?: string,
+) {
+  const isActive = upsertStoredAccount(tokens, {
+    activate: reason !== 'refreshed',
+    replaceUserId,
+  })
+  if (!isActive) return
+
   sessionRevision += 1
   transientFailureCount = 0
   scheduleSessionExpiry(tokens)
@@ -446,8 +601,73 @@ export function storeAuthTokens(tokens: AuthTokens) {
   persistAuthTokens(tokens, 'signed-in')
 }
 
+/** Signs the active account out; the other accounts stay signed in. */
 export function clearAuthTokens() {
   clearStoredAuthTokens('signed-out')
+}
+
+/** One signed-in account, as the account menu lists it. */
+export interface AuthAccount extends AuthIdentity {
+  active: boolean
+}
+
+/** Every account signed in on this device, in the order they were added. */
+export function listAuthAccounts(): AuthAccount[] {
+  const state = readStoredAccounts()
+  return state.accounts.map((account) => ({
+    userId: account.userId,
+    email: account.email,
+    username: account.username,
+    active: account.userId === state.activeUserId,
+  }))
+}
+
+/**
+ * Makes another signed-in account the active one. The caller reloads the page:
+ * appKitConfig picks each account's local databases when the module loads, so
+ * nothing on this page may run as the new account. That is also why no
+ * `library-auth-change` fires - a listener would fetch the new account's data
+ * into the old account's caches before the reload.
+ */
+export function switchAuthAccount(userId: string): boolean {
+  const state = readStoredAccounts()
+  if (!state.accounts.some((account) => account.userId === userId)) return false
+
+  cancelExpiryTimer()
+  sessionRevision += 1
+  transientFailureCount = 0
+  writeStoredAccounts({ ...state, activeUserId: userId })
+  return true
+}
+
+/**
+ * Stores another account's session next to the ones already signed in and
+ * makes it active. Like {@link switchAuthAccount}, the caller reloads the page.
+ */
+export function addAuthAccount(tokens: AuthTokens) {
+  cancelExpiryTimer()
+  sessionRevision += 1
+  transientFailureCount = 0
+  upsertStoredAccount(tokens, { activate: true })
+}
+
+/**
+ * Reloads this page when another tab changes which account is active. This
+ * page's local databases belong to the account it loaded with, so it must not
+ * carry on as another one. A refresh of the same account leaves it alone.
+ */
+export function reloadWhenActiveAccountChanges(
+  reload: () => void = () => window.location.reload(),
+): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  const loadedUserId = readActiveUserId()
+
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== authStorageKey && event.key !== null) return
+    if (readActiveUserId() !== loadedUserId) reload()
+  }
+  window.addEventListener('storage', handleStorage)
+  return () => window.removeEventListener('storage', handleStorage)
 }
 
 export async function signInWithCredentials(
@@ -553,12 +773,12 @@ export function refreshStoredAuthTokens(): Promise<AuthTokens | null> {
         ...refreshedTokens,
         email: refreshedTokens.email || storedTokens.email,
       }
-      persistAuthTokens(nextTokens, 'refreshed')
+      persistAuthTokens(nextTokens, 'refreshed', storedTokens.userId)
       return nextTokens
     } catch (error) {
       if (sessionRevision === revisionAtStart) {
         if (isUnrecoverableAuthError(error)) {
-          clearStoredAuthTokens('expired')
+          clearStoredAuthTokens('expired', storedTokens.userId)
         } else {
           // The refresh token is still good, the network is not: keep the
           // session and try again instead of signing the user out.

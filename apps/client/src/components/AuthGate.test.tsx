@@ -26,12 +26,16 @@ describe('AuthGate', () => {
 
   const storeSession = (secondsUntilExpiry: number) => {
     localStorage.setItem(authStorageKey, JSON.stringify({
-      accessToken: 'stored-token',
-      refreshToken: 'refresh-token',
-      expiresAt: Math.floor(Date.now() / 1000) + secondsUntilExpiry,
-      userId: 'user_1',
-      email: 'reader@example.com',
-      username: 'reader',
+      version: 1,
+      activeUserId: 'user_1',
+      accounts: [{
+        accessToken: 'stored-token',
+        refreshToken: 'refresh-token',
+        expiresAt: Math.floor(Date.now() / 1000) + secondsUntilExpiry,
+        userId: 'user_1',
+        email: 'reader@example.com',
+        username: 'reader',
+      }],
     }))
   }
 
