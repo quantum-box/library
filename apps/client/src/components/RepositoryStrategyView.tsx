@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@tachyon-sdk/native-ui'
 import { ArrowRight, ExternalLink, GitBranch, LockKeyhole, RefreshCw, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
+import { handleExternalLinkClick } from '../lib/desktop/openExternalUrl'
 import { RepositoryTabs } from './RepositoryTabs'
 import { DataLink } from './DataLink'
 import {
@@ -162,7 +163,7 @@ export function RepositoryStrategyView({ organization, repository, operatorId }:
           {detail && <>
             <h3 className="text-lg font-semibold">{detail.projection.name}</h3><p className="mt-1 text-xs text-muted-foreground">{t('strategy.providerReadOnly')}</p>
             <dl className="my-5 space-y-3 text-xs"><div><dt className="text-muted-foreground">{t('strategy.due')}</dt><dd className="mt-1">{detail.projection.target_date ? formatDate(detail.projection.target_date, { dateStyle: 'medium', timeZone: 'UTC' }) ?? t('strategy.unknown') : t('strategy.unknown')}</dd></div><div><dt className="text-muted-foreground">{t('strategy.observed')}</dt><dd className="mt-1">{date(detail.observed_at)}</dd></div></dl>
-            {safeProjectionUrl(detail.projection.url) && <a className="inline-flex items-center gap-2 text-xs underline" href={safeProjectionUrl(detail.projection.url)} target="_blank" rel="noopener noreferrer">{t('strategy.openSource')}<ExternalLink className="size-3" aria-hidden="true" /></a>}
+            {safeProjectionUrl(detail.projection.url) && <a className="inline-flex items-center gap-2 text-xs underline" href={safeProjectionUrl(detail.projection.url)} target="_blank" rel="noopener noreferrer" onClick={handleExternalLinkClick}>{t('strategy.openSource')}<ExternalLink className="size-3" aria-hidden /></a>}
             <h4 className="mb-2 mt-6 flex items-center gap-2 text-sm font-medium"><GitBranch className="size-4" aria-hidden="true" />{t('strategy.relations')}</h4>
             <p className="mb-3 text-xs text-muted-foreground">{t('strategy.relationsHint')}</p>
             {links.length === 0 && <p className="text-xs text-muted-foreground">{t('strategy.noRelations')}</p>}

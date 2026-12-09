@@ -560,10 +560,8 @@ test.describe('Library shell', () => {
     await page.getByRole('button', { name: 'Create repository' }).click()
 
     await expect(page).toHaveURL(/\/quantum-box\/research-library$/)
-    const repositoryPage = page.getByTestId('repository-page')
-    await expect(repositoryPage).toBeVisible()
-    // The create dialog's description field can still be closing here.
-    await expect(repositoryPage.getByText('Research notes and source material')).toBeVisible()
+    await expect(page.getByTestId('repository-page')).toBeVisible()
+    await expect(page.getByTestId('repository-page').getByText('Research notes and source material')).toBeVisible()
   })
 
   test('saves repository settings and shows the repository name on a public article', async ({ page }) => {
