@@ -51,19 +51,19 @@ export function SourceLink({ href }: { href: string }) {
 
 describe('library/external-blank-target', () => {
   it('flags the target="_blank" anchor added in 308a424 (#423)', async () => {
-    const result = await lint(historicalAnchor, 'src/components/HistoricalSourceLink.tsx')
+    const result = await lint(historicalAnchor, 'eslint/HistoricalSourceLink.tsx')
     const found = messages(result)
     assert.equal(found.length, 1)
     assert.match(found[0].message, /handleExternalLinkClick from src\/lib\/desktop\/openExternalUrl\.ts/)
   })
 
   it('accepts onClick={handleExternalLinkClick}', async () => {
-    const result = await lint(directHandler, 'src/components/DirectSourceLink.tsx')
+    const result = await lint(directHandler, 'eslint/DirectSourceLink.tsx')
     assert.deepEqual(messages(result), [])
   })
 
   it('accepts a click wrapper that calls handleExternalLinkClick', async () => {
-    const result = await lint(wrappedHandler, 'src/components/WrappedSourceLink.tsx')
+    const result = await lint(wrappedHandler, 'eslint/WrappedSourceLink.tsx')
     assert.deepEqual(messages(result), [])
   })
 

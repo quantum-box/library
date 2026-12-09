@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import * as Y from 'yjs'
+import { setIfChanged } from '../yjs/setIfChanged'
 import { ydoc, attachmentsArray, idbSynced } from '../yjs/yjsProvider'
 import {
   buildWorkspaceAttachment,
@@ -66,19 +67,19 @@ function ymapToAttachment(ymap: Y.Map<string>): WorkspaceAttachment {
 }
 
 function writeAttachmentToYMap(ymap: Y.Map<string>, attachment: WorkspaceAttachment) {
-  ymap.set('id', attachment.id)
-  ymap.set('workspaceId', attachment.workspaceId)
-  ymap.set('filename', attachment.filename)
-  ymap.set('contentType', attachment.contentType)
-  ymap.set('byteSize', String(attachment.byteSize))
-  ymap.set('storageProvider', attachment.storageProvider)
-  ymap.set('storageKey', attachment.storageKey)
-  ymap.set('contentStatus', attachment.contentStatus)
-  ymap.set('previewMetadata', JSON.stringify(attachment.previewMetadata))
-  ymap.set('createdBy', attachment.createdBy ?? '')
-  ymap.set('createdAt', attachment.createdAt)
-  ymap.set('updatedAt', attachment.updatedAt)
-  ymap.set('links', JSON.stringify(attachment.links))
+  setIfChanged(ymap, 'id', attachment.id)
+  setIfChanged(ymap, 'workspaceId', attachment.workspaceId)
+  setIfChanged(ymap, 'filename', attachment.filename)
+  setIfChanged(ymap, 'contentType', attachment.contentType)
+  setIfChanged(ymap, 'byteSize', String(attachment.byteSize))
+  setIfChanged(ymap, 'storageProvider', attachment.storageProvider)
+  setIfChanged(ymap, 'storageKey', attachment.storageKey)
+  setIfChanged(ymap, 'contentStatus', attachment.contentStatus)
+  setIfChanged(ymap, 'previewMetadata', JSON.stringify(attachment.previewMetadata))
+  setIfChanged(ymap, 'createdBy', attachment.createdBy ?? '')
+  setIfChanged(ymap, 'createdAt', attachment.createdAt)
+  setIfChanged(ymap, 'updatedAt', attachment.updatedAt)
+  setIfChanged(ymap, 'links', JSON.stringify(attachment.links))
 }
 
 function findYAttachment(id: string): Y.Map<string> | null {
