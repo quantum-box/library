@@ -4,6 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import { externalBlankTarget } from './eslint/external-blank-target.js'
 import { noYMapSet } from './eslint/no-y-map-set.js'
 
 export default defineConfig([
@@ -20,6 +21,17 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    plugins: {
+      library: {
+        rules: {
+          'external-blank-target': externalBlankTarget,
+          'no-y-map-set': noYMapSet,
+        },
+      },
+    },
+    rules: {
+      'library/external-blank-target': 'error',
+    },
   },
   {
     files: ['src/**/*.{ts,tsx}'],
@@ -32,13 +44,6 @@ export default defineConfig([
       'src/**/*.stories.tsx',
       'src/lib/yjs/setIfChanged.ts',
     ],
-    plugins: {
-      library: {
-        rules: {
-          'no-y-map-set': noYMapSet,
-        },
-      },
-    },
     languageOptions: {
       parserOptions: {
         projectService: {},

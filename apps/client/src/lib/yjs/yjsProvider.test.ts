@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { SyncTicketResult } from './syncTicket'
+import { SYNC_MAX_UPDATE_BYTES } from './initialSyncUpload'
 
 const room = 'tenant:library:workspace:library-default:user:us_01abc:records'
 const roomUrl = `wss://sync.example.test/ws?room=${room}`
@@ -329,6 +330,34 @@ describe('records room connection', () => {
     provider.disconnectWs()
   })
 
+  it('uploads history longer than one update in pieces the relay keeps', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: `${roomUrl}&ticket=one` })
+      const provider = await import('./yjsProvider')
+      await vi.waitFor(() => expect(mocks.instances.length).toBeGreaterThan(0))
+      // ~600 KiB of records, none too long alone: what a client accumulates.
+      provider.recordsArray.push(
+        Array.from({ length: 300 }, (_, i) => new Y.Map<string>([['body', `${i}`.padEnd(2048, 'x')]])),
+      )
+      ;(mocks.instances.at(-1) as unknown as FakeWebSocket).join(
+        Y.encodeStateAsUpdate(new Y.Doc()),
+      )
+
+      const sent = mocks.sent as Uint8Array[]
+      expect(sent.length).toBeGreaterThan(2)
+      expect(sent.every((update) => update.byteLength <= SYNC_MAX_UPDATE_BYTES)).toBe(true)
+      const room = new Y.Doc()
+      for (const update of sent) Y.applyUpdate(room, update)
+      expect(room.store.pendingStructs).toBeNull()
+      expect(Y.equalSnapshots(Y.snapshot(room), Y.snapshot(provider.ydoc))).toBe(true)
+      expect(warn).not.toHaveBeenCalled()
+      provider.disconnectWs()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('does not work out again, on the next page load, an upload the relay cannot take', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -338,9 +367,10 @@ describe('records room connection', () => {
         await vi.waitFor(() => expect(mocks.instances.length).toBeGreaterThan(0))
         return provider
       }
+      // One value: Yjs cannot cut it, so no update can carry it.
       const big = 'x'.repeat(200 * 1024)
       const first = await load()
-      first.recordsArray.push([new Y.Map<string>([['body', big]])])
+      first.ydoc.getMap<string>('blobs').set('big', big)
       const roomState = Y.encodeStateAsUpdate(new Y.Doc())
       ;(mocks.instances.at(-1) as unknown as FakeWebSocket).join(roomState)
       expect(mocks.sent).toEqual([])
