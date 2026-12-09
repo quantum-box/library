@@ -561,7 +561,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/\/quantum-box\/research-library$/)
     await expect(page.getByTestId('repository-page')).toBeVisible()
-    await expect(page.getByText('Research notes and source material')).toBeVisible()
+    await expect(page.getByTestId('repository-page').getByText('Research notes and source material')).toBeVisible()
   })
 
   test('saves repository settings and shows the repository name on a public article', async ({ page }) => {
