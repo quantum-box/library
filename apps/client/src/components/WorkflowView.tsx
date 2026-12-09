@@ -38,7 +38,7 @@ import {
   saveSyncedWorkflowCanvas,
   subscribeWorkflowCanvases,
 } from '../lib/workflows/workflowSync'
-import { initialSyncReady } from '../lib/yjs/yjsProvider'
+import { idbSynced } from '../lib/yjs/yjsProvider'
 import { getIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { DetailPanel } from './DetailPanel'
 import { useI18n, type MessageKey } from '../i18n'
@@ -480,7 +480,7 @@ export function WorkflowView({
   useEffect(() => {
     let cancelled = false
 
-    void initialSyncReady
+    void idbSynced
       .then(() => {
         const syncedCanvas = getSyncedWorkflowCanvas(databaseId)
         if (cancelled) return
@@ -499,26 +499,25 @@ export function WorkflowView({
           return
         }
 
-        setNodes([])
-        setEdges([])
-        nodeSequence.current = 0
-        setSelectedTemplateId('business-flow')
-        skipInitialEmptySyncWrite.current = true
-        setLoadedDatabaseId(databaseId)
-
         void getWorkflowCanvas(databaseId).then((persistedCanvas) => {
           if (cancelled) return
           if (hasLocalCanvasChanges.current) {
             setLoadedDatabaseId(databaseId)
             return
           }
-          if (!persistedCanvas) {
-            return
-          }
           const latestSyncedCanvas = getSyncedWorkflowCanvas(databaseId)
           if (latestSyncedCanvas) {
             skipNextSyncWrite.current = true
             applyWorkflowCanvas(latestSyncedCanvas)
+            setLoadedDatabaseId(databaseId)
+            return
+          }
+          if (!persistedCanvas) {
+            setNodes([])
+            setEdges([])
+            nodeSequence.current = 0
+            setSelectedTemplateId('business-flow')
+            skipInitialEmptySyncWrite.current = true
             setLoadedDatabaseId(databaseId)
             return
           }
@@ -531,7 +530,7 @@ export function WorkflowView({
           setEdges([])
           nodeSequence.current = 0
           setSelectedTemplateId('business-flow')
-          skipNextSyncWrite.current = true
+          skipInitialEmptySyncWrite.current = true
           setLoadedDatabaseId(databaseId)
         })
       })
@@ -541,6 +540,7 @@ export function WorkflowView({
         setEdges([])
         nodeSequence.current = 0
         setSelectedTemplateId('business-flow')
+        skipInitialEmptySyncWrite.current = true
         setLoadedDatabaseId(databaseId)
       })
 

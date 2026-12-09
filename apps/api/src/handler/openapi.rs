@@ -46,6 +46,8 @@ use crate::handler::{
         list_docs,
         view_doc,
         view_doc_markdown,
+        view_doc_og_image,
+        view_repo_og_image,
         list_doc_languages,
         get_published_languages,
         set_published_languages,

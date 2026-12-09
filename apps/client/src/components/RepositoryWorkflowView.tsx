@@ -2,10 +2,16 @@ import { getRepositoryDatabaseId } from '../lib/libraryTable/repositoryDatabaseI
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WorkflowView } from './WorkflowView'
 import {
-  fetchLibraryDataDetail, fetchLibraryRepoTableData, libraryDataToRecord,
+  fetchLibraryDataDetail, fetchLibraryRepoTableData, libraryDataToRecord, libraryPageSize,
   type LibraryRepoTableData,
 } from '../lib/recordsApi'
 import { addLibraryData, updateLibraryData, type LibraryRepoTarget } from '../lib/libraryTable/libraryDataCrud'
+import {
+  peekRepoTable,
+  readRepoTable,
+  rememberRepoTable,
+  type CachedRepoTable,
+} from '../lib/libraryReadCache'
 import { useI18n } from '../i18n'
 import type { DatabaseRecord } from '../data/mock'
 
@@ -17,7 +23,28 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
   onRecordSaved: (record: DatabaseRecord) => void
 }) {
   const { t } = useI18n()
-  const [table, setTable] = useState<LibraryRepoTableData | null>(null)
+  const cacheTarget = useMemo(
+    () => ({ org: target.org, repo: target.repo, databaseId }),
+    [databaseId, target.org, target.repo],
+  )
+  const cacheKey = `${databaseId}:${target.org}/${target.repo}`
+  const [tableState, setTableState] = useState(() => ({
+    key: cacheKey,
+    value: workflowTableFromCache(peekRepoTable(cacheTarget), target),
+  }))
+  const table = tableState.key === cacheKey ? tableState.value : null
+  const setTable = useCallback((next: LibraryRepoTableData | null | ((current: LibraryRepoTableData | null) => LibraryRepoTableData | null)) => {
+    setTableState((current) => {
+      const currentValue = current.key === cacheKey ? current.value : null
+      return {
+        key: cacheKey,
+        value: typeof next === 'function' ? next(currentValue) : next,
+      }
+    })
+  }, [cacheKey])
+  useEffect(() => {
+    if (table) rememberRepoTable(cacheTarget, cacheTable(table))
+  }, [cacheTarget, table])
   const [error, setError] = useState(false)
   const [creationError, setCreationError] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -26,15 +53,26 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
   useEffect(() => {
     active.current = true
     let cancelled = false
-    setTable(null)
     setError(false)
+    let apiAnswered = false
+    const cached = peekRepoTable(cacheTarget)
+    if (cached) setTable(workflowTableFromCache(cached, target))
+    else setTable(null)
     setLoading(true)
+    void readRepoTable(cacheTarget).then((remembered) => {
+      if (cancelled || apiAnswered || !remembered) return
+      setTable(workflowTableFromCache(remembered, target))
+    })
     void fetchLibraryRepoTableData(target).then((result) => {
-      if (!cancelled) setTable(result)
+      apiAnswered = true
+      if (!cancelled) {
+        setTable(result)
+        rememberRepoTable(cacheTarget, cacheTable(result))
+      }
     }).catch(() => { if (!cancelled) setError(true) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true; active.current = false }
-  }, [target, reload])
+  }, [cacheTarget, reload, setTable, target])
 
   const loadMore = async () => {
     if (loading || !table?.nextPage) return
@@ -64,18 +102,64 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
     }
     const isParent = property.typ === 'Parent'
     const [recordId, targetId] = isParent ? [destination, source] : [source, destination]
+    const currentItem = table?.items.find((candidate) => candidate.id === recordId)
+    const currentProperty = currentItem?.propertyData.find((entry) => entry.propertyId === propertyId)
+    const currentIds = currentProperty?.value.dataIds ?? []
+    const nextIds = remove
+      ? currentIds.filter((id) => id !== targetId)
+      : isParent ? [targetId] : [...new Set([...currentIds, targetId])]
+    const optimisticItem = currentItem && JSON.stringify(currentIds) !== JSON.stringify(nextIds)
+      ? {
+          ...currentItem,
+          propertyData: [
+            ...currentItem.propertyData.filter((entry) => entry.propertyId !== propertyId),
+            {
+              propertyId,
+              value: {
+                ...currentProperty?.value,
+                dataIds: nextIds,
+                databaseId: property.meta.databaseId,
+              },
+            },
+          ],
+        }
+      : null
+    if (optimisticItem) {
+      setTable((current) => current ? {
+        ...current,
+        items: current.items.map((entry) => entry.id === recordId ? optimisticItem : entry),
+      } : current)
+    }
     // Read the latest record, then patch only this Relation. Never resubmit preview bodies.
-    const { item } = await fetchLibraryDataDetail(recordId, target)
-    const previous = item.propertyData.find((entry) => entry.propertyId === propertyId)?.value.dataIds ?? []
-    if (remove && !previous.includes(targetId)) return
-    const dataIds = remove ? previous.filter((id) => id !== targetId)
-      : isParent ? [targetId] : [...new Set([...previous, targetId])]
-    const saved = await updateLibraryData(target, [property], {
-      ...item, propertyData: [{ propertyId, value: { dataIds, databaseId: property.meta.databaseId } }],
-    })
-    if (active.current) {
-      setTable((current) => current ? { ...current, items: current.items.map((entry) => entry.id === saved.id ? saved : entry) } : current)
-      onRecordSaved(asRecord(saved))
+    try {
+      const { item } = await fetchLibraryDataDetail(recordId, target)
+      const previous = item.propertyData.find((entry) => entry.propertyId === propertyId)?.value.dataIds ?? []
+      if (remove && !previous.includes(targetId)) {
+        if (active.current) {
+          setTable((current) => current ? {
+            ...current,
+            items: current.items.map((entry) => entry.id === item.id ? item : entry),
+          } : current)
+        }
+        return
+      }
+      const dataIds = remove ? previous.filter((id) => id !== targetId)
+        : isParent ? [targetId] : [...new Set([...previous, targetId])]
+      const saved = await updateLibraryData(target, [property], {
+        ...item, propertyData: [{ propertyId, value: { dataIds, databaseId: property.meta.databaseId } }],
+      })
+      if (active.current) {
+        setTable((current) => current ? { ...current, items: current.items.map((entry) => entry.id === saved.id ? saved : entry) } : current)
+        onRecordSaved(asRecord(saved))
+      }
+    } catch (error) {
+      if (active.current && currentItem) {
+        setTable((current) => current ? {
+          ...current,
+          items: current.items.map((entry) => entry.id === currentItem.id ? currentItem : entry),
+        } : current)
+      }
+      throw error
     }
   }
   const createRecord = async (name: string, parentId?: string, relationPropertyId?: string) => {
@@ -105,7 +189,7 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
     {creationError && <div role="alert" className="px-3 py-2 text-xs text-red-500">{t('workflow.createdUnlinked')}</div>}
     {(error || loading || table?.hasMore) && <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted" role="status">
       {error ? t('workflow.loadFailed') : loading ? t('common.loading') : t('workflow.partialData')}
-      {error && <button type="button" onClick={() => table ? void loadMore() : setReload((value) => value + 1)}>{t('workflow.retry')}</button>}
+      {error && <button type="button" onClick={() => setReload((value) => value + 1)}>{t('workflow.retry')}</button>}
       {table?.hasMore && !error && <button type="button" disabled={loading} onClick={() => void loadMore()}>{t('workflow.loadMore')}</button>}
     </div>}
     {table && <div className="min-h-0 flex-1"><WorkflowView
@@ -114,4 +198,33 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
       onChangeRelation={changeRelation} onCreateRecord={createRecord}
     /></div>}
   </div>
+}
+
+function workflowTableFromCache(
+  cached: CachedRepoTable | null,
+  target: LibraryRepoTarget,
+): LibraryRepoTableData | null {
+  if (!cached) return null
+  return {
+    items: cached.items,
+    properties: cached.properties,
+    repoName: cached.repoName ?? target.repoName ?? target.repo,
+    ...(cached.repoId ? { repoId: cached.repoId } : {}),
+    ...(cached.databaseId ? { databaseId: cached.databaseId } : {}),
+    hasMore: cached.nextPage !== null,
+    ...(cached.nextPage === null ? {} : { nextPage: cached.nextPage }),
+    ...(cached.totalItems === null ? {} : { totalItems: cached.totalItems }),
+  }
+}
+
+function cacheTable(table: LibraryRepoTableData): CachedRepoTable {
+  return {
+    items: table.items.slice(0, libraryPageSize()),
+    properties: table.properties,
+    nextPage: table.nextPage ?? null,
+    totalItems: table.totalItems ?? null,
+    ...(table.repoId ? { repoId: table.repoId } : {}),
+    ...(table.databaseId ? { databaseId: table.databaseId } : {}),
+    repoName: table.repoName,
+  }
 }

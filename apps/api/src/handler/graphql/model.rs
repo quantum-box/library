@@ -217,6 +217,7 @@ pub struct Repo {
     pub databases: Vec<String>,
     pub backend_kind: domain::RepoBackendKind,
     pub public_docs_navigation_property_id: Option<String>,
+    pub sidebar_page_order: Option<String>,
     pub tags: Vec<String>,
     #[graphql(skip)]
     pub policies: Vec<RepoPolicy>,
@@ -890,6 +891,7 @@ impl From<domain::Repo> for Repo {
                 .public_docs_navigation_property_id()
                 .as_ref()
                 .map(ToString::to_string),
+            sidebar_page_order: value.sidebar_page_order().clone(),
             tags: value.tags().iter().map(|t| t.to_string()).collect(),
             policies: vec![],
         }

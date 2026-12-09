@@ -188,23 +188,53 @@ export function DatabasesProvider({
   const listsSource = useRef<'none' | 'cached' | 'listed'>('none')
   /** Whose lists those are: a failed refresh keeps only the same account's. */
   const listsViewer = useRef<string | null>(null)
+  /** Newly created rows remain visible until a list response includes them. */
+  const optimisticOrganizations = useRef(new Map<string, WorkspaceOrganization>())
+  const optimisticDatabases = useRef(new Map<string, WorkspaceDatabase>())
 
   const showLists = useCallback((repos: LibraryRepository[], orgs: LibraryOrganization[]) => {
-    setOrganizations(uniqueOrganizations(orgs))
+    const listedOrganizationIds = new Set(orgs.map((org) => org.id))
+    for (const id of listedOrganizationIds) optimisticOrganizations.current.delete(id)
+    const mergedOrganizations = [
+      ...orgs,
+      ...[...optimisticOrganizations.current.values()]
+        .filter((organization) => !listedOrganizationIds.has(organization.id))
+        .map((organization) => ({
+          id: organization.id,
+          operatorName: organization.label,
+          platformTenantId: organization.platformTenantId,
+          repos: [],
+          isPersonalSpace: organization.isPersonalSpace,
+        })),
+    ]
+    const listedDatabases = repos.map(repoToDatabase)
+    const listedDatabaseIds = new Set(listedDatabases.map((database) => database.id))
+    for (const id of listedDatabaseIds) optimisticDatabases.current.delete(id)
+    const mergedDatabases = [
+      ...listedDatabases,
+      ...[...optimisticDatabases.current.values()]
+        .filter((database) => !listedDatabaseIds.has(database.id)),
+    ]
+    setOrganizations(uniqueOrganizations(mergedOrganizations))
     const routeOrganizationId = organizationIdForUsername(
       routeOrganizationUsername.current,
-      orgs.map((org) => ({ id: org.id, username: org.operatorName })),
-      repos,
+      mergedOrganizations.map((org) => ({ id: org.id, username: org.operatorName })),
+      [...repos, ...[...optimisticDatabases.current.values()].map((database) => ({
+        id: database.databaseId ?? database.id,
+        username: database.repoUsername ?? database.id,
+        orgUsername: database.orgUsername,
+        operatorId: database.operatorId,
+      }))],
     )
     setSelectedOrganizationIdState((current) =>
       resolveSelectedOrganizationId(
-        orgs,
+        mergedOrganizations,
         current,
         selectionIntent.current ?? { kind: 'unset' },
         routeOrganizationId,
       ),
     )
-    setDatabases(repos.map(repoToDatabase))
+    setDatabases(mergedDatabases)
   }, [])
 
   const refreshRepositories = useCallback(async () => {
@@ -230,10 +260,10 @@ export function DatabasesProvider({
       // account change they are someone else's, and go as before.
       if (listsSource.current !== 'none' && listsViewer.current === currentViewer()) return
       setRepositoriesError(repositoryLoadErrorMessage(error))
-      setOrganizations([])
+      setOrganizations([...optimisticOrganizations.current.values()])
       // Load failures are transient; keep the persisted choice for the retry.
       setSelectedOrganizationIdState(null)
-      setDatabases([])
+      setDatabases([...optimisticDatabases.current.values()])
     } finally {
       if (requestGeneration === repositoriesRequestGeneration.current) {
         setRepositoriesLoading(false)
@@ -306,13 +336,13 @@ export function DatabasesProvider({
     created: CreatedLibraryOrganization,
     isPersonalSpace = false,
   ) => {
-    await refreshRepositories()
     const organization = {
       id: created.id,
       label: created.username,
       platformTenantId: '',
       isPersonalSpace,
     }
+    optimisticOrganizations.current.set(organization.id, organization)
     rememberCreated({
       organization: {
         id: created.id,
@@ -331,6 +361,7 @@ export function DatabasesProvider({
         : [...current, organization]
     })
     setSelectedOrganizationId(created.id)
+    void refreshRepositories()
     return organization
   }, [refreshRepositories, rememberCreated, setSelectedOrganizationId])
 
@@ -365,30 +396,50 @@ export function DatabasesProvider({
     const orgUsername = databases.find(
       (database) => database.operatorId === organization.id && database.orgUsername,
     )?.orgUsername ?? organization.label
-    const created = await createLibraryRepository({
-      orgUsername,
-      operatorId: organization.id,
-      platformTenantId: organization.platformTenantId,
-      name,
-      username,
+    const optimisticDatabase: WorkspaceDatabase = {
+      id: `${orgUsername}/${username}`,
+      label: `${orgUsername} / ${name || username}`,
       description,
-      isPublic,
-      ...(backend ? { backend } : {}),
-    })
-    await refreshRepositories()
-    const repository: LibraryRepository = {
-      ...created,
-      orgUsername: created.orgUsername || orgUsername,
+      orgUsername,
+      repoUsername: username,
       operatorId: organization.id,
-      platformTenantId: organization.platformTenantId,
+      backendKind: backend?.kind ?? 'DATABASE',
     }
-    rememberCreated({ repository })
-    const database = repoToDatabase(repository)
-    setDatabases((current) => current.some((candidate) => candidate.id === database.id)
+    optimisticDatabases.current.set(optimisticDatabase.id, optimisticDatabase)
+    setDatabases((current) => current.some((candidate) => candidate.id === optimisticDatabase.id)
       ? current
-      : [...current, database])
-    setSelectedOrganizationId(organization.id)
-    return database
+      : [...current, optimisticDatabase])
+    try {
+      const created = await createLibraryRepository({
+        orgUsername,
+        operatorId: organization.id,
+        platformTenantId: organization.platformTenantId,
+        name,
+        username,
+        description,
+        isPublic,
+        ...(backend ? { backend } : {}),
+      })
+      const repository: LibraryRepository = {
+        ...created,
+        orgUsername: created.orgUsername || orgUsername,
+        operatorId: organization.id,
+        platformTenantId: organization.platformTenantId,
+      }
+      rememberCreated({ repository })
+      const database = repoToDatabase(repository)
+      optimisticDatabases.current.set(database.id, database)
+      setDatabases((current) => current.some((candidate) => candidate.id === database.id)
+        ? current.map((candidate) => candidate.id === database.id ? database : candidate)
+        : [...current, database])
+      setSelectedOrganizationId(organization.id)
+      void refreshRepositories()
+      return database
+    } catch (error) {
+      optimisticDatabases.current.delete(optimisticDatabase.id)
+      setDatabases((current) => current.filter((candidate) => candidate.id !== optimisticDatabase.id))
+      throw error
+    }
   }, [databases, organizations, refreshRepositories, rememberCreated, setSelectedOrganizationId])
 
   const deleteRepository = useCallback(async (
@@ -397,6 +448,11 @@ export function DatabasesProvider({
     operatorId?: string,
   ) => {
     await deleteLibraryRepository({ orgUsername, repoUsername, operatorId })
+    for (const [id, database] of optimisticDatabases.current) {
+      if (database.orgUsername === orgUsername && database.repoUsername === repoUsername) {
+        optimisticDatabases.current.delete(id)
+      }
+    }
     // A refresh that began before the mutation may still carry the deleted
     // repository. Invalidate it before updating the local collection so its
     // stale response cannot put the repository back.

@@ -107,6 +107,7 @@ vi.mock('../lib/workflows/workflowSync', () => ({
 }))
 
 vi.mock('../lib/yjs/yjsProvider', () => ({
+  idbSynced: Promise.resolve(),
   initialSyncReady: Promise.resolve(),
 }))
 

@@ -5,6 +5,9 @@ components:
         name:
           type: string
         property_data:
+          description: |-
+            When this includes a Parent relation, the child-page link is also
+            appended to the parent's RichText body.
           items:
             $ref: '#/components/schemas/PropertyDataRequest'
           type: array
@@ -406,6 +409,8 @@ components:
       type: object
     DataTreeEntry:
       properties:
+        createdAt:
+          type: string
         hasChildren:
           type: boolean
         id:
@@ -416,6 +421,7 @@ components:
       - id
       - name
       - hasChildren
+      - createdAt
       type: object
     DataTreeResponse:
       properties:
@@ -1818,6 +1824,14 @@ components:
         Same shape as `UpdateDataRequest`, kept separate so the two endpoints can
         diverge without a silent change to the other's contract.
       properties:
+        append_child_page_block:
+          description: |-
+            Append a child-page link when `property_data` sets a Parent relation.
+            Omitted for API callers defaults to true; Library's editor opts out
+            because it already inserts the link into the open body document.
+          type:
+          - boolean
+          - 'null'
         name:
           type: string
         property_data:
@@ -1987,6 +2001,41 @@ paths:
       summary: '`GET /docs/:org/:repo/languages`'
       tags:
       - public-docs
+  /docs/{org}/{repo}/og.png:
+    get:
+      description: The link-preview image for a repository's public front page.
+      operationId: view_repo_og_image
+      parameters:
+      - description: Organization username
+        in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - description: Repository username
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            image/png:
+              schema:
+                items:
+                  format: int32
+                  minimum: 0
+                  type: integer
+                type: array
+          description: Link-preview PNG
+        '403':
+          description: Private repository access denied
+        '404':
+          description: Organization or repository not found
+      summary: '`GET /docs/:org/:repo/og.png`'
+      tags:
+      - public-docs
   /docs/{org}/{repo}/{data_id}:
     get:
       description: |-
@@ -2080,6 +2129,49 @@ paths:
         '404':
           description: Organization, repository, or data not found
       summary: '`GET /docs/:org/:repo/:data_id/md`'
+      tags:
+      - public-docs
+  /docs/{org}/{repo}/{data_id}/og.png:
+    get:
+      description: |-
+        The 1200×630 link-preview image for a document: its title on a card
+        with the repository name. Public pages point `og:image` here.
+      operationId: view_doc_og_image
+      parameters:
+      - description: Organization username
+        in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - description: Repository username
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: Data ID
+        in: path
+        name: data_id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            image/png:
+              schema:
+                items:
+                  format: int32
+                  minimum: 0
+                  type: integer
+                type: array
+          description: Link-preview PNG
+        '403':
+          description: Private repository access denied
+        '404':
+          description: Organization, repository, or data not found
+      summary: '`GET /docs/:org/:repo/:data_id/og.png`'
       tags:
       - public-docs
   /health:
@@ -3328,14 +3420,11 @@ paths:
   /v1beta/repos/{org}/{repo}/data/{data_id}/upsert:
     put:
       description: |-
-        `PUT /data/{data_id}` deliberately keeps its update-only meaning — a caller
-        that edits a record it believes exists still wants a 404 when it does not.
-        This route is for the other caller: one that assigned the record id itself
-        and cannot tell its first write from an edit, because both look the same
-        from its side. Answering that with a 404 drops the record.
+        `PUT /data/{data_id}` deliberately keeps its update-only meaning — a caller that edits a record it believes exists still wants a 404 when it does not. This route is for the other caller: one that assigned the record id itself and cannot tell its first write from an edit, because both look the same from its side. Answering that with a 404 drops the record.
 
-        `property_data` is a patch on the existing branch, exactly as
-        `update_data` treats it: a Property left out keeps whatever it holds.
+        `property_data` is a patch on the existing branch, exactly as `update_data` treats it: a Property left out keeps whatever it holds.
+
+        When `property_data` sets a Parent relation, a child-page link is appended to the parent's RichText body unless `append_child_page_block` is false.
       operationId: upsert_data
       parameters:
       - description: Organization username

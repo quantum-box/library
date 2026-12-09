@@ -16,6 +16,7 @@ import {
   createServerRecordWithDelivery,
   deleteServerRecord,
   fetchServerRecords,
+  readCachedLibraryRecords,
   pendingLibraryRecordIds,
   subscribeRecordSettlements,
   updateServerRecord,
@@ -186,6 +187,28 @@ function parseLabels(value: string): string[] {
   }
 }
 
+function readYDatabaseRecord(recordId: string): DatabaseRecord | null {
+  const ymap = findYMap(recordId)
+  if (!ymap) return null
+
+  return {
+    id: ymap.get('id') ?? '',
+    identifier: ymap.get('identifier') ?? '',
+    title: ymap.get('title') ?? '',
+    status: (ymap.get('status') as Status | undefined) ?? 'backlog',
+    priority: (ymap.get('priority') as Priority | undefined) ?? 'none',
+    assignee: ymap.get('assignee') || null,
+    labels: parseLabels(ymap.get('labels') ?? ''),
+    project: ymap.get('project') ?? '',
+    createdAt: ymap.get('createdAt') ?? '',
+    updatedAt: ymap.get('updatedAt') ?? '',
+    description: ymap.get('description') ?? '',
+    orgUsername: ymap.get('orgUsername'),
+    repoUsername: ymap.get('repoUsername'),
+    operatorId: ymap.get('operatorId'),
+  }
+}
+
 function serverUpdateForField(
   field: keyof DatabaseRecord,
   value: string
@@ -235,7 +258,27 @@ function createOptimisticDatabaseRecord(data: CreateRecordData): DatabaseRecord 
 // ---------------------------------------------------------------------------
 
 export function RecordsProvider({ children }: { children: ReactNode }) {
-  const { records, ready } = useYjsRecords()
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const pruneSettledDeletes = useCallback((snapshot: readonly DatabaseRecord[]) => {
+    const presentIds = new Set(snapshot.map((record) => record.id))
+    setPendingDeleteIds((current) => {
+      let changed = false
+      const next = new Set(current)
+      for (const recordId of current) {
+        if (presentIds.has(recordId)) continue
+        next.delete(recordId)
+        changed = true
+      }
+      return changed ? next : current
+    })
+  }, [])
+  const { records: projectedRecords, ready } = useYjsRecords(pruneSettledDeletes)
+  const records = useMemo(
+    () => projectedRecords.filter((record) => !pendingDeleteIds.has(record.id)),
+    [pendingDeleteIds, projectedRecords]
+  )
   const [hydrationLoading, setHydrationLoading] = useState(true)
   const [hydrationError, setHydrationError] = useState<string | null>(null)
   const [hydrationRevision, setHydrationRevision] = useState(0)
@@ -244,6 +287,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
   const projectionGenerationRef = useRef(0)
   const recordUpdateQueuesRef = useRef(new Map<string, Promise<void>>())
   const recordUpdateGenerationsRef = useRef(new Map<string, number>())
+  const recordUpdateAcceptedRef = useRef(new Map<string, DatabaseRecord>())
   const recordDeleteGenerationsRef = useRef(new Map<string, number>())
   const recordDeleteRequestGenerationsRef = useRef(new Map<string, number>())
   const pendingOptimisticRecordIdsRef = useRef(new Set<string>())
@@ -344,10 +388,51 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
       const hydrationGeneration = hydrationGenerationRef.current + 1
       hydrationGenerationRef.current = hydrationGeneration
       const projectionGeneration = projectionGenerationRef.current
+      let serverSettled = false
       setHydrationLoading(true)
       setHydrationError(null)
 
-      Promise.all([fetchServerRecords(), refreshUnsentRecordIds()])
+      // PGlite may have records the Yjs projection has not restored yet (for
+      // example after a local-store migration). Merge them as a stale first
+      // paint while the server request and its first pages are in flight.
+      if (recordsArray.length === 0) {
+        void readCachedLibraryRecords().then((cachedRecords) => {
+          if (
+            cancelled ||
+            serverSettled ||
+            hydrationGeneration !== hydrationGenerationRef.current ||
+            cachedRecords.length === 0
+          ) return
+          ydoc.transact(() => {
+            for (const record of cachedRecords) {
+              if (!findYMap(record.id)) upsertYDatabaseRecord(record)
+            }
+          })
+        }).catch(() => undefined)
+      }
+
+      Promise.all([
+        fetchServerRecords({
+          onFirstPage: (firstPageRecords) => {
+            if (cancelled || hydrationGeneration !== hydrationGenerationRef.current) return
+            // A first page is a partial snapshot: add only records that are
+            // not already present, and leave removals and edits to the full
+            // response below. This also preserves any local optimistic write.
+            ydoc.transact(() => {
+              for (const record of firstPageRecords) {
+                if (!findYMap(record.id)) upsertYDatabaseRecord(record)
+              }
+            })
+          },
+        }).then((serverRecords) => {
+          serverSettled = true
+          return serverRecords
+        }, (error: unknown) => {
+          serverSettled = true
+          throw error
+        }),
+        refreshUnsentRecordIds(),
+      ])
         .then(([serverRecords]) => {
           if (cancelled || hydrationGeneration !== hydrationGenerationRef.current) return
           if (projectionGeneration !== projectionGenerationRef.current) {
@@ -406,6 +491,23 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
     recordUpdateGenerationsRef.current.set(recordId, updateGeneration)
     setMutationError(null)
 
+    // Move the shared projection before waiting for the engine or network.
+    // The serialized write below still owns persistence and reconciliation;
+    // this only makes the board and any other open tab respond to the action.
+    const currentRecord = readYDatabaseRecord(recordId)
+    if (currentRecord) {
+      if (!recordUpdateAcceptedRef.current.has(recordId)) {
+        recordUpdateAcceptedRef.current.set(recordId, currentRecord)
+      }
+      transactProjection(() => upsertYDatabaseRecord({
+        ...currentRecord,
+        ...update,
+        assignee: update.assignee === undefined ? currentRecord.assignee : update.assignee,
+        labels: update.labels ?? currentRecord.labels,
+        updatedAt: new Date().toISOString(),
+      }))
+    }
+
     const previous = recordUpdateQueuesRef.current.get(recordId) ?? Promise.resolve()
     const queued = previous
       .catch(() => undefined)
@@ -415,6 +517,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
         }
 
         const serverRecord = await updateServerRecord(recordId, update)
+        recordUpdateAcceptedRef.current.set(recordId, serverRecord)
         if (
           recordUpdateGenerationsRef.current.get(recordId) !== updateGeneration ||
           (recordDeleteGenerationsRef.current.get(recordId) ?? 0) !== deleteGeneration
@@ -432,6 +535,13 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
           (recordDeleteGenerationsRef.current.get(recordId) ?? 0) !== deleteGeneration
         ) {
           return
+        }
+
+        if (recordUpdateGenerationsRef.current.get(recordId) === updateGeneration) {
+          const acceptedRecord = recordUpdateAcceptedRef.current.get(recordId)
+          if (acceptedRecord) {
+            transactProjection(() => upsertYDatabaseRecord(acceptedRecord))
+          }
         }
 
         console.warn(
@@ -455,6 +565,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
     void queued.then(() => {
       if (recordUpdateQueuesRef.current.get(recordId) === queued) {
         recordUpdateQueuesRef.current.delete(recordId)
+        recordUpdateAcceptedRef.current.delete(recordId)
       }
     })
   }, [transactProjection])
@@ -506,11 +617,13 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
   }, [transactProjection])
 
   const handleDeleteRecord = useCallback((recordId: string) => {
+    const optimisticRecord = readYDatabaseRecord(recordId)
     const deleteGeneration = recordDeleteGenerationsRef.current.get(recordId) ?? 0
     const requestGeneration =
       (recordDeleteRequestGenerationsRef.current.get(recordId) ?? 0) + 1
     recordDeleteRequestGenerationsRef.current.set(recordId, requestGeneration)
     setMutationError(null)
+    setPendingDeleteIds((current) => new Set(current).add(recordId))
     void deleteServerRecord(recordId)
       .then(() => {
         recordDeleteGenerationsRef.current.set(
@@ -531,6 +644,15 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
           (recordDeleteGenerationsRef.current.get(recordId) ?? 0) !== deleteGeneration
         ) {
           return
+        }
+        setPendingDeleteIds((current) => {
+          if (!current.has(recordId)) return current
+          const next = new Set(current)
+          next.delete(recordId)
+          return next
+        })
+        if (optimisticRecord && !readYDatabaseRecord(recordId)) {
+          transactProjection(() => upsertYDatabaseRecord(optimisticRecord))
         }
         console.warn('Failed to persist record deletion', error)
         setMutationError({

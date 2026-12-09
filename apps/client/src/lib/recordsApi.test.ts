@@ -594,7 +594,11 @@ describe('recordsApi', () => {
       })
     ).resolves.toMatchObject({ id: 'data-1' })
 
-    expect(bodies).toEqual([{ name: 'No status here', property_data: [] }])
+    expect(bodies).toEqual([{
+      name: 'No status here',
+      property_data: [],
+      append_child_page_block: true,
+    }])
   })
 
   it('fetches a pinned build\'s repo data through the GraphQL API contract', async () => {

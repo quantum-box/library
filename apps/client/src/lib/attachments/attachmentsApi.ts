@@ -134,13 +134,13 @@ export async function fetchServerAttachments(surface?: AttachmentSurfaceRef): Pr
     })
 }
 
-export async function createServerAttachment(
-  input: CreateAttachmentMetadataInput
-): Promise<WorkspaceAttachment> {
+export function buildWorkspaceAttachment(
+  input: CreateAttachmentMetadataInput,
+  id = globalThis.crypto?.randomUUID?.() ?? `attachment-${Date.now()}`,
+): WorkspaceAttachment {
   const fileType = detectFileType(input.file)
-  const id = globalThis.crypto?.randomUUID?.() ?? `attachment-${Date.now()}`
   const now = new Date().toISOString()
-  const attachment: WorkspaceAttachment = {
+  return {
     id,
     workspaceId: appKitConfig.workspace.id,
     filename: input.file.name,
@@ -165,6 +165,13 @@ export async function createServerAttachment(
       createdAt: now,
     })),
   }
+}
+
+export async function createServerAttachment(
+  input: CreateAttachmentMetadataInput,
+  optimistic?: WorkspaceAttachment,
+): Promise<WorkspaceAttachment> {
+  const attachment = optimistic ?? buildWorkspaceAttachment(input)
   const record = await upsertClientEngineRecord('attachments', attachment.id, attachment)
   return record.value
 }

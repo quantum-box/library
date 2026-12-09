@@ -43,7 +43,7 @@ export async function createLibraryChildData(
   const { properties, parentProperty } = await ensureParentProperty(target, await fetchLibraryRepoProperties(target))
   const item = await upsertLibraryRestData(childId, name, target, properties, [
     { propertyId: parentProperty.id, value: { dataIds: [parentId] } },
-  ])
+  ], false)
   return { item, properties }
 }
 

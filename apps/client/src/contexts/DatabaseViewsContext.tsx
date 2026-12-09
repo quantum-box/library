@@ -12,6 +12,7 @@ import * as Y from 'yjs'
 import { useWorkspaceDatabases } from './DatabasesContext'
 import {
   databaseViewsArray,
+  idbSynced,
   initialSyncReady,
   workflowCanvasesMap,
   ydoc,
@@ -124,6 +125,7 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
   const { databases } = useWorkspaceDatabases()
   const [views, setViews] = useState<DatabaseViewDefinition[]>([])
   const [ready, setReady] = useState(false)
+  const [initialSyncComplete, setInitialSyncComplete] = useState(false)
 
   const refreshViews = useCallback(() => {
     setViews(snapshotDatabaseViews().sort(byDatabaseAndOrder))
@@ -143,7 +145,7 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
       })
     }
 
-    initialSyncReady.then(() => {
+    idbSynced.then(() => {
       if (unmounted) return
       setReady(true)
       refreshViews()
@@ -159,14 +161,27 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
   }, [refreshViews])
 
   useEffect(() => {
-    if (!ready) return
+    let unmounted = false
+    initialSyncReady.then(() => {
+      if (!unmounted) setInitialSyncComplete(true)
+    })
+    return () => {
+      unmounted = true
+    }
+  }, [])
+
+  useEffect(() => {
+    // Display the locally persisted views immediately, but wait for the first
+    // server state before seeding defaults so an uncached device does not
+    // mistake a not-yet-arrived custom view for a missing one.
+    if (!ready || !initialSyncComplete) return
     const databaseIds = [ALL_DATABASES_ID, ...databases.map((database) => database.id)]
     ydoc.transact(() => {
       databaseIds.forEach(ensureDefaultViewsForDatabase)
     })
     const rafId = requestAnimationFrame(refreshViews)
     return () => cancelAnimationFrame(rafId)
-  }, [databases, ready, refreshViews])
+  }, [databases, initialSyncComplete, ready, refreshViews])
 
   const getViewsForDatabase = useCallback(
     (databaseId: string | undefined) => {

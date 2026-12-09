@@ -19,7 +19,7 @@ const server = await createServer({
 })
 
 try {
-  const { landingLanguages, landingOrigin, landingPages, renderLanding, renderSitemap } =
+  const { landingLanguages, landingOrigin, landingPages, renderLanding, renderLlmsTxt, renderSitemap } =
     await server.ssrLoadModule('/src/landing-prerender.tsx')
   const templateUrl = new URL('landing.html', dist)
   const template = await readFile(templateUrl, 'utf8')
@@ -45,6 +45,7 @@ try {
     )
   }
   await writeFile(new URL('sitemap.xml', dist), renderSitemap())
+  await writeFile(new URL('llms.txt', dist), renderLlmsTxt())
   await writeFile(new URL('robots.txt', dist),
     `User-agent: *\nAllow: /\nSitemap: ${landingOrigin}/sitemap.xml\n`,
   )

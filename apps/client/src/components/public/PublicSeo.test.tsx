@@ -5,6 +5,7 @@ import {
   publicBodyText,
   publicDescription,
   publicDocsPath,
+  publicSocialImage,
   serializeJsonLd,
 } from './publicSeoMetadata'
 
@@ -132,5 +133,38 @@ describe('public document SEO', () => {
     expect(publicDocsPath('a/b', 'hello world', 'x?y')).toBe(
       '/public/a%2Fb/hello%20world/x%3Fy',
     )
+  })
+
+  it('uses the large per-document card when one is given', () => {
+    const image = publicSocialImage({
+      apiBase: 'https://api.example.test/',
+      org: 'acme',
+      repo: 'guide',
+      dataId: 'intro',
+      title: 'Introduction',
+      site: 'Sample Guide',
+    })
+    // Same value the Rust response worker computes, so the URL does not
+    // change between the server-rendered head and the reader's.
+    expect(image).toBe(
+      'https://api.example.test/docs/acme/guide/intro/og.png?v=8d5aeaa9',
+    )
+    const view = render(
+      <PublicSeo
+        title="Introduction"
+        site="Sample Guide"
+        description="Body"
+        url="https://example.com/public/acme/guide/intro"
+        article
+        image={image}
+      />,
+    )
+    const meta = (selector: string) =>
+      document.head.querySelector(selector)?.getAttribute('content')
+    expect(meta('meta[name="twitter:card"]')).toBe('summary_large_image')
+    expect(meta('meta[property="og:image"]')).toBe(image)
+    expect(meta('meta[property="og:image:width"]')).toBe('1200')
+    expect(meta('meta[property="og:image:alt"]')).toBe('Introduction · Sample Guide')
+    view.unmount()
   })
 })
