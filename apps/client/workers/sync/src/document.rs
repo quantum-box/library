@@ -99,10 +99,39 @@ async fn log_update(
 }
 
 /// A room's state exactly as stored: its compacted snapshot and the updates
-/// logged since, in order.
+/// logged since, in order -- or, for a client resuming, only the updates
+/// logged after the point it reached.
 pub struct Stored {
+    /// Empty when `resumed`: the client already holds everything in it.
     pub snapshot: Vec<u8>,
     pub updates: Vec<Vec<u8>>,
+    /// The last sequence this read covers: what a client that applies it all
+    /// may resume after next time.
+    pub cursor: u64,
+    pub resumed: bool,
+}
+
+/// Whether a client that holds everything up to `after` can be sent only what
+/// was logged since. Not once a compaction has folded anything after that
+/// point into the snapshot: those rows are gone from the log. Not for a point
+/// the room never reached either -- a room purged and started again counts
+/// its sequence from 1 again, and the epoch check upstream may not catch a
+/// client that never saw the new epoch.
+pub fn resumes(after: u64, snapshot_seq: u64, next_seq: u64) -> bool {
+    after >= snapshot_seq && after < next_seq
+}
+
+const EPOCH: &str = "yjs:room:epoch";
+
+/// The room's identity across purges: `purge` deletes every key, this one
+/// included, so a cursor from before it no longer matches. Made on first use.
+pub async fn epoch(storage: &Storage) -> Result<String> {
+    if let Some(epoch) = storage.get::<String>(EPOCH).await? {
+        return Ok(epoch);
+    }
+    let epoch = library_worker_common::random_id(12)?;
+    storage.put(EPOCH, &epoch).await?;
+    Ok(epoch)
 }
 
 /// Read a room's stored state without decoding it.
@@ -113,10 +142,12 @@ pub struct Stored {
 /// a large one, outlasts the request. A compaction committing between the
 /// reads would leave a gap, so the snapshot is read again and the whole read
 /// retried if it moved.
-pub async fn stored(storage: &Storage) -> Result<Stored> {
+pub async fn stored(
+    storage: &Storage,
+    resume_after: Option<u64>,
+) -> Result<Stored> {
     for _ in 0..3 {
         let meta: Option<SnapshotMeta> = storage.get(SNAP_META).await?;
-        let snapshot = read_snapshot(storage, meta.as_ref()).await?;
         let seq = meta.as_ref().map_or(0, |m| m.seq);
         let log = storage.get::<UpdateMeta>(UPDATE_META).await?.unwrap_or(
             UpdateMeta {
@@ -124,8 +155,18 @@ pub async fn stored(storage: &Storage) -> Result<Stored> {
                 oldest_seq: seq + 1,
             },
         );
+        let resume =
+            resume_after.filter(|&after| resumes(after, seq, log.next_seq));
+        // A resuming client has the snapshot: the largest read is skipped.
+        let snapshot = match resume {
+            Some(_) => Vec::new(),
+            None => read_snapshot(storage, meta.as_ref()).await?,
+        };
         let mut updates = Vec::new();
-        let mut cursor = log.oldest_seq;
+        let mut cursor = match resume {
+            Some(after) => log.oldest_seq.max(after + 1),
+            None => log.oldest_seq,
+        };
         while cursor < log.next_seq {
             let rows = entries(
                 storage
@@ -169,7 +210,12 @@ pub async fn stored(storage: &Storage) -> Result<Stored> {
         }
         let again: Option<SnapshotMeta> = storage.get(SNAP_META).await?;
         if again.map(|m| m.seq) == meta.map(|m| m.seq) {
-            return Ok(Stored { snapshot, updates });
+            return Ok(Stored {
+                snapshot,
+                updates,
+                cursor: log.next_seq - 1,
+                resumed: resume.is_some(),
+            });
         }
     }
     Err("Yjs room storage kept changing while it was read".into())

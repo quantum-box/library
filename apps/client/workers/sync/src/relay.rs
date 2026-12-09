@@ -64,6 +64,22 @@ pub fn error(
     send(ws, &error_frame(message, operation, code));
 }
 
+/// Where a client asks to resume: `since=<epoch>:<seq>`, honoured only for
+/// this room's current epoch. Anything else joins from the snapshot.
+fn resume_point(request: &Request, epoch: &str) -> Option<u64> {
+    let url = request.url().ok()?;
+    let since = url
+        .query_pairs()
+        .find(|(key, _)| key == "since")
+        .map(|(_, value)| value.into_owned())?;
+    parse_since(&since, epoch)
+}
+
+fn parse_since(since: &str, epoch: &str) -> Option<u64> {
+    let (asked, seq) = since.rsplit_once(':')?;
+    (asked == epoch).then(|| seq.parse().ok()).flatten()
+}
+
 /// Logged updates a room lets build up before an alarm folds them into its
 /// snapshot.
 const COMPACT_AFTER: u64 = 50;
@@ -121,20 +137,31 @@ impl DurableObject for PhotonSyncRoom {
         // arrives both ways is applied twice, which Yjs ignores.
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
-        let stored = match document::stored(&self.state.storage()).await {
-            Ok(stored) => stored,
+        let storage = self.state.storage();
+        let read = async {
+            let epoch = document::epoch(&storage).await?;
+            let after = resume_point(&request, &epoch);
+            Ok::<_, Error>((
+                epoch,
+                document::stored(&storage, after).await?,
+            ))
+        };
+        let (epoch, stored) = match read.await {
+            Ok(read) => read,
             Err(error) => {
                 let _ =
                     pair.server.close(Some(1011), Some("Room unavailable"));
                 return Err(error);
             }
         };
-        // The client treats its first binary frame as the room's state, so
-        // an empty room still sends one.
-        if stored.snapshot.is_empty() {
-            pair.server.send_with_bytes(document::EMPTY_UPDATE)?;
-        } else {
-            pair.server.send_with_bytes(&stored.snapshot)?;
+        if !stored.resumed {
+            // The client treats its first binary frame as the room's state,
+            // so an empty room still sends one.
+            if stored.snapshot.is_empty() {
+                pair.server.send_with_bytes(document::EMPTY_UPDATE)?;
+            } else {
+                pair.server.send_with_bytes(&stored.snapshot)?;
+            }
         }
         for update in &stored.updates {
             pair.server.send_with_bytes(update)?;
@@ -142,8 +169,18 @@ impl DurableObject for PhotonSyncRoom {
         // Tells this socket alone that the stored state is complete. A client
         // uploads what the room lacks only then: an update relayed from another
         // client, or presence from a peer leaving, can arrive while the reads
-        // above are still in flight, so neither marks the end.
-        send(&pair.server, &json!({"type":"synced"}));
+        // above are still in flight, so neither marks the end. `epoch` and
+        // `seq` are where it may resume from next time; `resumed` says the
+        // snapshot was left out because it already has it.
+        send(
+            &pair.server,
+            &json!({
+                "type": "synced",
+                "epoch": epoch,
+                "seq": stored.cursor,
+                "resumed": stored.resumed,
+            }),
+        );
         self.compact_later(stored.updates.len() as u64).await?;
         presence(&self.state, None);
         Response::from_websocket(pair.client)
@@ -200,5 +237,32 @@ impl DurableObject for PhotonSyncRoom {
         let mut doc = Document::default();
         doc.advance(&self.state.storage()).await?;
         Response::empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_since;
+    use crate::document::resumes;
+
+    #[test]
+    fn resumes_only_from_this_rooms_epoch() {
+        assert_eq!(parse_since("abc:42", "abc"), Some(42));
+        assert_eq!(parse_since("old:42", "abc"), None);
+        assert_eq!(parse_since("abc:x", "abc"), None);
+        assert_eq!(parse_since("abc", "abc"), None);
+    }
+
+    #[test]
+    fn resumes_only_while_the_log_still_holds_what_came_after() {
+        // Snapshot through 10, log 11..=20 (next 21).
+        assert!(resumes(10, 10, 21));
+        assert!(resumes(15, 10, 21));
+        assert!(resumes(20, 10, 21));
+        // Compacted past the client's point: rows 6..=10 are gone.
+        assert!(!resumes(5, 10, 21));
+        // A point the room never reached: purged and counting again.
+        assert!(!resumes(21, 10, 21));
+        assert!(!resumes(99, 10, 21));
     }
 }
