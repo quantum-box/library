@@ -1,7 +1,7 @@
 {
   "name": "@quantum-box/library-client",
   "private": true,
-  "version": "0.1.133",
+  "version": "0.1.135",
   "type": "module",
   "engines": {
     "node": "24.22.1"
@@ -46,7 +46,7 @@
     "prepare": "npm run build:package",
     "type-check": "tsc -b --noEmit",
     "type-check:worker": "cargo check --manifest-path workers/Cargo.toml --target wasm32-unknown-unknown --workspace --locked",
-    "test": "vitest run",
+    "test": "vitest run && node --test eslint/*.test.mjs",
     "test:worker": "npm run build:worker && node --test scripts/test-sync-worker.mjs && npm run test:public-docs-worker",
     "fixtures:blocknote": "UPDATE_FIXTURES=1 vitest run src/test/blocknoteFixtures.test.ts",
     "test-storybook": "vitest --config vitest.storybook.config.ts --project=storybook",
