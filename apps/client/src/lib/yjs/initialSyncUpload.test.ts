@@ -21,7 +21,6 @@ describe('missingUpdates', () => {
     expect(missingUpdates(local, room)).toEqual({
       updates: [],
       skippedClients: [],
-      deletionsSkipped: false,
       tooLarge: [],
     })
   })
@@ -66,18 +65,22 @@ describe('missingUpdates', () => {
     expect(Y.equalSnapshots(Y.snapshot(room), Y.snapshot(local))).toBe(true)
   })
 
-  it('reports a client whose part alone is too long instead of sending it', () => {
+  it('reports a client holding one entry too long to cut, sending its history up to it', () => {
     const room = new Y.Doc()
     const local = new Y.Doc()
-    local.getArray<string>('records').push(['x'.repeat(2_000)])
+    local.getArray<string>('records').push(['before'])
+    local.getMap('blobs').set('big', new Uint8Array(2_000))
+    local.getArray<string>('records').push(['after'])
 
     const { updates, skippedClients } = missingUpdates(local, room, 500)
+    applyAll(room, updates)
 
-    expect(updates).toEqual([])
     expect(skippedClients).toEqual([local.clientID])
+    expect(room.getArray('records').toArray()).toEqual(['before'])
+    expect(room.store.pendingStructs).toBeNull()
   })
 
-  it('reports deletions too large for one update instead of dropping them silently', () => {
+  it('sends deletions too large for one update as several', () => {
     const local = new Y.Doc()
     const records = local.getArray<string>('records')
     // Many separate items, so their deletion is a long, fragmented delete set.
@@ -87,10 +90,125 @@ describe('missingUpdates', () => {
     for (let i = records.length - 1; i >= 0; i -= 2) records.delete(i, 1)
 
     const result = missingUpdates(local, room, 64)
+    applyAll(room, result.updates)
 
-    expect(result.updates).toEqual([])
+    expect(result.updates.length).toBeGreaterThan(1)
+    expect(result.updates.every((update) => update.byteLength <= 64)).toBe(true)
     expect(result.skippedClients).toEqual([])
-    expect(result.deletionsSkipped).toBe(true)
+    expect(room.getArray('records').toArray()).toEqual(records.toArray())
+    expect(Y.equalSnapshots(Y.snapshot(room), Y.snapshot(local))).toBe(true)
+  })
+})
+
+/** Each of `like`'s top-level types, as `doc` holds it. */
+function contents(doc: Y.Doc, like: Y.Doc): Record<string, unknown> {
+  return Object.fromEntries(
+    [...like.share].map(([key, type]) => [
+      key,
+      doc.get(key, type.constructor as typeof Y.AbstractType<unknown>).toJSON(),
+    ]),
+  )
+}
+
+/** Whether `room` now has everything `local` has, with nothing left pending. */
+function expectWholeHistory(room: Y.Doc, local: Y.Doc) {
+  expect(room.store.pendingStructs).toBeNull()
+  expect(room.store.pendingDs).toBeNull()
+  expect(Y.equalSnapshots(Y.snapshot(room), Y.snapshot(local))).toBe(true)
+  expect(contents(room, local)).toEqual(contents(local, local))
+  // What a client joining the room later receives.
+  const joiner = new Y.Doc()
+  Y.applyUpdate(joiner, Y.encodeStateAsUpdate(room))
+  expect(joiner.store.pendingStructs).toBeNull()
+  expect(joiner.store.pendingDs).toBeNull()
+  expect(contents(joiner, local)).toEqual(contents(local, local))
+}
+
+describe('missingUpdates with a client holding more than one update', () => {
+  it('cuts each client into consecutive ranges the relay keeps, leaving nothing pending', () => {
+    const limit = 600
+    const local = new Y.Doc()
+    const authors = Array.from({ length: 3 }, () => new Y.Doc())
+    // Interleaved edits: every author builds on what the others wrote.
+    for (let round = 0; round < 40; round++) {
+      for (const [i, author] of authors.entries()) {
+        Y.applyUpdate(author, Y.encodeStateAsUpdate(local))
+        const records = author.getArray<unknown>('records')
+        records.insert(Math.floor(records.length / 2), [`author ${i} round ${round}`])
+        const text = author.getText('notes')
+        text.insert(Math.floor(text.length / 3), `${i}:${round} 日本語 😀 `)
+        author.getMap<unknown>('settings').set(`k${round % 5}`, { by: i, round })
+        if (round % 3 === 0 && records.length > 2) records.delete(1, 1)
+        if (round % 4 === 0) {
+          const nested = new Y.Map<string>()
+          author.getArray<unknown>('views').push([nested])
+          nested.set('name', `view ${i}.${round}`)
+        }
+        Y.applyUpdate(local, Y.encodeStateAsUpdate(author))
+      }
+    }
+    for (const author of authors) {
+      const others = new Map(Y.decodeStateVector(Y.encodeStateVector(local)))
+      others.set(author.clientID, 0)
+      // Each author's history alone is several times the limit.
+      const own = Y.encodeStateAsUpdate(local, Y.encodeStateVector(others))
+      expect(own.byteLength).toBeGreaterThan(limit * 3)
+    }
+    const room = new Y.Doc()
+
+    const { updates, skippedClients } = missingUpdates(local, room, limit)
+    applyAll(room, updates)
+
+    expect(skippedClients).toEqual([])
+    expect(updates.length).toBeGreaterThan(authors.length * 3)
+    expect(updates.every((update) => update.byteLength <= limit)).toBe(true)
+    expectWholeHistory(room, local)
+  })
+
+  it('sends only the range the room lacks, starting inside a struct', () => {
+    const local = new Y.Doc()
+    const text = local.getText('notes')
+    text.insert(0, 'first part ')
+    const room = new Y.Doc()
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(local))
+    // Typed on: Yjs merges the new characters into the same struct.
+    text.insert(text.length, 'x'.repeat(3_000))
+    text.delete(2, 3)
+
+    const { updates, skippedClients } = missingUpdates(local, room, 400)
+    applyAll(room, updates)
+
+    expect(skippedClients).toEqual([])
+    expect(updates.every((update) => update.byteLength <= 400)).toBe(true)
+    expectWholeHistory(room, local)
+  })
+
+  it('cuts one long string without splitting a surrogate pair', () => {
+    const local = new Y.Doc()
+    local.getText('notes').insert(0, '😀a'.repeat(1_000))
+    local.getArray<unknown>('records').push(Array.from({ length: 300 }, (_, i) => ({ row: i })))
+    const room = new Y.Doc()
+
+    const { updates, skippedClients } = missingUpdates(local, room, 301)
+    applyAll(room, updates)
+
+    expect(skippedClients).toEqual([])
+    expect(updates.every((update) => update.byteLength <= 301)).toBe(true)
+    expectWholeHistory(room, local)
+  })
+
+  it('carries garbage-collected history across', () => {
+    const local = new Y.Doc()
+    const records = local.getArray<string>('records')
+    for (let i = 0; i < 200; i++) records.push([`row ${i}`.padEnd(30, '.')])
+    records.delete(0, 150)
+    const room = new Y.Doc()
+
+    const { updates } = missingUpdates(local, room, 256)
+    applyAll(room, updates)
+
+    expect(updates.length).toBeGreaterThan(1)
+    expectWholeHistory(room, local)
   })
 })
 
@@ -155,7 +273,7 @@ describe('missingUpdates with parts known to be too long', () => {
   it('skips a part an earlier join found too long without encoding it, and still sends the rest', () => {
     const room = new Y.Doc()
     const big = new Y.Doc()
-    big.getArray<string>('records').push(['x'.repeat(2_000)])
+    big.getMap('blobs').set('big', new Uint8Array(2_000))
     const local = new Y.Doc()
     Y.applyUpdate(local, Y.encodeStateAsUpdate(big))
     local.getArray<string>('records').push(['small'])

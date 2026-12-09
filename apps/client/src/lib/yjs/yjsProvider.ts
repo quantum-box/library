@@ -392,7 +392,7 @@ function openSocket(wsUrl: string) {
       room.destroy()
       return
     }
-    const { updates, skippedClients, deletionsSkipped, tooLarge } = missingUpdates(
+    const { updates, skippedClients, tooLarge } = missingUpdates(
       ydoc,
       room,
       undefined,
@@ -404,16 +404,11 @@ function openSocket(wsUrl: string) {
     // drops out instead of piling up.
     saveTooLargeUploads(tooLarge)
     saveFutileUpload(
-      updates.length === 0 && (skippedClients.length > 0 || deletionsSkipped) ? signature : null
+      updates.length === 0 && skippedClients.length > 0 ? signature : null
     )
     if (skippedClients.length > 0) {
       console.warn(
-        `[yjs] ${skippedClients.length} client(s) hold more than the sync relay accepts in one update; their history stays local`
-      )
-    }
-    if (deletionsSkipped) {
-      console.warn(
-        '[yjs] deletions made here are larger than the sync relay accepts in one update; they stay local'
+        `[yjs] ${skippedClients.length} client(s) hold a single entry larger than the sync relay accepts; their history from there stays local`
       )
     }
   }

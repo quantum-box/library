@@ -383,3 +383,44 @@ impl Document {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yrs::{GetString, ReadTxn, Transact};
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Ranges `missingUpdates` (apps/client/src/lib/yjs/initialSyncUpload.ts)
+    /// cut from one client's history for a 120-byte limit: one starting inside
+    /// a struct the room already holds part of, one cut through a string, and
+    /// deletions on their own. The relay must take each, and together they
+    /// must leave nothing pending.
+    #[test]
+    fn takes_one_clients_history_cut_into_ranges() {
+        let base =
+            hex("010107000401056e6f7465730b666972737420706172742000");
+        let ranges = [
+            "0101070b84070a6a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a61626364656600",
+            "010107758407746a6768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a616200",
+            "010207df018407de0158636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a6162636465666768696a2801016d016b01770576616c756500",
+            "000107010203",
+        ];
+        let doc = Doc::with_client_id(1);
+        apply(&doc, &base).unwrap();
+        for range in ranges {
+            let bytes = hex(range);
+            assert!(valid_update(&bytes));
+            apply(&doc, &bytes).unwrap();
+        }
+        let txn = doc.transact();
+        assert!(!txn.has_missing_updates());
+        let notes = txn.get_text("notes").unwrap();
+        assert_eq!(notes.get_string(&txn), "fi part abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij");
+    }
+}
