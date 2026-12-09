@@ -106,6 +106,7 @@ describe('records room connection', () => {
     for (const key of Object.keys(mocks.sync)) delete mocks.sync[key]
     Object.assign(mocks.sync, baseSync)
     mocks.requestSyncTicket.mockReset()
+    localStorage.clear()
     vi.stubGlobal('WebSocket', FakeWebSocket)
   })
   afterEach(() => {
@@ -297,6 +298,67 @@ describe('records room connection', () => {
       provider.disconnectWs()
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('applies what the room sends on join once, when its synced frame arrives', async () => {
+    mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: `${roomUrl}&ticket=one` })
+    const provider = await import('./yjsProvider')
+    await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+    const socket = mocks.instances[0] as unknown as FakeWebSocket
+    socket.readyState = FakeWebSocket.OPEN
+    socket.dispatchEvent(new Event('open'))
+
+    const roomDoc = new Y.Doc()
+    const frames: Uint8Array[] = []
+    roomDoc.on('update', (update: Uint8Array) => frames.push(update))
+    for (let i = 0; i < 4; i++) roomDoc.getArray<string>('records').push([`row ${i}`])
+    let remoteUpdates = 0
+    provider.ydoc.on('update', () => { remoteUpdates += 1 })
+
+    for (const frame of frames) {
+      socket.dispatchEvent(new MessageEvent('message', { data: frame.slice().buffer }))
+    }
+    expect(remoteUpdates).toBe(0)
+
+    socket.text({ type: 'synced' })
+    expect(remoteUpdates).toBe(1)
+    expect(provider.ydoc.getArray<string>('records').toArray()).toEqual([
+      'row 0', 'row 1', 'row 2', 'row 3',
+    ])
+    provider.disconnectWs()
+  })
+
+  it('does not work out again, on the next page load, an upload the relay cannot take', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: `${roomUrl}&ticket=one` })
+      const load = async () => {
+        const provider = await import('./yjsProvider')
+        await vi.waitFor(() => expect(mocks.instances.length).toBeGreaterThan(0))
+        return provider
+      }
+      const big = 'x'.repeat(200 * 1024)
+      const first = await load()
+      first.recordsArray.push([new Y.Map<string>([['body', big]])])
+      const roomState = Y.encodeStateAsUpdate(new Y.Doc())
+      ;(mocks.instances.at(-1) as unknown as FakeWebSocket).join(roomState)
+      expect(mocks.sent).toEqual([])
+      expect(warn).toHaveBeenCalled()
+      const local = Y.encodeStateAsUpdate(first.ydoc)
+      first.disconnectWs()
+
+      // The same document, loaded again: IndexedDB would restore it.
+      vi.resetModules()
+      warn.mockClear()
+      const second = await load()
+      Y.applyUpdate(second.ydoc, local)
+      ;(mocks.instances.at(-1) as unknown as FakeWebSocket).join(roomState)
+      expect(mocks.sent).toEqual([])
+      expect(warn).not.toHaveBeenCalled()
+      second.disconnectWs()
+    } finally {
+      warn.mockRestore()
     }
   })
 

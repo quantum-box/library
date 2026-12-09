@@ -7,7 +7,7 @@ import {
 } from '../../app/kitConfig.js'
 import { authStorageKey, loadStoredAuthIdentity } from '../auth'
 import { requestSyncTicket } from './syncTicket'
-import { missingUpdates } from './initialSyncUpload'
+import { mergeJoinFrames, missingUpdates, uploadSignature } from './initialSyncUpload'
 import { isPublicRoutePathname } from '../publicRoutePath'
 
 // ---------------------------------------------------------------------------
@@ -207,6 +207,52 @@ export function startWorkspaceSync() {
   connectWs()
 }
 
+/**
+ * The last join whose missing part could not be sent at all, by
+ * `uploadSignature`. Kept across reloads: a document holding more than the
+ * relay accepts would otherwise spend the same second working that out on
+ * every page load, and send nothing each time.
+ */
+const futileUploadKey = `${appKitConfig.sync.persistenceKey}:futile-upload`
+
+function loadFutileUpload(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(futileUploadKey) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** `tooLargeKey`s the last join found too long for the relay. */
+const tooLargeUploadsKey = `${appKitConfig.sync.persistenceKey}:too-large-uploads`
+
+function loadTooLargeUploads(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(globalThis.localStorage?.getItem(tooLargeUploadsKey) ?? '[]')
+    return new Set(Array.isArray(stored) ? stored.filter((key) => typeof key === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function saveTooLargeUploads(keys: string[]) {
+  try {
+    if (keys.length > 0) globalThis.localStorage?.setItem(tooLargeUploadsKey, JSON.stringify(keys))
+    else globalThis.localStorage?.removeItem(tooLargeUploadsKey)
+  } catch {
+    // Only a cache, as above.
+  }
+}
+
+function saveFutileUpload(signature: string | null) {
+  try {
+    if (signature) globalThis.localStorage?.setItem(futileUploadKey, signature)
+    else globalThis.localStorage?.removeItem(futileUploadKey)
+  } catch {
+    // Only a cache: the next join works the answer out again.
+  }
+}
+
 export function connectWs() {
   if (awaitingWorkspace || disposed || suspended || ticketPending) return
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -286,6 +332,42 @@ function openSocket(wsUrl: string) {
   // `synced` frame. A relay without it sends nothing more, which is safe. The
   // Rust server sends no `synced` and is taken to be done once frames stop.
   const finishesOnSynced = appKitConfig.sync.backend === 'cloudflare-durable-object'
+  // What the room sends before `synced`, applied together when it ends: see
+  // `mergeJoinFrames`. Null once applied, and for a relay without `synced`.
+  let joinFrames: Uint8Array[] | null = finishesOnSynced ? [] : null
+
+  const applyRoomFrame = (data: Uint8Array) => {
+    try {
+      Y.applyUpdate(ydoc, data, WS_REMOTE)
+    } catch (error) {
+      // The room sends its stored log as it is, and cannot fully check each
+      // row against the document without rebuilding it. One this document
+      // rejects is skipped; the rest of the room still arrives.
+      console.warn('[yjs] skipped an update the document rejected', error)
+    }
+    if (!roomCopy) return
+    try {
+      Y.applyUpdate(roomCopy, data)
+    } catch {
+      // Rejected above as well; the room copy skips it the same way.
+    }
+  }
+
+  const applyJoin = (frames: Uint8Array[]) => {
+    const merged = mergeJoinFrames(frames)
+    if (merged.length === 1 && frames.length > 1) {
+      try {
+        Y.applyUpdate(ydoc, merged[0], WS_REMOTE)
+        if (roomCopy) Y.applyUpdate(roomCopy, merged[0])
+        return
+      } catch {
+        // One frame the document rejects spoils the merged update; apply
+        // them one at a time, so only that frame is skipped. Yjs ignores
+        // what the merged update already applied.
+      }
+    }
+    for (const frame of frames) applyRoomFrame(frame)
+  }
 
   const uploadMissing = () => {
     if (uploadTimer) {
@@ -305,9 +387,25 @@ function openSocket(wsUrl: string) {
     const room = roomCopy
     roomCopy = null
     if (!room || ws !== socket || socket.readyState !== WebSocket.OPEN) return
-    const { updates, skippedClients, deletionsSkipped } = missingUpdates(ydoc, room)
+    const signature = uploadSignature(ydoc, room)
+    if (signature === loadFutileUpload()) {
+      room.destroy()
+      return
+    }
+    const { updates, skippedClients, deletionsSkipped, tooLarge } = missingUpdates(
+      ydoc,
+      room,
+      undefined,
+      loadTooLargeUploads(),
+    )
     room.destroy()
     for (const update of updates) socket.send(update)
+    // Only this join's: a part the room has since received, or that changed,
+    // drops out instead of piling up.
+    saveTooLargeUploads(tooLarge)
+    saveFutileUpload(
+      updates.length === 0 && (skippedClients.length > 0 || deletionsSkipped) ? signature : null
+    )
     if (skippedClients.length > 0) {
       console.warn(
         `[yjs] ${skippedClients.length} client(s) hold more than the sync relay accepts in one update; their history stays local`
@@ -340,8 +438,11 @@ function openSocket(wsUrl: string) {
           type?: string
           onlineCount?: number
         }
-        if (message.type === 'synced' && roomCopy) {
-          uploadMissing()
+        if (message.type === 'synced') {
+          const frames = joinFrames ?? []
+          joinFrames = null
+          applyJoin(frames)
+          if (roomCopy) uploadMissing()
           return
         }
         if (message.type === 'presence' && typeof message.onlineCount === 'number') {
@@ -354,21 +455,13 @@ function openSocket(wsUrl: string) {
     }
 
     const data = new Uint8Array(event.data as ArrayBuffer)
-    try {
-      Y.applyUpdate(ydoc, data, WS_REMOTE)
-    } catch (error) {
-      // The room sends its stored log as it is, and cannot fully check each
-      // row against the document without rebuilding it. One this document
-      // rejects is skipped; the rest of the room still arrives.
-      console.warn('[yjs] skipped an update the document rejected', error)
+    if (joinFrames) {
+      joinFrames.push(data)
+      return
     }
+    applyRoomFrame(data)
 
     if (roomCopy) {
-      try {
-        Y.applyUpdate(roomCopy, data)
-      } catch {
-        // Rejected above as well; the room copy skips it the same way.
-      }
       if (!finishesOnSynced) {
         const now = Date.now()
         firstFrameAt ??= now
