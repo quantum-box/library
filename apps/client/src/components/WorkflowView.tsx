@@ -14,12 +14,13 @@ import {
   type Connection,
   type Edge,
   type EdgeChange,
+  type MarkerType,
   type Node,
   type NodeChange,
   type NodeProps,
   type ReactFlowInstance,
 } from '@xyflow/react'
-import { ListPlus, PanelLeftClose, Search, Trash2 } from 'lucide-react'
+import { ListPlus, PanelLeftClose, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import { hiddenWorkflowNodes, layoutWorkflowNodes, normalizeWorkflowSettings, wouldCreateCycle, type WorkflowSettings } from '../lib/workflows/workflowGraph'
 import { getLibraryDataPropertyValue, type LibraryDataItem, type LibraryProperty } from '../lib/recordsApi'
@@ -41,6 +42,15 @@ import {
 import { idbSynced } from '../lib/yjs/yjsProvider'
 import { getIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { DetailPanel } from './DetailPanel'
+import { WorkflowMaintenancePanel } from './WorkflowMaintenancePanel'
+import {
+  findMaintenanceIssues,
+  itemOptionId,
+  optionColor,
+  resolveMaintenanceSettings,
+  type MaintenanceIssue,
+  type WorkflowMaintenanceSettings,
+} from '../lib/workflows/workflowMaintenance'
 import { useI18n, type MessageKey } from '../i18n'
 
 type WorkflowTemplateId = WorkflowCanvasTemplateId
@@ -65,6 +75,10 @@ type WorkflowNodeData = {
   collapsed?: boolean
   hasChildren?: boolean
   onToggle?: () => void
+  statusLabel?: string
+  statusColor?: string
+  replaced?: boolean
+  issueCount?: number
 }
 
 type WorkflowRecordNode = Node<WorkflowNodeData, 'workflowRecord'>
@@ -91,7 +105,9 @@ function WorkflowRecordNode({ data, selected }: NodeProps<WorkflowRecordNode>) {
     <div
       className={`w-[260px] rounded-lg border bg-surface p-3 shadow-soft transition-colors ${
         selected ? 'border-accent' : 'border-border'
-      }`}
+      } ${data.replaced ? 'opacity-50' : ''}`}
+      style={data.statusColor ? { borderLeft: `4px solid ${data.statusColor}` } : undefined}
+      title={data.statusLabel}
       data-testid="workflow-node-record"
     >
       <Handle
@@ -100,8 +116,14 @@ function WorkflowRecordNode({ data, selected }: NodeProps<WorkflowRecordNode>) {
         className="!-left-2 !z-20 !h-4 !w-4 !border-2 !border-panel !bg-accent"
         data-testid="workflow-handle-target"
       />
+      {/* The state shows as the border color only; card text is limited to the chosen properties. */}
+      {Boolean(data.issueCount) && <div className="mb-1.5 flex justify-end text-[10px] font-medium">
+        <span className="rounded bg-status-progress px-1.5 py-0.5 text-white">
+          {t('workflow.maintenance.nodeIssues', { count: data.issueCount! })}
+        </span>
+      </div>}
       <div className="min-w-0">
-        <div className="line-clamp-2 text-sm font-semibold text-foreground">{data.title}</div>
+        <div className={`line-clamp-2 text-sm font-semibold text-foreground ${data.replaced ? 'line-through' : ''}`}>{data.title}</div>
         <div className="mt-0.5 truncate text-[10px] text-subtle" title={data.identifier}>{data.identifier}</div>
       </div>
       {data.fields?.map((field) => <div key={field.id} className="mt-2 flex justify-between gap-3 text-xs">
@@ -192,8 +214,13 @@ export function WorkflowView({
   onUpdateRecord,
   onDeleteRecord,
   properties = [], items = [], repositoryId, onChangeRelation, onCreateRecord, onOpenRecord,
+  itemsComplete = false, onChangeOption,
 }: {
   databaseId: string
+  /** Every record of the repository is in `items`, not only a first page. */
+  itemsComplete?: boolean
+  /** Sets one Select property of a record to an option. */
+  onChangeOption?: (recordId: string, propertyId: string, optionId: string) => Promise<void>
   properties?: LibraryProperty[]
   items?: LibraryDataItem[]
   repositoryId?: string
@@ -230,6 +257,9 @@ export function WorkflowView({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [recordQuery, setRecordQuery] = useState('')
   const [recordPage, setRecordPage] = useState(0)
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false)
+  const [pendingReplaced, setPendingReplaced] = useState<{ recordId: string; title: string } | null>(null)
+  const focusAfterAdd = useRef<string | null>(null)
   const nodeSequence = useRef(0)
   const hasLocalCanvasChanges = useRef(false)
   const skipNextSyncWrite = useRef(false)
@@ -302,39 +332,80 @@ export function WorkflowView({
     hasLocalCanvasChanges.current = true
     setSettings((current) => ({ ...current, ...patch }))
   }, [])
-  const relationProperties = properties.filter((property) =>
-    (property.typ === 'Relation' || property.typ === 'Parent') && repositoryId && property.meta?.databaseId === repositoryId)
+  const relationProperties = useMemo(() => properties.filter((property) =>
+    (property.typ === 'Relation' || property.typ === 'Parent') && repositoryId && property.meta?.databaseId === repositoryId),
+  [properties, repositoryId])
   const relationProperty = relationProperties.find((property) => property.id === settings.relationPropertyId)
-  const relationEdges = useMemo<Edge[]>(() => {
-    if (!relationProperty) return []
+  const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items])
+  const maintenance = useMemo(
+    () => resolveMaintenanceSettings(settings.maintenance, properties, relationProperties),
+    [settings.maintenance, properties, relationProperties],
+  )
+  const statusProperty = properties.find((property) => property.id === maintenance.statusPropertyId)
+  const statusOptions = useMemo(() => statusProperty?.meta?.options ?? [], [statusProperty])
+  const changeMaintenance = (patch: Partial<WorkflowMaintenanceSettings>) =>
+    changeSettings({ maintenance: { ...maintenance, ...patch } })
+  const relationEdgesFor = useCallback((property: LibraryProperty, overlay: boolean): Edge[] => {
     const nodesByRecord = new Map<string, WorkflowRecordNode[]>()
     for (const node of nodes) {
       const matches = nodesByRecord.get(node.data.recordId) ?? []
       matches.push(node)
       nodesByRecord.set(node.data.recordId, matches)
     }
-    const itemsById = new Map(items.map((item) => [item.id, item]))
+    const label = property.displayName || property.name
     return nodes.flatMap((node) => {
       const item = itemsById.get(node.data.recordId)
-      const ids = item && getLibraryDataPropertyValue(item, relationProperty.id)?.dataIds
+      const ids = item && getLibraryDataPropertyValue(item, property.id)?.dataIds
       return [...new Set(ids)].flatMap((id) => nodesByRecord.get(id) ?? []).map((linked) => {
-        const [source, target] = relationProperty.typ === 'Parent' ? [linked, node] : [node, linked]
-        return {
-          id: `relation:${relationProperty.id}:${source.id}:${target.id}`,
-          source: source.id, target: target.id, type: 'smoothstep',
-          label: relationProperty.displayName || relationProperty.name,
+        const [source, target] = property.typ === 'Parent' ? [linked, node] : [node, linked]
+        return overlay ? {
+          id: `overlay:${property.id}:${source.id}:${target.id}`,
+          source: source.id, target: target.id, type: 'smoothstep', label,
+          selectable: false, focusable: false,
+          markerEnd: { type: 'arrowclosed' as MarkerType, color: 'var(--text-secondary)' },
+          style: { stroke: 'var(--text-secondary)', strokeDasharray: '6 4' },
+        } : {
+          id: `relation:${property.id}:${source.id}:${target.id}`,
+          source: source.id, target: target.id, type: 'smoothstep', label,
+          markerEnd: { type: 'arrowclosed' as MarkerType, color: 'var(--accent)' },
           data: { relation: true, sourceRecordId: source.data.recordId, targetRecordId: target.data.recordId },
           style: { stroke: 'var(--accent)' },
         }
       })
     })
-  }, [items, nodes, relationProperty])
+  }, [itemsById, nodes])
+  const relationEdges = useMemo<Edge[]>(
+    () => relationProperty ? relationEdgesFor(relationProperty, false) : [],
+    [relationEdgesFor, relationProperty],
+  )
+  const overlayEdges = useMemo<Edge[]>(() => relationProperties
+    .filter((property) => property.id !== relationProperty?.id && settings.overlayRelationPropertyIds.includes(property.id))
+    .flatMap((property) => relationEdgesFor(property, true)),
+  [relationProperties, relationProperty, settings.overlayRelationPropertyIds, relationEdgesFor])
+  const issues = useMemo<MaintenanceIssue[]>(() => findMaintenanceIssues({
+    items, relationProperties, settings: maintenance, complete: itemsComplete,
+  }), [items, maintenance, itemsComplete, relationProperties])
+  const issueCountByRecord = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const issue of issues) counts.set(issue.recordId, (counts.get(issue.recordId) ?? 0) + 1)
+    return counts
+  }, [issues])
+  const replacedOptions = useMemo(() => new Set(maintenance.replacedOptionIds), [maintenance.replacedOptionIds])
   const allEdges = useMemo(() => [...edges, ...relationEdges], [edges, relationEdges])
-  const hidden = useMemo(() => hiddenWorkflowNodes(allEdges, settings.collapsedNodeIds), [allEdges, settings.collapsedNodeIds])
-  const renderedEdges = useMemo(() => allEdges.map((edge) => ({
+  const hidden = useMemo(() => {
+    const collapsed = hiddenWorkflowNodes(allEdges, settings.collapsedNodeIds)
+    if (!settings.hiddenStatusOptionIds.length || !maintenance.statusPropertyId) return collapsed
+    const filtered = new Set(settings.hiddenStatusOptionIds)
+    for (const node of nodes) {
+      const option = itemOptionId(itemsById.get(node.data.recordId), maintenance.statusPropertyId)
+      if (option && filtered.has(option)) collapsed.add(node.id)
+    }
+    return collapsed
+  }, [allEdges, settings.collapsedNodeIds, settings.hiddenStatusOptionIds, maintenance.statusPropertyId, nodes, itemsById])
+  const renderedEdges = useMemo(() => [...allEdges, ...overlayEdges].map((edge) => ({
     ...edge, selected: edge.id === selectedEdgeId,
     hidden: hidden.has(edge.source) || hidden.has(edge.target),
-  })), [allEdges, hidden, selectedEdgeId])
+  })), [allEdges, overlayEdges, hidden, selectedEdgeId])
   const fieldsByRecordId = useMemo(() => new Map(items.map((item) => [item.id,
     properties.filter((property) => settings.visiblePropertyIds.includes(property.id)).map((property) => {
         const value = getLibraryDataPropertyValue(item, property.id)
@@ -346,15 +417,21 @@ export function WorkflowView({
   ])), [items, properties, settings.visiblePropertyIds, locale])
   const renderedNodes = useMemo(() => nodes.map((node) => {
     const record = records.find((candidate) => candidate.id === node.data.recordId)
+    const option = itemOptionId(itemsById.get(node.data.recordId), maintenance.statusPropertyId)
+    const statusOption = statusOptions.find((candidate) => candidate.id === option)
     return { ...node, hidden: hidden.has(node.id), data: {
       ...node.data, ...(record ? { title: record.title, description: record.description, status: record.status, priority: record.priority } : {}),
       fields: fieldsByRecordId.get(node.data.recordId) ?? [],
+      statusLabel: statusOption ? statusOption.name || statusOption.key || statusOption.id : undefined,
+      statusColor: optionColor(statusOptions, option),
+      replaced: Boolean(option && replacedOptions.has(option)),
+      issueCount: issueCountByRecord.get(node.data.recordId) ?? 0,
       collapsed: settings.collapsedNodeIds.includes(node.id),
       hasChildren: allEdges.some((edge) => edge.source === node.id),
       onToggle: () => changeSettings({ collapsedNodeIds: settings.collapsedNodeIds.includes(node.id)
         ? settings.collapsedNodeIds.filter((id) => id !== node.id) : [...settings.collapsedNodeIds, node.id] }),
     } }
-  }), [nodes, records, fieldsByRecordId, settings, hidden, allEdges, changeSettings])
+  }), [nodes, records, fieldsByRecordId, settings, hidden, allEdges, changeSettings, itemsById, maintenance.statusPropertyId, statusOptions, replacedOptions, issueCountByRecord])
   const canvasSignature = useMemo(
     () =>
       JSON.stringify({
@@ -769,7 +846,15 @@ export function WorkflowView({
     if (relationProperty && onChangeRelation) {
       const source = nodes.find((node) => node.id === connection.source)
       const target = nodes.find((node) => node.id === connection.target)
-      if (source && target) void runOperation(() => onChangeRelation(relationProperty.id, source.data.recordId, target.data.recordId, false))
+      if (source && target) void runOperation(async () => {
+        await onChangeRelation(relationProperty.id, source.data.recordId, target.data.recordId, false)
+        // Drawing "replaces" means the target is no longer current: offer to say so.
+        const option = itemOptionId(itemsById.get(target.data.recordId), maintenance.statusPropertyId)
+        if (relationProperty.id === maintenance.replacesPropertyId && onChangeOption &&
+          maintenance.replacedOptionIds.length > 0 && !(option && replacedOptions.has(option))) {
+          setPendingReplaced({ recordId: target.data.recordId, title: target.data.title })
+        }
+      })
     } else {
       hasLocalCanvasChanges.current = true
       setEdges((current) => addEdge({ ...connection, type: 'smoothstep', style: { stroke: 'var(--accent)' } }, current))
@@ -817,6 +902,47 @@ export function WorkflowView({
     },
     [onOpenRecord]
   )
+
+  const nameOf = (recordId: string) =>
+    itemsById.get(recordId)?.name ?? records.find((record) => record.id === recordId)?.title ?? recordId
+  const centerNode = useCallback((node: WorkflowRecordNode) => {
+    setSelectedNodeId(node.id)
+    setNodes((current) => current.map((candidate) => ({ ...candidate, selected: candidate.id === node.id })))
+    void reactFlowInstance?.setCenter(node.position.x + 130, node.position.y + 60, { zoom: 1, duration: 300 })
+  }, [reactFlowInstance])
+  /** Bring a record into view, placing it on the canvas first when it is not there. */
+  const focusRecord = (recordId: string) => {
+    const node = nodes.find((candidate) => candidate.data.recordId === recordId)
+    if (node) {
+      if (hidden.has(node.id)) changeSettings({ collapsedNodeIds: [], hiddenStatusOptionIds: [] })
+      centerNode(node)
+      return
+    }
+    const record = records.find((candidate) => candidate.id === recordId)
+    if (!record) return
+    focusAfterAdd.current = recordId
+    addRecord(record)
+  }
+  useEffect(() => {
+    if (!focusAfterAdd.current) return
+    const node = nodes.find((candidate) => candidate.data.recordId === focusAfterAdd.current)
+    if (!node) return
+    focusAfterAdd.current = null
+    centerNode(node)
+  }, [centerNode, nodes])
+  const markReplaced = (recordId: string) => {
+    const optionId = maintenance.replacedOptionIds[0]
+    if (!onChangeOption || !optionId) return
+    void runOperation(async () => {
+      await onChangeOption(recordId, maintenance.statusPropertyId, optionId)
+      setPendingReplaced((current) => current?.recordId === recordId ? null : current)
+    })
+  }
+  const replacedOptionName = (() => {
+    const option = statusOptions.find((candidate) => candidate.id === maintenance.replacedOptionIds[0])
+    return option ? option.name || option.key || option.id : ''
+  })()
+  const toggle = (list: string[], id: string, on: boolean) => on ? [...new Set([...list, id])] : list.filter((entry) => entry !== id)
 
   const deleteSelectedEdge = () => {
     if (!selectedEdgeId || busy) return
@@ -1075,6 +1201,61 @@ export function WorkflowView({
               {relationProperties.map((property) => <option key={property.id} value={property.id}>{property.displayName || property.name}</option>)}
             </select>
           </label>}
+          {relationProperties.length > 1 && <details className="relative">
+            <summary className="cursor-pointer rounded bg-surface-hover px-2 py-1">{t('workflow.overlayRelations')}</summary>
+            <div className="absolute left-0 top-full z-30 mt-1 max-h-64 w-56 overflow-auto rounded border border-border bg-panel p-2 shadow-soft" data-testid="workflow-overlay-relations">
+              <p className="mb-1 text-[11px] leading-snug text-subtle">{t('workflow.overlayRelationsHint')}</p>
+              {relationProperties.filter((property) => property.id !== relationProperty?.id).map((property) => <label key={property.id} className="flex items-center gap-2 p-1">
+                <input type="checkbox" checked={settings.overlayRelationPropertyIds.includes(property.id)}
+                  onChange={(event) => changeSettings({ overlayRelationPropertyIds: toggle(settings.overlayRelationPropertyIds, property.id, event.target.checked) })} />
+                {property.displayName || property.name}
+              </label>)}
+            </div>
+          </details>}
+          <details className="relative">
+            <summary className="cursor-pointer rounded bg-surface-hover px-2 py-1">{t('workflow.maintenance.settings')}</summary>
+            <div className="absolute left-0 top-full z-30 mt-1 max-h-96 w-72 overflow-auto rounded border border-border bg-panel p-2 shadow-soft" data-testid="workflow-maintenance-settings">
+              <p className="mb-2 text-[11px] leading-snug text-subtle">{t('workflow.maintenance.settingsHint')}</p>
+              <label className="mb-2 flex flex-col gap-1">{t('workflow.maintenance.statusProperty')}
+                <select aria-label={t('workflow.maintenance.statusProperty')} className="rounded border border-border bg-panel p-1" value={maintenance.statusPropertyId}
+                  onChange={(event) => changeMaintenance({ statusPropertyId: event.target.value, replacedOptionIds: [], draftOptionIds: [] })}>
+                  <option value="">{t('workflow.maintenance.none')}</option>
+                  {properties.filter((property) => property.typ === 'Select').map((property) => <option key={property.id} value={property.id}>{property.displayName || property.name}</option>)}
+                </select>
+              </label>
+              <label className="mb-2 flex flex-col gap-1">{t('workflow.maintenance.replacesProperty')}
+                <select aria-label={t('workflow.maintenance.replacesProperty')} className="rounded border border-border bg-panel p-1" value={maintenance.replacesPropertyId}
+                  onChange={(event) => changeMaintenance({ replacesPropertyId: event.target.value })}>
+                  <option value="">{t('workflow.maintenance.none')}</option>
+                  {relationProperties.filter((property) => property.typ === 'Relation').map((property) => <option key={property.id} value={property.id}>{property.displayName || property.name}</option>)}
+                </select>
+              </label>
+              {statusOptions.length > 0 && <>
+                <div className="mb-1">{t('workflow.maintenance.replacedOptions')}</div>
+                <div className="mb-2 flex flex-wrap gap-1">{statusOptions.map((option) => <label key={option.id} className="flex items-center gap-1 rounded bg-surface-hover px-1.5 py-0.5">
+                  <input type="checkbox" checked={maintenance.replacedOptionIds.includes(option.id)}
+                    onChange={(event) => changeMaintenance({ replacedOptionIds: toggle(maintenance.replacedOptionIds, option.id, event.target.checked) })} />
+                  {option.name || option.key || option.id}
+                </label>)}</div>
+                <div className="mb-1">{t('workflow.maintenance.draftOptions')}</div>
+                <div className="mb-2 flex flex-wrap gap-1">{statusOptions.map((option) => <label key={option.id} className="flex items-center gap-1 rounded bg-surface-hover px-1.5 py-0.5">
+                  <input type="checkbox" checked={maintenance.draftOptionIds.includes(option.id)}
+                    onChange={(event) => changeMaintenance({ draftOptionIds: toggle(maintenance.draftOptionIds, option.id, event.target.checked) })} />
+                  {option.name || option.key || option.id}
+                </label>)}</div>
+              </>}
+              <label className="flex items-center gap-2">{t('workflow.maintenance.staleDays')}
+                <input type="number" min={1} aria-label={t('workflow.maintenance.staleDays')} className="w-16 rounded border border-border bg-panel p-1" value={maintenance.staleDays}
+                  onChange={(event) => { const days = Number(event.target.value); if (days > 0) changeMaintenance({ staleDays: days }) }} />
+              </label>
+            </div>
+          </details>
+          <button type="button" data-testid="workflow-maintenance-toggle" aria-pressed={maintenanceOpen}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 ${maintenanceOpen ? 'bg-accent text-white' : 'bg-surface-hover'}`}
+            onClick={() => setMaintenanceOpen((open) => !open)}>
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('workflow.maintenance.title', { count: issues.length })}
+          </button>
           {onCreateRecord && <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); createNode() }}>
             <input className="rounded border border-border bg-panel p-1" aria-label={t('workflow.newData')} placeholder={t('workflow.newData')} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} disabled={busy} />
             <select className="max-w-40 rounded border border-border bg-panel p-1" aria-label={t('workflow.parent')} value={parentNodeId} onChange={(event) => setParentNodeId(event.target.value)} disabled={busy}>
@@ -1090,6 +1271,36 @@ export function WorkflowView({
           {relationProperty && <span className="text-subtle">{t('workflow.relationHint')}</span>}
           {operationError && <div role="alert" className="w-full text-red-500">{operationError}</div>}
         </div>
+
+        {statusOptions.length > 0 && <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5 text-[11px]" data-testid="workflow-status-filter">
+          <span className="mr-1 text-subtle">{statusProperty?.displayName || statusProperty?.name}</span>
+          {statusOptions.map((option) => {
+            const shown = !settings.hiddenStatusOptionIds.includes(option.id)
+            return <button key={option.id} type="button" aria-pressed={shown}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${shown ? 'bg-surface-hover text-foreground' : 'text-subtle line-through'}`}
+              onClick={() => changeSettings({ hiddenStatusOptionIds: toggle(settings.hiddenStatusOptionIds, option.id, shown) })}>
+              <span className="h-2 w-2 rounded-full" style={{ background: optionColor(statusOptions, option.id) }} />
+              {option.name || option.key || option.id}
+            </button>
+          })}
+          {maintenance.replacedOptionIds.length > 0 && <button type="button" data-testid="workflow-current-only"
+            className="ml-1 rounded bg-surface-hover px-1.5 py-0.5 text-muted hover:text-foreground"
+            onClick={() => changeSettings({ hiddenStatusOptionIds: maintenance.replacedOptionIds })}>
+            {t('workflow.maintenance.currentOnly')}
+          </button>}
+          {settings.hiddenStatusOptionIds.length > 0 && <button type="button" className="rounded px-1.5 py-0.5 text-muted hover:text-foreground"
+            onClick={() => changeSettings({ hiddenStatusOptionIds: [] })}>
+            {t('workflow.maintenance.showAllStatuses')}
+          </button>}
+        </div>}
+
+        {pendingReplaced && <div role="status" data-testid="workflow-replaced-prompt"
+          className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
+          <span className="min-w-0 flex-1">{t('workflow.maintenance.replacedPrompt', { title: pendingReplaced.title, status: replacedOptionName })}</span>
+          <button type="button" disabled={busy} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
+            onClick={() => markReplaced(pendingReplaced.recordId)}>{t('workflow.maintenance.replacedConfirm', { status: replacedOptionName })}</button>
+          <button type="button" className="rounded bg-surface-hover px-2 py-1" onClick={() => setPendingReplaced(null)}>{t('workflow.maintenance.replacedKeep')}</button>
+        </div>}
 
         <div
           ref={wrapperRef}
@@ -1107,7 +1318,7 @@ export function WorkflowView({
             connectOnClick
             edgesFocusable
             onNodesChange={handleNodesChange}
-            onEdgesChange={(changes) => handleEdgesChange(changes.filter((change) => !('id' in change) || !String(change.id).startsWith('relation:')))}
+            onEdgesChange={(changes) => handleEdgesChange(changes.filter((change) => !('id' in change) || !/^(relation|overlay):/.test(String(change.id))))}
             deleteKeyCode={null}
             onConnect={handleConnect}
             onNodeClick={handleNodeClick}
@@ -1115,7 +1326,7 @@ export function WorkflowView({
               const record = records.find((candidate) => candidate.id === node.data.recordId)
               if (record) onOpenRecord?.(record)
             }}
-            onEdgeClick={(_event, edge) => setSelectedEdgeId(edge.id)}
+            onEdgeClick={(_event, edge) => { if (!edge.id.startsWith('overlay:')) setSelectedEdgeId(edge.id) }}
             onSelectionChange={handleSelectionChange}
             onPaneClick={() => setSelectedEdgeId(null)}
             onInit={setReactFlowInstance}
@@ -1131,7 +1342,7 @@ export function WorkflowView({
               color="var(--border-color)"
             />
             <MiniMap
-              nodeColor={(node) => (node as WorkflowRecordNode).data.accent}
+              nodeColor={(node) => (node as WorkflowRecordNode).data.statusColor ?? (node as WorkflowRecordNode).data.accent}
               maskColor="rgba(10, 10, 15, 0.55)"
               pannable
               zoomable
@@ -1140,6 +1351,11 @@ export function WorkflowView({
           </ReactFlow>
         </div>
       </div>
+      {maintenanceOpen && <WorkflowMaintenancePanel
+        issues={issues} nameOf={nameOf} complete={itemsComplete} busy={busy}
+        canFix={Boolean(onChangeOption && maintenance.replacedOptionIds.length)}
+        onFocus={focusRecord} onFix={(issue) => markReplaced(issue.recordId)} onClose={() => setMaintenanceOpen(false)}
+      />}
       {previewRecord && (
         <DetailPanel
           record={previewRecord}

@@ -162,6 +162,45 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
       throw error
     }
   }
+  /** Read the latest record, then patch only this Select property. */
+  const changeOption = async (recordId: string, propertyId: string, optionId: string) => {
+    const property = table?.properties.find((candidate) => candidate.id === propertyId)
+    if (!property || property.typ !== 'Select' || !property.meta?.options?.some((option) => option.id === optionId)) {
+      throw new Error('Invalid option')
+    }
+    const currentItem = table?.items.find((candidate) => candidate.id === recordId)
+    const withOption = (item: LibraryRepoTableData['items'][number]) => ({
+      ...item,
+      propertyData: [
+        ...item.propertyData.filter((entry) => entry.propertyId !== propertyId),
+        { propertyId, value: { optionId } },
+      ],
+    })
+    if (currentItem) {
+      setTable((current) => current ? {
+        ...current,
+        items: current.items.map((entry) => entry.id === recordId ? withOption(entry) : entry),
+      } : current)
+    }
+    try {
+      const { item } = await fetchLibraryDataDetail(recordId, target)
+      const saved = await updateLibraryData(target, [property], {
+        ...item, propertyData: [{ propertyId, value: { optionId } }],
+      })
+      if (active.current) {
+        setTable((current) => current ? { ...current, items: current.items.map((entry) => entry.id === saved.id ? saved : entry) } : current)
+        onRecordSaved(asRecord(saved))
+      }
+    } catch (error) {
+      if (active.current && currentItem) {
+        setTable((current) => current ? {
+          ...current,
+          items: current.items.map((entry) => entry.id === currentItem.id ? currentItem : entry),
+        } : current)
+      }
+      throw error
+    }
+  }
   const createRecord = async (name: string, parentId?: string, relationPropertyId?: string) => {
     if (!table) throw new Error('Repository is not loaded')
     setCreationError(false)
@@ -196,6 +235,7 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
       databaseId={databaseId} records={records} properties={table.properties} items={table.items}
       repositoryId={databaseIdForRelations} onOpenRecord={onOpenRecord}
       onChangeRelation={changeRelation} onCreateRecord={createRecord}
+      onChangeOption={changeOption} itemsComplete={!table.hasMore}
     /></div>}
   </div>
 }

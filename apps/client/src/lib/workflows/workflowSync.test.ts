@@ -19,8 +19,15 @@ describe('workflow settings synchronization', () => {
   })
   it('loads legacy canvases and round-trips new view settings', () => {
     canvases.set('old', JSON.stringify({ databaseId: 'old', selectedTemplateId: 'business-flow', nodes: [], edges: [] }))
-    expect(getSyncedWorkflowCanvas('old')?.settings).toEqual({ visiblePropertyIds: [], relationPropertyId: '', collapsedNodeIds: [] })
-    const settings = { visiblePropertyIds: ['target'], relationPropertyId: 'children', collapsedNodeIds: ['root'] }
+    expect(getSyncedWorkflowCanvas('old')?.settings).toEqual({
+      visiblePropertyIds: [], relationPropertyId: '', collapsedNodeIds: [],
+      overlayRelationPropertyIds: [], hiddenStatusOptionIds: [], maintenance: {},
+    })
+    const settings = {
+      visiblePropertyIds: ['target'], relationPropertyId: 'children', collapsedNodeIds: ['root'],
+      overlayRelationPropertyIds: ['related'], hiddenStatusOptionIds: ['superseded'],
+      maintenance: { statusPropertyId: 'status', replacedOptionIds: ['superseded'] },
+    }
     saveSyncedWorkflowCanvas({ databaseId: 'new', selectedTemplateId: 'tree', nodes: [], edges: [], settings })
     expect(getSyncedWorkflowCanvas('new')?.settings).toEqual(settings)
   })
