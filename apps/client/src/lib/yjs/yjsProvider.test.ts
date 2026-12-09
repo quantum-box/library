@@ -392,6 +392,93 @@ describe('records room connection', () => {
     }
   })
 
+  it('resumes the next page load from where this one reached, without the snapshot', async () => {
+    mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: `${roomUrl}&ticket=one` })
+    const first = await import('./yjsProvider')
+    await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+    const roomDoc = new Y.Doc()
+    roomDoc.getArray<string>('records').push(['from the room'])
+    const firstSocket = mocks.instances[0] as unknown as FakeWebSocket
+    firstSocket.readyState = FakeWebSocket.OPEN
+    firstSocket.dispatchEvent(new Event('open'))
+    firstSocket.dispatchEvent(
+      new MessageEvent('message', { data: Y.encodeStateAsUpdate(roomDoc).slice().buffer })
+    )
+    firstSocket.text({ type: 'synced', epoch: 'ep', seq: 7, resumed: false })
+    expect(mocks.sockets[0]).not.toContain('since=')
+    const restored = Y.encodeStateAsUpdate(first.ydoc)
+    first.disconnectWs()
+
+    // Reloaded: IndexedDB restores the document before the socket opens.
+    vi.resetModules()
+    mocks.sent.length = 0
+    const loaded = deferred<void>()
+    mocks.localLoaded = loaded.promise
+    const second = await import('./yjsProvider')
+    Y.applyUpdate(second.ydoc, restored, second.persistence)
+    loaded.resolve()
+    await vi.waitFor(() => expect(mocks.instances).toHaveLength(2))
+    expect(new URL(mocks.sockets[1]).searchParams.get('since')).toBe('ep:7')
+
+    const later: Uint8Array[] = []
+    roomDoc.on('update', (update: Uint8Array) => later.push(update))
+    roomDoc.getArray<string>('records').push(['logged since'])
+    const socket = mocks.instances[1] as unknown as FakeWebSocket
+    socket.readyState = FakeWebSocket.OPEN
+    socket.dispatchEvent(new Event('open'))
+    socket.dispatchEvent(new MessageEvent('message', { data: later[0].slice().buffer }))
+    socket.text({ type: 'synced', epoch: 'ep', seq: 8, resumed: true })
+
+    expect(second.ydoc.getArray<string>('records').toArray()).toEqual([
+      'from the room',
+      'logged since',
+    ])
+    expect(mocks.sent).toEqual([])
+    expect(JSON.parse(localStorage.getItem('test:room-cursor') ?? 'null')).toMatchObject({
+      epoch: 'ep',
+      seq: 8,
+    })
+    second.disconnectWs()
+  })
+
+  it('joins from the snapshot again after a change made while disconnected', async () => {
+    mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: `${roomUrl}&ticket=one` })
+    const provider = await import('./yjsProvider')
+    await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+    const socket = mocks.instances[0] as unknown as FakeWebSocket
+    socket.readyState = FakeWebSocket.OPEN
+    socket.dispatchEvent(new Event('open'))
+    socket.dispatchEvent(new MessageEvent('message', { data: new Uint8Array([0, 0]).buffer }))
+    socket.text({ type: 'synced', epoch: 'ep', seq: 3, resumed: false })
+    provider.disconnectWs()
+
+    provider.recordsArray.push([new Y.Map<string>([['id', 'offline']])])
+    expect(localStorage.getItem('test:unsent')).toBe('1')
+
+    vi.resetModules()
+    const reloaded = await import('./yjsProvider')
+    await vi.waitFor(() => expect(mocks.instances).toHaveLength(2))
+    expect(mocks.sockets[1]).not.toContain('since=')
+    reloaded.disconnectWs()
+  })
+
+  it('does not resume once the document has lost what the cursor says it holds', async () => {
+    const room = new Y.Doc()
+    room.getArray<string>('records').push(['held once'])
+    localStorage.setItem('test:room-cursor', JSON.stringify({
+      epoch: 'ep',
+      seq: 5,
+      vector: btoa(String.fromCharCode(...Y.encodeStateVector(room))),
+    }))
+    mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: `${roomUrl}&ticket=one` })
+    const provider = await import('./yjsProvider')
+    // IndexedDB was cleared: nothing to restore.
+    await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+    expect(mocks.sockets[0]).not.toContain('since=')
+    expect(localStorage.getItem('test:room-cursor')).toBeNull()
+    provider.disconnectWs()
+  })
+
   it('uploads to a Rust server once its stored state stops arriving', async () => {
     vi.useFakeTimers()
     try {

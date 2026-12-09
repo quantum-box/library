@@ -1,17 +1,19 @@
-import { Badge, Button, Input, Label, Separator } from '@tachyon-sdk/native-ui'
-import { FolderOpen, GitBranch, LoaderCircle, LockKeyhole, Network } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { Badge, Button, Label, Separator } from '@tachyon-sdk/native-ui'
+import { FolderOpen, GitBranch, LoaderCircle, LockKeyhole, Network, UserRound } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import libraryAppIcon from '../assets/brand/library-logo/app-icon.svg'
 import {
   getValidAuthTokens,
+  listAuthAccounts,
   loadStoredAuthIdentity,
-  signInWithCredentials,
   storeAuthTokens,
   unexpiredAuthTokens,
   type AuthTokens,
 } from '../lib/auth'
 import { useI18n } from '../i18n'
 import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
+import { accountDisplayName, switchToAccount } from '../lib/accountSwitching'
+import { SignInForm } from './SignInForm'
 
 interface AuthGateProps {
   children: ReactNode
@@ -30,11 +32,7 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
   const [checkingSession, setCheckingSession] = useState(
     () => !session && loadStoredAuthIdentity() !== null,
   )
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
   const [token, setToken] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -58,26 +56,6 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
       window.removeEventListener('library-auth-change', handleAuthChange)
     }
   }, [])
-
-  const handleCredentialSignIn = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!username.trim() || !password) return
-
-    setBusy(true)
-    setError(null)
-    try {
-      const tokens = await signInWithCredentials(username.trim(), password)
-      storeAuthTokens(tokens)
-      setPassword('')
-
-      // appKitConfig scopes local databases at module initialization. Reloading
-      // guarantees the authenticated user's cache is selected immediately.
-      window.location.reload()
-    } catch (signInError) {
-      setError(signInError instanceof Error ? signInError.message : t('auth.signInFailed'))
-      setBusy(false)
-    }
-  }
 
   const handleDevelopmentTokenSignIn = () => {
     const accessToken = token.trim()
@@ -104,6 +82,9 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
     )
   }
   if (anonymousContent) return <>{anonymousContent}</>
+
+  // Accounts still signed in when the active one is not, e.g. after it expired.
+  const savedAccounts = listAuthAccounts().filter((account) => !account.active)
 
   return (
     <main className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[minmax(420px,0.9fr)_minmax(480px,1.1fr)]">
@@ -170,54 +151,32 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
             <p className="mt-1.5 text-sm text-muted-foreground">{t('auth.signInHint')}</p>
           </div>
 
-          <form className="space-y-4" onSubmit={(event) => void handleCredentialSignIn(event)}>
-            <div className="space-y-1.5">
-              <Label htmlFor="library-username">{t('auth.usernameLabel')}</Label>
-              <Input
-                id="library-username"
-                className="h-9"
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                disabled={busy}
-              />
+          <SignInForm
+            onSignedIn={(tokens) => {
+              storeAuthTokens(tokens)
+              // appKitConfig scopes local databases at module initialization.
+              // Reloading guarantees the authenticated user's cache is selected.
+              window.location.reload()
+            }}
+          />
+
+          {savedAccounts.length > 0 && (
+            <div className="mt-6 space-y-2" data-testid="auth-saved-accounts">
+              <p className="text-xs font-medium text-muted-foreground">{t('auth.otherAccounts')}</p>
+              {savedAccounts.map((account) => (
+                <Button
+                  key={account.userId}
+                  type="button"
+                  variant="secondary"
+                  className="w-full justify-start"
+                  onClick={() => switchToAccount(account.userId)}
+                >
+                  <UserRound aria-hidden="true" />
+                  <span className="truncate">{accountDisplayName(account)}</span>
+                </Button>
+              ))}
             </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="library-password">{t('auth.passwordLabel')}</Label>
-              <Input
-                id="library-password"
-                className="h-9"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={busy}
-              />
-            </div>
-
-            {error && (
-              <div
-                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive"
-                role="alert"
-              >
-                {error}
-              </div>
-            )}
-
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              disabled={busy || !username.trim() || !password}
-            >
-              {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-              {busy ? t('auth.signingIn') : t('auth.signIn')}
-            </Button>
-          </form>
+          )}
 
           {supportsLocalWorkspace() && (
             <Button asChild variant="secondary" className="mt-3 w-full">

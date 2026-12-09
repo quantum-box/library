@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  addAuthAccount,
+  authStorageKey,
   clearAuthTokens,
+  legacyAuthStorageKey,
+  listAuthAccounts,
+  reloadWhenActiveAccountChanges,
+  switchAuthAccount,
+  unexpiredAuthTokens,
   getValidAuthTokens,
   loadAuthTokens,
   loadStoredAuthIdentity,
@@ -234,7 +241,7 @@ describe('Library authentication', () => {
 
   it('refreshes an expired stored session and preserves its email fallback', async () => {
     localStorage.setItem(
-      'library_auth',
+      legacyAuthStorageKey,
       JSON.stringify(storedTokens({ expiresAt: now / 1000 - 1 })),
     )
     const authChange = vi.fn()
@@ -277,7 +284,7 @@ describe('Library authentication', () => {
   it('keeps the session when a refresh fails for a transient reason', async () => {
     vi.useFakeTimers()
     localStorage.setItem(
-      'library_auth',
+      legacyAuthStorageKey,
       JSON.stringify(storedTokens({ expiresAt: now / 1000 + 60 })),
     )
     const fetchMock = vi
@@ -289,7 +296,7 @@ describe('Library authentication', () => {
 
     // The refresh token is untouched, and the stale-but-unexpired access token
     // is still worth sending until the retry succeeds.
-    expect(localStorage.getItem('library_auth')).not.toBeNull()
+    expect(localStorage.getItem(authStorageKey)).not.toBeNull()
     await expect(getValidAuthTokens()).resolves.toMatchObject({
       accessToken: 'stored-access-token',
     })
@@ -298,7 +305,7 @@ describe('Library authentication', () => {
   it('keeps the session when the Library platform call fails during refresh', async () => {
     vi.useFakeTimers()
     localStorage.setItem(
-      'library_auth',
+      legacyAuthStorageKey,
       JSON.stringify(storedTokens({ expiresAt: now / 1000 - 1 })),
     )
     const fetchMock = vi
@@ -315,12 +322,12 @@ describe('Library authentication', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(refreshStoredAuthTokens()).rejects.toThrow()
-    expect(localStorage.getItem('library_auth')).not.toBeNull()
+    expect(localStorage.getItem(authStorageKey)).not.toBeNull()
   })
 
   it('clears the centralized session when refresh is rejected', async () => {
     localStorage.setItem(
-      'library_auth',
+      legacyAuthStorageKey,
       JSON.stringify(storedTokens({ expiresAt: now / 1000 - 1 })),
     )
     const authChange = vi.fn()
@@ -338,7 +345,7 @@ describe('Library authentication', () => {
     await expect(refreshStoredAuthTokens()).rejects.toThrow(
       'Refresh Token has expired',
     )
-    expect(localStorage.getItem('library_auth')).toBeNull()
+    expect(localStorage.getItem(authStorageKey)).toBeNull()
     expect((authChange.mock.calls[0]?.[0] as CustomEvent).detail).toEqual({
       reason: 'expired',
     })
@@ -360,7 +367,7 @@ describe('Library authentication', () => {
     )
     await vi.advanceTimersByTimeAsync(10_000)
 
-    expect(localStorage.getItem('library_auth')).toBeNull()
+    expect(localStorage.getItem(authStorageKey)).toBeNull()
     expect(
       authChange.mock.calls.some(
         ([event]) => (event as CustomEvent).detail?.reason === 'expired',
@@ -371,7 +378,7 @@ describe('Library authentication', () => {
 
   it('keeps only the actor identity available while an expired token refreshes', () => {
     localStorage.setItem(
-      'library_auth',
+      legacyAuthStorageKey,
       JSON.stringify(storedTokens({ expiresAt: now / 1000 - 1 })),
     )
 
@@ -395,8 +402,220 @@ describe('Library authentication', () => {
     storeAuthTokens(tokens)
 
     expect(loadAuthTokens()).toEqual(tokens)
-    expect(values.has('library_auth')).toBe(true)
+    expect(values.has(authStorageKey)).toBe(true)
     clearAuthTokens()
-    expect(values.has('library_auth')).toBe(false)
+    expect(values.has(authStorageKey)).toBe(false)
+  })
+})
+
+describe('Library authentication with several accounts', () => {
+  const first = () => storedTokens()
+  const second = () =>
+    storedTokens({
+      accessToken: 'second-access-token',
+      refreshToken: 'second-refresh-token',
+      userId: 'library-user-2',
+      email: 'second@example.test',
+      username: 'second',
+    })
+
+  const storedState = () =>
+    JSON.parse(localStorage.getItem(authStorageKey) ?? 'null') as {
+      activeUserId: string | null
+      accounts: AuthTokens[]
+    } | null
+
+  beforeEach(() => {
+    setAuthTokenStorage()
+    localStorage.clear()
+    configuredEnvironment()
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+    setAuthTokenStorage()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it('moves the single legacy session into the account list on first read', () => {
+    localStorage.setItem(legacyAuthStorageKey, JSON.stringify(first()))
+
+    expect(loadAuthTokens()).toEqual(first())
+    expect(localStorage.getItem(legacyAuthStorageKey)).toBeNull()
+    expect(storedState()).toEqual({
+      version: 1,
+      activeUserId: 'library-user-1',
+      accounts: [first()],
+    })
+  })
+
+  it('drops a malformed legacy session instead of migrating it', () => {
+    localStorage.setItem(legacyAuthStorageKey, '{"accessToken":')
+
+    expect(loadStoredAuthIdentity()).toBeNull()
+    expect(localStorage.getItem(legacyAuthStorageKey)).toBeNull()
+    expect(localStorage.getItem(authStorageKey)).toBeNull()
+  })
+
+  it('adds an account next to the signed-in one and makes it active without an auth event', () => {
+    storeAuthTokens(first())
+    const authChange = vi.fn()
+    window.addEventListener('library-auth-change', authChange)
+
+    addAuthAccount(second())
+
+    expect(authChange).not.toHaveBeenCalled()
+    expect(unexpiredAuthTokens()?.accessToken).toBe('second-access-token')
+    expect(listAuthAccounts()).toEqual([
+      { userId: 'library-user-1', email: 'person@example.test', username: 'person', active: false },
+      { userId: 'library-user-2', email: 'second@example.test', username: 'second', active: true },
+    ])
+    window.removeEventListener('library-auth-change', authChange)
+  })
+
+  it('signs in again to an account already on the list in place', () => {
+    storeAuthTokens(first())
+    addAuthAccount(second())
+
+    addAuthAccount(storedTokens({ accessToken: 'renewed-access-token' }))
+
+    expect(storedState()?.accounts.map((account) => account.accessToken)).toEqual([
+      'renewed-access-token',
+      'second-access-token',
+    ])
+    expect(storedState()?.activeUserId).toBe('library-user-1')
+  })
+
+  it('switches the account every token reader sees', async () => {
+    storeAuthTokens(first())
+    addAuthAccount(second())
+
+    expect(switchAuthAccount('library-user-1')).toBe(true)
+
+    expect(loadStoredAuthIdentity()?.userId).toBe('library-user-1')
+    expect(unexpiredAuthTokens()?.accessToken).toBe('stored-access-token')
+    await expect(getValidAuthTokens()).resolves.toMatchObject({
+      accessToken: 'stored-access-token',
+    })
+    expect(switchAuthAccount('nobody')).toBe(false)
+    expect(loadStoredAuthIdentity()?.userId).toBe('library-user-1')
+  })
+
+  it('signs out only the active account', () => {
+    storeAuthTokens(first())
+    addAuthAccount(second())
+
+    clearAuthTokens()
+
+    expect(loadStoredAuthIdentity()).toBeNull()
+    expect(storedState()).toEqual({
+      version: 1,
+      activeUserId: null,
+      accounts: [first()],
+    })
+    expect(switchAuthAccount('library-user-1')).toBe(true)
+    expect(loadAuthTokens()).toEqual(first())
+  })
+
+  it('refreshes the active account and leaves the others alone', async () => {
+    storeAuthTokens(second())
+    addAuthAccount(storedTokens({ expiresAt: now / 1000 - 1 }))
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          AuthenticationResult: { AccessToken: 'refreshed-access-token', ExpiresIn: 3600 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { signIn: { id: 'library-user-1', email: 'person@example.test' } } }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getValidAuthTokens()).resolves.toMatchObject({
+      accessToken: 'refreshed-access-token',
+    })
+
+    expect(requestBody(fetchMock.mock.calls[0]!)).toMatchObject({
+      AuthParameters: { REFRESH_TOKEN: 'stored-refresh-token' },
+    })
+    expect(storedState()?.activeUserId).toBe('library-user-1')
+    expect(storedState()?.accounts.map((account) => account.accessToken)).toEqual([
+      'second-access-token',
+      'refreshed-access-token',
+    ])
+  })
+
+  it('does not switch back when a refresh finishes after another tab switched accounts', async () => {
+    storeAuthTokens(second())
+    addAuthAccount(storedTokens({ expiresAt: now / 1000 - 1 }))
+    let finishRefresh: (response: Response) => void = () => undefined
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockReturnValueOnce(new Promise((resolve) => (finishRefresh = resolve)))
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { signIn: { id: 'library-user-1', email: 'person@example.test' } } }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const refresh = refreshStoredAuthTokens()
+    // Another tab makes the second account active; this tab only sees storage.
+    localStorage.setItem(
+      authStorageKey,
+      JSON.stringify({ ...storedState(), activeUserId: 'library-user-2' }),
+    )
+    finishRefresh(
+      jsonResponse({
+        AuthenticationResult: { AccessToken: 'refreshed-access-token', ExpiresIn: 3600 },
+      }),
+    )
+    await refresh
+
+    expect(storedState()?.activeUserId).toBe('library-user-2')
+    expect(
+      storedState()?.accounts.find((account) => account.userId === 'library-user-1')?.accessToken,
+    ).toBe('refreshed-access-token')
+  })
+
+  it('removes only the account whose refresh was rejected', async () => {
+    storeAuthTokens(second())
+    addAuthAccount(storedTokens({ expiresAt: now / 1000 - 1 }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValueOnce(
+        jsonResponse({ __type: 'NotAuthorizedException', message: 'Refresh Token has expired' }, 400),
+      ),
+    )
+
+    await expect(refreshStoredAuthTokens()).rejects.toThrow('Refresh Token has expired')
+
+    expect(storedState()).toEqual({
+      version: 1,
+      activeUserId: null,
+      accounts: [second()],
+    })
+  })
+
+  it('reloads a page when another tab changes the active account', () => {
+    storeAuthTokens(first())
+    addAuthAccount(second())
+    switchAuthAccount('library-user-1')
+    const reload = vi.fn()
+    const stop = reloadWhenActiveAccountChanges(reload)
+
+    // A refresh of the same account in another tab is not a switch.
+    window.dispatchEvent(new StorageEvent('storage', { key: authStorageKey }))
+    expect(reload).not.toHaveBeenCalled()
+
+    switchAuthAccount('library-user-2')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }))
+    expect(reload).not.toHaveBeenCalled()
+    window.dispatchEvent(new StorageEvent('storage', { key: authStorageKey }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    stop()
   })
 })

@@ -217,6 +217,11 @@ export const en = {
   'account.appearance': 'Appearance',
   'account.checkForUpdates': 'Check for updates',
   'account.signOut': 'Sign out',
+  'account.accounts': 'Accounts',
+  'account.switchTo': 'Switch to this account',
+  'account.addAccount': 'Add account',
+  'account.addAccountTitle': 'Add another account',
+  'account.addAccountDescription': 'Sign in to another account. You stay signed in to this one and can switch back from this menu.',
 
   // --------------------------------------------------------------- sidebar
   'sidebar.navigationLabel': 'Library navigation',
@@ -1006,6 +1011,7 @@ export const en = {
   'auth.signingIn': 'Signing in…',
   'auth.signInFailed': 'Sign in failed',
   'auth.signInHint': 'Use the account connected to your Library organizations.',
+  'auth.otherAccounts': 'Other signed-in accounts',
   'auth.checkingSession': 'Checking session',
   'auth.usernameLabel': 'Email or username',
   'auth.passwordLabel': 'Password',

@@ -7,7 +7,23 @@ import {
 } from '../../app/kitConfig.js'
 import { authStorageKey, loadStoredAuthIdentity } from '../auth'
 import { requestSyncTicket } from './syncTicket'
-import { mergeJoinFrames, missingUpdates, uploadSignature } from './initialSyncUpload'
+import {
+  mergeJoinFrames,
+  missingUpdates,
+  SYNC_MAX_UPDATE_BYTES,
+  uploadSignature,
+} from './initialSyncUpload'
+import {
+  advancedVector,
+  coveredBy,
+  loadRoomCursor,
+  loadUnsent,
+  roomCursor,
+  saveRoomCursor,
+  saveUnsent,
+  sinceParam,
+  type RoomCursor,
+} from './roomCursor'
 import { isPublicRoutePathname } from '../publicRoutePath'
 
 // ---------------------------------------------------------------------------
@@ -201,6 +217,47 @@ function onDocUpdate(update: Uint8Array, origin: unknown) {
   }
 }
 
+const roomCursorKey = `${appKitConfig.sync.persistenceKey}:room-cursor`
+const unsentKey = `${appKitConfig.sync.persistenceKey}:unsent`
+
+/**
+ * A local change that may not reach the room as it is made: no socket open to
+ * send it on, or too large for the relay to keep. The next join then compares
+ * the whole document instead of resuming (see `loadUnsent`).
+ */
+ydoc.on('update', (update: Uint8Array, origin: unknown) => {
+  if (origin === WS_REMOTE || origin === persistence) return
+  if (ws?.readyState === WebSocket.OPEN && update.byteLength <= SYNC_MAX_UPDATE_BYTES) return
+  saveUnsent(unsentKey, true)
+})
+
+/**
+ * Where to resume the room from, if anywhere: a cursor this document still
+ * covers, and no local change the room may lack. Decided once IndexedDB has
+ * loaded -- before that the document covers nothing.
+ */
+function resumableCursor(): RoomCursor | null {
+  if (!localDocLoaded || loadUnsent(unsentKey)) return null
+  const cursor = loadRoomCursor(roomCursorKey)
+  if (cursor && coveredBy(ydoc, cursor)) return cursor
+  saveRoomCursor(roomCursorKey, null)
+  return null
+}
+
+function withSince(wsUrl: string, cursor: RoomCursor | null): string {
+  if (!cursor) return wsUrl
+  try {
+    const url = new URL(wsUrl)
+    url.searchParams.set('since', sinceParam(cursor))
+    return url.toString()
+  } catch {
+    return wsUrl
+  }
+}
+
+/** Set by `initialSyncReady`: the room's join finished, frames or not. */
+let noteRoomJoined: () => void = () => {}
+
 /** Joins the records room on behalf of the signed-in workspace. */
 export function startWorkspaceSync() {
   awaitingWorkspace = false
@@ -292,7 +349,19 @@ export function connectWs() {
       return
     }
     if (result.kind === 'ticket') {
-      openSocket(result.url)
+      // Whether to resume depends on what this document holds, so with a
+      // cursor to try, the socket waits for IndexedDB; without one there is
+      // nothing to wait for.
+      if (localDocLoaded || !loadRoomCursor(roomCursorKey) || loadUnsent(unsentKey)) {
+        const cursor = resumableCursor()
+        openSocket(withSince(result.url, cursor), cursor)
+        return
+      }
+      void idbSynced.then(() => {
+        if (disposed || suspended || current !== attempt) return
+        const cursor = resumableCursor()
+        openSocket(withSince(result.url, cursor), cursor)
+      })
       return
     }
     setStatus('disconnected')
@@ -306,7 +375,7 @@ export function connectWs() {
   })
 }
 
-function openSocket(wsUrl: string) {
+function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
   let socket: WebSocket
   try {
     socket = new WebSocket(wsUrl)
@@ -388,6 +457,9 @@ function openSocket(wsUrl: string) {
     roomCopy = null
     if (!room || ws !== socket || socket.readyState !== WebSocket.OPEN) return
     const signature = uploadSignature(ydoc, room)
+    // The whole document is compared with the room now: whatever it lacks is
+    // sent below, or is too large to send at all.
+    saveUnsent(unsentKey, false)
     if (signature === loadFutileUpload()) {
       room.destroy()
       return
@@ -432,11 +504,37 @@ function openSocket(wsUrl: string) {
         const message = JSON.parse(event.data) as {
           type?: string
           onlineCount?: number
+          epoch?: unknown
+          seq?: unknown
+          resumed?: unknown
         }
         if (message.type === 'synced') {
           const frames = joinFrames ?? []
           joinFrames = null
           applyJoin(frames)
+          noteRoomJoined()
+          const epoch = typeof message.epoch === 'string' ? message.epoch : null
+          const seq = typeof message.seq === 'number' ? message.seq : null
+          if (message.resumed === true && resumeFrom) {
+            // Only what was logged since arrived: there is no room copy to
+            // compare against, and nothing to compare -- a resume happens
+            // only with no local change the room may lack.
+            roomCopy?.destroy()
+            roomCopy = null
+            saveRoomCursor(
+              roomCursorKey,
+              epoch && seq !== null
+                ? roomCursor(epoch, seq, advancedVector(resumeFrom, frames))
+                : null,
+            )
+            return
+          }
+          saveRoomCursor(
+            roomCursorKey,
+            epoch && seq !== null && roomCopy
+              ? roomCursor(epoch, seq, Y.encodeStateVector(roomCopy))
+              : null,
+          )
           if (roomCopy) uploadMissing()
           return
         }
@@ -542,6 +640,12 @@ export const initialSyncReady: Promise<void> = new Promise((resolve) => {
       tryResolve()
     }, 2000)
   })
+
+  // A resumed join can bring nothing new: its end counts as well.
+  noteRoomJoined = () => {
+    wsDone = true
+    tryResolve()
+  }
 
   // Mark WS done as soon as the first message is applied
   const handler = (_update: Uint8Array, origin: unknown) => {

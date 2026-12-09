@@ -6,9 +6,13 @@ import { NativeMenuLabels } from './components/desktop/NativeMenuLabels'
 import { clearServerMetadata } from './components/public/clearServerMetadata'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { I18nProvider, preloadInitialLocale } from './i18n'
+import { reloadWhenActiveAccountChanges } from './lib/auth'
 import './index.css'
 
 export function mountClient(application: ReactNode, { automaticUpdates = true } = {}) {
+  // A switch to another account in another tab reloads this one too, so no
+  // page keeps writing into an account it no longer runs as.
+  reloadWhenActiveAccountChanges()
   // Resolve the starting language before the first paint.
   void preloadInitialLocale().then((locale) => {
     clearServerMetadata(window.location.pathname)
