@@ -308,8 +308,7 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
           {typeof document !== 'undefined' && createPortal(
             <DragOverlay dropAnimation={null}>
               {dragName !== null && (
-                <div className="inline-flex max-w-56 items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground shadow-md">
-                  <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                <div className="inline-flex max-w-56 items-center rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground shadow-md">
                   <span className="truncate">{dragName}</span>
                 </div>
               )}
