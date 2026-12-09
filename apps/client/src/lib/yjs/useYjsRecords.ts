@@ -2,7 +2,7 @@ import { useState, useEffect, useSyncExternalStore } from 'react'
 import * as Y from 'yjs'
 import {
   recordsArray,
-  initialSyncReady,
+  idbSynced,
   connectionStatus,
   syncPresence,
   type ConnectionStatus,
@@ -58,7 +58,9 @@ function snapshot(): DatabaseRecord[] {
 // useYjsRecords — React hook
 // ---------------------------------------------------------------------------
 
-export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
+export function useYjsRecords(
+  onSnapshot?: (records: readonly DatabaseRecord[]) => void,
+): { records: DatabaseRecord[]; ready: boolean } {
   const [records, setRecords] = useState<DatabaseRecord[]>([])
   const [ready, setReady] = useState(false)
 
@@ -72,14 +74,23 @@ export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
       if (rafId !== null) cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(() => {
         rafId = null
-        if (!unmounted) setRecords(snapshot())
+        if (!unmounted) {
+          const next = snapshot()
+          onSnapshot?.(next)
+          setRecords(next)
+        }
       })
     }
 
-    // Wait for initial sync, then take first snapshot and start observing
-    initialSyncReady.then(() => {
+    // Show the persisted local snapshot as soon as IndexedDB has restored it.
+    // The WebSocket's first remote update can arrive later; observing from this
+    // point keeps that update live while RecordsContext revalidates in the
+    // background.
+    idbSynced.then(() => {
       if (unmounted) return
-      setRecords(snapshot())
+      const initial = snapshot()
+      onSnapshot?.(initial)
+      setRecords(initial)
       setReady(true)
       recordsArray.observeDeep(debouncedSnapshot)
       observing = true
@@ -92,7 +103,7 @@ export function useYjsRecords(): { records: DatabaseRecord[]; ready: boolean } {
         recordsArray.unobserveDeep(debouncedSnapshot)
       }
     }
-  }, [])
+  }, [onSnapshot])
 
   return { records, ready }
 }

@@ -89,6 +89,9 @@ yrs = "0.21"
 futures-util = "0.3"
 once_cell.workspace = true
 pulldown-cmark = { workspace = true }
+# Link-preview images for public documents (`handler::og_image`).
+resvg = { version = "0.50", default-features = false, features = ["text"] }
+ttf-parser = "0.25"
 
 schemars = { version = "0.8.15", features = ["uuid1", "chrono"] }
 uuid = { version = "1.5.0", features = ["v4", "serde"] }

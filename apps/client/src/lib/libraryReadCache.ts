@@ -33,10 +33,12 @@ import {
 import {
   LIBRARY_READ_DETAILS_COLLECTION as DETAILS_COLLECTION,
   LIBRARY_READ_TABLES_COLLECTION as TABLES_COLLECTION,
+  LIBRARY_READ_TREES_COLLECTION as TREES_COLLECTION,
   LIBRARY_READ_WORKSPACE_COLLECTION as WORKSPACE_COLLECTION,
 } from './photonEngine/libraryCollections'
 import type {
   LibraryDataItem,
+  LibraryDataTreeRow,
   LibraryOrganization,
   LibraryProperty,
   LibraryRepository,
@@ -90,6 +92,16 @@ export interface CachedRepoTable {
   properties: LibraryProperty[]
   nextPage: number | null
   totalItems: number | null
+  repoId?: string
+  databaseId?: string
+  repoName?: string
+}
+
+/** A repository tree branch last drawn in this workspace. */
+export interface CachedRepoTreeBranch {
+  items: LibraryDataTreeRow[]
+  properties: LibraryProperty[]
+  nextPage: number | null
 }
 
 /** One record's page, as it was last drawn. */
@@ -136,6 +148,10 @@ function viewer(): string {
 
 function tableKey(target: ReadCacheRepository): string {
   return `${viewer()}:${target.databaseId ?? `${target.org}/${target.repo}`}`
+}
+
+function treeBranchKey(target: ReadCacheRepository, parentId: string | null): string {
+  return `${tableKey(target)}:tree:${parentId ?? 'root'}`
 }
 
 function detailKey(target: ReadCacheRepository, dataId: string): string {
@@ -195,6 +211,33 @@ export function peekRepoTable(target: ReadCacheRepository): CachedRepoTable | nu
 /** The table as it was last drawn, waiting for the store if it has to. */
 export function readRepoTable(target: ReadCacheRepository): Promise<CachedRepoTable | null> {
   return read<CachedRepoTable>(TABLES_COLLECTION, tableKey(target))
+}
+
+/** A repository tree branch as it was last drawn, if already in memory. */
+export function peekRepoTreeBranch(
+  target: ReadCacheRepository,
+  parentId: string | null,
+): CachedRepoTreeBranch | null {
+  return peek<CachedRepoTreeBranch>(TREES_COLLECTION, treeBranchKey(target, parentId))
+}
+
+/** A remembered tree branch, waiting for the store if it has to. */
+export function readRepoTreeBranch(
+  target: ReadCacheRepository,
+  parentId: string | null,
+): Promise<CachedRepoTreeBranch | null> {
+  return read<CachedRepoTreeBranch>(TREES_COLLECTION, treeBranchKey(target, parentId))
+}
+
+export function rememberRepoTreeBranch(
+  target: ReadCacheRepository,
+  parentId: string | null,
+  branch: CachedRepoTreeBranch,
+): void {
+  void remember(TREES_COLLECTION, [{
+    recordId: treeBranchKey(target, parentId),
+    value: branch,
+  }])
 }
 
 export function rememberRepoTable(

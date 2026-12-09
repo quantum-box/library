@@ -22,6 +22,8 @@ pub struct LibraryApp {
     pub create_organization: Arc<dyn usecase::CreateOrganizationInputPort>,
     pub create_repo: Arc<dyn usecase::CreateRepoInputPort>,
     pub update_repo: Arc<dyn usecase::UpdateRepoInputPort>,
+    pub update_repo_sidebar_page_order:
+        Arc<dyn usecase::UpdateRepoSidebarPageOrderInputPort>,
     pub change_repo_username: Arc<dyn usecase::ChangeRepoUsernameInputPort>,
     pub view_repo: Arc<dyn usecase::ViewRepoInputPort>,
     pub get_published_languages:
@@ -251,6 +253,13 @@ impl LibraryApp {
             repo_repo.clone(),
             database_app.clone(),
         );
+        let update_repo_sidebar_page_order =
+            usecase::UpdateRepoSidebarPageOrder::new(
+                get_organization_by_username.clone(),
+                get_repo_by_username.clone(),
+                auth_app.clone(),
+                repo_repo.clone(),
+            );
         let change_repo_username = usecase::ChangeRepoUsername::new(
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
@@ -693,6 +702,7 @@ impl LibraryApp {
             create_organization,
             create_repo,
             update_repo,
+            update_repo_sidebar_page_order,
             change_repo_username,
             view_repo,
             get_published_languages,

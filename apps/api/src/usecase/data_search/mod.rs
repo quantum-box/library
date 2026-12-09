@@ -81,6 +81,7 @@ pub struct DataTreeEntry {
     pub id: String,
     pub name: String,
     pub has_children: bool,
+    pub created_at: String,
 }
 
 #[derive(Debug)]
@@ -361,6 +362,7 @@ impl DataSearchInputPort for DataSearch {
                 id: data.id().to_string(),
                 name: data.name().to_string(),
                 has_children,
+                created_at: data.created_at().to_rfc3339(),
             })
             .collect();
         Ok((items, branch.paginator))

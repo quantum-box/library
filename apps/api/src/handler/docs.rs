@@ -23,7 +23,10 @@ use crate::domain::translation::{
     TranslationScope,
 };
 use crate::handler::library_executor_extractor::LibraryExecutor;
-use crate::usecase::library_client_url::data_url;
+use crate::handler::og_image;
+use crate::usecase::library_client_url::{
+    data_url, library_client_base_url,
+};
 use crate::usecase::markdown_composer::{
     compose_markdown, compose_markdown_with_ui_url,
 };
@@ -343,6 +346,141 @@ pub async fn view_doc(
     );
 
     Ok(docs_response(html, &lang, &language, &headers))
+}
+
+/// `GET /docs/:org/:repo/:data_id/og.png`
+///
+/// The 1200×630 link-preview image for a document: its title on a card
+/// with the repository name. Public pages point `og:image` here.
+#[utoipa::path(
+    get,
+    path = "/docs/{org}/{repo}/{data_id}/og.png",
+    params(
+        ("org" = String, Path, description = "Organization username"),
+        ("repo" = String, Path, description = "Repository username"),
+        ("data_id" = String, Path, description = "Data ID"),
+    ),
+    responses(
+        (status = 200, description = "Link-preview PNG", body = Vec<u8>, content_type = "image/png"),
+        (status = 403, description = "Private repository access denied"),
+        (status = 404, description = "Organization, repository, or data not found")
+    ),
+    tag = "public-docs"
+)]
+#[axum::debug_handler]
+pub async fn view_doc_og_image(
+    AxumPath((org, repo, data_id)): AxumPath<(String, String, String)>,
+    Extension(library_app): Extension<Arc<LibraryApp>>,
+    executor: LibraryExecutor,
+) -> errors::Result<axum::response::Response> {
+    let library_org = LibraryOrg::with_org(org.clone());
+    let repo_name = repo_display_name(
+        &library_app,
+        &executor,
+        &library_org,
+        &org,
+        &repo,
+    )
+    .await?;
+    let (data, _) = library_app
+        .view_data
+        .execute(&ViewDataInputData {
+            executor: &executor,
+            multi_tenancy: &library_org,
+            org_username: org,
+            repo_username: repo,
+            data_id,
+        })
+        .await?;
+    og_image_response(repo_name, data.name().to_string()).await
+}
+
+/// `GET /docs/:org/:repo/og.png`
+///
+/// The link-preview image for a repository's public front page.
+#[utoipa::path(
+    get,
+    path = "/docs/{org}/{repo}/og.png",
+    params(
+        ("org" = String, Path, description = "Organization username"),
+        ("repo" = String, Path, description = "Repository username"),
+    ),
+    responses(
+        (status = 200, description = "Link-preview PNG", body = Vec<u8>, content_type = "image/png"),
+        (status = 403, description = "Private repository access denied"),
+        (status = 404, description = "Organization or repository not found")
+    ),
+    tag = "public-docs"
+)]
+#[axum::debug_handler]
+pub async fn view_repo_og_image(
+    AxumPath((org, repo)): AxumPath<(String, String)>,
+    Extension(library_app): Extension<Arc<LibraryApp>>,
+    executor: LibraryExecutor,
+) -> errors::Result<axum::response::Response> {
+    let library_org = LibraryOrg::with_org(org.clone());
+    let repo_name = repo_display_name(
+        &library_app,
+        &executor,
+        &library_org,
+        &org,
+        &repo,
+    )
+    .await?;
+    og_image_response(org, repo_name).await
+}
+
+async fn repo_display_name(
+    library_app: &LibraryApp,
+    executor: &LibraryExecutor,
+    library_org: &LibraryOrg,
+    org: &str,
+    repo: &str,
+) -> errors::Result<String> {
+    let output = library_app
+        .view_repo
+        .execute(&ViewRepoInputData {
+            executor,
+            multi_tenancy: library_org,
+            organization_username: org.to_string(),
+            repo_username: repo.to_string(),
+        })
+        .await?;
+    Ok(output.repo.name().to_string())
+}
+
+async fn og_image_response(
+    kicker: String,
+    title: String,
+) -> errors::Result<axum::response::Response> {
+    let base = library_client_base_url();
+    let host = base
+        .split_once("://")
+        .map(|(_, rest)| rest.to_string())
+        .unwrap_or(base);
+    // Rasterising takes tens of milliseconds of CPU; keep it off the
+    // async workers.
+    let png = tokio::task::spawn_blocking(move || {
+        og_image::render_png(&og_image::OgCard {
+            kicker: &kicker,
+            title: &title,
+            host: &host,
+        })
+    })
+    .await
+    .map_err(|e| {
+        errors::Error::internal_server_error(format!("og image task: {e}"))
+    })??;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/png"),
+            // Links to the image carry a version of the title, so a day of
+            // caching cannot show a renamed document's old title for long.
+            (axum::http::header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        png,
+    )
+        .into_response())
 }
 
 /// `GET /docs/:org/:repo/:data_id/md`

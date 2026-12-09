@@ -199,6 +199,18 @@ function repositoryLoadErrorMessage(error: unknown): string {
   return translate('libraryTable.loadFailed')
 }
 
+const PENDING_DATA_ID_PREFIX = 'pending-data-'
+
+function createPendingLibraryDataId(): string {
+  const randomId = globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `${PENDING_DATA_ID_PREFIX}${randomId}`
+}
+
+function isPendingLibraryDataId(id: string): boolean {
+  return id.startsWith(PENDING_DATA_ID_PREFIX)
+}
+
 /**
  * Phone rendering of one row. The desktop table is 900px+ wide before the
  * repository's own properties are counted, so on a phone the same data is laid
@@ -240,6 +252,7 @@ function LibraryDataCard({
   return (
     <div
       data-testid="library-table-card"
+      aria-busy={isPendingLibraryDataId(item.id) || undefined}
       className={`relative w-full rounded-lg border p-3.5 text-left shadow-soft transition-colors ${
         selected ? 'border-primary bg-selected' : 'border-border bg-surface'
       }`}
@@ -248,6 +261,7 @@ function LibraryDataCard({
         type="button"
         aria-current={selected ? 'true' : undefined}
         aria-label={t('libraryTable.openNamed', { name: item.name })}
+        disabled={disabled}
         className="absolute inset-0 z-10 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         onClick={onSelect}
       />
@@ -256,6 +270,9 @@ function LibraryDataCard({
         <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
           {item.name}
         </span>
+        {isPendingLibraryDataId(item.id) && (
+          <RefreshCw className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+        )}
         {canDelete ? (
           <button
             type="button"
@@ -341,8 +358,8 @@ function RepositoryTable({
   const searching = Boolean(globalFilter.trim())
   const treeEnabled = layout.hierarchy === true && !searching
   const repoTarget = useMemo(
-    () => ({ org, repo, operatorId, repoName: repoLabel }),
-    [org, repo, operatorId, repoLabel]
+    () => ({ org, repo, operatorId, repoName: repoLabel, ...(databaseId ? { databaseId } : {}) }),
+    [databaseId, org, repo, operatorId, repoLabel]
   )
   const relationLoader = useMemo(
     () => createLibraryRelationRecordLoader(),
@@ -354,13 +371,22 @@ function RepositoryTable({
   // has drawn before is on screen in the first frame rather than the second.
   const [cachedTable] = useState<CachedRepoTable | null>(() => peekRepoTable(cacheTarget))
   const [items, setItems] = useState<LibraryDataItem[]>(() => cachedTable?.items ?? [])
+  const itemsRef = useRef(items)
+  itemsRef.current = items
   const [properties, setProperties] = useState<LibraryProperty[]>(
     () => cachedTable?.properties ?? []
   )
+  const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
+  const [backingDatabaseId, setBackingDatabaseId] = useState(() => cachedTable?.databaseId)
+  const [cachedRepoName, setCachedRepoName] = useState(() => cachedTable?.repoName)
   const {
     rows: treeRows, branches, opened, reset: resetTree,
     toggle: toggleBranch, loadMore: loadTreePage, updateItem: updateTreeItem,
-  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties)
+    insertRootItem: insertTreeItem,
+    replaceItem: replaceTreeItem,
+    removeItem: removeTreeItem,
+    restoreItem: restoreTreeItem,
+  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, items, properties)
   const rootBranch = branches.get(null)
   const [source, setSourceState] = useState<TableSource>(cachedTable ? 'cached' : 'none')
   /** Read where a callback needs the source as of now, not as of its render. */
@@ -394,7 +420,7 @@ function RepositoryTable({
    * are more use than none.
    */
   const listingFailed = listingError !== null && (treeEnabled || source === 'none')
-  const viewRefreshing = treeEnabled ? loading : refreshing
+  const viewRefreshing = treeEnabled ? loading || Boolean(rootBranch?.cached) : refreshing
   /**
    * A later page's failure, kept apart from `error`.
    *
@@ -409,6 +435,8 @@ function RepositoryTable({
    */
   const listing = useRef(0)
   const pageRequest = useRef(0)
+  const pendingDeletedDataIdsRef = useRef(new Set<string>())
+  const pendingEditedDataRef = useRef(new Map<string, LibraryDataItem>())
   const [mutationError, setMutationError] = useState<string | null>(null)
   /** A Property mutation in flight, and what it said when it failed. */
   const [propertyBusy, setPropertyBusy] = useState(false)
@@ -423,6 +451,7 @@ function RepositoryTable({
   const [propertyWritesDenied, setPropertyWritesDenied] = useState(false)
   const [saving, setSaving] = useState(false)
   const [creatingRow, setCreatingRow] = useState(false)
+  const creatingRowRef = useRef(false)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [createTemplateId, setCreateTemplateId] = useState('')
   const [richTextTemplates, setRichTextTemplates] = useState<RichTextTemplate[]>([])
@@ -507,10 +536,23 @@ function RepositoryTable({
     try {
       const payload = await fetchLibraryRepoTableData(repoTarget)
       if (token !== listing.current) return
-      setItems(payload.items)
+      setItems((current) => [
+        ...current.filter((item) => isPendingLibraryDataId(item.id)),
+        ...payload.items
+          .filter((item) => !pendingDeletedDataIdsRef.current.has(item.id))
+          .map((item) => pendingEditedDataRef.current.get(item.id) ?? item),
+      ])
       setProperties(payload.properties)
+      setCachedRepoId(payload.repoId)
+      setBackingDatabaseId(payload.databaseId)
+      setCachedRepoName(payload.repoName)
       setNextPage(payload.nextPage ?? null)
-      setTotalItems(payload.totalItems ?? null)
+      const pendingCreates = itemsRef.current.filter((item) => isPendingLibraryDataId(item.id)).length
+      setTotalItems((current) => pendingDeletedDataIdsRef.current.size > 0
+        ? current
+        : payload.totalItems === null || payload.totalItems === undefined
+          ? null
+          : Math.max(0, payload.totalItems + pendingCreates))
       setSource('listed')
     } catch (loadError: unknown) {
       if (token !== listing.current) return
@@ -540,12 +582,15 @@ function RepositoryTable({
    * lands first is drawn; the listing always wins over this.
    */
   useEffect(() => {
-    if (treeEnabled || sourceRef.current !== 'none') return
+    if (sourceRef.current !== 'none') return
     let cancelled = false
     void readRepoTable(cacheTarget).then((cached) => {
       if (cancelled || !cached || sourceRef.current !== 'none') return
       setItems(cached.items)
       setProperties(cached.properties)
+      setCachedRepoId(cached.repoId)
+      setBackingDatabaseId(cached.databaseId)
+      setCachedRepoName(cached.repoName)
       setNextPage(cached.nextPage)
       setTotalItems(cached.totalItems)
       setSource('cached')
@@ -558,23 +603,31 @@ function RepositoryTable({
   /**
    * Remember the table as it now stands, for the next visit to draw at once.
    *
-   * Only a listed table, and after every change to it, so that an edit made
-   * here is what the next visit opens on. Only the first page: that is what
-   * the next visit's listing asks for, and what it will replace.
+   * The table as it is currently shown, after each local change too, so an
+   * optimistic edit survives a navigation or reload. Only the first page:
+   * that is what the next visit's listing asks for and replaces.
    */
   useEffect(() => {
-    if (source !== 'listed') return
+    if (source === 'none') return
     const pageSize = libraryPageSize()
+    const persistedItems = items.filter((item) => !isPendingLibraryDataId(item.id))
     rememberRepoTable(
       cacheTarget,
       {
-        items: items.slice(0, pageSize),
+        items: persistedItems.slice(0, pageSize),
         properties,
-        nextPage: items.length > pageSize ? 2 : nextPage,
-        totalItems,
+        nextPage: persistedItems.length > pageSize
+          ? 2
+          : nextPage,
+        totalItems: totalItems === null
+          ? null
+          : Math.max(0, totalItems - (items.length - persistedItems.length)),
+        ...(cachedRepoId ? { repoId: cachedRepoId } : {}),
+        ...(backingDatabaseId ? { databaseId: backingDatabaseId } : {}),
+        ...(cachedRepoName ? { repoName: cachedRepoName } : {}),
       }
     )
-  }, [cacheTarget, items, nextPage, properties, source, totalItems])
+  }, [backingDatabaseId, cacheTarget, cachedRepoId, cachedRepoName, items, nextPage, properties, source, totalItems])
 
   /**
    * Append the next page.
@@ -597,10 +650,22 @@ function RepositoryTable({
       if (!isCurrent()) return
       setItems((current) => {
         const seen = new Set(current.map((row) => row.id))
-        return [...current, ...payload.items.filter((row) => !seen.has(row.id))]
+        return [
+          ...current,
+          ...payload.items
+            .filter((row) => (
+              !pendingDeletedDataIdsRef.current.has(row.id) && !seen.has(row.id)
+            ))
+            .map((row) => pendingEditedDataRef.current.get(row.id) ?? row),
+        ]
       })
       setNextPage(payload.nextPage ?? null)
-      setTotalItems(payload.totalItems ?? null)
+      const pendingCreates = itemsRef.current.filter((item) => isPendingLibraryDataId(item.id)).length
+      setTotalItems((current) => pendingDeletedDataIdsRef.current.size > 0
+        ? current
+        : payload.totalItems === null || payload.totalItems === undefined
+          ? null
+          : Math.max(0, payload.totalItems + pendingCreates))
     } catch (loadError: unknown) {
       if (!isCurrent()) return
       console.warn('Failed to load more Library repository rows', loadError)
@@ -619,7 +684,13 @@ function RepositoryTable({
   useEffect(() => {
     const refresh = (event: Event) => {
       const { detail } = event as CustomEvent<{ org: string; repo: string }>
-      if (detail.org === org && detail.repo === repo) resetTree()
+      if (detail.org !== org || detail.repo !== repo) return
+      if (
+        creatingRowRef.current ||
+        pendingEditedDataRef.current.size > 0 ||
+        pendingDeletedDataIdsRef.current.size > 0
+      ) return
+      resetTree()
     }
     window.addEventListener(DATA_TREE_CHANGED_EVENT, refresh)
     return () => window.removeEventListener(DATA_TREE_CHANGED_EVENT, refresh)
@@ -663,34 +734,56 @@ function RepositoryTable({
   }, [reloadFlat, resetTree, treeEnabled])
 
   const persistItem = useCallback(
-    async (item: LibraryDataItem, nameChanged = false) => {
+    async (item: LibraryDataItem, previous: LibraryDataItem, nameChanged = false) => {
       setSaving(true)
       setMutationError(null)
+      listing.current += 1
+      pageRequest.current += 1
+      setRefreshing(false)
+      setLoadingMore(false)
+      pendingEditedDataRef.current.set(item.id, item)
+      setItems((current) => current.map((row) => (row.id === item.id ? item : row)))
+      updateTreeItem(item)
       try {
         const saved = await updateLibraryData(repoTarget, properties, item, { nameChanged })
+        const parentChanged = properties.some((property) => property.typ === 'Parent' && (
+          JSON.stringify(getLibraryDataPropertyValue(previous, property.id)?.dataIds ?? []) !==
+          JSON.stringify(getLibraryDataPropertyValue(item, property.id)?.dataIds ?? [])
+        ))
+        listing.current += 1
+        pageRequest.current += 1
+        setRefreshing(false)
+        setLoadingMore(false)
+        pendingEditedDataRef.current.delete(item.id)
         // The record's remembered page predates this edit and would be drawn
         // in preference to the row; it goes, and the record opens from the row.
         await forgetDataPages(cacheTarget, saved.id)
         setItems((current) => current.map((row) => (row.id === saved.id ? saved : row)))
-        updateTreeItem(saved)
+        if (treeEnabled && parentChanged) resetTree()
+        else updateTreeItem(saved)
         return saved
       } catch (saveError: unknown) {
+        listing.current += 1
+        pageRequest.current += 1
+        setRefreshing(false)
+        setLoadingMore(false)
+        pendingEditedDataRef.current.delete(item.id)
+        setItems((current) => current.map((row) => (
+          row.id === previous.id ? previous : row
+        )))
+        updateTreeItem(previous)
         setMutationError(repositoryLoadErrorMessage(saveError))
         throw saveError
       } finally {
         setSaving(false)
       }
     },
-    [cacheTarget, properties, repoTarget, updateTreeItem]
+    [cacheTarget, properties, repoTarget, resetTree, treeEnabled, updateTreeItem]
   )
 
   const handlePropertyCommit = useCallback(
     (previous: LibraryDataItem, next: LibraryDataItem) => {
-      void persistItem(next).catch(() => {
-        setItems((current) =>
-          current.map((row) => (row.id === previous.id ? previous : row))
-        )
-      })
+      void persistItem(next, previous).catch(() => undefined)
     },
     [persistItem]
   )
@@ -698,7 +791,7 @@ function RepositoryTable({
   const handleNameCommit = useCallback(
     (item: LibraryDataItem, name: string) => {
       if (name === item.name) return
-      void persistItem({ ...item, name }, true).catch(() => undefined)
+      void persistItem({ ...item, name }, item, true).catch(() => undefined)
     },
     [persistItem]
   )
@@ -711,9 +804,11 @@ function RepositoryTable({
    * selected asks for the same name where the rest of it gets written.
    */
   const createRow = useCallback(async (templateId?: string) => {
-    if (creatingRow) return
+    if (creatingRowRef.current) return
+    creatingRowRef.current = true
     setCreatingRow(true)
     setMutationError(null)
+    const optimisticId = createPendingLibraryDataId()
     try {
       const template = richTextTemplates.find((candidate) => candidate.id === templateId)
       const propertyData = template && bodyProperty?.typ === 'RichText'
@@ -722,30 +817,58 @@ function RepositoryTable({
           value: bodyPropertyValue(bodyProperty, template.richText),
         }]
         : []
+      const now = new Date().toISOString()
+      const optimisticItem: LibraryDataItem = {
+        id: optimisticId,
+        name: translate('common.untitled'),
+        createdAt: now,
+        updatedAt: now,
+        propertyData,
+      }
+      setItems((current) => [optimisticItem, ...current])
+      setTotalItems((current) => current === null ? null : current + 1)
+      insertTreeItem(optimisticItem)
       const created = await addLibraryData(repoTarget, properties, {
         name: translate('common.untitled'),
         propertyData,
       })
-      setItems((current) => [created, ...current])
+      setItems((current) => [created, ...current.filter((item) => (
+        item.id !== optimisticId && item.id !== created.id
+      ))])
+      replaceTreeItem(optimisticId, created)
+      insertTreeItem(created)
       setCreateDialogOpen(false)
       setCreateTemplateId('')
       onDataCreated?.(created)
     } catch (createError: unknown) {
+      setItems((current) => current.filter((item) => item.id !== optimisticId))
+      setTotalItems((current) => current === null ? null : Math.max(0, current - 1))
+      removeTreeItem(optimisticId)
       setMutationError(repositoryLoadErrorMessage(createError))
     } finally {
+      creatingRowRef.current = false
       setCreatingRow(false)
     }
-  }, [bodyProperty, creatingRow, onDataCreated, properties, repoTarget, richTextTemplates])
+  }, [
+    bodyProperty,
+    insertTreeItem,
+    onDataCreated,
+    properties,
+    removeTreeItem,
+    replaceTreeItem,
+    repoTarget,
+    richTextTemplates,
+  ])
 
   const handleCreateRow = useCallback(() => {
-    if (creatingRow) return
+    if (creatingRowRef.current) return
     if (bodyProperty?.typ === 'RichText' && (templatesLoading || richTextTemplates.length > 0)) {
       setCreateTemplateId('')
       setCreateDialogOpen(true)
       return
     }
     void createRow()
-  }, [bodyProperty, createRow, creatingRow, richTextTemplates.length, templatesLoading])
+  }, [bodyProperty, createRow, richTextTemplates.length, templatesLoading])
 
   // Only a new request creates: `handleCreateRow` changes while it runs, and
   // re-running this effect for that must not create a second record.
@@ -760,30 +883,75 @@ function RepositoryTable({
 
   const handleConfirmDelete = useCallback(async () => {
     if (!canDeleteData || !pendingDelete) return
+    const deletedItem = pendingDelete
+    const originalIndex = items.findIndex((item) => item.id === deletedItem.id)
+    const optimistic = treeEnabled
+      ? treeRows.some((row) => row.id === deletedItem.id)
+      : originalIndex >= 0
     setDeleteBusy(true)
     setDeleteError(null)
+    setMutationError(null)
     // A page in flight may use offsets from either side of the deletion.
+    listing.current += 1
     pageRequest.current += 1
+    setRefreshing(false)
     setLoadingMore(false)
+    if (optimistic) {
+      pendingDeletedDataIdsRef.current.add(deletedItem.id)
+      if (treeEnabled) removeTreeItem(deletedItem.id)
+      setItems((current) => current.filter((row) => row.id !== deletedItem.id))
+      setTotalItems((current) => current === null ? null : Math.max(0, current - 1))
+      setPendingDelete(null)
+    }
     try {
-      await deleteLibraryData(repoTarget, pendingDelete.id)
+      await deleteLibraryData(repoTarget, deletedItem.id)
+      pendingDeletedDataIdsRef.current.delete(deletedItem.id)
       // Before the deletion reads as done: the record's page, opened next,
       // draws from the cache in its first frame.
-      await forgetData(cacheTarget, pendingDelete.id)
+      await forgetData(cacheTarget, deletedItem.id).catch((cacheError: unknown) => {
+        console.warn('Could not clear the deleted Data from the local cache', cacheError)
+      })
       // Re-read the preceding page to pick up the first unseen row.
       setNextPage((page) => (page === null ? null : Math.max(1, page - 1)))
-      setItems((current) => current.filter((row) => row.id !== pendingDelete.id))
-      onDataDeleted?.(pendingDelete.id)
+      if (!optimistic) {
+        setItems((current) => current.filter((row) => row.id !== deletedItem.id))
+        removeTreeItem(deletedItem.id)
+      }
+      onDataDeleted?.(deletedItem.id)
       setPendingDelete(null)
     } catch (deleteErr: unknown) {
-      setDeleteError(repositoryLoadErrorMessage(deleteErr))
+      const message = repositoryLoadErrorMessage(deleteErr)
+      if (optimistic) {
+        pendingDeletedDataIdsRef.current.delete(deletedItem.id)
+        if (treeEnabled) {
+          restoreTreeItem(deletedItem)
+        }
+        setItems((current) => current.some((row) => row.id === deletedItem.id)
+          ? current
+          : [...current.slice(0, originalIndex), deletedItem, ...current.slice(originalIndex)])
+        setTotalItems((current) => current === null ? null : current + 1)
+        setMutationError(message)
+      } else {
+        setDeleteError(message)
+      }
     } finally {
       setDeleteBusy(false)
     }
-  }, [cacheTarget, canDeleteData, onDataDeleted, pendingDelete, repoTarget])
+  }, [
+    cacheTarget,
+    canDeleteData,
+    items,
+    onDataDeleted,
+    pendingDelete,
+    removeTreeItem,
+    repoTarget,
+    restoreTreeItem,
+    treeEnabled,
+    treeRows,
+  ])
 
   /** Row writes, which a remembered row may not make; see `TableSource`. */
-  const rowWritesLocked = saving || stale
+  const rowWritesLocked = saving || stale || deleteBusy
   /** Property writes, which replace a whole definition that may be out of date. */
   const propertyWritesOpen = !propertyWritesDenied && !stale
 
@@ -1021,7 +1189,7 @@ function RepositoryTable({
                   type="button"
                   data-testid={`library-table-delete-${row.original.id}`}
                   className="flex size-6 items-center justify-center rounded text-subtle-foreground opacity-0 transition hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover/row:opacity-100"
-                  disabled={rowWritesLocked}
+                  disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
                   title={t('libraryTable.deleteRow')}
                   aria-label={t('repoSettings.deleteNamed', { name: row.original.name })}
                   onClick={(event) => {
@@ -1045,18 +1213,22 @@ function RepositoryTable({
             {branchControl(row.original)}
             <LibraryNameEditableCell
               item={row.original}
-              disabled={rowWritesLocked}
+              disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
               onCommit={(name) => handleNameCommit(row.original, name)}
             />
+            {isPendingLibraryDataId(row.original.id) && (
+              <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+            )}
             {/* The row itself opens the record, but only this says so. */}
             <button
               type="button"
               data-testid={`library-table-open-${row.original.id}`}
               className="flex shrink-0 items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-2xs text-muted-foreground opacity-0 transition hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100"
               aria-label={t('libraryTable.openNamed', { name: row.original.name })}
+              disabled={isPendingLibraryDataId(row.original.id)}
               onClick={(event) => {
                 event.stopPropagation()
-                onSelectData(row.original)
+                if (!isPendingLibraryDataId(row.original.id)) onSelectData(row.original)
               }}
             >
               <ArrowUpRight className="size-3" aria-hidden="true" />
@@ -1082,7 +1254,7 @@ function RepositoryTable({
               <LibraryPropertyEditableCell
                 item={row.original}
                 property={property}
-                disabled={rowWritesLocked}
+                disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
                 // One click opens the editor, the way a spreadsheet cell does.
                 // Opening the record moved to the name column's own button, so
                 // the two no longer compete for the same click.
@@ -1396,7 +1568,7 @@ function RepositoryTable({
                     item={row.original}
                     properties={properties}
                     selected={row.original.id === selectedDataId}
-                    disabled={rowWritesLocked}
+                    disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
                     canDelete={canDeleteData}
                     branchControl={branchControl(row.original, true)}
                     onSelect={() => onSelectData(row.original)}
@@ -1531,12 +1703,17 @@ function RepositoryTable({
                   <tr
                     key={row.id}
                     data-testid={`library-table-row-${row.original.id}`}
+                    aria-busy={isPendingLibraryDataId(row.original.id) || undefined}
                     aria-current={isSelected ? 'true' : undefined}
                     className={`group/row cursor-pointer transition-colors ${
-                      isSelected ? 'bg-selected' : 'hover:bg-surface-hover/60'
+                      isPendingLibraryDataId(row.original.id)
+                        ? 'cursor-default opacity-70'
+                        : isSelected ? 'bg-selected' : 'hover:bg-surface-hover/60'
                     }`}
                     style={{ height: ROW_HEIGHT }}
-                    onClick={() => onSelectData(row.original)}
+                    onClick={() => {
+                      if (!isPendingLibraryDataId(row.original.id)) onSelectData(row.original)
+                    }}
                   >
                     {row.getVisibleCells().map((cell, cellIndex) => (
                       <td

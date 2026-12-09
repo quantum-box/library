@@ -112,6 +112,14 @@ pub trait UpdateRepoInputPort: Debug + Send + Sync {
     ) -> errors::Result<Repo>;
 }
 
+#[async_trait::async_trait]
+pub trait UpdateRepoSidebarPageOrderInputPort: Debug + Send + Sync {
+    async fn execute<'a>(
+        &self,
+        input: UpdateRepoSidebarPageOrderInputData<'a>,
+    ) -> errors::Result<Repo>;
+}
+
 /// TODO: add English documentation
 #[async_trait::async_trait]
 pub trait AddDataInputPort: Debug + Send + Sync {
@@ -408,6 +416,15 @@ pub struct UpdateRepoInputData<'a> {
 }
 
 #[derive(Debug, Clone)]
+pub struct UpdateRepoSidebarPageOrderInputData<'a> {
+    pub executor: &'a dyn ExecutorAction,
+    pub multi_tenancy: &'a dyn MultiTenancyAction,
+    pub org_username: String,
+    pub repo_username: String,
+    pub order_json: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct UpdateDataInputData<'a> {
     pub executor: &'a dyn ExecutorAction,
     pub multi_tenancy: &'a dyn MultiTenancyAction,
@@ -433,6 +450,8 @@ pub struct UpsertDataInputData<'a> {
     pub data_id: &'a str,
     pub data_name: &'a str,
     pub property_data: Vec<PropertyDataInputData>,
+    /// Append a child-page block when this record has a Parent relation.
+    pub append_child_page_block: bool,
 }
 
 #[derive(Debug, Clone, InputObject)]

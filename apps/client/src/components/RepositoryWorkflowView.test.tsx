@@ -3,11 +3,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RepositoryWorkflowView } from './RepositoryWorkflowView'
 import type { LibraryDataItem, LibraryRepoTableData } from '../lib/recordsApi'
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), detail: vi.fn(), update: vi.fn(), add: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  fetch: vi.fn(), detail: vi.fn(), update: vi.fn(), add: vi.fn(),
+  libraryPageSize: vi.fn(() => 50),
+}))
 vi.mock('../lib/recordsApi', () => ({
   fetchLibraryRepoTableData: mocks.fetch,
   fetchLibraryDataDetail: mocks.detail,
+  libraryPageSize: mocks.libraryPageSize,
   libraryDataToRecord: (item: LibraryDataItem) => ({ id: item.id, title: item.name }),
+}))
+vi.mock('../lib/libraryReadCache', () => ({
+  peekRepoTable: vi.fn(() => null),
+  readRepoTable: vi.fn(async () => null),
+  rememberRepoTable: vi.fn(),
 }))
 vi.mock('../lib/libraryTable/libraryDataCrud', () => ({ updateLibraryData: mocks.update, addLibraryData: mocks.add }))
 vi.mock('./WorkflowView', () => ({ WorkflowView: (props: {

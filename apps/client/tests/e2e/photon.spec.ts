@@ -974,7 +974,8 @@ test.describe('Library shell', () => {
     await expect(page.getByText(filename)).toBeVisible()
 
     await page.getByTestId('chat-send').click()
-    await expect(page.getByText(filename)).toBeVisible({ timeout: 15_000 })
+    const userMessage = page.getByRole('article', { name: 'Your message' }).last()
+    await expect(userMessage.getByText(filename)).toBeVisible({ timeout: 15_000 })
 
     await page.getByTestId('side-nav').getByRole('button', { name: /All repositories/ }).click()
     await expect(page).toHaveURL(/\/repositories/)

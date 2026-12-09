@@ -284,6 +284,8 @@ pub struct UpdateRepoRequest {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AddDataRequest {
     pub name: String,
+    /// When this includes a Parent relation, the child-page link is also
+    /// appended to the parent's RichText body.
     pub property_data: Vec<PropertyDataRequest>,
 }
 
@@ -307,6 +309,11 @@ pub struct UpdateDataRequest {
 pub struct UpsertDataRequest {
     pub name: String,
     pub property_data: Vec<PropertyDataRequest>,
+    /// Append a child-page link when `property_data` sets a Parent relation.
+    /// Omitted for API callers defaults to true; Library's editor opts out
+    /// because it already inserts the link into the open body document.
+    #[serde(default)]
+    pub append_child_page_block: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

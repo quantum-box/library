@@ -112,10 +112,15 @@ test('initial HTML includes metadata and body without JS; incoming credentials n
     /rel="canonical" href="https:\/\/planetlibrary.txcloud.app\/public\/acme\/guide\/intro"/,
   )
   assert.match(html, /property="og:type" content="article"/)
-  assert.match(html, /name="twitter:card" content="summary"/)
+  assert.match(html, /name="twitter:card" content="summary_large_image"/)
   assert.match(
     html,
-    /property="og:image" content="https:\/\/planetlibrary.txcloud.app\/apple-touch-icon.png"/,
+    /property="og:image" content="https:\/\/api.example.test\/docs\/acme\/guide\/intro\/og.png\?v=8d5aeaa9"/,
+  )
+  assert.match(html, /property="og:image:width" content="1200"/)
+  assert.match(
+    html,
+    /property="og:image:alt" content="Introduction · Sample Guide"/,
   )
   assert.match(html, /"@type":"TechArticle"/)
   // The shell's own defaults describe the app, so a document is never
@@ -326,3 +331,17 @@ for (const repository of [
     assert.equal(calls.length, 1)
   })
 }
+
+test('behind txcloud-proxy the public host, not the pages.dev deployment, is advertised', async (t) => {
+  const { mf } = await scenario(t, ready)
+  const response = await mf.dispatchFetch(`https://05fbcba3.library-client.pages.dev${route}/intro`, {
+    headers: { 'X-Forwarded-Host': 'planetlibrary.txcloud.app' },
+  })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('x-robots-tag'), null)
+  const html = await response.text()
+  assert.doesNotMatch(html, /pages\.dev/)
+  assert.match(html, /property="og:url" content="https:\/\/planetlibrary.txcloud.app\/public\/acme\/guide\/intro"/)
+  assert.match(html, /property="og:image" content="https:\/\/api.example.test\/docs\/acme\/guide\/intro\/og.png\?v=/)
+  assert.match(html, /name="robots" content="index, follow"/)
+})

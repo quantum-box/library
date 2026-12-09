@@ -8,6 +8,7 @@ import {
 import { authStorageKey, loadStoredAuthIdentity } from '../auth'
 import { requestSyncTicket } from './syncTicket'
 import { missingUpdates } from './initialSyncUpload'
+import { isPublicRoutePathname } from '../publicRoutePath'
 
 // ---------------------------------------------------------------------------
 // Y.Doc singleton
@@ -126,6 +127,13 @@ let suspended = false
  */
 let attempt = 0
 let ticketPending = false
+/**
+ * A page opened on a public reader route holds off on the records room until
+ * the workspace mounts (`startWorkspaceSync`). The reader shows nothing from
+ * it, and joining makes the main thread apply the whole room while the reader
+ * is still fetching what it does show — seconds on a large workspace.
+ */
+let awaitingWorkspace = isPublicRoutePathname(window.location.pathname)
 
 function getWsUrl(): string | undefined {
   return resolveBrowserSyncWebsocketUrl(
@@ -193,8 +201,14 @@ function onDocUpdate(update: Uint8Array, origin: unknown) {
   }
 }
 
+/** Joins the records room on behalf of the signed-in workspace. */
+export function startWorkspaceSync() {
+  awaitingWorkspace = false
+  connectWs()
+}
+
 export function connectWs() {
-  if (disposed || suspended || ticketPending) return
+  if (awaitingWorkspace || disposed || suspended || ticketPending) return
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return
   }

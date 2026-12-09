@@ -10,8 +10,9 @@ import {
 } from 'react'
 import * as Y from 'yjs'
 import { setIfChanged } from '../yjs/setIfChanged'
-import { ydoc, attachmentsArray, initialSyncReady } from '../yjs/yjsProvider'
+import { ydoc, attachmentsArray, idbSynced } from '../yjs/yjsProvider'
 import {
+  buildWorkspaceAttachment,
   createServerAttachment,
   deleteServerAttachment,
   fetchServerAttachments,
@@ -89,6 +90,11 @@ function findYAttachment(id: string): Y.Map<string> | null {
   return null
 }
 
+function readYAttachment(id: string): WorkspaceAttachment | null {
+  const ymap = findYAttachment(id)
+  return ymap ? ymapToAttachment(ymap) : null
+}
+
 function upsertYAttachment(attachment: WorkspaceAttachment) {
   const existing = findYAttachment(attachment.id)
   if (existing) {
@@ -148,7 +154,7 @@ export function AttachmentsProvider({ children }: { children: ReactNode }) {
       })
     }
 
-    initialSyncReady.then(() => {
+    idbSynced.then(() => {
       if (unmounted) return
       setAttachments(snapshot())
       setReady(true)
@@ -184,51 +190,107 @@ export function AttachmentsProvider({ children }: { children: ReactNode }) {
   }, [ready])
 
   const createAttachment = useCallback(async (input: CreateWorkspaceAttachmentInput) => {
-    const attachment = await createServerAttachment(input)
+    const attachment = buildWorkspaceAttachment(input)
     const objectUrl = URL.createObjectURL(input.file)
     runtimeFiles.set(attachment.id, { file: input.file, objectUrl })
     const withRuntime = { ...attachment, file: input.file, objectUrl }
     ydoc.transact(() => upsertYAttachment(withRuntime))
-    return withRuntime
+    try {
+      const stored = await createServerAttachment(input, attachment)
+      const committed = { ...stored, file: input.file, objectUrl }
+      ydoc.transact(() => upsertYAttachment(committed))
+      return committed
+    } catch (error) {
+      ydoc.transact(() => removeYAttachment(attachment.id))
+      URL.revokeObjectURL(objectUrl)
+      runtimeFiles.delete(attachment.id)
+      throw error
+    }
   }, [])
 
   const linkAttachment = useCallback(async (attachmentId: string, surface: AttachmentSurfaceRef) => {
-    const attachment = await linkServerAttachment(attachmentId, surface)
-    const runtime = runtimeFiles.get(attachment.id)
-    const withRuntime = { ...attachment, file: runtime?.file, objectUrl: runtime?.objectUrl }
-    ydoc.transact(() => upsertYAttachment(withRuntime))
-    return withRuntime
+    const previous = readYAttachment(attachmentId)
+    const alreadyLinked = previous?.links.some((link) =>
+      link.surfaceType === surface.surfaceType && link.surfaceId === surface.surfaceId
+    )
+    const optimistic = previous && !alreadyLinked
+      ? {
+          ...previous,
+          updatedAt: new Date().toISOString(),
+          links: [...previous.links, {
+            id: globalThis.crypto?.randomUUID?.() ?? `attachment-link-${Date.now()}`,
+            attachmentId,
+            surfaceType: surface.surfaceType,
+            surfaceId: surface.surfaceId,
+            createdAt: new Date().toISOString(),
+          }],
+        }
+      : previous
+    if (optimistic && optimistic !== previous) {
+      ydoc.transact(() => upsertYAttachment(optimistic))
+    }
+    try {
+      const attachment = await linkServerAttachment(attachmentId, surface)
+      const runtime = runtimeFiles.get(attachment.id)
+      const committed = { ...attachment, file: runtime?.file, objectUrl: runtime?.objectUrl }
+      ydoc.transact(() => upsertYAttachment(committed))
+      return committed
+    } catch (error) {
+      if (previous) ydoc.transact(() => upsertYAttachment(previous))
+      throw error
+    }
   }, [])
 
   const unlinkAttachment = useCallback(async (
     attachmentId: string,
     surface: AttachmentSurfaceRef
   ) => {
-    const attachment = await unlinkServerAttachment(attachmentId, surface)
-    if (!attachment) {
+    const previous = readYAttachment(attachmentId)
+    const links = previous?.links.filter((link) =>
+      link.surfaceType !== surface.surfaceType || link.surfaceId !== surface.surfaceId
+    )
+    if (previous && links && links.length !== previous.links.length) {
+      ydoc.transact(() => {
+        if (links.length === 0) removeYAttachment(attachmentId)
+        else upsertYAttachment({ ...previous, links, updatedAt: new Date().toISOString() })
+      })
+    }
+    try {
+      const attachment = await unlinkServerAttachment(attachmentId, surface)
+      if (!attachment) {
+        const runtime = runtimeFiles.get(attachmentId)
+        if (runtime) {
+          URL.revokeObjectURL(runtime.objectUrl)
+          runtimeFiles.delete(attachmentId)
+        }
+        ydoc.transact(() => removeYAttachment(attachmentId))
+        return null
+      }
+
+      const runtime = runtimeFiles.get(attachment.id)
+      const committed = { ...attachment, file: runtime?.file, objectUrl: runtime?.objectUrl }
+      ydoc.transact(() => upsertYAttachment(committed))
+      return committed
+    } catch (error) {
+      if (previous) ydoc.transact(() => upsertYAttachment(previous))
+      throw error
+    }
+  }, [])
+
+  const deleteAttachment = useCallback(async (attachmentId: string) => {
+    const previous = readYAttachment(attachmentId)
+    ydoc.transact(() => removeYAttachment(attachmentId))
+    try {
+      await deleteServerAttachment(attachmentId)
       const runtime = runtimeFiles.get(attachmentId)
       if (runtime) {
         URL.revokeObjectURL(runtime.objectUrl)
         runtimeFiles.delete(attachmentId)
       }
-      ydoc.transact(() => removeYAttachment(attachmentId))
-      return null
+    } catch (error) {
+      if (previous) ydoc.transact(() => upsertYAttachment(previous))
+      throw error
     }
-
-    const runtime = runtimeFiles.get(attachment.id)
-    const withRuntime = { ...attachment, file: runtime?.file, objectUrl: runtime?.objectUrl }
-    ydoc.transact(() => upsertYAttachment(withRuntime))
-    return withRuntime
-  }, [])
-
-  const deleteAttachment = useCallback(async (attachmentId: string) => {
-    await deleteServerAttachment(attachmentId)
-    const runtime = runtimeFiles.get(attachmentId)
-    if (runtime) {
-      URL.revokeObjectURL(runtime.objectUrl)
-      runtimeFiles.delete(attachmentId)
-    }
-    ydoc.transact(() => removeYAttachment(attachmentId))
   }, [])
 
   const attachmentsForSurface = useCallback(

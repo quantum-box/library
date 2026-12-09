@@ -785,7 +785,7 @@ export function Sidebar() {
                   <Badge variant="neutral" className="ml-auto">{databases.length}</Badge>
                 </button>
 
-                {repositoriesLoading && (
+                {repositoriesLoading && visibleDatabases.length === 0 && (
                   <span className="flex h-10 items-center gap-2 px-2 text-sm text-subtle-foreground">
                     <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
                     {t('sidebar.repositories.loading')}
@@ -803,8 +803,7 @@ export function Sidebar() {
                   </button>
                 )}
 
-                {!repositoriesLoading &&
-                  !repositoriesError &&
+                {!repositoriesError &&
                   visibleDatabases.map((database) => {
                     const path = database.orgUsername && database.repoUsername
                       ? `${database.orgUsername}/${database.repoUsername}`
@@ -1128,7 +1127,7 @@ export function Sidebar() {
               )}
             </Tooltip>
 
-            {repositoriesLoading && (
+            {repositoriesLoading && visibleDatabases.length === 0 && (
               <SidebarItem disabled className={denseSidebarItemClass}>
                 <RefreshCw className="animate-spin" aria-hidden="true" />
                 <SidebarItemLabel>{t('sidebar.repositories.loading')}</SidebarItemLabel>
@@ -1142,8 +1141,7 @@ export function Sidebar() {
               </SidebarItem>
             )}
 
-            {!repositoriesLoading &&
-              !repositoriesError &&
+            {!repositoriesError &&
               visibleDatabases.map((database) => {
                 const path = database.orgUsername && database.repoUsername
                   ? `${database.orgUsername}/${database.repoUsername}`

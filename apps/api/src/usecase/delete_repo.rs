@@ -113,6 +113,7 @@ mod tests {
         impl RepoRepository for RepoStore {
             async fn save(&self, entity: &Repo) -> errors::Result<()>;
             async fn save_with_public_docs_navigation(&self, entity: &Repo) -> errors::Result<()>;
+            async fn update_sidebar_page_order(&self, id: &RepoId, order: &str) -> errors::Result<()>;
             async fn get_by_id(&self, tenant_id: &TenantId, id: &RepoId) -> errors::Result<Option<Repo>>;
             async fn find_all(&self, org_id: &TenantId) -> errors::Result<Vec<Repo>>;
             async fn delete(&self, tenant_id: &TenantId, id: &RepoId) -> errors::Result<()>;

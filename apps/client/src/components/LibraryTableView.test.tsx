@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryTableView } from './LibraryTableView'
 import type { CachedRepoTable } from '../lib/libraryReadCache'
@@ -41,6 +41,9 @@ const cache = vi.hoisted(() => ({
   peekRepoTable: vi.fn<(target: unknown) => CachedRepoTable | null>(() => null),
   readRepoTable: vi.fn<(target: unknown) => Promise<CachedRepoTable | null>>(async () => null),
   rememberRepoTable: vi.fn(),
+  peekRepoTreeBranch: vi.fn(() => null),
+  readRepoTreeBranch: vi.fn(async () => null),
+  rememberRepoTreeBranch: vi.fn(),
   forgetData: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
   forgetDataPages: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
   warmDataDetails: vi.fn(),
@@ -135,7 +138,15 @@ describe('LibraryTableView', () => {
     render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={onSelectData} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Hierarchy' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Pages in Parent page' }))
+    await waitFor(() => expect(mocks.fetchLibraryRepoTreeData).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await mocks.fetchLibraryRepoTreeData.mock.results[0]?.value
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pages in Parent page' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Pages in Parent page' })).toHaveAttribute('aria-expanded', 'true')
+    })
+    await waitFor(() => expect(mocks.fetchLibraryRepoTreeData).toHaveBeenCalledTimes(2))
     fireEvent.click(await screen.findByRole('button', { name: 'Retry loading children of Parent page' }))
     expect(await screen.findByText('First child')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Load more children of Parent page' }))
@@ -695,7 +706,7 @@ describe('LibraryTableView', () => {
    * The record's page, opened next, draws from the cache in its first frame,
    * so the deletion does not read as done until the cache has forgotten it.
    */
-  it('forgets a deleted row before the deletion reads as done', async () => {
+  it('hides a deleted row while cache cleanup is pending', async () => {
     mocks.deleteLibraryData.mockResolvedValue(undefined)
     let forgotten!: () => void
     cache.forgetData.mockReturnValue(new Promise<void>((resolve) => {
@@ -720,7 +731,7 @@ describe('LibraryTableView', () => {
       expect(cache.forgetData).toHaveBeenCalledWith({ org: 'quantum-box', repo: 'docs' }, 'data-1')
     })
     expect(onDataDeleted).not.toHaveBeenCalled()
-    expect(screen.getByTestId('library-table-row-data-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('library-table-row-data-1')).not.toBeInTheDocument()
 
     forgotten()
     await waitFor(() => {

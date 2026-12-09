@@ -11,9 +11,9 @@ type Props = Parameters<typeof publicSeo>[0] & { indexable?: boolean }
 
 /** Own and restore head elements, including metadata supplied by Pages. */
 export function PublicSeo({ indexable = true, ...input }: Props) {
-  const { title, site, description, url, article } = input
+  const { title, site, description, url, article, image } = input
   useEffect(() => {
-    const seo = publicSeo({ title, site, description, url, article })
+    const seo = publicSeo({ title, site, description, url, article, image })
     const serverTitle = document.head.querySelector(
       'title[data-public-docs-title]',
     )
@@ -94,6 +94,6 @@ export function PublicSeo({ indexable = true, ...input }: Props) {
       document.title = oldTitle
       restores.reverse().forEach((restore) => restore())
     }
-  }, [title, site, description, url, article, indexable])
+  }, [title, site, description, url, article, image, indexable])
   return null
 }
