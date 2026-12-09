@@ -141,7 +141,10 @@ impl DurableObject for PhotonSyncRoom {
         let read = async {
             let epoch = document::epoch(&storage).await?;
             let after = resume_point(&request, &epoch);
-            Ok::<_, Error>((epoch, document::stored(&storage, after).await?))
+            Ok::<_, Error>((
+                epoch,
+                document::stored(&storage, after).await?,
+            ))
         };
         let (epoch, stored) = match read.await {
             Ok(read) => read,

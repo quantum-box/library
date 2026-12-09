@@ -155,7 +155,8 @@ pub async fn stored(
                 oldest_seq: seq + 1,
             },
         );
-        let resume = resume_after.filter(|&after| resumes(after, seq, log.next_seq));
+        let resume =
+            resume_after.filter(|&after| resumes(after, seq, log.next_seq));
         // A resuming client has the snapshot: the largest read is skipped.
         let snapshot = match resume {
             Some(_) => Vec::new(),
