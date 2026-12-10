@@ -50,6 +50,17 @@ use crate::usecase::{LibraryOrg, ViewRepoInputData};
 /// caller meant to attach a file rather than embed one.
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
+/// A short screen recording for a guide (a minute of 1080p H.264) fits well
+/// inside this; anything longer belongs on a video host.
+pub const MAX_VIDEO_BYTES: usize = 50 * 1024 * 1024;
+
+/// Captions are a few lines of text per minute of video.
+pub const MAX_CAPTIONS_BYTES: usize = 1024 * 1024;
+
+/// The largest body the upload route accepts; each format's own limit is
+/// checked once the type is known.
+pub const MAX_UPLOAD_BYTES: usize = MAX_VIDEO_BYTES;
+
 /// How long a redirect target stays valid. Long enough for the browser to
 /// follow it, short enough that a leaked storage URL stops working.
 const IMAGE_URL_EXPIRES_SECS: u32 = 900;
@@ -67,6 +78,20 @@ const ALLOWED_IMAGE_TYPES: &[(&str, &str)] = &[
     ("image/webp", "webp"),
     ("image/avif", "avif"),
 ];
+
+/// Media a guide embeds besides pictures: a `<video>` and the WebVTT
+/// captions its `<track>` reads. Accepted only on the REST upload, which a
+/// person drives with a file; the MCP tool stays images-only.
+const ALLOWED_MEDIA_TYPES: &[(&str, &str)] =
+    &[("video/mp4", "mp4"), ("text/vtt", "vtt")];
+
+fn max_bytes_for(extension: &str) -> usize {
+    match extension {
+        "mp4" => MAX_VIDEO_BYTES,
+        "vtt" => MAX_CAPTIONS_BYTES,
+        _ => MAX_IMAGE_BYTES,
+    }
+}
 
 /// Where record body images live. One address — the organization's tenant id
 /// plus the image's minted name — resolves the same object on either backing
@@ -346,6 +371,10 @@ impl ImageObjectStore for BucketImageStore {
 pub struct UploadImageQuery {
     /// Original file name, used only to keep a recognisable extension.
     pub filename: Option<String>,
+    /// For WebVTT captions: the id of the video they belong to. The captions
+    /// are stored next to it under the same name with `.vtt`, so a player
+    /// finds them by swapping the extension of the video URL.
+    pub captions_for: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -402,6 +431,8 @@ pub async fn upload_image(
         repo: &repo,
         declared_type,
         filename: query.filename.as_deref(),
+        captions_for: query.captions_for.as_deref(),
+        allow_media: true,
         bytes: body,
     })
     .await?;
@@ -426,6 +457,10 @@ pub(crate) struct StoreImageInput<'a> {
     /// The content type the caller declared; may be empty.
     pub declared_type: &'a str,
     pub filename: Option<&'a str>,
+    /// See [`UploadImageQuery::captions_for`].
+    pub captions_for: Option<&'a str>,
+    /// Whether video and captions are accepted besides pictures.
+    pub allow_media: bool,
     pub bytes: Bytes,
 }
 
@@ -445,19 +480,23 @@ pub(crate) async fn store_image(
         repo,
         declared_type,
         filename,
+        captions_for,
+        allow_media,
         bytes,
     } = input;
     if bytes.is_empty() {
         return Err(errors::Error::bad_request("image body is empty"));
     }
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(errors::Error::bad_request(format!(
-            "image is larger than {MAX_IMAGE_BYTES} bytes"
-        )));
-    }
 
     let (content_type, extension) =
-        resolve_image_type(declared_type, filename)?;
+        resolve_upload_type(declared_type, filename, allow_media)?;
+    let max_bytes = max_bytes_for(extension);
+    if bytes.len() > max_bytes {
+        return Err(errors::Error::bad_request(format!(
+            "{extension} file is larger than {max_bytes} bytes"
+        )));
+    }
+    let captions_name = captions_name(extension, captions_for)?;
 
     // Existence and read access first, so a caller who cannot see the
     // repository learns nothing beyond "not found".
@@ -487,12 +526,152 @@ pub(crate) async fn store_image(
     // usernames can be renamed, tenant ids cannot.
     let org_tenant = repo_output.repo.organization_id().to_string();
 
-    let id =
-        format!("{}.{extension}", hex_encode(rand::random::<[u8; 16]>()));
+    let id = captions_name.unwrap_or_else(|| {
+        format!("{}.{extension}", hex_encode(rand::random::<[u8; 16]>()))
+    });
     image_store
         .put(&org_tenant, &id, content_type, bytes)
         .await?;
     Ok(id)
+}
+
+/// A file fetched from a public URL for `upload_media`.
+pub(crate) struct FetchedMedia {
+    /// The `Content-Type` the server answered with, if any.
+    pub content_type: Option<String>,
+    /// The last path segment of the URL, to infer the format from.
+    pub filename: Option<String>,
+    pub bytes: Bytes,
+}
+
+/// Downloads a file the caller named by URL, so an agent can store a video
+/// without sending megabytes of base64 through a tool call.
+///
+/// The API runs inside a cloud network, so a caller-chosen URL must not
+/// reach anything a stranger could not: only `https`, only a host name that
+/// resolves to public addresses, the connection pinned to the address that
+/// was checked, and no redirects (each hop would need the same check).
+pub(crate) async fn fetch_media(
+    source_url: &str,
+) -> errors::Result<FetchedMedia> {
+    let url = Url::parse(source_url).map_err(|e| {
+        errors::Error::bad_request(format!("source_url is not a URL: {e}"))
+    })?;
+    if url.scheme() != "https" {
+        return Err(errors::Error::bad_request(
+            "source_url must use https",
+        ));
+    }
+    let host = match url.host() {
+        Some(url::Host::Domain(host)) => host.to_string(),
+        _ => {
+            return Err(errors::Error::bad_request(
+                "source_url must name a host, not an address",
+            ))
+        }
+    };
+    let port = url.port_or_known_default().unwrap_or(443);
+    let addresses: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|e| {
+                errors::Error::bad_request(format!(
+                    "source_url host does not resolve: {e}"
+                ))
+            })?
+            .collect();
+    let Some(address) = addresses.first().copied() else {
+        return Err(errors::Error::bad_request(
+            "source_url host does not resolve",
+        ));
+    };
+    if addresses.iter().any(|a| !is_public_address(a.ip())) {
+        return Err(errors::Error::bad_request(
+            "source_url must resolve to a public address",
+        ));
+    }
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(&host, address)
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| {
+            errors::Error::internal_server_error(format!(
+                "media fetch client: {e}"
+            ))
+        })?;
+    let mut response =
+        client.get(url.clone()).send().await.map_err(|e| {
+            errors::Error::bad_request(format!(
+                "could not fetch source_url: {e}"
+            ))
+        })?;
+    if !response.status().is_success() {
+        return Err(errors::Error::bad_request(format!(
+            "source_url returned {}",
+            response.status()
+        )));
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        errors::Error::bad_request(format!(
+            "could not read source_url: {e}"
+        ))
+    })? {
+        if body.len() + chunk.len() > MAX_UPLOAD_BYTES {
+            return Err(errors::Error::bad_request(format!(
+                "source_url is larger than {MAX_UPLOAD_BYTES} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let filename = url
+        .path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    Ok(FetchedMedia {
+        content_type,
+        filename,
+        bytes: body.into(),
+    })
+}
+
+/// Whether an address is reachable from the public internet, so fetching it
+/// cannot touch the API's own network.
+fn is_public_address(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || a == 0
+                || (a == 100 && (64..128).contains(&b)))
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_address(std::net::IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
 }
 
 /// The URL a document embeds for a stored image.
@@ -575,10 +754,61 @@ pub(crate) fn api_base_url(
     format!("{scheme}://{host}")
 }
 
+/// Where captions go: next to their video, under the video's name with
+/// `.vtt`. Captions must name the video; nothing else may.
+fn captions_name(
+    extension: &str,
+    captions_for: Option<&str>,
+) -> errors::Result<Option<String>> {
+    match (extension, captions_for) {
+        ("vtt", Some(video_id)) => {
+            let name = video_id
+                .strip_suffix(".mp4")
+                .filter(|_| is_image_id(video_id))
+                .ok_or_else(|| {
+                    errors::Error::bad_request(
+                        "captions_for must name a video id",
+                    )
+                })?;
+            Ok(Some(format!("{name}.vtt")))
+        }
+        ("vtt", None) => Err(errors::Error::bad_request(
+            "captions need captions_for naming their video",
+        )),
+        (_, Some(_)) => Err(errors::Error::bad_request(
+            "captions_for applies to WebVTT captions only",
+        )),
+        (_, None) => Ok(None),
+    }
+}
+
+/// Like [`resolve_image_type`], and also accepts video and captions when
+/// `allow_media` is set.
+fn resolve_upload_type(
+    declared_type: &str,
+    filename: Option<&str>,
+    allow_media: bool,
+) -> errors::Result<(&'static str, &'static str)> {
+    let mut allowed = ALLOWED_IMAGE_TYPES.to_vec();
+    if allow_media {
+        allowed.extend_from_slice(ALLOWED_MEDIA_TYPES);
+    }
+    resolve_type_from(&allowed, declared_type, filename)
+}
+
 /// Picks the stored content type and file extension, preferring what the
 /// caller declared and falling back to the file name when a client sends
 /// `application/octet-stream` for a picture it clearly named `.png`.
+#[cfg(test)]
 fn resolve_image_type(
+    declared_type: &str,
+    filename: Option<&str>,
+) -> errors::Result<(&'static str, &'static str)> {
+    resolve_type_from(ALLOWED_IMAGE_TYPES, declared_type, filename)
+}
+
+fn resolve_type_from(
+    allowed: &[(&'static str, &'static str)],
     declared_type: &str,
     filename: Option<&str>,
 ) -> errors::Result<(&'static str, &'static str)> {
@@ -588,7 +818,7 @@ fn resolve_image_type(
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    if let Some(found) = ALLOWED_IMAGE_TYPES
+    if let Some(found) = allowed
         .iter()
         .find(|(content_type, _)| *content_type == declared)
     {
@@ -604,9 +834,8 @@ fn resolve_image_type(
     } else {
         extension
     };
-    if let Some(found) = ALLOWED_IMAGE_TYPES
-        .iter()
-        .find(|(_, known)| *known == extension)
+    if let Some(found) =
+        allowed.iter().find(|(_, known)| *known == extension)
     {
         return Ok(*found);
     }
@@ -631,6 +860,7 @@ fn is_image_id(image_id: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_hexdigit())
         && ALLOWED_IMAGE_TYPES
             .iter()
+            .chain(ALLOWED_MEDIA_TYPES)
             .any(|(_, known)| *known == extension)
 }
 
@@ -671,6 +901,82 @@ mod tests {
         );
         assert!(resolve_image_type("text/html", Some("page.html")).is_err());
         assert!(resolve_image_type("", None).is_err());
+    }
+
+    #[test]
+    fn video_and_captions_are_accepted_only_where_media_is_allowed() {
+        assert_eq!(
+            resolve_upload_type("video/mp4", None, true).unwrap(),
+            ("video/mp4", "mp4")
+        );
+        assert_eq!(
+            resolve_upload_type(
+                "application/octet-stream",
+                Some("guide.vtt"),
+                true
+            )
+            .unwrap(),
+            ("text/vtt", "vtt")
+        );
+        assert!(resolve_upload_type("video/mp4", None, false).is_err());
+        assert!(resolve_upload_type("video/quicktime", None, true).is_err());
+    }
+
+    #[test]
+    fn each_format_has_its_own_size_limit() {
+        assert_eq!(max_bytes_for("png"), MAX_IMAGE_BYTES);
+        assert_eq!(max_bytes_for("mp4"), MAX_VIDEO_BYTES);
+        assert_eq!(max_bytes_for("vtt"), MAX_CAPTIONS_BYTES);
+    }
+
+    #[test]
+    fn captions_are_stored_next_to_their_video() {
+        let name = hex_encode(rand::random::<[u8; 16]>());
+        let video = format!("{name}.mp4");
+        assert_eq!(
+            captions_name("vtt", Some(&video)).unwrap(),
+            Some(format!("{name}.vtt"))
+        );
+        assert!(is_image_id(&format!("{name}.vtt")));
+        assert!(captions_name("vtt", None).is_err());
+        assert!(captions_name("vtt", Some("../x.mp4")).is_err());
+        assert!(captions_name("vtt", Some(&format!("{name}.png"))).is_err());
+        assert!(captions_name("mp4", Some(&video)).is_err());
+        assert_eq!(captions_name("mp4", None).unwrap(), None);
+    }
+
+    #[test]
+    fn media_is_fetched_only_from_public_addresses() {
+        for public in ["104.16.0.1", "2606:4700::1"] {
+            assert!(is_public_address(public.parse().unwrap()), "{public}");
+        }
+        for internal in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(
+                !is_public_address(internal.parse().unwrap()),
+                "{internal}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn media_urls_must_be_https_host_names() {
+        assert!(fetch_media("http://example.com/a.mp4").await.is_err());
+        assert!(fetch_media("https://127.0.0.1/a.mp4").await.is_err());
+        assert!(fetch_media("https://[::1]/a.mp4").await.is_err());
+        assert!(fetch_media("https://localhost/a.mp4").await.is_err());
+        assert!(fetch_media("not a url").await.is_err());
     }
 
     #[test]

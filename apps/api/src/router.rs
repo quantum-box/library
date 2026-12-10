@@ -27,7 +27,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::handler::data::ParquetStorage;
 use crate::handler::image::{
-    BucketImageStore, ImageObjectStore, TachyonImageStore, MAX_IMAGE_BYTES,
+    BucketImageStore, ImageObjectStore, TachyonImageStore, MAX_UPLOAD_BYTES,
 };
 
 use inbound_sync::interface_adapter::{
@@ -770,7 +770,7 @@ pub async fn router(
             "/v1beta/repos/:org/:repo/images/:image_id",
             get(handler::image::view_image),
         )
-        .layer(DefaultBodyLimit::max(MAX_IMAGE_BYTES));
+        .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
 
     let app = axum::Router::new()
         .route("/", axum::routing::get(health_check))

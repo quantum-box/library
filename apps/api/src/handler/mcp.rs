@@ -858,6 +858,12 @@ async fn call_tool(
                 upload_image(library_app, images, auth, args).await?;
             Ok(tool_text_result(output))
         }
+        "upload_media" => {
+            let args: UploadMediaArgs = parse_tool_args(params.arguments)?;
+            let output =
+                upload_media(library_app, images, auth, args).await?;
+            Ok(tool_text_result(output))
+        }
         name => {
             Err(json_rpc_error(-32602, format!("Unknown tool: {name}")))
         }
@@ -2055,6 +2061,8 @@ async fn upload_image(
         repo: &args.repo,
         declared_type,
         filename: args.filename.as_deref(),
+        captions_for: None,
+        allow_media: false,
         bytes: bytes.into(),
     })
     .await
@@ -2067,6 +2075,54 @@ async fn upload_image(
         "url": url,
         "markdown": format!("![]({url})"),
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct UploadMediaArgs {
+    org: String,
+    repo: String,
+    source_url: String,
+    content_type: Option<String>,
+    captions_for: Option<String>,
+}
+
+async fn upload_media(
+    library_app: Arc<LibraryApp>,
+    images: McpImages,
+    auth: McpAuthContext,
+    args: UploadMediaArgs,
+) -> Result<Value, Value> {
+    let executor = require_executor(auth, "upload_media")?;
+    let library_org = resolve_library_org(&library_app, &args.org)
+        .await
+        .map_err(tool_execution_error)?;
+    let fetched = image::fetch_media(&args.source_url)
+        .await
+        .map_err(tool_execution_error)?;
+    let declared_type = args
+        .content_type
+        .as_deref()
+        .or(fetched.content_type.as_deref())
+        .unwrap_or_default();
+    let id = image::store_image(image::StoreImageInput {
+        library_app: &library_app,
+        image_store: images.store.as_ref(),
+        executor: &executor,
+        library_org: &library_org,
+        org: &args.org,
+        repo: &args.repo,
+        declared_type,
+        filename: fetched.filename.as_deref(),
+        captions_for: args.captions_for.as_deref(),
+        allow_media: true,
+        bytes: fetched.bytes,
+    })
+    .await
+    .map_err(tool_execution_error)?;
+
+    let url =
+        image::image_url(&images.base_url, &args.org, &args.repo, &id);
+    Ok(json!({ "id": id, "url": url }))
 }
 
 /// Reads `upload_image`'s `data`: plain base64, or a `data:` URL whose
@@ -2846,6 +2902,21 @@ fn tools_list_result(is_authenticated: bool) -> Value {
                 }
             }),
             json!({
+                "name": "upload_media",
+                "description": "Copy a file from a public https URL into a repository and get a URL to embed in a record body: an image, an MP4 video (up to 50 MiB) or WebVTT captions for a video. Use it for files too large to send as base64. Embed a video as a video block whose url is the returned url. To add captions, upload the .vtt with captions_for set to the video's id: it is stored next to the video under the same name with .vtt, which is where players look for it. Requires write access to the repository.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "org": { "type": "string" },
+                        "repo": { "type": "string" },
+                        "source_url": { "type": "string", "description": "Public https URL of the file. Redirects are not followed." },
+                        "content_type": { "type": "string", "description": "Media type such as video/mp4 or text/vtt, when the source does not send the right one. Otherwise the response's Content-Type or the URL's file extension decides." },
+                        "captions_for": { "type": "string", "description": "For WebVTT captions only: the id upload_media returned for the video." }
+                    },
+                    "required": ["org", "repo", "source_url"]
+                }
+            }),
+            json!({
                 "name": "delete_source",
                 "description": "Delete a repository source.",
                 "inputSchema": {
@@ -2999,6 +3070,13 @@ fn output_schema_for_tool(name: &str) -> Value {
                 "markdown": { "type": "string" }
             }),
             &["id", "url", "markdown"],
+        ),
+        "upload_media" => schema_object(
+            json!({
+                "id": { "type": "string" },
+                "url": { "type": "string" }
+            }),
+            &["id", "url"],
         ),
         "delete_repo" | "delete_data" | "delete_source" => {
             deleted_output_schema()
@@ -3757,6 +3835,7 @@ fn requires_auth_tool(name: &str) -> bool {
             | "update_source"
             | "delete_source"
             | "upload_image"
+            | "upload_media"
     )
 }
 
@@ -4591,6 +4670,7 @@ mod tests {
             "update_source",
             "delete_source",
             "upload_image",
+            "upload_media",
         ];
         let result = tools_list_result(true);
         let tools = result["tools"].as_array().expect("tools list");
@@ -4816,6 +4896,13 @@ mod tests {
                     "id": "0123456789abcdef0123456789abcdef.png",
                     "url": "https://api.example.test/v1beta/repos/example/notes/images/0123456789abcdef0123456789abcdef.png",
                     "markdown": "![](https://api.example.test/v1beta/repos/example/notes/images/0123456789abcdef0123456789abcdef.png)"
+                }),
+            ),
+            (
+                "upload_media",
+                json!({
+                    "id": "0123456789abcdef0123456789abcdef.mp4",
+                    "url": "https://api.example.test/v1beta/repos/example/notes/images/0123456789abcdef0123456789abcdef.mp4"
                 }),
             ),
         ];
