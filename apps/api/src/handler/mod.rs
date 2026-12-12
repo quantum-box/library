@@ -18,6 +18,7 @@ pub mod organization;
 pub mod property;
 pub(crate) mod repo_backend;
 pub mod repository;
+pub(crate) mod scenarios;
 pub mod share_link;
 pub mod source;
 pub mod translation;

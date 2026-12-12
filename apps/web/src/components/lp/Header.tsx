@@ -1,16 +1,16 @@
+import type { LpLanguage } from '@/app/lp'
 import { Menu, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { LpLanguage } from '@/app/lp'
 import { LIBRARY_APP_URL } from './links'
-import { landingPages, landingLanguages } from './seo'
+import { landingLanguages, landingPages } from './seo'
 
 const copy = {
 	en: {
-		tagline: 'Knowledge OS',
+		tagline: 'Knowledge for people & AI',
 		nav: {
 			features: 'Features',
-			capabilities: 'Capabilities',
-			challenges: 'Challenges',
+			capabilities: 'Try a scenario',
+			challenges: 'People & AI',
 			pricing: 'Pricing',
 			roadmap: 'Roadmap',
 		},
@@ -22,11 +22,11 @@ const copy = {
 		},
 	},
 	ja: {
-		tagline: 'ナレッジOS',
+		tagline: '人とAIのための知識基盤',
 		nav: {
 			features: '特徴',
-			capabilities: '提供価値',
-			challenges: '課題と解決',
+			capabilities: '試算デモ',
+			challenges: '人とAIの役割',
 			pricing: '料金',
 			roadmap: 'ロードマップ',
 		},
@@ -98,7 +98,10 @@ export function Header({ lang }: { lang: LpLanguage }) {
 			}`}
 		>
 			<div className='mx-auto flex h-14 max-w-6xl items-stretch justify-between gap-6 px-4 sm:px-6 lg:px-8'>
-				<a href={landingPages[lang].path} className='flex shrink-0 items-center gap-2.5'>
+				<a
+					href={landingPages[lang].path}
+					className='flex shrink-0 items-center gap-2.5'
+				>
 					<img
 						src='/brand/planet-library-logo-header.png'
 						alt='Planet Library'

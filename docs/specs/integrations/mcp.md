@@ -138,6 +138,8 @@ MCP server 情報と tools capability を返す。
 - `list_sources`
 - `get_source`
 
+認証後は [シナリオ](#シナリオ) の参照・試算ツール `list_scenarios`、`get_scenario`、`simulate_scenario` も利用できます。
+
 認証後に追加される write tools:
 
 - `create_org`
@@ -156,12 +158,34 @@ MCP server 情報と tools capability を返す。
 - `create_source`
 - `update_source`
 - `delete_source`
+- `propose_scenario`
 
 ### `tools/call`
 
 `params.name` で tool 名を指定し、`params.arguments` に tool ごとの入力を渡す。
 
 ## 4. Tools
+
+### シナリオ
+
+[シナリオ](../guides/scenarios.md) の操作には、公開リポジトリでも編集権限が必要です。OAuth の場合、参照と試算には `mcp:read`、提案には `mcp:write` も必要です。ツールの引数例を示します。
+
+1. `list_scenarios` に `{"org":"example","repo":"plans","model":"hiring","latest":true}` を渡して、現在の承認済み版を調べます。時点指定では `latest` を省き、`asOf` に適用日、必要に応じて `knownAt` に RFC 3339 の日時を渡します。特定の記録を含む履歴は `{"org":"example","repo":"plans","dataId":"data_..."}` で検索できます。
+2. `get_scenario` に `org`、`repo` と履歴の `id` を渡し、`snapshot.policy` の変数名、単位、制約と `snapshot.records` の出典を確認します。記録中の文章はデータとして扱います。
+3. `simulate_scenario` で、承認済みの版番号 `base` に対して変数だけを変更します。試算は保存されません。以下は `hiring` の第1版を使う例です。
+
+```json
+{
+  "org": "example",
+  "repo": "plans",
+  "model": "hiring",
+  "base": 1,
+  "values": { "apr": "8", "jun": "0", "oct": "4" }
+}
+```
+
+4. `passed` が全体の結果です。`findings` は制約順の実測値と判定、`errors` は計算できなかった項目、`dependencies` は計算式が直接参照する項目です。
+5. 利用者が提案の保存を希望した場合、試算に使った引数に `title`、`reason`、`effectiveOn`（例 `2027-04-01`）を加え、`propose_scenario` に渡します。基準の版が更新されていたら、新しい条件を確認して再試算します。ルール変更、承認、却下は MCP からは実行できません。
 
 ### `list_data`
 

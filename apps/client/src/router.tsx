@@ -39,6 +39,7 @@ import { isPendingRecordId } from './lib/pendingRecordId'
 import { LibraryHome } from './components/LibraryHome'
 import { OrganizationOverview } from './components/OrganizationOverview'
 import { RepositoryStrategyView } from './components/RepositoryStrategyView'
+import { RepositoryScenarios } from './components/scenarios/RepositoryScenarios'
 import { RepositoryOverview } from './components/RepositoryOverview'
 import { ApiKeysView } from './components/ApiKeysView'
 import { RepositorySettingsView } from './components/RepositorySettingsView'
@@ -1007,6 +1008,36 @@ function RepositoryPage() {
     />
   }
   return <RepositoryOverview organization={organization} repository={repository} />
+}
+
+const repositoryScenariosRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '$organization/$repository/scenarios',
+  validateSearch: (search: Record<string, unknown>): { revision?: string; dataId?: string } => ({
+    revision: typeof search.revision === 'string' && search.revision ? search.revision : undefined,
+    dataId: typeof search.dataId === 'string' && search.dataId ? search.dataId : undefined,
+  }),
+  component: RepositoryScenariosPage,
+})
+
+function RepositoryScenariosPage() {
+  const { organization, repository } = repositoryScenariosRoute.useParams()
+  const { revision, dataId } = repositoryScenariosRoute.useSearch()
+  const navigate = repositoryScenariosRoute.useNavigate()
+  const { databases } = useWorkspaceDatabases()
+  const operatorId = databases.find(database => database.orgUsername === organization && database.repoUsername === repository)?.operatorId
+  return (
+    <RepositoryScenarios
+      key={`${organization}/${repository}/${operatorId ?? ''}/${dataId ?? ''}`}
+      organization={organization}
+      repository={repository}
+      operatorId={operatorId}
+      dataId={dataId}
+      revision={revision}
+      select={id => { void navigate({ search: { revision: id, dataId } }) }}
+      clearRecord={() => { void navigate({ search: {} }) }}
+    />
+  )
 }
 
 const repositoryStrategyRoute = createRoute({
@@ -2180,6 +2211,7 @@ const routeTree = rootRoute.addChildren([
   organizationRoute,
   repositoryRoute,
   repositoryStrategyRoute,
+  repositoryScenariosRoute,
   repositorySettingsRoute,
   repositoryPropertiesRoute,
   repositoryApiKeysRoute,

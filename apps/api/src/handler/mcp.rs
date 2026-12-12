@@ -51,6 +51,7 @@ use database_manager::domain::{
 use value_object::{LongText, OffsetPage, OffsetPaginator, Text, Url};
 
 mod oauth_resource;
+mod scenarios;
 pub(crate) use oauth_resource::Scopes as OAuthScopes;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
@@ -691,6 +692,16 @@ async fn call_tool(
         return Err(json_rpc_error(-32001, "Insufficient OAuth scope"));
     }
     match params.name.as_str() {
+        "list_scenarios" | "get_scenario" | "simulate_scenario"
+        | "propose_scenario" => {
+            scenarios::run(
+                library_app,
+                auth,
+                &params.name,
+                params.arguments,
+            )
+            .await
+        }
         "get_me" => Ok(tool_text_result(get_me(auth)?)),
         "list_orgs" => {
             let args: PaginationArgs = parse_tool_args(params.arguments)?;
@@ -2554,7 +2565,10 @@ fn initialize_result() -> Value {
 }
 
 fn scoped_tools_list(auth: &McpAuthContext) -> Value {
-    let mut result = tools_list_result(auth.can_use_write_tools());
+    let mut result = tools_for_access(
+        auth.is_authenticated(),
+        auth.can_use_write_tools(),
+    );
     if let Some(tools) = result["tools"].as_array_mut() {
         tools.retain(|tool| {
             auth.allows_tool(tool["name"].as_str().unwrap_or_default())
@@ -2563,7 +2577,12 @@ fn scoped_tools_list(auth: &McpAuthContext) -> Value {
     result
 }
 
+#[cfg(test)]
 fn tools_list_result(is_authenticated: bool) -> Value {
+    tools_for_access(is_authenticated, is_authenticated)
+}
+
+fn tools_for_access(is_authenticated: bool, writes: bool) -> Value {
     let mut tools = vec![
         json!({
             "name": "get_me",
@@ -2706,6 +2725,13 @@ fn tools_list_result(is_authenticated: bool) -> Value {
     ];
 
     if is_authenticated {
+        tools.extend(scenarios::catalog().into_iter().filter(|tool| {
+            writes
+                || is_read_tool(tool["name"].as_str().unwrap_or_default())
+        }));
+    }
+
+    if writes {
         tools.extend([
             json!({
                 "name": "rename_repo",
@@ -2953,6 +2979,8 @@ fn tools_list_result(is_authenticated: bool) -> Value {
 /// without also advertising the shape its handler returns.
 fn output_schema_for_tool(name: &str) -> Value {
     match name {
+        "list_scenarios" | "get_scenario" | "simulate_scenario"
+        | "propose_scenario" => scenarios::output(name),
         "get_me" => schema_object(
             json!({
                 "id": { "type": "string" },
@@ -3294,6 +3322,9 @@ fn is_read_tool(name: &str) -> bool {
     matches!(
         name,
         "get_me"
+            | "list_scenarios"
+            | "get_scenario"
+            | "simulate_scenario"
             | "list_orgs"
             | "get_org"
             | "list_repos"
@@ -3813,6 +3844,10 @@ fn requires_auth_tool(name: &str) -> bool {
     matches!(
         name,
         "get_me"
+            | "list_scenarios"
+            | "get_scenario"
+            | "simulate_scenario"
+            | "propose_scenario"
             | "list_orgs"
             | "search_repos"
             | "create_org"
@@ -4562,6 +4597,9 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect::<Vec<_>>();
         assert!(names.contains(&"get_data"));
+        assert!(names.contains(&"simulate_scenario"));
+        assert!(!names.contains(&"list_share_links"));
+        assert!(!names.contains(&"propose_scenario"));
         assert!(!names.contains(&"create_data"));
         for tool in tools_list_result(true)["tools"].as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
@@ -4635,8 +4673,12 @@ mod tests {
     }
 
     #[test]
-    fn authenticated_tools_list_describes_all_thirty_three_outputs() {
+    fn authenticated_tools_list_describes_all_outputs() {
         let expected = [
+            "list_scenarios",
+            "get_scenario",
+            "simulate_scenario",
+            "propose_scenario",
             "get_me",
             "list_orgs",
             "list_repos",
@@ -4769,6 +4811,11 @@ mod tests {
             "property_count": 1
         });
 
+        let scenario = json!({
+            "summary":{"id":"a","model":"budget","base":1,"kind":"plan","version":null,"title":"A","effectiveOn":"2027-04-01","passed":true},
+            "snapshot":{"policy":{},"inputs":{"cost":"2"},"records":[],
+                "result":{"passed":true,"values":{"cost":"2"},"findings":[{"passed":true,"actual":"2"}],"errors":{},"dependencies":{}}}
+        });
         let representative_results = vec![
             (
                 "get_me",
@@ -4802,6 +4849,13 @@ mod tests {
             ),
             ("search_repos", json!({ "repos": [repo.clone()] })),
             ("get_repo", json!({ "repo": repo.clone() })),
+            ("list_scenarios", json!({"items":[],"next":null})),
+            ("get_scenario", scenario.clone()),
+            (
+                "simulate_scenario",
+                json!({"passed":true,"findings":[],"values":{},"errors":{},"dependencies":{}}),
+            ),
+            ("propose_scenario", scenario.clone()),
             (
                 "list_data",
                 json!({

@@ -40,6 +40,21 @@ jobs:
           node-version: '24.22.1'
       - run: node --test scripts/desktop-release/*.test.mjs
 
+  rust-verus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify decisions and reject faulty variants
+        run: python3 scripts/verus/verify.py --all --self-test --mutations --expected-commit "$GITHUB_SHA"
+      - name: Keep verification results with the revision
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verus-results
+          path: target/verus/*.json
+          retention-days: 7
+
   rust-fmt:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -141,6 +156,7 @@ jobs:
         run: |
           mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u root -e "
             CREATE DATABASE IF NOT EXISTS tachyon_apps_auth;
+            CREATE DATABASE IF NOT EXISTS scenario_test;
             CREATE TABLE IF NOT EXISTS tachyon_apps_auth.tenants (
               id VARCHAR(29) NOT NULL PRIMARY KEY,
               parent_tenant_id VARCHAR(29) NULL
@@ -173,6 +189,7 @@ jobs:
           cargo test -p database-manager --test index_definition_contract -- --ignored --test-threads=1
           NUMERIC_TEST_DATABASE_URL="${DEV_DATABASE_URL}/tachyon_apps_database_manager" cargo test -p database-manager --test numeric_properties -- --ignored
           cargo run -p library-api --bin library_api_migrate dev
+          SCENARIO_TEST_DATABASE_URL="${DEV_DATABASE_URL}/scenario_test" cargo test -p library-api --lib mysql_competing_approvals_preserve_history -- --ignored
           cargo test -p library-api --lib ingredient_catalog_db -- --ignored --test-threads=1
           cargo test -p library-api-preview-migrate --lib preview_migrations_replay_on_empty_mysql -- --ignored --test-threads=1
           cargo test -p library-api --features integration_tests --test ga_crud_regression -- --test-threads=1

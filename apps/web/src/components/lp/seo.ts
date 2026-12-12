@@ -6,17 +6,17 @@ export const landingPages = {
 	ja: {
 		path: '/',
 		locale: 'ja_JP',
-		title: 'Planet Library | 社内ナレッジ管理・ドキュメント共有',
+		title: 'Planet Library | 人とAIが知識をつなぎ、未来を試す',
 		description:
-			'Planet Libraryは、社内Wikiや業務マニュアルをチームで整理・共有できるナレッジ管理ツールです。ドキュメントに出典や関連情報を紐づけ、更新履歴を追いながら、APIやAIツールから再利用できます。',
+			'Planet Library は、人とAIが同じ根拠で考えるためのナレッジ基盤です。文書や数値のつながりをたどり、過去のある時点から複数の案を試して、決めた理由まで残せます。',
 		imageAlt: 'Planet Library — 社内ナレッジ管理・ドキュメント共有',
 	},
 	en: {
 		path: '/en/',
 		locale: 'en_US',
-		title: 'Planet Library | Team Knowledge Base & Document Management',
+		title: 'Planet Library | A shared knowledge base for people and AI',
 		description:
-			'Planet Library is a team knowledge base for sharing internal wikis and procedure guides. Link documents to their sources, track changes, and reuse knowledge through APIs and AI tools.',
+			'Planet Library gives people and AI the same evidence to work from. Connect documents and numbers, revisit a moment in time, and compare plans against the rules that applied then.',
 		imageAlt: 'Planet Library — Team knowledge base and document management',
 	},
 } as const

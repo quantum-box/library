@@ -1,3 +1,7 @@
 [tools]
 node = "24.22.1"
 rust = "nightly-2026-06-04"
+
+[tasks.verus]
+description = "Verify production decision rules and reject the regression mutants"
+run = "python3 scripts/verus/verify.py --all --self-test --mutations"

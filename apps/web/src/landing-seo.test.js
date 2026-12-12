@@ -35,12 +35,15 @@ const env = {
 
 describe('public landing SEO', () => {
   it.each([
-    ['ja', '/', /社内ナレッジ基盤/],
-    ['en', '/en/', /A knowledge base/],
+    ['ja', '/', /知識をつなぎ、/],
+    ['en', '/en/', /Connect the facts/],
   ])('renders %s copy and canonical metadata in the initial HTML', (lang, path, heading) => {
     const { body, head } = renderLanding(lang)
     expect(body).toMatch(heading)
     expect(body).toContain('id="use-cases"')
+    expect(body).toContain('id="capabilities"')
+    expect(body).toContain(lang === 'ja' ? '4月に8人、10月に4人' : '8 in April, 4 in October')
+    expect(body).toContain(lang === 'ja' ? '6,000万円' : '¥60M')
     expect(body).toContain(`hrefLang="${lang === 'ja' ? 'en' : 'ja'}"`)
     expect(head).toContain(`rel="canonical" href="${publicOrigin + path}"`)
     expect(head).toContain(`hreflang="ja" href="${publicOrigin}/"`)

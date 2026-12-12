@@ -19,8 +19,8 @@ export default function LP({ lang }: { lang: LpLanguage }) {
 			<main className='mx-auto max-w-6xl px-4 sm:px-6 lg:px-8'>
 				<Hero lang={lang} />
 				<Features lang={lang} />
-				<UseCases lang={lang} />
 				<Capabilities lang={lang} />
+				<UseCases lang={lang} />
 				<Challenges lang={lang} />
 				<Pricing lang={lang} />
 				<Roadmap lang={lang} />

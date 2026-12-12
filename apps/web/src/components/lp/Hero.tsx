@@ -1,34 +1,34 @@
 import type { LpLanguage } from '@/app/lp'
-import { LIBRARY_APP_URL } from './links'
 import { ArrowRight } from 'lucide-react'
 import { KnowledgeGlobe } from './KnowledgeGlobe'
+import { LIBRARY_APP_URL } from './links'
 import { landingPages } from './seo'
 
 const copy = {
 	en: {
 		badge: 'Private Preview',
-		heading: ['A knowledge base', 'that grows with your team'],
+		heading: ['Connect the facts.', 'Test what comes next.'],
 		primaryCta: 'Get started',
-		secondaryCta: 'See use cases',
+		secondaryCta: 'Compare hiring plans',
 		tocTitle: 'Contents',
 		toc: [
 			{ href: '#features', label: 'Features' },
-			{ href: '#capabilities', label: 'Capabilities' },
-			{ href: '#challenges', label: 'Challenges & answers' },
+			{ href: '#capabilities', label: 'Try a scenario' },
+			{ href: '#challenges', label: 'People & AI' },
 			{ href: '#pricing', label: 'Pricing' },
 			{ href: '#roadmap', label: 'Roadmap' },
 		],
 	},
 	ja: {
 		badge: 'プライベートプレビュー',
-		heading: ['チームとともに育つ、', '社内ナレッジ基盤'],
+		heading: ['知識をつなぎ、', '未来を試す。'],
 		primaryCta: '導入を始める',
-		secondaryCta: '活用例を見る',
+		secondaryCta: '採用計画を試算する',
 		tocTitle: '目次',
 		toc: [
 			{ href: '#features', label: '特徴' },
-			{ href: '#capabilities', label: '提供価値' },
-			{ href: '#challenges', label: '課題と解決' },
+			{ href: '#capabilities', label: '試算デモ' },
+			{ href: '#challenges', label: '人とAIの役割' },
 			{ href: '#pricing', label: '料金' },
 			{ href: '#roadmap', label: 'ロードマップ' },
 		],
@@ -57,12 +57,9 @@ export function Hero({ lang }: { lang: LpLanguage }) {
 						{t.badge}
 					</p>
 					<h1 className='mt-6 font-display text-4xl leading-[1.2] text-slate-900 sm:text-5xl'>
-						{t.heading.map((segment, index) => (
-							<span key={segment} className='inline-block'>
+						{t.heading.map(segment => (
+							<span key={segment} className='block'>
 								{segment}
-								{index < t.heading.length - 1 && lang === 'en'
-									? ' '
-									: ''}
 							</span>
 						))}
 					</h1>
@@ -78,7 +75,7 @@ export function Hero({ lang }: { lang: LpLanguage }) {
 							<ArrowRight className='h-4 w-4' />
 						</a>
 						<a
-							href='#use-cases'
+							href='#capabilities'
 							className='inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 px-6 py-3 text-sm font-medium text-slate-700 transition hover:border-slate-400 hover:text-slate-900'
 						>
 							{t.secondaryCta}

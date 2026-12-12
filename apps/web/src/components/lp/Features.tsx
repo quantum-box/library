@@ -1,123 +1,56 @@
 import type { LpLanguage } from '@/app/lp'
+import { GitBranch, History, Network } from 'lucide-react'
 import { SectionHeader } from './SectionHeader'
 
-const featureOrder = [
-	'api',
-	'linking',
-	'version',
-	'contributors',
-	'blocks',
-	'traceability',
-] as const
-
-type FeatureKey = (typeof featureOrder)[number]
-
-type FeatureCopy = {
-	title: string
-	description: string
-	badge: string
-}
-
-const copy: Record<
-	LpLanguage,
-	{
-		eyebrow: string
-		title: string
-		subtitle: string
-		features: Record<FeatureKey, FeatureCopy>
-	}
-> = {
-	en: {
-		eyebrow: 'Features',
-		title: 'API-first knowledge infrastructure for product teams',
-		subtitle:
-			'Standardize how knowledge travels across your organization with services built for real-time updates, compliance, and reuse.',
-		features: {
-			api: {
-				title: 'API-native publishing',
-				description:
-					'Expose every content type through typed APIs ready for automation.',
-				badge: 'Public SDK',
-			},
-			linking: {
-				title: 'Contextual linking',
-				description:
-					'Connect entries with bidirectional references and graph navigation.',
-				badge: 'Graph View',
-			},
-			version: {
-				title: 'Version-aware workflows',
-				description:
-					'Ship confidently with diffable histories and automated approvals.',
-				badge: 'Smart Review',
-			},
-			contributors: {
-				title: 'Contributor visibility',
-				description:
-					'Understand authorship, expertise, and impact with unified profiles.',
-				badge: 'Identity Layer',
-			},
-			blocks: {
-				title: 'Reusable knowledge blocks',
-				description:
-					'Compose experiences from modular content synced across channels.',
-				badge: 'Composable UI',
-			},
-			traceability: {
-				title: 'Source of record',
-				description:
-					'Prove every statement with evidence and audit-ready metadata.',
-				badge: 'Traceability',
-			},
-		},
-	},
+const copy = {
 	ja: {
 		eyebrow: '特徴',
-		title: 'プロダクトチームのための API ファーストなナレッジ基盤',
-		subtitle:
-			'リアルタイム更新・コンプライアンス・再利用性を前提としたサービスで、組織内の知識の流れを標準化します。',
-		features: {
-			api: {
-				title: 'API ネイティブな公開',
-				description:
-					'すべてのコンテンツ型を型付き API として公開し、自動化に備えます。',
-				badge: 'Public SDK',
+		title: '人とAIが共有する、構造化された世界モデル',
+		lead: '一つの数字にも、出典と有効な期間があります。Library では、事実のつながりと時間の流れを一緒に記録します。',
+		items: [
+			{
+				icon: Network,
+				title: '横にたどる',
+				body: '採用予算から月額費用の出典へ。数字を変えると、どの計算や条件に影響するかをたどれます。',
 			},
-			linking: {
-				title: '文脈をつなぐリンク',
-				description:
-					'双方向リファレンスとグラフビューで関連情報を一目で把握します。',
-				badge: 'Graph View',
+			{
+				icon: History,
+				title: '時間をさかのぼる',
+				body: '出張規程と関連する申請書を一つの版にまとめます。改訂後も、出張した日に有効だった版を開けます。',
 			},
-			version: {
-				title: 'バージョン対応ワークフロー',
-				description: '差分と承認を自動化し、安心して継続的にリリースできます。',
-				badge: 'Smart Review',
+			{
+				icon: GitBranch,
+				title: '未来を分岐させる',
+				body: '同じ版から「もし入社を2か月遅らせたら」を試算。元のデータを保ったまま、別の案と結果を比べられます。',
 			},
-			contributors: {
-				title: '貢献者の可視化',
-				description: '誰が何を編集したかを一元管理し、適切な評価につなげます。',
-				badge: 'Identity Layer',
+		],
+	},
+	en: {
+		eyebrow: 'Features',
+		title: 'A shared model of the world for people and AI',
+		lead: 'Every number has a source and a period when it applies. Library keeps those connections and their history together.',
+		items: [
+			{
+				icon: Network,
+				title: 'Follow the connections',
+				body: 'Trace a hiring budget to the source of a monthly cost. See which calculations and checks depend on that figure.',
 			},
-			blocks: {
-				title: '再利用できるナレッジブロック',
-				description:
-					'モジュール化したコンテンツをウェブやアプリへ同期配信します。',
-				badge: 'Composable UI',
+			{
+				icon: History,
+				title: 'Go back in time',
+				body: 'Save a travel policy and its claim form in one revision. After an update, open the version that applied on the day of the trip.',
 			},
-			traceability: {
-				title: '信頼を裏付ける証跡',
-				description:
-					'すべての記述に根拠を紐づけ、監査可能なメタデータを保持します。',
-				badge: 'Traceability',
+			{
+				icon: GitBranch,
+				title: 'Try another future',
+				body: 'What if the new hires start two months later? Compare alternatives from the same version while keeping the original records intact.',
 			},
-		},
+		],
 	},
 }
 
 export function Features({ lang }: { lang: LpLanguage }) {
 	const t = copy[lang]
-
 	return (
 		<section
 			id='features'
@@ -127,34 +60,20 @@ export function Features({ lang }: { lang: LpLanguage }) {
 				chapter='01'
 				eyebrow={t.eyebrow}
 				title={t.title}
-				lead={t.subtitle}
+				lead={t.lead}
 			/>
-
-			<div className='mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3'>
-				{featureOrder.map((key, index) => {
-					const details = t.features[key]
-					return (
-						<div
-							key={key}
-							className='rounded-lg border border-slate-200 bg-white p-6 transition-colors hover:border-blue-300'
-						>
-							<div className='flex items-baseline justify-between gap-4'>
-								<span className='font-mono text-sm text-blue-700'>
-									1.{index + 1}
-								</span>
-								<span className='font-mono text-[11px] uppercase tracking-wide text-slate-400'>
-									{details.badge}
-								</span>
-							</div>
-							<h3 className='mt-4 text-base font-semibold text-slate-900'>
-								{details.title}
-							</h3>
-							<p className='mt-2 text-sm leading-relaxed text-slate-600'>
-								{details.description}
-							</p>
-						</div>
-					)
-				})}
+			<div className='mt-10 grid gap-y-8 sm:grid-cols-3 sm:divide-x sm:divide-slate-200'>
+				{t.items.map(({ icon: Icon, title, body }) => (
+					<div key={title} className='sm:px-7 sm:first:pl-0 sm:last:pr-0'>
+						<Icon
+							className='h-6 w-6 text-blue-700'
+							strokeWidth={1.6}
+							aria-hidden
+						/>
+						<h3 className='mt-4 font-semibold text-slate-900'>{title}</h3>
+						<p className='mt-2 text-sm leading-7 text-slate-600'>{body}</p>
+					</div>
+				))}
 			</div>
 		</section>
 	)

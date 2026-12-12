@@ -1,7 +1,11 @@
 import type { LpLanguage } from '@/app/lp'
-import { LIBRARY_APP_URL, LIBRARY_MCP_GUIDE_URL, LIBRARY_USER_GUIDE_URL } from './links'
 import { ArrowRight, ExternalLink } from 'lucide-react'
 import { PlanetMark } from './PlanetMark'
+import {
+	LIBRARY_APP_URL,
+	LIBRARY_MCP_GUIDE_URL,
+	LIBRARY_USER_GUIDE_URL,
+} from './links'
 
 type FooterLink = {
 	label: string
@@ -28,7 +32,7 @@ const copy: Record<LpLanguage, FooterContent> = {
 	en: {
 		primaryHeading: 'Bring humanity’s knowledge to everyone',
 		primaryBody:
-			'Library is built by Quantum Box, Inc. to make trusted knowledge programmable. We pair public infrastructure with sustainable operations.',
+			'Quantum Box builds Planet Library so people and AI can work from shared evidence and leave a clear record of how each decision was made.',
 		primaryCta: 'Start with Library',
 		secondaryCta: 'Talk to Quantum Box',
 		columnLibraryTitle: 'Contents',
@@ -36,8 +40,8 @@ const copy: Record<LpLanguage, FooterContent> = {
 		columnQuantumTitle: 'Quantum Box',
 		chapters: [
 			{ label: 'Features', href: '#features' },
-			{ label: 'Capabilities', href: '#capabilities' },
-			{ label: 'Challenges', href: '#challenges' },
+			{ label: 'Try a scenario', href: '#capabilities' },
+			{ label: 'People & AI', href: '#challenges' },
 			{ label: 'Pricing', href: '#pricing' },
 			{ label: 'Roadmap', href: '#roadmap' },
 		],
@@ -65,7 +69,7 @@ const copy: Record<LpLanguage, FooterContent> = {
 	ja: {
 		primaryHeading: '人類の知を、すべての人へ',
 		primaryBody:
-			'Library は Quantum Box, Inc. が提供するナレッジオペレーティングシステムです。公共性と持続性を両立させながら、信頼できる知識をプログラム可能にします。',
+			'Quantum Box がつくる Planet Library は、人とAIが同じ根拠を参照し、判断の過程を次の人に引き継げる世界を目指します。',
 		primaryCta: '導入を始める',
 		secondaryCta: 'Quantum Box に相談する',
 		columnLibraryTitle: '目次',
@@ -73,8 +77,8 @@ const copy: Record<LpLanguage, FooterContent> = {
 		columnQuantumTitle: 'Quantum Box',
 		chapters: [
 			{ label: '特徴', href: '#features' },
-			{ label: '提供価値', href: '#capabilities' },
-			{ label: '課題と解決', href: '#challenges' },
+			{ label: '試算デモ', href: '#capabilities' },
+			{ label: '人とAIの役割', href: '#challenges' },
 			{ label: '料金', href: '#pricing' },
 			{ label: 'ロードマップ', href: '#roadmap' },
 		],
@@ -95,7 +99,10 @@ const copy: Record<LpLanguage, FooterContent> = {
 		footerLinks: [
 			{ label: '利用規約', href: 'https://quantum-box.com/terms' },
 			{ label: 'プライバシー', href: 'https://quantum-box.com/privacy' },
-			{ label: '特定商取引法に基づく表記', href: 'https://quantum-box.com/legal' },
+			{
+				label: '特定商取引法に基づく表記',
+				href: 'https://quantum-box.com/legal',
+			},
 			{ label: 'セキュリティ', href: 'https://quantum-box.com/security' },
 		],
 	},
@@ -116,11 +123,43 @@ export function Footer({ lang }: { lang: LpLanguage }) {
 						className='pointer-events-none absolute inset-x-0 bottom-0 h-52 w-full'
 						fill='none'
 					>
-						<circle cx='600' cy='680' r='430' stroke='white' strokeOpacity='0.14' />
-						<circle cx='600' cy='680' r='505' stroke='white' strokeOpacity='0.09' />
-						<circle cx='600' cy='680' r='585' stroke='white' strokeOpacity='0.05' />
-						<ellipse cx='600' cy='680' rx='180' ry='430' stroke='white' strokeOpacity='0.08' />
-						<ellipse cx='600' cy='680' rx='330' ry='430' stroke='white' strokeOpacity='0.06' />
+						<circle
+							cx='600'
+							cy='680'
+							r='430'
+							stroke='white'
+							strokeOpacity='0.14'
+						/>
+						<circle
+							cx='600'
+							cy='680'
+							r='505'
+							stroke='white'
+							strokeOpacity='0.09'
+						/>
+						<circle
+							cx='600'
+							cy='680'
+							r='585'
+							stroke='white'
+							strokeOpacity='0.05'
+						/>
+						<ellipse
+							cx='600'
+							cy='680'
+							rx='180'
+							ry='430'
+							stroke='white'
+							strokeOpacity='0.08'
+						/>
+						<ellipse
+							cx='600'
+							cy='680'
+							rx='330'
+							ry='430'
+							stroke='white'
+							strokeOpacity='0.06'
+						/>
 						{/* Rotating meridian: rx sweep = 2D projection of a turning globe */}
 						<ellipse
 							cx='600'
@@ -285,8 +324,14 @@ export function Footer({ lang }: { lang: LpLanguage }) {
 								<a
 									key={link.href}
 									href={link.href}
-									target={link.href.startsWith('https://') ? '_blank' : undefined}
-									rel={link.href.startsWith('https://') ? 'noopener noreferrer' : undefined}
+									target={
+										link.href.startsWith('https://') ? '_blank' : undefined
+									}
+									rel={
+										link.href.startsWith('https://')
+											? 'noopener noreferrer'
+											: undefined
+									}
 									className='transition-colors hover:text-slate-600'
 								>
 									{link.label}

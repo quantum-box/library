@@ -4,7 +4,7 @@ import { SectionHeader } from './SectionHeader'
 const roadmapOrder = [
 	{ key: 'api', tone: 'now' },
 	{ key: 'billing', tone: 'beta' },
-	{ key: 'version', tone: 'planned' },
+	{ key: 'version', tone: 'beta' },
 	{ key: 'global', tone: 'planned' },
 	{ key: 'security', tone: 'planned' },
 	{ key: 'extensibility', tone: 'planned' },
@@ -41,9 +41,9 @@ const copy: Record<
 > = {
 	en: {
 		eyebrow: 'Roadmap',
-		title: 'A roadmap built with customers',
+		title: 'Where the shared model goes next',
 		subtitle:
-			'We prioritize resilient APIs, governance, and integrations that keep Library operating as your long-term knowledge OS.',
+			'Our goal is to keep a decision connected to the facts and rules that shaped it, even when those change.',
 		items: {
 			api: {
 				stage: 'Available now',
@@ -58,16 +58,16 @@ const copy: Record<
 					'RC and RU meters, plan management, and workspace cost controls with alerting and exports.',
 			},
 			version: {
-				stage: 'Q4 2025',
-				title: 'Version-aware releases',
+				stage: 'Preview',
+				title: 'Scenarios and decisions',
 				description:
-					'Branch previews, merge policies, and programmable release hooks for continuous documentation delivery.',
+					'Compare alternatives from a saved revision and review the evidence and checks before approval.',
 			},
 			global: {
-				stage: 'Q1 2026',
-				title: 'Global expansion',
+				stage: 'Planned',
+				title: 'Connected histories across repositories',
 				description:
-					'Multi-language authoring workflows, locale fallbacks, and regional data residency.',
+					'Follow references across repositories and see which other decisions a revision could affect.',
 			},
 			security: {
 				stage: 'Planned',
@@ -85,9 +85,9 @@ const copy: Record<
 	},
 	ja: {
 		eyebrow: 'ロードマップ',
-		title: 'お客さまと共に描くロードマップ',
+		title: '判断の根拠を、次の判断へ',
 		subtitle:
-			'堅牢な API とガバナンス、そして統合性を最優先に、Library を長期的なナレッジ OS として進化させていきます。',
+			'事実やルールが変わっても、どの判断が何を根拠にしていたかをたどれる世界を目指します。',
 		items: {
 			api: {
 				stage: '提供中',
@@ -102,16 +102,16 @@ const copy: Record<
 					'RC / RU 計測とプラン管理、ワークスペース単位のコスト管理をアラート・エクスポート付きで提供します。',
 			},
 			version: {
-				stage: '2025年 第4四半期',
-				title: 'バージョン対応リリース',
+				stage: 'プレビュー',
+				title: 'シナリオの比較と承認',
 				description:
-					'ブランチプレビュー、マージポリシー、リリースフックを備えた継続的ドキュメント配信を実現します。',
+					'同じ版から複数の案を試算し、条件の判定と根拠を確認して採用する案を決めます。',
 			},
 			global: {
-				stage: '2026年 第1四半期',
-				title: 'グローバル展開',
+				stage: '計画中',
+				title: 'リポジトリを横断する履歴',
 				description:
-					'多言語の執筆ワークフロー、ロケールフォールバック、リージョナルデータ保持に対応します。',
+					'リポジトリをまたいで参照をたどり、一つの改訂がどの判断に影響するか確認できるようにします。',
 			},
 			security: {
 				stage: '計画中',
