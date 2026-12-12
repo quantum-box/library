@@ -89,4 +89,14 @@ describe('tableLayout', () => {
     // Nothing to reset leaves the same object, so the table does not re-render.
     expect(resetTableLayout(emptyTableLayout)).toBe(emptyTableLayout)
   })
+  it('isolates custom-view sorting and widths from the existing repository preference', () => {
+    const original = { ...emptyTableLayout, widths: { name: 314 }, hidden: ['a'] }
+    const copy = { ...emptyTableLayout, sort: { id: 'name', desc: true }, hierarchy: true }
+    saveTableLayout('acme', 'docs', original)
+    saveTableLayout('acme', 'docs', copy, 'acme/docs:table:v2')
+    expect(loadTableLayout('Acme', 'Docs')).toEqual(original)
+    expect(loadTableLayout('acme', 'docs', 'acme/docs:table:v2')).toEqual(copy)
+    expect(loadTableLayout('acme', 'docs', 'acme/docs:table:v3')).toEqual(emptyTableLayout)
+  })
+
 })

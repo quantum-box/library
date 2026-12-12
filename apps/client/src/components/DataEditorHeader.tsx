@@ -13,6 +13,7 @@ export function DataEditorHeader({
   ancestors,
   onBack,
   onOpenData,
+  sideActions,
   children,
 }: {
   organization: ReactNode
@@ -22,6 +23,7 @@ export function DataEditorHeader({
   ancestors: readonly Pick<LibraryDataItem, 'id' | 'name'>[]
   onBack: () => void
   onOpenData?: (id: string) => void | Promise<void>
+  sideActions?: ReactNode
   children?: ReactNode
 }) {
   const { t } = useI18n()
@@ -30,6 +32,15 @@ export function DataEditorHeader({
     const location = locationRef.current
     if (location && ancestors.length) location.scrollLeft = location.scrollWidth
   }, [ancestors, item.name])
+
+  if (sideActions) {
+    return (
+      <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 border-b border-border px-3">
+        {sideActions}
+        {children}
+      </header>
+    )
+  }
 
   return (
     <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">

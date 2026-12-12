@@ -830,6 +830,46 @@
   font-size: 1.35rem;
 }
 
+.record-body-page .bn-default-styles {
+  font-family: var(--nui-font-sans);
+  font-size: 1rem;
+}
+
+.record-body-page .bn-block-content[data-content-type="checkListItem"] > div:has(> input),
+.record-body-page .bn-block-content[data-content-type="checkListItem"] > div > input {
+  height: 1.7em;
+}
+
+.record-body-page .bn-block-content[data-content-type="checkListItem"] > div > input {
+  width: 1rem;
+  margin-inline: 0 0.5rem;
+  accent-color: var(--color-indigo-500);
+}
+
+.record-body-page .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  color: var(--text-secondary);
+}
+
+/* BlockNote reads --level on the content wrapper. Level one usually omits
+   data-level, while levels two and three set it explicitly. */
+.record-body-page .bn-block-content[data-content-type="heading"]:is(:not([data-level]), [data-level="1"]) {
+  --level: 1.75rem;
+  font-size: var(--level);
+  line-height: 1.35;
+}
+
+.record-body-page .bn-block-content[data-content-type="heading"][data-level="2"] {
+  --level: 1.45rem;
+  font-size: var(--level);
+  line-height: 1.4;
+}
+
+.record-body-page .bn-block-content[data-content-type="heading"][data-level="3"] {
+  --level: 1.2rem;
+  font-size: var(--level);
+  line-height: 1.45;
+}
+
 .bn-toolbar,
 .bn-menu-dropdown,
 .bn-select,

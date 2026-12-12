@@ -140,8 +140,12 @@ function parseJson<T>(value: string | undefined, fallback: T): T {
 }
 
 function normalizeFilters(value: Partial<DatabaseViewFilters> | undefined): DatabaseViewFilters {
+  const entries = Object.entries(value?.options ?? {})
+    .filter(([, id]) => typeof id === 'string' && id)
+    .sort(([a], [b]) => a.localeCompare(b))
   return {
     search: typeof value?.search === 'string' ? value.search : '',
+    ...(entries.length ? { options: Object.fromEntries(entries) } : {}),
     status: value?.status,
     priority: value?.priority,
     assignee: value?.assignee,
@@ -166,7 +170,11 @@ function defaultVisibleProperties(type: DatabaseViewType): RecordPropertyKey[] {
 function normalizeTimeline(
   value: Partial<DatabaseViewTimelineSettings> | undefined
 ): DatabaseViewTimelineSettings {
+  const start = typeof value?.startPropertyId === 'string' && value.startPropertyId
+  const end = typeof value?.endPropertyId === 'string' && value.endPropertyId
   return {
+    ...(start ? { startPropertyId: start } : {}),
+    ...(start && end && end !== start ? { endPropertyId: end } : {}),
     startField: isTimelineDateField(value?.startField)
       ? value.startField
       : DEFAULT_TIMELINE.startField,
@@ -206,6 +214,10 @@ export function normalizeDatabaseView(input: DatabaseViewInput): DatabaseViewDef
     visibleProperties: normalizeVisibleProperties(input.visibleProperties, type),
     board: {
       compact: Boolean(input.board?.compact),
+      ...(typeof input.board?.showEmpty === 'boolean' ? { showEmpty: input.board.showEmpty } : {}),
+      ...(typeof input.board?.groupPropertyId === 'string' && input.board.groupPropertyId
+        ? { groupPropertyId: input.board.groupPropertyId }
+        : {}),
     },
     timeline: normalizeTimeline(input.timeline),
     workflowCanvasKey:
@@ -271,6 +283,11 @@ function includesText(value: string, search: string) {
   return value.toLowerCase().includes(search)
 }
 
+export function recordFilterCount(filters: DatabaseViewFilters) {
+  return [filters.status, filters.priority, filters.assignee, filters.project].filter(Boolean).length +
+    filters.labels.length
+}
+
 export function filterRecordsForDatabaseView(
   records: DatabaseRecord[],
   view: DatabaseViewDefinition
@@ -329,7 +346,7 @@ export function sortRecordsForDatabaseView(
   })
 }
 
-const DATABASE_VIEW_TYPES: DatabaseViewType[] = ['table', 'board', 'workflow', 'timeline']
+const DATABASE_VIEW_TYPES: DatabaseViewType[] = ['table', 'list', 'board', 'workflow', 'timeline']
 
 export function isDatabaseViewType(value: string | undefined): value is DatabaseViewType {
   return DATABASE_VIEW_TYPES.includes(value as DatabaseViewType)
@@ -385,7 +402,9 @@ export function createNewDatabaseView(
   return normalizeDatabaseView({
     id,
     databaseId,
-    name: name || (type === 'workflow' ? t('viewTabs.workflow') : `New ${type[0].toUpperCase()}${type.slice(1)}`),
+    name: name || (type === 'workflow' || type === 'list'
+      ? t(`viewTabs.${type}`)
+      : t('viewTabs.newNamed', { type: t(`viewTabs.${type}`) })),
     type,
     filters: { ...DEFAULT_FILTERS },
     sorting: null,

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { DatabaseRecord } from '../../data/mock'
 import {
   DAY_MS,
+  MAX_DAY,
+  MIN_DAY,
   MIN_BAR_WIDTH,
   PX_PER_DAY,
   barOffset,
@@ -123,6 +125,18 @@ describe('timeline layout', () => {
     expect(todayOffset(layout, Date.UTC(2026, 2, 3))).toBeNull()
   })
 
+  it('shows a bounded time axis for the first schedule in an empty date column', () => {
+    for (const focusDay of [MIN_DAY, Date.UTC(2026, 11, 12), MAX_DAY]) {
+      for (const scale of ['day', 'week', 'month'] as const) {
+        const layout = buildTimelineLayout([], { ...DAY, scale }, { dates: new Map(), focusDay })
+        expect(layout.buckets.length).toBeGreaterThan(1)
+        expect(layout.rangeStart).toBeGreaterThanOrEqual(MIN_DAY)
+        expect(layout.rangeEnd).toBeLessThanOrEqual(MAX_DAY + DAY_MS)
+        expect(todayOffset(layout, focusDay)).not.toBeNull()
+      }
+    }
+  })
+
   it('places the today marker only while today is on the axis', () => {
     const layout = buildTimelineLayout(
       [record('1', '2026-03-03T00:00:00.000Z', '2026-03-06T00:00:00.000Z')],
@@ -132,4 +146,19 @@ describe('timeline layout', () => {
     expect(todayOffset(layout, Date.UTC(2026, 2, 5) + DAY_MS / 2)).toBe(2 * PX_PER_DAY.day)
     expect(todayOffset(layout, Date.UTC(2026, 2, 7))).toBeNull()
   })
+  it('keeps very distant records reachable without allocating the intervening centuries', () => {
+    const records = [
+      record('a', '2000-01-02', '2000-01-03'),
+      record('b', '9500-12-10', '9500-12-14'),
+    ]
+    for (const scale of ['day', 'week', 'month'] as const) {
+      const layout = buildTimelineLayout(records, { ...DAY, scale }, { focusDay: Date.UTC(9500, 11, 10) })
+      expect(layout.rows.map((row) => row.record.id)).toEqual(['a', 'b'])
+      expect(layout.buckets.length).toBeLessThan(210)
+      expect(barOffset(layout.rows[0], layout)).toBeLessThan(0)
+      expect(barOffset(layout.rows[1], layout)).toBeGreaterThan(0)
+      expect(barOffset(layout.rows[1], layout)).toBeLessThan(layout.width)
+    }
+  })
+
 })

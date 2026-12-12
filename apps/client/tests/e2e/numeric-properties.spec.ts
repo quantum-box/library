@@ -11,6 +11,7 @@ test('decimal and quantity editing preserve exact values after reload', async ({
   const quantity = await create('amount', 'QUANTITY', { decimal: { precision: 28, scale: 12 }, allowed_units: ['g','kg'], default_unit: 'g', unit_version: 1 })
   await page.request.post(`${api}/v1/graphql`, { data: { query: 'mutation LibraryClientUpdateData { updateData { id } }', variables: { input: { orgUsername: 'quantum-box', repoUsername: 'photon-core', dataId: 'seed-data-201', dataName: 'Prepare release notes', propertyData: [{ propertyId: decimal, value: { decimal: '0.100000000001' } }, { propertyId: quantity, value: { quantity: '{"value":"1.5","unit":"kg"}' } }] } } } })
   await page.goto('/quantum-box/photon-core/data/seed-data-201')
+  await page.getByTestId('data-page-toggle-properties').click()
   const decimalCell = page.getByTestId(`library-editable-cell-${decimal}`)
   await expect(decimalCell).toHaveText('0.100000000001')
   await decimalCell.click()
