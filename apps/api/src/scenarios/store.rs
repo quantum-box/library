@@ -7,6 +7,27 @@ use verified_scenario::next_version;
 const PAGE: usize = 50;
 const MAX_SNAPSHOT: usize = 2 * 1024 * 1024;
 
+fn scenario_rows(
+    scope: &Scope,
+    include_snapshot: bool,
+) -> QueryBuilder<'_, MySql> {
+    // MySQL reports utf8mb4_bin columns as binary to SQLx. Cast only the
+    // returned text so comparisons and indexes still use the original key.
+    let mut sql = QueryBuilder::new(
+        "SELECT sequence_id, id, CAST(model AS CHAR CHARACTER SET utf8mb4) AS model,
+         base, kind, title, reason, effective_on, created_by, created_at, passed,
+         version, reviewed_by, reviewed_at, review_note",
+    );
+    if include_snapshot {
+        sql.push(", snapshot");
+    }
+    sql.push(" FROM repository_scenarios WHERE repo_id = ")
+        .push_bind(scope.id())
+        .push(" AND org_id = ")
+        .push_bind(scope.tenant());
+    sql
+}
+
 fn valid_date(date: NaiveDate) -> Result<()> {
     if !(1000..=9999).contains(&date.year()) {
         return Err(Error::invalid(
@@ -57,13 +78,7 @@ impl Store {
                 "Use a model with either a version or a date",
             ));
         }
-        let mut sql = QueryBuilder::<MySql>::new(
-            "SELECT sequence_id, id, model, base, kind, title, reason, effective_on,
-             created_by, created_at, passed, version, reviewed_by, reviewed_at, review_note
-             FROM repository_scenarios WHERE repo_id = ");
-        sql.push_bind(scope.id())
-            .push(" AND org_id = ")
-            .push_bind(scope.tenant());
+        let mut sql = scenario_rows(scope, false);
         if let Some(model) = query.model {
             valid_key(&model)?;
             sql.push(" AND model = ").push_bind(model);
@@ -108,9 +123,12 @@ impl Store {
     }
 
     pub async fn get(&self, scope: &Scope, id: &str) -> Result<Scenario> {
-        sqlx::query_as("SELECT * FROM repository_scenarios WHERE repo_id = ? AND org_id = ? AND id = ?")
-            .bind(scope.id()).bind(scope.tenant()).bind(id)
-            .fetch_optional(self.pool.as_ref()).await?
+        scenario_rows(scope, true)
+            .push(" AND id = ")
+            .push_bind(id)
+            .build_query_as()
+            .fetch_optional(self.pool.as_ref())
+            .await?
             .ok_or_else(|| Error::not_found("Scenario not found"))
     }
 
@@ -121,17 +139,15 @@ impl Store {
         version: u64,
     ) -> Result<Scenario> {
         valid_key(model)?;
-        sqlx::query_as(
-            "SELECT * FROM repository_scenarios
-            WHERE repo_id = ? AND org_id = ? AND model = ? AND version = ?",
-        )
-        .bind(scope.id())
-        .bind(scope.tenant())
-        .bind(model)
-        .bind(version)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .ok_or_else(|| Error::not_found("Base revision not found"))
+        scenario_rows(scope, true)
+            .push(" AND model = ")
+            .push_bind(model)
+            .push(" AND version = ")
+            .push_bind(version)
+            .build_query_as()
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| Error::not_found("Base revision not found"))
     }
 
     pub async fn simulate(

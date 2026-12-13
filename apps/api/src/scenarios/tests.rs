@@ -265,6 +265,10 @@ async fn mysql_competing_approvals_preserve_history() -> anyhow::Result<()>
     assert!(store.propose(&agent, hiring()).await.is_err());
     let initial = store.propose(&editor, hiring()).await?;
     let id = &initial.summary.id;
+    assert_eq!(initial.summary.model, "hiring");
+    let history = store.list(&editor, History::default()).await?;
+    assert_eq!(history.items.len(), 1);
+    assert_eq!(history.items[0].model, initial.summary.model);
     // A differently cased key must not find another model's history.
     let other = store
         .list(
