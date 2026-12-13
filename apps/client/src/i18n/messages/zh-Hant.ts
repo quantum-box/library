@@ -2,6 +2,9 @@ import type { LocaleMessages } from '../translate'
 
 /** Traditional Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHant: LocaleMessages = {
+  "scenario.staffing": "每月在職人數",
+  "scenario.walkthrough": "先選擇「{plan}」，再勾選「{condition}」。哪個方案能按時補足人力，又不超出預算？",
+  "scenario.startInRepo": "若要使用自己的條件試算，請在有編輯權限的儲存庫中開啟「{tab}」，選擇「{action}」。",
   "scenario.example": "招募計畫範例 · 試算不會儲存",
   "scenario.question": "如何在 {budget} 的預算內招募 {count} 人？",
   "scenario.exampleHelp": "每人每月費用為 {salary}。選擇不同的到職時間，比較 4 月至隔年 3 月的費用。",

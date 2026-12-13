@@ -2,6 +2,9 @@ import type { LocaleMessages } from '../translate'
 
 /** German catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const de: LocaleMessages = {
+  "scenario.staffing": "Beschäftigte pro Monat",
+  "scenario.walkthrough": "Wählen Sie „{plan}“ und aktivieren Sie dann „{condition}“. Bei welchem Plan ist das Team rechtzeitig da, ohne das Budget zu überschreiten?",
+  "scenario.startInRepo": "Für eigene Zahlen öffnen Sie „{tab}“ in einem Repository mit Bearbeitungsrechten und wählen „{action}“.",
   "scenario.example": "Beispiel für die Personalplanung · Ohne Speichern testen",
   "scenario.question": "Wann können wir mit {budget} Budget {count} Personen einstellen?",
   "scenario.exampleHelp": "Jede Person kostet {salary} im Monat. Wählen Sie die Eintrittstermine und vergleichen Sie die Kosten von April bis März.",

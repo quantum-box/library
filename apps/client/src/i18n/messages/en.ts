@@ -13,6 +13,9 @@
  * `src/i18n/catalogs.test.ts` fails until the translations catch up.
  */
 export const en = {
+  "scenario.staffing": "Staff per month",
+  "scenario.walkthrough": "Choose “{plan}”, then switch on “{condition}”. Which plan gets people in place on time and stays within budget?",
+  "scenario.startInRepo": "To try your own numbers, open “{tab}” in a repository you can edit and choose “{action}”.",
   "scenario.example": "Sample hiring plans · Try without saving",
   "scenario.question": "When can we hire {count} people on a {budget} budget?",
   "scenario.exampleHelp": "Each hire costs {salary} per month. Choose a start date plan to compare costs from April through March.",

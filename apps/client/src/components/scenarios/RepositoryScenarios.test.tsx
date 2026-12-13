@@ -223,12 +223,23 @@ describe('repository scenario review', () => {
     mount()
     await screen.findByRole('heading', { name: 'Draft for April' })
     api.list.mockRejectedValue(new ScenarioError(403, 'Denied'))
-    api.get.mockRejectedValue(new ScenarioError(403, 'Denied'))
+    api.get.mockClear()
     click('Refresh')
     await screen.findByRole('alert')
     expect(screen.queryByText('Draft for April')).toBeNull()
     expect(screen.queryByText('Hiring round')).toBeNull()
     expect(screen.getByRole('button', { name: 'New model' })).toBeDisabled()
+    expect(api.get).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: /Try without saving/ })).toHaveAttribute('href', '/scenarios')
+  })
+
+  it('reloads the selected revision after a successful refresh', async () => {
+    mount()
+    await screen.findByRole('heading', { name: 'Draft for April' })
+    api.get.mockResolvedValueOnce(example({ title: 'Revised dates' }))
+    click('Refresh')
+    await screen.findByRole('heading', { name: 'Revised dates' })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('looks up the current record and includes it in the first collection', async () => {

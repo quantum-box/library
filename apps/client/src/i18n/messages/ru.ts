@@ -5,6 +5,9 @@ import type { LocaleMessages } from '../translate'
  * and `many` plural categories Russian needs and English has no form for.
  */
 export const ru: LocaleMessages = {
+  "scenario.staffing": "Численность команды по месяцам",
+  "scenario.walkthrough": "Выберите «{plan}» и включите «{condition}». Какой план позволит собрать команду вовремя и уложиться в бюджет?",
+  "scenario.startInRepo": "Чтобы проверить свои расчёты, откройте «{tab}» в репозитории с правами на редактирование и выберите «{action}».",
   "scenario.example": "Пример найма · Попробуйте без сохранения",
   "scenario.question": "Когда нанять {count} человек при бюджете {budget}?",
   "scenario.exampleHelp": "Один сотрудник обходится в {salary} в месяц. Выберите сроки выхода на работу и сравните расходы с апреля по март.",

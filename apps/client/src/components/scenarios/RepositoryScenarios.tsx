@@ -127,7 +127,7 @@ export function RepositoryScenarios({
         }
       })
     return () => controller.abort()
-  }, [api, id, refresh, t, authorized])
+  }, [api, id, t, authorized])
 
   const open = (key: string) => {
     setMode({ type: 'view' })
@@ -147,7 +147,10 @@ export function RepositoryScenarios({
   const reload = () => {
     setError('')
     setLookup('')
+    // Wait for the new history response before requesting private revision details again.
+    setHistory(undefined)
     setData(undefined)
+    setMode({ type: 'view' })
     setRefresh((value) => value + 1)
   }
   const update = (result: Scenario) => {
@@ -225,6 +228,9 @@ export function RepositoryScenarios({
       {error && (
         <div className="p-4">
           <Warning>{error}</Warning>
+          {!history && !dataId && !revision && (
+            <a className={`${link} mt-2`} href="/scenarios">{t('scenario.example')}</a>
+          )}
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col overflow-auto lg:flex-row lg:overflow-hidden">

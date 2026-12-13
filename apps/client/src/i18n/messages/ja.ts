@@ -5,6 +5,9 @@ import type { LocaleMessages } from '../translate'
  * text differs. `src/i18n/catalogs.test.ts` fails if the two drift apart.
  */
 export const ja: LocaleMessages = {
+  "scenario.staffing": "月ごとの在籍人数",
+  "scenario.walkthrough": "「{plan}」を選んでから「{condition}」を追加してみてください。どの案なら、予算内で必要な時期に人がそろいますか？",
+  "scenario.startInRepo": "自分の条件で試すには、編集できるリポジトリで「{tab}」を開き、「{action}」を選びます。",
   "scenario.example": "採用計画の例 · 保存せずに試す",
   "scenario.question": "予算{budget}で{count}人を採用するには？",
   "scenario.exampleHelp": "1人あたり月額{salary}で、4月から翌3月までの費用を比べます。入社時期の違う案を選んでみてください。",

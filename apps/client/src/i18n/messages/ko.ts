@@ -2,6 +2,9 @@ import type { LocaleMessages } from '../translate'
 
 /** Korean catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ko: LocaleMessages = {
+  "scenario.staffing": "월별 재직 인원",
+  "scenario.walkthrough": "‘{plan}’을 선택한 후 ‘{condition}’을 켜 보세요. 예산 내에서 필요한 시기에 인원을 확보할 수 있는 안은 무엇인가요?",
+  "scenario.startInRepo": "직접 조건을 설정하려면 편집 권한이 있는 저장소에서 ‘{tab}’를 열고 ‘{action}’을 선택하세요.",
   "scenario.example": "채용 계획 예시 · 저장 없이 체험",
   "scenario.question": "예산 {budget}으로 {count}명을 언제 채용할 수 있을까요?",
   "scenario.exampleHelp": "1인당 월 비용은 {salary}입니다. 입사 시기가 다른 안을 골라 4월부터 다음 해 3월까지의 비용을 비교하세요.",

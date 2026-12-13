@@ -2,6 +2,9 @@ import type { LocaleMessages } from '../translate'
 
 /** Simplified Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHans: LocaleMessages = {
+  "scenario.staffing": "每月在职人数",
+  "scenario.walkthrough": "先选择“{plan}”，再勾选“{condition}”。哪个方案既能按时配齐人员，又不超出预算？",
+  "scenario.startInRepo": "要按自己的条件试算，请在有编辑权限的仓库中打开“{tab}”，选择“{action}”。",
   "scenario.example": "招聘计划示例 · 试算不会保存",
   "scenario.question": "如何在 {budget} 的预算内招聘 {count} 人？",
   "scenario.exampleHelp": "每人每月费用为 {salary}。选择不同的入职时间，比较 4 月至次年 3 月的费用。",

@@ -1,6 +1,6 @@
 import { ArrowRight, FlaskConical } from 'lucide-react'
 import { useI18n } from '../../i18n'
-import { numberFormatter } from '../../i18n/format'
+import { dateTimeFormatter, numberFormatter } from '../../i18n/format'
 import { hiringPlans, hiringTerms, type HiringChoice } from './model'
 import { HiringOptions } from './HiringOptions'
 import { Verdict, card, muted, primary } from './shared'
@@ -14,7 +14,7 @@ export function HiringExample({
 }: {
   choice: HiringChoice
   onChange: (choice: HiringChoice) => void
-  onUse: () => void
+  onUse?: () => void
 }) {
   const { t, locale, formatCount } = useI18n()
   const { plan, early } = choice
@@ -28,12 +28,15 @@ export function HiringExample({
     maximumFractionDigits: 1,
     useGrouping: true,
   }).format
+  const month = dateTimeFormatter(locale, { month: 'numeric', timeZone: 'UTC' })
   const options = hiringPlans.map(({ values }) => {
     const april = Number(values.apr)
     const june = Number(values.jun)
     const october = Number(values.oct)
     const hired = april + june + october
-    const cost = (april * 12 + june * 10 + october * 6) * salary
+    // The fiscal year starts in April. Each cohort stays through March.
+    const staffing = Array.from({ length: 12 }, (_, i) => april + (i >= 2 ? june : 0) + (i >= 6 ? october : 0))
+    const cost = staffing.reduce((sum, people) => sum + people, 0) * salary
     const failure =
       cost > budget
         ? t('scenario.overBy', { amount: money(cost - budget) })
@@ -42,7 +45,7 @@ export function HiringExample({
           : early && april < minimumApril
             ? t('scenario.noApril')
             : ''
-    return { passed: !failure, cost: money(cost), failure, hired, total: cost }
+    return { passed: !failure, cost: money(cost), failure, hired, total: cost, staffing }
   })
   const result = options[active]
   const explanation =
@@ -71,6 +74,25 @@ export function HiringExample({
         {t('scenario.early')}
       </label>
       <HiringOptions active={active} select={(i) => onChange({ plan: hiringPlans[i], early })} options={options} />
+      <figure className="space-y-2">
+        <figcaption className={muted}>{t('scenario.staffing')}</figcaption>
+        <ol className="grid grid-cols-12 gap-1 text-center text-[10px] tabular-nums sm:gap-2 sm:text-xs">
+          {result.staffing.map((people, i) => (
+            <li key={i} className="flex min-w-0 flex-col-reverse items-center gap-1">
+              <span className="text-muted-foreground">{month.format(Date.UTC(2000, 3 + i, 1))}</span>
+              <div className="flex h-8 w-full items-end rounded-sm bg-muted/60 sm:h-10" aria-hidden>
+                <div
+                  className="w-full rounded-sm bg-blue-500/80"
+                  style={{ height: `${(people / target) * 100}%` }}
+                />
+              </div>
+              <span className={i === 0 && early && people < minimumApril ? 'font-bold text-amber-800 dark:text-amber-300' : ''}>
+                {formatCount(people)}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </figure>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <div role="status" aria-atomic="true" className="min-w-0 flex-1 basis-72 space-y-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold">
@@ -79,10 +101,12 @@ export function HiringExample({
           </div>
           <p className={muted}>{explanation}</p>
         </div>
-        <button type="button" className={primary} onClick={onUse}>
-          {t('scenario.useExample')}
-          <ArrowRight className="size-3.5" aria-hidden />
-        </button>
+        {onUse && (
+          <button type="button" className={primary} onClick={onUse}>
+            {t('scenario.useExample')}
+            <ArrowRight className="size-3.5" aria-hidden />
+          </button>
+        )}
       </div>
     </section>
   )

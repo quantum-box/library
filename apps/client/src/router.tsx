@@ -41,6 +41,7 @@ import { LibraryHome } from './components/LibraryHome'
 import { OrganizationOverview } from './components/OrganizationOverview'
 import { RepositoryStrategyView } from './components/RepositoryStrategyView'
 import { RepositoryScenarios } from './components/scenarios/RepositoryScenarios'
+import { PublicScenarioExample } from './components/scenarios/PublicScenarioExample'
 import { RepositoryOverview } from './components/RepositoryOverview'
 import { ApiKeysView } from './components/ApiKeysView'
 import { RepositorySettingsView } from './components/RepositorySettingsView'
@@ -2176,6 +2177,12 @@ const legacyKanbanRoute = createRoute({
 
 // ── Public Read-only Routes (/public/$org/$repo) ──────────────
 
+const publicScenarioExampleRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'scenarios',
+  component: PublicScenarioExample,
+})
+
 const publicRepositoryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'public/$organization/$repository',
@@ -2247,6 +2254,7 @@ const routeTree = rootRoute.addChildren([
   legacyKanbanRoute,
   chatRoute,
   syncRoute,
+  publicScenarioExampleRoute,
   publicRepositoryRoute,
   publicDataRoute,
   sharedDataRoute,

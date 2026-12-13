@@ -2,6 +2,9 @@ import type { LocaleMessages } from '../translate'
 
 /** Brazilian Portuguese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ptBR: LocaleMessages = {
+  "scenario.staffing": "Pessoas na equipe por mês",
+  "scenario.walkthrough": "Escolha “{plan}” e ative “{condition}”. Qual plano permite ter a equipe a tempo sem ultrapassar o orçamento?",
+  "scenario.startInRepo": "Para testar seus próprios valores, abra “{tab}” em um repositório que você pode editar e selecione “{action}”.",
   "scenario.example": "Exemplo de contratação · Teste sem salvar",
   "scenario.question": "Quando podemos contratar {count} pessoas com um orçamento de {budget}?",
   "scenario.exampleHelp": "Cada pessoa custa {salary} por mês. Escolha as datas de início e compare os custos de abril a março.",
