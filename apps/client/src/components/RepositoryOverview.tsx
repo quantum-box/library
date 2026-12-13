@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   Boxes,
+  CalendarRange,
   ChevronRight,
   CircleDot,
   Columns3,
@@ -267,6 +268,7 @@ export function RepositoryOverview({
                       {([
                         ['table', 'repository.card.table', 'repository.card.tableDetail', LayoutList],
                         ['board', 'viewTabs.board', 'repository.card.boardDetail', Columns3],
+                        ['timeline', 'viewTabs.timeline', 'palette.nav.timeline.detail', CalendarRange],
                         ['workflow', 'viewTabs.workflow', 'repository.card.workflowDetail', Workflow],
                       ] as const).map(([type, labelKey, detailKey, Icon]) => (
                         <DataLink

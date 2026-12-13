@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, Pencil } from 'lucide-react'
 import type { LibraryDataItem, LibraryProperty } from '../recordsApi'
 import { getLibraryDataPropertyValue, propertyValueEditText } from './libraryPropertyFormat'
 import {
@@ -36,6 +36,7 @@ function EditableTextInput({
 }) {
   const [editValue, setEditValue] = useState(value)
   const [dirty, setDirty] = useState(false)
+  const finished = useRef(false)
   const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -44,8 +45,16 @@ function EditableTextInput({
   }, [])
 
   const commit = useCallback(() => {
+    if (finished.current) return
+    finished.current = true
     if (dirty) onCommit(editValue)
-  }, [dirty, editValue, onCommit])
+    else onCancel()
+  }, [dirty, editValue, onCancel, onCommit])
+
+  const cancel = () => {
+    finished.current = true
+    onCancel()
+  }
 
   if (multiline) {
     return (
@@ -64,11 +73,12 @@ function EditableTextInput({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           // Enter has to insert a newline here, so committing needs a modifier.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
             commit()
           }
-          if (event.key === 'Escape') onCancel()
+          if (event.key === 'Escape') cancel()
         }}
         className={`${editableFieldClassName} resize-y`}
       />
@@ -90,8 +100,12 @@ function EditableTextInput({
       onBlur={commit}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') commit()
-        if (event.key === 'Escape') onCancel()
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commit()
+        }
+        if (event.key === 'Escape') cancel()
       }}
       className={editableFieldClassName}
     />
@@ -125,6 +139,7 @@ function EditableSelect({
       className="w-full rounded-md border border-primary bg-background px-1.5 py-1 text-sm text-foreground outline-none ring-2 ring-ring/30"
       onClick={(event) => event.stopPropagation()}
       onBlur={onCancel}
+      onKeyDown={(event) => { if (event.key === 'Escape') onCancel() }}
       onChange={(event) => {
         onCommit(event.target.value)
       }}
@@ -318,7 +333,11 @@ export function LibraryNameEditableCell({
   item,
   disabled,
   onCommit,
+  children,
+  showActions,
 }: {
+  children: ReactNode
+  showActions: boolean
   item: LibraryDataItem
   disabled?: boolean
   onCommit: (name: string) => void
@@ -339,17 +358,25 @@ export function LibraryNameEditableCell({
   }
 
   return (
-    <span
-      className={`block truncate text-sm font-medium text-foreground ${disabled ? '' : 'cursor-text'}`}
-      title={disabled ? undefined : t('libraryTable.doubleClickToEditName')}
-      onDoubleClick={(event) => {
-        if (disabled) return
-        event.stopPropagation()
-        setEditing(true)
-      }}
-    >
-      {item.name}
-    </span>
+    <div className="relative flex min-w-0 flex-1 items-center gap-1">
+      <span className="block min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={item.name}>
+        {item.name}
+      </span>
+      <div className={`right-0 flex shrink-0 items-center gap-1 ${showActions ? '' : 'pointer-fine:absolute pointer-fine:opacity-0 group-hover/row:static group-hover/row:opacity-100 group-focus-within/row:static group-focus-within/row:opacity-100'}`}>
+        {!disabled && <button type="button"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          data-testid={`library-table-rename-${item.id}`}
+          title={t('dataEditor.clickToRename')}
+          aria-label={t('common.editNamed', { name: item.name })}
+          onClick={(event) => {
+            event.stopPropagation()
+            setEditing(true)
+          }}>
+          <Pencil className="size-3.5" aria-hidden />
+        </button>}
+        {children}
+      </div>
+    </div>
   )
 }
 

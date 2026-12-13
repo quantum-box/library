@@ -66,11 +66,13 @@ export function RepositoryTabs({
   repository,
   active,
   externalRepository = false,
+  inline = false,
 }: {
   organization: string
   repository: string
   active: RepositoryTab
   externalRepository?: boolean
+  inline?: boolean
 }) {
   const { t } = useI18n()
   const databaseId = `${organization}/${repository}`
@@ -79,8 +81,11 @@ export function RepositoryTabs({
     <nav
       aria-label={t('repository.sections')}
       data-testid="repository-tabs"
-      className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto overscroll-x-contain border-b border-border bg-surface px-2 pt-1 md:px-3"
+      className={inline
+        ? 'flex min-w-0 flex-1 items-center overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&_a]:rounded-md [&_a]:px-2.5'
+        : 'flex h-9 shrink-0 items-end gap-1 overflow-x-auto overscroll-x-contain border-b border-border bg-surface px-2 pt-1 md:px-3'}
     >
+      {inline && <h1 aria-current="page" className="mr-auto shrink-0 pr-4 text-sm font-semibold">{t('repository.tab.data')}</h1>}
       <Tab active={active === 'overview'} icon={BookOpen} label={t('repository.overview')}>
         {(className, content) => (
           <Link
@@ -99,13 +104,13 @@ export function RepositoryTabs({
         rather than to this strip.
       */}
       {!externalRepository ? <>
-        <Tab active={active === 'data'} icon={LayoutList} label={t('repository.tab.data')}>
+        {!inline && <Tab active={active === 'data'} icon={LayoutList} label={t('repository.tab.data')}>
           {(className, content) => (
             <DataLink databaseId={databaseId} className={className}>
               {content}
             </DataLink>
           )}
-        </Tab>
+        </Tab>}
 
         <Tab active={active === 'properties'} icon={FileKey2} label={t('viewSettings.properties')}>
           {(className, content) => (

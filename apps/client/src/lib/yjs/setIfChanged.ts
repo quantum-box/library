@@ -10,7 +10,8 @@ import type * as Y from 'yjs'
  * repeated identical values), and every client downloaded all of it on join.
  */
 export function setIfChanged(ymap: Y.Map<string>, key: string, value: string): void {
-  // A missing key reads as `undefined`, which never equals a string.
-  if (ymap.get(key) === value) return
+  // A new Y.Map may take writes before it is attached. Reading it at that
+  // point is invalid, and there is no document history to deduplicate yet.
+  if (ymap.doc && ymap.get(key) === value) return
   ymap.set(key, value)
 }

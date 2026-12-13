@@ -164,12 +164,16 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let unmounted = false
     initialSyncReady.then(() => {
-      if (!unmounted) setInitialSyncComplete(true)
+      if (unmounted) return
+      // Resolve deep links against the incoming views before marking the
+      // route ready. The observer normally batches updates to a later frame.
+      refreshViews()
+      setInitialSyncComplete(true)
     })
     return () => {
       unmounted = true
     }
-  }, [])
+  }, [refreshViews])
 
   useEffect(() => {
     // Display the locally persisted views immediately, but wait for the first
@@ -267,7 +271,7 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      ready,
+      ready: ready && initialSyncComplete,
       views,
       getViewsForDatabase,
       createDatabaseView,
@@ -281,6 +285,7 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
       deleteDatabaseView,
       duplicateDatabaseView,
       getViewsForDatabase,
+      initialSyncComplete,
       ready,
       renameDatabaseView,
       updateDatabaseView,

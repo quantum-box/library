@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { setIfChanged } from './setIfChanged'
 
@@ -14,6 +14,16 @@ function countUpdates(doc: Y.Doc, write: () => void): number {
 }
 
 describe('setIfChanged', () => {
+  it('populates a pending view before integration without reading a detached map', () => {
+    const doc = new Y.Doc()
+    const view = new Y.Map<string>()
+    const read = vi.spyOn(view, 'get')
+    setIfChanged(view, 'name', 'Plan')
+    expect(read).not.toHaveBeenCalled()
+    doc.getArray('views').push([view])
+    expect(view.get('name')).toBe('Plan')
+  })
+
   it('records nothing when the value is already stored', () => {
     const doc = new Y.Doc()
     const ymap = doc.getMap<string>('m')

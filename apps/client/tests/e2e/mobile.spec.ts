@@ -1,6 +1,38 @@
 import { expect, test } from './test-fixtures'
 
 test.describe('Library mobile shell', () => {
+  test('opens a narrow timeline bar by tapping its label and keeps the chosen zoom', async ({ page }) => {
+    await page.goto('/quantum-box/photon-core/data?view=timeline')
+    const bar = page.getByTestId('timeline-bar-seed-data-201')
+    const row = page.getByTestId('timeline-row-seed-data-201')
+    const month = page.getByTestId('timeline-scale-month')
+    await expect(bar).toHaveAccessibleName(/Prepare release notes.*Jul 15, 2026.*Jul 16, 2026/)
+    await month.tap()
+    await expect(month).toHaveAttribute('aria-pressed', 'true')
+    await page.getByTestId('save-view').tap()
+    await expect(bar).toBeInViewport()
+    // Two days at month scale make a ten-pixel bar. The external text is
+    // part of the button, giving touch users a larger target.
+    await bar.getByText('Prepare release notes').tap()
+    await expect(page.getByTestId('data-editor-title')).toHaveText('Prepare release notes')
+    await page.getByTestId('data-editor-back').tap()
+    await expect(month).toHaveAttribute('aria-pressed', 'true')
+    await expect(bar).toBeInViewport()
+
+    const jump = page.getByTestId('timeline-date-jump')
+    await jump.tap()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Go to date').fill('2035-01-03')
+    await dialog.getByRole('button', { name: 'Go to date' }).tap()
+    await expect(jump).toContainText('January 2035')
+    await expect(row.getByRole('button', { name: 'Prepare release notes', exact: true })).toBeInViewport()
+    await row.getByRole('button', { name: 'Show on timeline' }).tap()
+    await expect(bar).toBeInViewport()
+    await expect(jump).toContainText('July 2026')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
+      .toBeLessThanOrEqual(0)
+  })
+
   test('supports core workspace flows on a phone viewport', async ({ page }) => {
     const title = `Mobile smoke data ${Date.now()}`
 

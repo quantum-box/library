@@ -10,6 +10,15 @@ import {
   type DatePropertyOptions,
 } from '../propertyDateFormat'
 
+export function validPropertyKey(key: string) {
+  return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key.trim())
+}
+
+export function validPropertyLabel(label: string) {
+  const length = [...label.trim()].length
+  return length > 0 && length <= 255
+}
+
 /**
  * Whether a rename can be sent for this Property from the table header.
  *

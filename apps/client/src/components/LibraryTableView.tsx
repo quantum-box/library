@@ -1,5 +1,5 @@
 import { compareDecimal, compareQuantity } from '../lib/numericPropertyConfig'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Button,
   Dialog,
@@ -22,32 +22,36 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy } from '@dnd-kit/sortable'
 import {
+  AlertCircle,
   ArrowUpRight,
+  PanelRightOpen,
+  FileText,
+  X,
   ChevronsDown,
   ChevronRight,
   Inbox,
   ListTree,
   Plus,
   RefreshCw,
-  Rows3,
   Search,
   Trash2,
+  Undo2,
 } from 'lucide-react'
 import {
   createColumnHelper,
-  flexRender,
+  type Cell,
   getCoreRowModel,
   getExpandedRowModel,
   getFilteredRowModel,
   getSortedRowModel,
   useReactTable,
-  type SortingState,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   canDeleteLibraryData,
   fetchLibraryRepoTableData,
   libraryPageSize,
+  libraryDataToRecord,
   normalizeLibraryPropertyType,
   type LibraryDataItem,
   type LibraryProperty,
@@ -93,21 +97,31 @@ import {
   propertyRenameDraft,
 } from '../lib/libraryTable/propertyDrafts'
 import {
-  loadTableLayout,
   orderedProperties,
   reorderProperties,
   resetTableLayout,
-  saveTableLayout,
   setColumnWidth,
   togglePropertyHidden,
   visibleProperties,
-  type LibraryTableLayout,
 } from '../lib/libraryTable/tableLayout'
+import type { DatabaseViewDefinition } from '../lib/databaseViews/types'
+import type { DatabaseRecord } from '../data/mock'
+import { filterRecordsForDatabaseView, recordFilterCount, sortRecordsForDatabaseView } from '../lib/databaseViews/databaseViews'
+import { useRepositoryLayout } from '../lib/libraryTable/useRepositoryLayout'
+import { RepositorySession, recordRevision, sameRevisions } from '../lib/libraryTable/repositorySession'
+import { useRepositoryMove } from '../lib/libraryTable/useRepositoryMove'
+import { appendLibraryChildPageBlock, createLibraryChildData, newLibraryChildDataId } from '../lib/libraryTable/childData'
+import { RepositoryContents } from './libraryTable/RepositoryContents'
+import { RepositorySidePage, type RenderSidePage } from './libraryTable/RepositorySidePage'
+import { RepositoryFilters } from './libraryTable/RepositoryFilters'
+import { QuickRow } from './libraryTable/QuickRow'
+import { RepositoryBoard } from './libraryTable/RepositoryBoard'
+import { TimelineView } from './TimelineView'
 import { LibraryTableColumnHeader } from './libraryTable/LibraryTableColumnHeader'
 import { AddPropertyMenu } from './libraryTable/AddPropertyMenu'
 import { ColumnVisibilityMenu } from './libraryTable/ColumnVisibilityMenu'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
-import { Kbd, KbdGroup } from './Kbd'
+import { Kbd } from './Kbd'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 import { useLibraryTableTree, type LibraryTableRow } from '../lib/libraryTable/useLibraryTableTree'
@@ -123,13 +137,23 @@ function defaultColumnWidth(property: LibraryProperty): number {
   if (property.typ === 'Markdown' || property.typ === 'Html' || property.typ === 'RichText') return 260
   if (property.typ === 'Boolean') return 96
   if (property.typ === 'Id') return 200
-  return 160
+  if (property.typ === 'Date') return 138
+  if (property.typ === 'Select') return 136
+  return 140
 }
 /* A card is taller than a table row and its height varies with how many
    properties carry a value, so this is only the first guess the virtualizer
    corrects by measuring. */
 const MOBILE_CARD_ESTIMATED_HEIGHT = 132
 const columnHelper = createColumnHelper<LibraryTableRow>()
+
+// Our column functions are templates without hooks. Using them as component
+// types remounts every editor on a new column definition, e.g. when another
+// row finishes saving. Keep state in the keyed cell's child components.
+function renderCell(cell: Cell<LibraryTableRow, unknown>): ReactNode {
+  const template = cell.column.columnDef.cell
+  return typeof template === 'function' ? template(cell.getContext()) as ReactNode : template
+}
 
 function LibraryTableBranchControls({ name, open, loading, failed, more, mobile, onToggle, onLoadMore }: {
   name: string
@@ -173,6 +197,12 @@ function LibraryTableBranchControls({ name, open, loading, failed, more, mobile,
 }
 
 interface LibraryTableViewProps {
+  view?: DatabaseViewDefinition
+  viewTabs?: ReactNode
+  onChangeView?: (next: DatabaseViewDefinition) => void
+  onRecordSaved?: (record: DatabaseRecord) => void
+  renderSidePage?: RenderSidePage
+  session?: RepositorySession
   org: string
   repo: string
   operatorId?: string
@@ -180,7 +210,7 @@ interface LibraryTableViewProps {
   /** The repository's immutable id, which names its cached table when known. */
   databaseId?: string
   /** Changes when this repository's shared record projection changes. */
-  recordsRevision?: string
+  recordsRevision?: ReadonlyMap<string, string>
   selectedDataId?: string | null
   onSelectData: (item: LibraryDataItem) => void
   /** Called with a blank record the moment "New" has created it, so the
@@ -225,6 +255,7 @@ function LibraryDataCard({
   selected,
   disabled,
   canDelete,
+  saving,
   onSelect,
   onDelete,
   branchControl,
@@ -234,6 +265,7 @@ function LibraryDataCard({
   selected: boolean
   disabled: boolean
   canDelete: boolean
+  saving: boolean
   onSelect: () => void
   onDelete: () => void
   branchControl?: ReactNode
@@ -252,7 +284,7 @@ function LibraryDataCard({
   return (
     <div
       data-testid="library-table-card"
-      aria-busy={isPendingLibraryDataId(item.id) || undefined}
+      aria-busy={saving || isPendingLibraryDataId(item.id) || undefined}
       className={`relative w-full rounded-lg border p-3.5 text-left shadow-soft transition-colors ${
         selected ? 'border-primary bg-selected' : 'border-border bg-surface'
       }`}
@@ -267,10 +299,10 @@ function LibraryDataCard({
       />
       <div className="flex items-start gap-2">
         {branchControl}
-        <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
+        <span className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
           {item.name}
         </span>
-        {isPendingLibraryDataId(item.id) && (
+        {(saving || isPendingLibraryDataId(item.id)) && (
           <RefreshCw className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
         )}
         {canDelete ? (
@@ -278,7 +310,7 @@ function LibraryDataCard({
             type="button"
             data-testid={`library-table-delete-${item.id}`}
             className="relative z-20 -my-1 -mr-1 flex size-9 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-destructive/10 hover:text-destructive"
-            disabled={disabled}
+            disabled={disabled || saving}
             aria-label={t('repoSettings.deleteNamed', { name: item.name })}
             onClick={onDelete}
           >
@@ -313,8 +345,7 @@ function LibraryDataCard({
  *
  * - `none`: nowhere yet. The only state that shows a spinner in its place.
  * - `cached`: what this device drew last time, while the listing is asked
- *   for again. Read-only: a write sends the whole row, so a write from a
- *   remembered row would put back every value someone has changed since.
+ *   for again. Wait for the listing to verify the current property schema.
  * - `listed`: the Library API's answer, from this visit.
  */
 type TableSource = 'none' | 'cached' | 'listed'
@@ -342,7 +373,8 @@ function RepositoryTable({
   databaseId,
   recordsRevision,
   selectedDataId,
-  onSelectData,
+  onSelectData: selectData,
+  view, viewTabs, onChangeView, session, onRecordSaved, renderSidePage,
   onDataCreated,
   createRequested = false,
   onCreateRequestHandled,
@@ -351,12 +383,46 @@ function RepositoryTable({
   onGlobalFilterChange,
 }: LibraryTableViewProps) {
   const { t, tPlural, locale, formatDate } = useI18n()
-  const [layout, setLayout] = useState<LibraryTableLayout>(() => loadTableLayout(org, repo))
+  const [localSession] = useState(() => new RepositorySession())
+  const repositorySession = session ?? localSession
+  const { edits, positions, timelines, boards } = repositorySession
+  const pending = useSyncExternalStore(edits.subscribe, edits.snapshot)
+  const savingIds = useMemo(() => new Set(
+    [...pending].filter(([, entry]) => !entry.error).map(([id]) => id)
+  ), [pending])
+  const saving = savingIds.size > 0
+  const viewKey = view?.id ?? ''
+  const mode = view?.type ?? 'table'
+  const sideTriggers = useRef(new Map<string, HTMLButtonElement>())
+  const [side, setSide] = useState<{ item: LibraryDataItem; view: string; originId: string } | null>(null)
+  if (side && (side.view !== viewKey || mode !== 'table')) setSide(null)
+  const sideId = side?.item.id
+  // A delayed create must not pull the reader away from another view or
+  // from a page opened in the meantime, even if they switched back.
+  const activeView = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    activeView.current = Symbol()
+    return () => { activeView.current = null }
+  }, [sideId, viewKey])
+  function closeSide() {
+    setSide(null)
+    if (!side) return
+    // Sorting and a completed edit may have replaced the virtualized cell.
+    requestAnimationFrame(() => {
+      const button = sideTriggers.current.get(side.originId) ?? sideTriggers.current.get(side.item.id)
+      button?.focus({ preventScroll: true })
+    })
+  }
+  const onSelectData = useCallback((item: LibraryDataItem) => {
+    if (isPendingLibraryDataId(item.id)) return
+    selectData(edits.snapshot().get(item.id)?.draft ?? item)
+  }, [edits, selectData])
   const [internalGlobalFilter, setInternalGlobalFilter] = useState('')
   const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
   const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
-  const searching = Boolean(globalFilter.trim())
-  const treeEnabled = layout.hierarchy === true && !searching
+  const optionFilters = view?.filters.options
+  const hasRecordFilters = Boolean(view && recordFilterCount(view.filters))
+  const searching = Boolean(globalFilter.trim() || hasRecordFilters || optionFilters && Object.keys(optionFilters).length)
   const repoTarget = useMemo(
     () => ({ org, repo, operatorId, repoName: repoLabel, ...(databaseId ? { databaseId } : {}) }),
     [databaseId, org, repo, operatorId, repoLabel]
@@ -376,6 +442,8 @@ function RepositoryTable({
   const [properties, setProperties] = useState<LibraryProperty[]>(
     () => cachedTable?.properties ?? []
   )
+  const { layout, setLayout, updateLayout, sorting, setSorting } = useRepositoryLayout(org, repo, view?.id, properties)
+  const treeEnabled = (mode === 'list' || (mode === 'table' && layout.hierarchy === true)) && !searching
   const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
   const [backingDatabaseId, setBackingDatabaseId] = useState(() => cachedTable?.databaseId)
   const [cachedRepoName, setCachedRepoName] = useState(() => cachedTable?.repoName)
@@ -386,7 +454,7 @@ function RepositoryTable({
     replaceItem: replaceTreeItem,
     removeItem: removeTreeItem,
     restoreItem: restoreTreeItem,
-  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, items, properties)
+  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, items, properties, positions.get(viewKey)?.opened, viewKey)
   const rootBranch = branches.get(null)
   const [source, setSourceState] = useState<TableSource>(cachedTable ? 'cached' : 'none')
   /** Read where a callback needs the source as of now, not as of its render. */
@@ -434,9 +502,12 @@ function RepositoryTable({
    * would otherwise append its rows to the new one's table.
    */
   const listing = useRef(0)
+  const duringListing = useRef<{
+    saved: Map<string, LibraryDataItem>
+    added: Set<string>
+  } | null>(null)
   const pageRequest = useRef(0)
   const pendingDeletedDataIdsRef = useRef(new Set<string>())
-  const pendingEditedDataRef = useRef(new Map<string, LibraryDataItem>())
   const [mutationError, setMutationError] = useState<string | null>(null)
   /** A Property mutation in flight, and what it said when it failed. */
   const [propertyBusy, setPropertyBusy] = useState(false)
@@ -449,10 +520,10 @@ function RepositoryTable({
    * stops offering the actions rather than showing the same refusal again.
    */
   const [propertyWritesDenied, setPropertyWritesDenied] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [creatingRow, setCreatingRow] = useState(false)
   const creatingRowRef = useRef(false)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [initialValues, setInitialValues] = useState<LibraryDataItem['propertyData']>([])
   const [createTemplateId, setCreateTemplateId] = useState('')
   const [richTextTemplates, setRichTextTemplates] = useState<RichTextTemplate[]>([])
   const [templatesLoading, setTemplatesLoading] = useState(false)
@@ -461,9 +532,10 @@ function RepositoryTable({
   const [canDeleteData, setCanDeleteData] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  const [sorting, setSorting] = useState<SortingState>([])
   const parentRef = useRef<HTMLDivElement>(null)
   const cardScrollRef = useRef<HTMLDivElement>(null)
+  const contentsRef = useRef<HTMLDivElement>(null)
+  const [missingLink, setMissingLink] = useState<{ parent: string; child: LibraryDataItem } | null>(null)
   const isMobileViewport = useIsMobileViewport()
 
   useEffect(() => {
@@ -515,20 +587,11 @@ function RepositoryTable({
     }
   }, [bodyProperty, propertyTarget, t])
 
-  /**
-   * The column arrangement for this repository, read once per repository and
-   * written back on every change so the table opens the way it was left.
-   */
-  const updateLayout = useCallback(
-    (next: LibraryTableLayout) => {
-      setLayout(next)
-      saveTableLayout(org, repo, next)
-    },
-    [org, repo]
-  )
-
   const reloadFlat = useCallback(async () => {
     const token = ++listing.current
+    const saved = new Map<string, LibraryDataItem>()
+    const added = new Set<string>()
+    duringListing.current = { saved, added }
     setRefreshing(true)
     setLoadingMore(false)
     setError(null)
@@ -536,11 +599,16 @@ function RepositoryTable({
     try {
       const payload = await fetchLibraryRepoTableData(repoTarget)
       if (token !== listing.current) return
+      // A creation can finish while an older refresh is still in flight.
+      // Retain its row once, whether the response already lists it or not.
+      for (const item of payload.items) added.delete(item.id)
+      const extra = [...added].map((id) => saved.get(id)!)
       setItems((current) => [
         ...current.filter((item) => isPendingLibraryDataId(item.id)),
         ...payload.items
           .filter((item) => !pendingDeletedDataIdsRef.current.has(item.id))
-          .map((item) => pendingEditedDataRef.current.get(item.id) ?? item),
+          .map((item) => saved.get(item.id) ?? item),
+        ...extra,
       ])
       setProperties(payload.properties)
       setCachedRepoId(payload.repoId)
@@ -552,7 +620,7 @@ function RepositoryTable({
         ? current
         : payload.totalItems === null || payload.totalItems === undefined
           ? null
-          : Math.max(0, payload.totalItems + pendingCreates))
+          : Math.max(0, payload.totalItems + pendingCreates + extra.length))
       setSource('listed')
     } catch (loadError: unknown) {
       if (token !== listing.current) return
@@ -560,6 +628,7 @@ function RepositoryTable({
       // Whatever is on screen stays; see `listingFailed`.
       setError(repositoryLoadErrorMessage(loadError))
     } finally {
+      if (duringListing.current?.saved === saved) duringListing.current = null
       if (token === listing.current) setRefreshing(false)
     }
   }, [repoTarget, setSource])
@@ -586,7 +655,7 @@ function RepositoryTable({
     let cancelled = false
     void readRepoTable(cacheTarget).then((cached) => {
       if (cancelled || !cached || sourceRef.current !== 'none') return
-      setItems(cached.items)
+      setItems(cached.items.map((item) => duringListing.current?.saved.get(item.id) ?? item))
       setProperties(cached.properties)
       setCachedRepoId(cached.repoId)
       setBackingDatabaseId(cached.databaseId)
@@ -603,9 +672,8 @@ function RepositoryTable({
   /**
    * Remember the table as it now stands, for the next visit to draw at once.
    *
-   * The table as it is currently shown, after each local change too, so an
-   * optimistic edit survives a navigation or reload. Only the first page:
-   * that is what the next visit's listing asks for and replaces.
+   * Persist the first confirmed page. Unacknowledged edits stay in the
+   * signed-in repository session and never leak into the read cache.
    */
   useEffect(() => {
     if (source === 'none') return
@@ -655,8 +723,7 @@ function RepositoryTable({
           ...payload.items
             .filter((row) => (
               !pendingDeletedDataIdsRef.current.has(row.id) && !seen.has(row.id)
-            ))
-            .map((row) => pendingEditedDataRef.current.get(row.id) ?? row),
+            )),
         ]
       })
       setNextPage(payload.nextPage ?? null)
@@ -687,25 +754,24 @@ function RepositoryTable({
       if (detail.org !== org || detail.repo !== repo) return
       if (
         creatingRowRef.current ||
-        pendingEditedDataRef.current.size > 0 ||
+        edits.snapshot().size > 0 ||
         pendingDeletedDataIdsRef.current.size > 0
       ) return
       resetTree()
     }
     window.addEventListener(DATA_TREE_CHANGED_EVENT, refresh)
     return () => window.removeEventListener(DATA_TREE_CHANGED_EVENT, refresh)
-  }, [org, repo, resetTree])
+  }, [edits, org, repo, resetTree])
 
   // The repository listing comes from the Library API, while records created
   // in another tab first arrive through the shared Yjs projection. Refresh
   // only this repository's listing when that projection changes.
-  useEffect(() => {
-    if (recordsRevision === undefined) return
+  const projectionChanged = useEffectEvent((recordsRevision: ReadonlyMap<string, string>) => {
     if (recordsRevisionRef.current === undefined) {
       recordsRevisionRef.current = recordsRevision
       return
     }
-    if (recordsRevisionRef.current === recordsRevision) return
+    if (sameRevisions(recordsRevisionRef.current, recordsRevision)) return
     recordsRevisionRef.current = recordsRevision
     if (treeEnabled) {
       resetTree()
@@ -716,7 +782,11 @@ function RepositoryTable({
       return
     }
     void reload()
-  }, [recordsRevision, reload, resetTree, treeEnabled])
+  })
+
+  useEffect(() => {
+    if (recordsRevision) projectionChanged(recordsRevision)
+  }, [recordsRevision])
 
   useEffect(() => {
     if (source !== 'listed' || !pendingRecordsRefreshRef.current) return
@@ -733,78 +803,70 @@ function RepositoryTable({
     return () => window.removeEventListener('library-auth-change', handleAuthChange)
   }, [reloadFlat, resetTree, treeEnabled])
 
-  const persistItem = useCallback(
-    async (item: LibraryDataItem, previous: LibraryDataItem, nameChanged = false) => {
-      setSaving(true)
-      setMutationError(null)
-      listing.current += 1
-      pageRequest.current += 1
-      setRefreshing(false)
-      setLoadingMore(false)
-      pendingEditedDataRef.current.set(item.id, item)
-      setItems((current) => current.map((row) => (row.id === item.id ? item : row)))
-      updateTreeItem(item)
-      try {
-        const saved = await updateLibraryData(repoTarget, properties, item, { nameChanged })
-        const parentChanged = properties.some((property) => property.typ === 'Parent' && (
-          JSON.stringify(getLibraryDataPropertyValue(previous, property.id)?.dataIds ?? []) !==
-          JSON.stringify(getLibraryDataPropertyValue(item, property.id)?.dataIds ?? [])
-        ))
-        listing.current += 1
-        pageRequest.current += 1
-        setRefreshing(false)
-        setLoadingMore(false)
-        pendingEditedDataRef.current.delete(item.id)
-        // The record's remembered page predates this edit and would be drawn
-        // in preference to the row; it goes, and the record opens from the row.
-        await forgetDataPages(cacheTarget, saved.id)
-        setItems((current) => current.map((row) => (row.id === saved.id ? saved : row)))
-        if (treeEnabled && parentChanged) resetTree()
-        else updateTreeItem(saved)
-        return saved
-      } catch (saveError: unknown) {
-        listing.current += 1
-        pageRequest.current += 1
-        setRefreshing(false)
-        setLoadingMore(false)
-        pendingEditedDataRef.current.delete(item.id)
-        setItems((current) => current.map((row) => (
-          row.id === previous.id ? previous : row
-        )))
-        updateTreeItem(previous)
-        setMutationError(repositoryLoadErrorMessage(saveError))
-        throw saveError
-      } finally {
-        setSaving(false)
+  const asRecord = useCallback((item: LibraryDataItem) => libraryDataToRecord(
+    item, properties, repoLabel ?? repo, { orgUsername: org, repoUsername: repo, operatorId },
+  ), [operatorId, org, properties, repo, repoLabel])
+
+  const writeEdit = useCallback(async (patch: LibraryDataItem, nameChanged: boolean) => {
+    const saved = await updateLibraryData(repoTarget, properties, patch, { nameChanged })
+    // A cache eviction failure must not turn a successful write into a retry.
+    await forgetDataPages(cacheTarget, saved.id).catch((error: unknown) => {
+      console.warn('Could not clear the old cached page', error)
+    })
+    return saved
+  }, [cacheTarget, properties, repoTarget])
+
+  const publishRecord = useCallback((saved: LibraryDataItem) => {
+    if (!onRecordSaved) return
+    try {
+      const record = asRecord(saved)
+      // Ignore only the echo of this write from the shared projection.
+      if (recordsRevisionRef.current) {
+        recordsRevisionRef.current = new Map(recordsRevisionRef.current).set(record.id, recordRevision(record))
       }
-    },
-    [cacheTarget, properties, repoTarget, resetTree, treeEnabled, updateTreeItem]
-  )
+      onRecordSaved(record)
+    } catch (error) {
+      // The server already accepted this write. Retrying a creation would
+      // duplicate the record even if the local projection failed.
+      console.warn('Could not update the shared Data list', error)
+    }
+  }, [asRecord, onRecordSaved])
+
+  useLayoutEffect(() => edits.onCommit((saved, previous) => {
+    // A page save can finish while coming back to an empty or cached table.
+    // Acknowledge just that row and let the listing finish loading its peers.
+    duringListing.current?.saved.set(saved.id, saved)
+    setItems((current) => current.map((row) => row.id === saved.id ? saved : row))
+    const parentChanged = properties.some((property) => property.typ === 'Parent' && (
+      JSON.stringify(getLibraryDataPropertyValue(previous, property.id)?.dataIds ?? []) !==
+      JSON.stringify(getLibraryDataPropertyValue(saved, property.id)?.dataIds ?? [])
+    ))
+    if (parentChanged) resetTree()
+    else updateTreeItem(saved)
+    publishRecord(saved)
+  }), [edits, properties, publishRecord, resetTree, updateTreeItem])
 
   const handlePropertyCommit = useCallback(
     (previous: LibraryDataItem, next: LibraryDataItem) => {
-      void persistItem(next, previous).catch(() => undefined)
+      if (isPendingLibraryDataId(previous.id)) return
+      edits.edit(previous, next, writeEdit)
     },
-    [persistItem]
+    [edits, writeEdit],
   )
 
   const handleNameCommit = useCallback(
-    (item: LibraryDataItem, name: string) => {
-      if (name === item.name) return
-      void persistItem({ ...item, name }, item, true).catch(() => undefined)
-    },
-    [persistItem]
+    (item: LibraryDataItem, name: string) => handlePropertyCommit(item, { ...item, name }),
+    [handlePropertyCommit],
   )
 
-  /**
-   * Create a blank record and hand it straight to the editor.
-   *
-   * Asking for a name first made "New" a form to fill in before there was
-   * anything to write in; a record named "Untitled" that opens with its title
-   * selected asks for the same name where the rest of it gets written.
-   */
-  const createRow = useCallback(async (templateId?: string) => {
-    if (creatingRowRef.current) return
+  // The toolbar opens a new page with its title selected. A title entered at
+  // the end of the table adds a row in place and keeps the reader in the list.
+  const createRow = useCallback(async (
+    templateId?: string, values: LibraryDataItem['propertyData'] = [], inlineName?: string,
+  ) => {
+    if (creatingRowRef.current) return false
+    const name = inlineName ?? translate('common.untitled')
+    const origin = activeView.current
     creatingRowRef.current = true
     setCreatingRow(true)
     setMutationError(null)
@@ -812,39 +874,45 @@ function RepositoryTable({
     try {
       const template = richTextTemplates.find((candidate) => candidate.id === templateId)
       const propertyData = template && bodyProperty?.typ === 'RichText'
-        ? [{
+        ? [...values, {
           propertyId: bodyProperty.id,
           value: bodyPropertyValue(bodyProperty, template.richText),
         }]
-        : []
+        : values
       const now = new Date().toISOString()
       const optimisticItem: LibraryDataItem = {
         id: optimisticId,
-        name: translate('common.untitled'),
+        name,
         createdAt: now,
         updatedAt: now,
         propertyData,
       }
-      setItems((current) => [optimisticItem, ...current])
+      setItems((current) => inlineName ? [...current, optimisticItem] : [optimisticItem, ...current])
       setTotalItems((current) => current === null ? null : current + 1)
       insertTreeItem(optimisticItem)
       const created = await addLibraryData(repoTarget, properties, {
-        name: translate('common.untitled'),
+        name,
         propertyData,
       })
-      setItems((current) => [created, ...current.filter((item) => (
-        item.id !== optimisticId && item.id !== created.id
-      ))])
+      duringListing.current?.saved.set(created.id, created)
+      duringListing.current?.added.add(created.id)
+      setItems((current) => {
+        const rest = current.filter((item) => item.id !== optimisticId && item.id !== created.id)
+        return inlineName ? [...rest, created] : [created, ...rest]
+      })
       replaceTreeItem(optimisticId, created)
       insertTreeItem(created)
       setCreateDialogOpen(false)
       setCreateTemplateId('')
-      onDataCreated?.(created)
+      if (!inlineName && origin === activeView.current) onDataCreated?.(created)
+      else if (activeView.current) publishRecord(created)
+      return true
     } catch (createError: unknown) {
       setItems((current) => current.filter((item) => item.id !== optimisticId))
       setTotalItems((current) => current === null ? null : Math.max(0, current - 1))
       removeTreeItem(optimisticId)
       setMutationError(repositoryLoadErrorMessage(createError))
+      return false
     } finally {
       creatingRowRef.current = false
       setCreatingRow(false)
@@ -853,6 +921,7 @@ function RepositoryTable({
     bodyProperty,
     insertTreeItem,
     onDataCreated,
+    publishRecord,
     properties,
     removeTreeItem,
     replaceTreeItem,
@@ -860,15 +929,47 @@ function RepositoryTable({
     richTextTemplates,
   ])
 
-  const handleCreateRow = useCallback(() => {
+  const handleCreateRow = useCallback((values: LibraryDataItem['propertyData'] = []) => {
     if (creatingRowRef.current) return
     if (bodyProperty?.typ === 'RichText' && (templatesLoading || richTextTemplates.length > 0)) {
       setCreateTemplateId('')
+      setInitialValues(values)
       setCreateDialogOpen(true)
       return
     }
-    void createRow()
+    void createRow(undefined, values)
   }, [bodyProperty, createRow, richTextTemplates.length, templatesLoading])
+
+  async function addChild(parent: LibraryDataItem) {
+    if (creatingRowRef.current) return
+    const origin = activeView.current
+    creatingRowRef.current = true
+    setCreatingRow(true)
+    setMutationError(null)
+    try {
+      const { item, properties: next } = await createLibraryChildData(
+        repoTarget, parent.id, newLibraryChildDataId(), t('common.untitled'),
+      )
+      setProperties(next)
+      resetTree()
+      if (!opened.has(parent.id)) toggleBranch(parent.id)
+      if (bodyProperty?.typ === 'RichText') {
+        try {
+          await appendLibraryChildPageBlock(repoTarget, parent.id, item)
+        } catch {
+          setMissingLink({ parent: parent.id, child: item })
+          return
+        }
+      }
+      if (origin === activeView.current) onDataCreated?.(item)
+      else if (activeView.current) publishRecord(item)
+    } catch (error) {
+      setMutationError(repositoryLoadErrorMessage(error))
+    } finally {
+      creatingRowRef.current = false
+      setCreatingRow(false)
+    }
+  }
 
   // Only a new request creates: `handleCreateRow` changes while it runs, and
   // re-running this effect for that must not create a second record.
@@ -951,9 +1052,9 @@ function RepositoryTable({
   ])
 
   /** Row writes, which a remembered row may not make; see `TableSource`. */
-  const rowWritesLocked = saving || stale || deleteBusy
+  const rowWritesLocked = stale || deleteBusy || (treeEnabled && Boolean(rootBranch?.cached))
   /** Property writes, which replace a whole definition that may be out of date. */
-  const propertyWritesOpen = !propertyWritesDenied && !stale
+  const propertyWritesOpen = !propertyWritesDenied && !stale && !pending.size
 
   /** Every Property in the reader's order, hidden ones included. */
   const arrangedProperties = useMemo(
@@ -964,6 +1065,9 @@ function RepositoryTable({
     () => visibleProperties(properties, layout),
     [layout, properties]
   )
+
+  const resultIdentifier = globalFilter.trim()
+    ? properties.find((p) => p.typ === 'Id' && layout.hidden.includes(p.id)) : undefined
 
   const columnWidth = useCallback(
     (columnId: string, fallback: number) => layout.widths[columnId] ?? fallback,
@@ -1026,11 +1130,11 @@ function RepositoryTable({
               : null,
           },
         ])
-        return true
+        return created.id
       } catch (createError: unknown) {
         if (isRepositoryPermissionError(createError)) setPropertyWritesDenied(true)
         setPropertyError(repositoryLoadErrorMessage(createError))
-        return false
+        return null
       } finally {
         setPropertyBusy(false)
       }
@@ -1141,18 +1245,14 @@ function RepositoryTable({
           document.removeEventListener('mouseup', end)
           document.removeEventListener('touchmove', move)
           document.removeEventListener('touchend', end)
-          setLayout((current) => {
-            const next = setColumnWidth(current, columnId, width)
-            saveTableLayout(org, repo, next)
-            return next
-          })
+          updateLayout(setColumnWidth(layout, columnId, width))
         }
         document.addEventListener('mousemove', move)
         document.addEventListener('mouseup', end)
         document.addEventListener('touchmove', move)
         document.addEventListener('touchend', end)
       },
-    [org, repo]
+    [layout, setLayout, updateLayout]
   )
 
   const branchControl = useCallback((item: LibraryTableRow, mobile = false) => {
@@ -1189,7 +1289,7 @@ function RepositoryTable({
                   type="button"
                   data-testid={`library-table-delete-${row.original.id}`}
                   className="flex size-6 items-center justify-center rounded text-subtle-foreground opacity-0 transition hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover/row:opacity-100"
-                  disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
+                  disabled={rowWritesLocked || sideId === row.original.id || pending.has(row.original.id) || isPendingLibraryDataId(row.original.id)}
                   title={t('libraryTable.deleteRow')}
                   aria-label={t('repoSettings.deleteNamed', { name: row.original.name })}
                   onClick={(event) => {
@@ -1211,29 +1311,57 @@ function RepositoryTable({
         cell: ({ row }) => (
           <div className="flex min-w-0 items-center gap-1" style={row.depth ? { paddingInlineStart: Math.min(row.depth, 6) * 16 } : undefined}>
             {branchControl(row.original)}
+            {!treeEnabled && <FileText className="mr-1 size-4 shrink-0 text-muted-foreground" aria-hidden />}
+            {resultIdentifier && (
+              <span className="max-w-24 shrink-0 truncate text-xs tabular-nums text-muted-foreground">
+                {getLibraryDataPropertyValue(row.original, resultIdentifier.id)?.id}
+              </span>
+            )}
             <LibraryNameEditableCell
               item={row.original}
-              disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
+              disabled={rowWritesLocked || sideId === row.original.id || isPendingLibraryDataId(row.original.id)}
               onCommit={(name) => handleNameCommit(row.original, name)}
-            />
-            {isPendingLibraryDataId(row.original.id) && (
+              showActions={sideId === row.original.id}
+            >
+              {renderSidePage && (
+                <button type="button" data-testid={`library-table-side-${row.original.id}`}
+                  ref={(button) => {
+                    if (button) sideTriggers.current.set(row.original.id, button)
+                    else sideTriggers.current.delete(row.original.id)
+                  }}
+                  aria-label={t('libraryTable.openSide', { name: row.original.name })}
+                  title={t('libraryTable.openSide', { name: row.original.name })}
+                  aria-pressed={sideId === row.original.id}
+                  className="hidden size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:bg-selected @min-[980px]/repo:flex"
+                  disabled={isPendingLibraryDataId(row.original.id)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setSide(sideId === row.original.id ? null : {
+                      item: row.original, view: viewKey, originId: row.original.id,
+                    })
+                  }}>
+                  <PanelRightOpen className="size-3.5" aria-hidden />
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid={`library-table-open-${row.original.id}`}
+                className="flex shrink-0 items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-2xs text-muted-foreground transition hover:text-foreground"
+                aria-label={t('libraryTable.openNamed', { name: row.original.name })}
+                title={t('libraryTable.openFull')}
+                disabled={isPendingLibraryDataId(row.original.id)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  if (!isPendingLibraryDataId(row.original.id)) onSelectData(row.original)
+                }}
+              >
+                <ArrowUpRight className="size-3" aria-hidden="true" />
+                {!renderSidePage && t('libraryTable.openRow')}
+              </button>
+            </LibraryNameEditableCell>
+            {(isPendingLibraryDataId(row.original.id) || pending.has(row.original.id) && !pending.get(row.original.id)?.error) && (
               <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
             )}
-            {/* The row itself opens the record, but only this says so. */}
-            <button
-              type="button"
-              data-testid={`library-table-open-${row.original.id}`}
-              className="flex shrink-0 items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-2xs text-muted-foreground opacity-0 transition hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100"
-              aria-label={t('libraryTable.openNamed', { name: row.original.name })}
-              disabled={isPendingLibraryDataId(row.original.id)}
-              onClick={(event) => {
-                event.stopPropagation()
-                if (!isPendingLibraryDataId(row.original.id)) onSelectData(row.original)
-              }}
-            >
-              <ArrowUpRight className="size-3" aria-hidden="true" />
-              {t('libraryTable.openRow')}
-            </button>
           </div>
         ),
       }),
@@ -1254,7 +1382,7 @@ function RepositoryTable({
               <LibraryPropertyEditableCell
                 item={row.original}
                 property={property}
-                disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
+                disabled={rowWritesLocked || sideId === row.original.id || isPendingLibraryDataId(row.original.id)}
                 // One click opens the editor, the way a spreadsheet cell does.
                 // Opening the record moved to the name column's own button, so
                 // the two no longer compete for the same click.
@@ -1274,7 +1402,7 @@ function RepositoryTable({
       columnHelper.accessor('updatedAt', {
         id: 'updatedAt',
         header: t('table.column.updated'),
-        size: columnWidth('updatedAt', 120),
+        size: columnWidth('updatedAt', 104),
         cell: (info) => {
           const value = info.getValue()
           if (!value) return <span className="text-xs text-subtle-foreground">—</span>
@@ -1305,6 +1433,12 @@ function RepositoryTable({
       handlePropertyCommit,
       locale,
       onSelectData,
+      pending,
+      renderSidePage,
+      resultIdentifier,
+      sideId,
+      viewKey,
+      treeEnabled,
       relationLoader,
       rowWritesLocked,
       shownProperties,
@@ -1312,12 +1446,36 @@ function RepositoryTable({
     ]
   )
 
+  // Overlay only the submitted edits. The flat and tree caches always contain
+  // confirmed values, so a rejected mutation is never presented as durable.
+  const tableData = useMemo(() => {
+    function overlay(row: LibraryTableRow): LibraryTableRow {
+      const draft = pending.get(row.id)?.draft
+      return { ...row, ...draft, children: row.children?.map(overlay), hasChildren: row.hasChildren }
+    }
+    const source = treeEnabled ? treeRows : items
+    const visible = pending.size ? source.map(overlay) : source
+    const active = Object.entries(optionFilters ?? {})
+    const matches = active.length ? visible.filter((item) => active.every(([id, value]) =>
+      getLibraryDataPropertyValue(item, id)?.optionId === value)) : visible
+    // Older saved views and incoming links may still carry record-level
+    // constraints. Evaluate them once for all repository presentations.
+    if (!view || (!hasRecordFilters && (!view.sorting || sorting.length || treeEnabled))) return matches
+    const records = matches.map(asRecord)
+    const filtered = hasRecordFilters
+      ? filterRecordsForDatabaseView(records, { ...view, filters: { ...view.filters, search: '' } })
+      : records
+    const sorted = sorting.length ? filtered : sortRecordsForDatabaseView(filtered, view, locale)
+    const byId = new Map(matches.map((item) => [item.id, item]))
+    return sorted.map((record) => byId.get(record.id)!)
+  }, [asRecord, hasRecordFilters, items, locale, optionFilters, pending, sorting, treeEnabled, treeRows, view])
   const table = useReactTable<LibraryTableRow>({
-    data: treeEnabled ? treeRows : items,
+    data: tableData,
     columns,
     getRowId: (item) => item.id,
     getSubRows: (item) => item.children,
     state: { sorting, globalFilter, expanded: true },
+    autoResetPageIndex: false,
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
     globalFilterFn: (row, _columnId, filterValue: string) => {
@@ -1332,6 +1490,50 @@ function RepositoryTable({
   })
 
   const { rows } = table.getRowModel()
+  const visibleItems = useMemo(() => rows.map((row) => row.original), [rows])
+  const moveScope = rowWritesLocked ? '' : JSON.stringify([
+    viewKey, mode, view?.board.groupPropertyId, view?.timeline.startPropertyId, view?.timeline.endPropertyId,
+  ])
+  const { root, move, undo } = useRepositoryMove(moveScope, items, properties, pending, handlePropertyCommit)
+  const timelineRecords = useMemo(() => {
+    if (!view || mode !== 'timeline') return []
+    return visibleItems.map((item) => ({
+      ...asRecord(item), createdAt: item.createdAt ?? '', updatedAt: item.updatedAt ?? item.createdAt ?? '',
+    }))
+  }, [asRecord, mode, view, visibleItems])
+  const schedule = useMemo(() => ({
+    items: visibleItems, properties, pending: savingIds, adding: creatingRow,
+    creating: isPendingLibraryDataId,
+    addField: {
+      busy: propertyBusy, error: propertyError,
+      create: propertyWritesOpen ? (key: string, label: string) => handleCreateProperty(key, label, 'DATE') : undefined,
+    },
+    onEdit: rowWritesLocked ? undefined : move,
+    onAdd: rowWritesLocked || searching ? undefined
+      : (name: string, values: LibraryDataItem['propertyData']) => createRow(undefined, values, name),
+  }), [createRow, creatingRow, handleCreateProperty, move, properties, propertyBusy, propertyError, propertyWritesOpen,
+    rowWritesLocked, savingIds, searching, visibleItems])
+
+  // The workspace is kept while the editor is open. Restore the view's
+  // position after its rows arrive and keep the search result path separate.
+  const positionKey = searching ? viewKey + ':search' : viewKey
+  useLayoutEffect(() => {
+    const element = mode === 'list' ? contentsRef.current
+      : mode === 'table' ? (isMobileViewport ? cardScrollRef.current : parentRef.current) : null
+    if (!element || loading) return
+    const previous = positions.get(positionKey)
+    element.scrollTop = previous?.top ?? 0
+    element.scrollLeft = previous?.left ?? 0
+    const remember = () => positions.set(positionKey, {
+      top: element.scrollTop, left: element.scrollLeft, opened,
+    })
+    element.addEventListener('scroll', remember)
+    return () => {
+      remember()
+      element.removeEventListener('scroll', remember)
+    }
+  }, [isMobileViewport, loading, mode, opened, positionKey, positions])
+
   const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : nextPage
   const pageLoading = treeEnabled ? Boolean(rootBranch?.loadingMore) : loadingMore
   const pageError = treeEnabled ? rootBranch?.failedPage ? t('libraryTable.loadFailed') : null : loadMoreError
@@ -1354,7 +1556,7 @@ function RepositoryTable({
         (total, property) => total + columnWidth(property.id, defaultColumnWidth(property)),
         0
       ) +
-      columnWidth('updatedAt', 120) +
+      columnWidth('updatedAt', 104) +
       ADD_COLUMN_WIDTH,
     [canDeleteData, columnWidth, shownProperties]
   )
@@ -1386,8 +1588,8 @@ function RepositoryTable({
       ? virtualizer.getVirtualItems()
       : rows.map((_, index) => ({ index, start: index * ROW_HEIGHT, key: String(index) }))
 
-  return (
-    <div className="flex h-full flex-col" data-testid="library-table-view">
+  const listingView = (
+    <div ref={root} className={`@container min-h-0 min-w-0 flex-1 flex-col ${side ? 'hidden @min-[980px]/repo:flex' : 'flex'}`} data-testid="library-table-view">
       <LibraryDeleteDataDialog
         open={Boolean(pendingDelete)}
         dataName={pendingDelete?.name ?? ''}
@@ -1401,92 +1603,103 @@ function RepositoryTable({
         onConfirm={() => void handleConfirmDelete()}
       />
 
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
-        <div className="relative min-w-0 flex-1 md:max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" aria-hidden="true" />
-          <Input
-            data-testid="library-table-global-filter"
-            type="text"
-            placeholder={t('libraryTable.searchPlaceholder')}
-            value={globalFilter}
-            onChange={(event) => setGlobalFilter(event.target.value)}
-            className="h-8 w-full rounded-md bg-surface pl-8 pr-3 text-xs md:pr-20"
-          />
-          {/* Keyboard hints only mean something where there is a keyboard. */}
-          <div className="pointer-events-none absolute inset-y-0 right-2 hidden items-center gap-1 opacity-70 md:flex">
-            <Kbd>/</Kbd>
-            <KbdGroup>
-              <Kbd>{/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘' : 'Ctrl'}</Kbd>
-              <Kbd>F</Kbd>
-            </KbdGroup>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-border bg-background px-3 md:px-4">
+        {viewTabs && <div className="w-full min-w-0 @min-[940px]:w-auto @min-[940px]:flex-1">{viewTabs}</div>}
+        <div className="flex h-11 w-full min-w-0 items-center gap-1 @min-[940px]:w-auto">
+          <div className="relative min-w-16 flex-1 @min-[940px]:w-44 @min-[940px]:flex-none">
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              data-testid="library-table-global-filter"
+              type="text"
+              aria-label={t('libraryTable.searchPlaceholder')}
+              placeholder={t('libraryTable.searchPlaceholder')}
+              value={globalFilter}
+              onChange={(event) => setGlobalFilter(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                if (globalFilter) setGlobalFilter('')
+                else event.currentTarget.blur()
+              }}
+              className="h-8 w-full rounded-md border-transparent bg-surface pl-7 pr-7 text-xs shadow-none hover:border-border focus:border-border"
+            />
+            {globalFilter ? (
+              <button type="button" aria-label={t('repoSettings.clearSearch')} onClick={() => setGlobalFilter('')}
+                className="absolute right-0 top-0 flex size-8 items-center justify-center text-muted-foreground hover:text-foreground">
+                <X className="size-3.5" aria-hidden />
+              </button>
+            ) : (
+              <div className="pointer-events-none absolute inset-y-0 right-2 hidden items-center opacity-80 md:flex">
+                <Kbd>/</Kbd>
+              </div>
+            )}
           </div>
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          {(layout.hierarchy || properties.some((property) => property.typ === 'Parent')) && (
-            <Button
-              type="button"
-              variant={treeEnabled ? 'secondary' : 'ghost'}
-              size="sm"
-              className="h-8 px-2"
-              aria-pressed={treeEnabled}
-              aria-label={t('libraryTable.hierarchy')}
-              title={t('libraryTable.hierarchy')}
-              disabled={searching}
-              onClick={() => updateLayout({ ...layout, hierarchy: !treeEnabled })}
-            >
-              <ListTree aria-hidden="true" />
-              <span className="hidden md:inline">{t('libraryTable.hierarchy')}</span>
+          {view && onChangeView && <RepositoryFilters view={view} properties={arrangedProperties} sortable={shownProperties}
+            sort={layout.sort} onChange={onChangeView} onSort={(sort) => updateLayout({ ...layout, sort })} />}
+          {mode === 'table' && (layout.hierarchy || properties.some((property) => property.typ === 'Parent')) && (
+            <Button type="button" variant={treeEnabled ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2"
+              aria-pressed={treeEnabled} aria-label={t('libraryTable.hierarchy')} title={t('libraryTable.hierarchy')}
+              disabled={searching} onClick={() => updateLayout({ ...layout, hierarchy: !treeEnabled })}>
+              <ListTree aria-hidden />
             </Button>
           )}
-          {/* The card list has no columns to arrange. */}
-          {!isMobileViewport && properties.length > 0 && (
-            <ColumnVisibilityMenu
-              properties={arrangedProperties}
-              hidden={layout.hidden}
+          {mode === 'table' && properties.length > 0 && (
+            <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
               onToggle={(propertyId) => updateLayout(togglePropertyHidden(layout, propertyId))}
-              onReset={() => updateLayout(resetTableLayout(layout))}
-            />
+              onReset={() => updateLayout(resetTableLayout(layout))} />
           )}
-          <span className="hidden items-center gap-1.5 text-2xs tabular-nums text-subtle-foreground sm:flex">
-            <Rows3 className="size-3.5" aria-hidden="true" />
+          <span className="hidden items-center gap-1.5 whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground sm:flex">
             {loading ? t('common.loading') : tPlural('table.rowCount', rows.length)}
-            {!treeEnabled && !loading && totalItems !== null && totalItems > items.length
-              ? ` / ${totalItems}`
-              : ''}
-            {saving ? ` · ${t('common.saving')}` : ''}
+            {!treeEnabled && !loading && totalItems !== null && (totalItems > items.length || searching)
+              ? ` / ${totalItems}` : ''}
           </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-subtle-foreground hover:text-foreground"
-            onClick={() => void reload()}
-            disabled={viewRefreshing}
-            aria-label={t('libraryTable.refresh')}
-            title={t('libraryTable.refresh')}
-          >
-            <RefreshCw className={`size-3.5 ${viewRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {undo && (
+            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={`${t('menuBar.undo')} · ${undo.name}`} aria-keyshortcuts="Meta+Z Control+Z"
+              title={`${t('menuBar.undo')} · ${undo.name}`} onClick={undo.run}>
+              <Undo2 className="size-4" aria-hidden />
+            </Button>
+          )}
+          <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground hover:text-foreground max-sm:hidden"
+            onClick={reload} disabled={viewRefreshing || saving} aria-label={t('libraryTable.refresh')} title={t('libraryTable.refresh')}>
+            <RefreshCw className={`size-3.5 ${viewRefreshing || saving ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden />
           </Button>
-          <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
-          <Button
-            data-testid="library-table-add-row"
-            variant="primary"
-            size="sm"
-            className="h-8"
-            disabled={loading || listingFailed || rowWritesLocked || creatingRow}
-            aria-busy={creatingRow}
-            onClick={() => void handleCreateRow()}
-          >
-            {creatingRow
-              ? <RefreshCw className="animate-spin" aria-hidden="true" />
-              : <Plus aria-hidden="true" />}
-            {t('data.new')}
+          <Button data-testid="library-table-add-row" variant="primary" size="sm" className="ml-1 h-8 shrink-0 max-sm:px-2"
+            disabled={loading || listingFailed || rowWritesLocked || creatingRow} aria-busy={creatingRow}
+            aria-label={t('data.new')} title={t('data.new')} onClick={() => handleCreateRow()}>
+            {creatingRow ? <RefreshCw className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Plus aria-hidden />}
+            <span className="hidden sm:inline">{t('data.new')}</span>
             <span className="hidden md:inline-flex">
               <Kbd className="border-white/25 bg-white/15 text-white shadow-none">C</Kbd>
             </span>
           </Button>
         </div>
       </div>
+      <span role="status" aria-live="polite" className="sr-only">{saving && t('common.saving')}</span>
+      {[...pending].map(([id, entry]) => id !== sideId && entry.error && (
+        <div key={id} role="alert" data-testid={`unsaved-row-${id}`}
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-destructive/5 px-4 py-1.5 text-xs">
+          <AlertCircle className="size-4 text-destructive" aria-hidden />
+          <p className="min-w-0 flex-1 break-words">
+            {t('libraryTable.failedEdit', { name: entry.draft.name })}
+            {isRepositoryPermissionError(entry.error) && <span> {t('repoSettings.permissionRequired')}</span>}
+          </p>
+          <Button variant="secondary" size="sm" disabled={loading || listingFailed || rowWritesLocked}
+            onClick={() => edits.retry(id, writeEdit)}>{t('common.retry')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => edits.discard(id)}>{t('viewTabs.discard')}</Button>
+        </div>
+      ))}
+      {missingLink && (
+        <div role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs">
+          {t('editor.childPageLinkFailed')}
+          <Button variant="secondary" size="sm" onClick={() => {
+            void appendLibraryChildPageBlock(repoTarget, missingLink.parent, missingLink.child, { retry: true }).then(() => {
+              setMissingLink(null)
+              onDataCreated?.(missingLink.child)
+            }).catch((error: unknown) => setMutationError(repositoryLoadErrorMessage(error)))
+          }}>{t('common.retry')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => setMissingLink(null)}>{t('common.dismiss')}</Button>
+        </div>
+      )}
 
       {mutationError && (
         <div className="border-b border-border bg-destructive/10 px-4 py-2 text-xs text-destructive" data-testid="library-table-mutation-error">
@@ -1551,7 +1764,35 @@ function RepositoryTable({
         </div>
       )}
 
-      {!loading && !listingFailed && rows.length > 0 && isMobileViewport && (
+      {!loading && !listingFailed && view && mode === 'timeline' && (
+        <div className="min-h-0 flex-1">
+          <TimelineView key={view.id} records={timelineRecords} settings={view.timeline} selectedRecordId={selectedDataId ?? null}
+            onSettingsChange={(timeline) => onChangeView?.({ ...view, timeline })}
+            onSelectRecord={(record) => {
+              const item = visibleItems.find((row) => row.id === record.id)
+              if (item) onSelectData(item)
+            }}
+            schedule={schedule} visibleProperties={view.visibleProperties} positions={timelines} viewId={positionKey}
+            preserveOrder={Boolean(view.timeline.startPropertyId || sorting.length || view.sorting)} />
+        </div>
+      )}
+      {!loading && !listingFailed && view && mode === 'board' && (
+        <div className="min-h-0 flex-1">
+          <RepositoryBoard key={view.id} items={visibleItems} properties={properties} settings={view.board}
+            positions={boards} viewKey={positionKey} allItems={items} repoName={repoLabel || repo} saving={savingIds} visibleProperties={view.visibleProperties}
+            onSettingsChange={(board) => onChangeView?.({ ...view, board })}
+            onSelect={onSelectData} onMove={rowWritesLocked ? undefined : move}
+            onAdd={rowWritesLocked || creatingRow ? undefined : handleCreateRow}
+            isPending={(item) => isPendingLibraryDataId(item.id)} />
+        </div>
+      )}
+      {!loading && !listingFailed && mode === 'list' && (
+        <RepositoryContents rows={rows} body={bodyProperty} renderBranch={branchControl} open={opened} branches={branches}
+          scrollRef={contentsRef} searching={searching}
+          onSelect={onSelectData} onAdd={rowWritesLocked || creatingRow ? undefined : addChild}
+          saving={savingIds} isBusy={(item) => isPendingLibraryDataId(item.id) || Boolean(pending.get(item.id)?.error)} />
+      )}
+      {!loading && !listingFailed && mode === 'table' && rows.length > 0 && isMobileViewport && (
         <div ref={cardScrollRef} className="flex-1 overflow-y-auto px-3 py-3">
           <div className="relative" style={{ height: cardVirtualizer.getTotalSize() }}>
             {cardVirtualizer.getVirtualItems().map((virtualCard) => {
@@ -1566,10 +1807,11 @@ function RepositoryTable({
                 >
                   <LibraryDataCard
                     item={row.original}
-                    properties={properties}
+                    properties={resultIdentifier ? [resultIdentifier, ...shownProperties] : shownProperties}
                     selected={row.original.id === selectedDataId}
-                    disabled={rowWritesLocked || isPendingLibraryDataId(row.original.id)}
-                    canDelete={canDeleteData}
+                    disabled={Boolean(pending.get(row.original.id)?.error) || isPendingLibraryDataId(row.original.id)}
+                    saving={savingIds.has(row.original.id)}
+                    canDelete={canDeleteData && !rowWritesLocked}
                     branchControl={branchControl(row.original, true)}
                     onSelect={() => onSelectData(row.original)}
                     onDelete={() => {
@@ -1587,13 +1829,13 @@ function RepositoryTable({
       {/* Rendered with no rows as well: the `+` that defines a column lives in
           this header, and a repository nobody has written to yet is exactly
           when someone needs it. */}
-      {!loading && !listingFailed && !isMobileViewport && (
+      {!loading && !listingFailed && mode === 'table' && !isMobileViewport && (
         <DndContext
           sensors={columnSensors}
           collisionDetection={closestCenter}
           onDragEnd={handleColumnDragEnd}
         >
-        <div ref={parentRef} className="flex-1 overflow-auto" style={{ minHeight: 240 }}>
+        <div ref={parentRef} className="min-h-0 flex-1 overflow-auto px-4">
           {/* Fixed layout, so one long body value cannot squeeze every other
               column out of the table: each column keeps the width its
               definition asks for and cuts its own text. */}
@@ -1627,7 +1869,7 @@ function RepositoryTable({
                                 <AddPropertyMenu
                                   busy={propertyBusy}
                                   error={propertyError}
-                                  onCreate={handleCreateProperty}
+                                  onCreate={async (...args) => Boolean(await handleCreateProperty(...args))}
                                 />
                               )}
                             </th>
@@ -1698,12 +1940,12 @@ function RepositoryTable({
               )}
               {virtualRows.map((virtualRow) => {
                 const row = rows[virtualRow.index]
-                const isSelected = row.original.id === selectedDataId
+                const isSelected = row.original.id === (sideId ?? selectedDataId)
                 return (
                   <tr
                     key={row.id}
                     data-testid={`library-table-row-${row.original.id}`}
-                    aria-busy={isPendingLibraryDataId(row.original.id) || undefined}
+                    aria-busy={isPendingLibraryDataId(row.original.id) || savingIds.has(row.original.id) || undefined}
                     aria-current={isSelected ? 'true' : undefined}
                     className={`group/row cursor-pointer transition-colors ${
                       isPendingLibraryDataId(row.original.id)
@@ -1718,7 +1960,7 @@ function RepositoryTable({
                     {row.getVisibleCells().map((cell, cellIndex) => (
                       <td
                         key={cell.id}
-                        className="relative border-b border-border/60 px-3 py-1 align-middle"
+                        className="relative border-b border-border/65 px-3 py-1 align-middle focus-within:bg-selected/40 [&:not(:first-child):not(:last-child)]:border-r [&:not(:first-child):not(:last-child)]:border-r-border/35"
                       >
                         {/* The selected row is marked at its leading edge as well
                             as by its tint: the tint alone is easy to miss on a
@@ -1729,7 +1971,7 @@ function RepositoryTable({
                             aria-hidden="true"
                           />
                         )}
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        {renderCell(cell)}
                       </td>
                     ))}
                   </tr>
@@ -1737,6 +1979,10 @@ function RepositoryTable({
               })}
             </tbody>
           </table>
+          {!searching && !treeEnabled && !rowWritesLocked && !displayedNextPage && (
+            <QuickRow key={viewKey} busy={creatingRow} session={repositorySession} view={viewKey}
+              onCreate={(name) => createRow(undefined, [], name)} />
+          )}
 
           {rows.length === 0 && (
             <div
@@ -1746,7 +1992,7 @@ function RepositoryTable({
               <span className="flex size-10 items-center justify-center rounded-full border border-border bg-surface text-subtle-foreground">
                 <Inbox className="size-4" aria-hidden="true" />
               </span>
-              <p className="text-sm text-muted-foreground">{t('libraryTable.empty')}</p>
+              <p className="text-sm text-muted-foreground">{t(searching ? 'public.noSearchMatch' : 'libraryTable.empty')}</p>
             </div>
           )}
         </div>
@@ -1754,7 +2000,7 @@ function RepositoryTable({
       )}
 
       {/* The card list has no header to hang the empty message under. */}
-      {!loading && !listingFailed && isMobileViewport && rows.length === 0 && (
+      {!loading && !listingFailed && mode === 'table' && isMobileViewport && rows.length === 0 && (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
           data-testid="library-table-empty"
@@ -1762,14 +2008,14 @@ function RepositoryTable({
           <span className="flex size-10 items-center justify-center rounded-full border border-border bg-surface text-subtle-foreground">
             <Inbox className="size-4" aria-hidden="true" />
           </span>
-          <p className="text-sm text-muted-foreground">{t('libraryTable.empty')}</p>
+          <p className="text-sm text-muted-foreground">{t(searching ? 'public.noSearchMatch' : 'libraryTable.empty')}</p>
         </div>
       )}
 
       {/* Outside the viewport branches on purpose: the card list and the
           table are two renderings of one listing, and both need its next
           page. */}
-      {!loading && !listingFailed && (treeEnabled || rows.length > 0 || items.length === 0) && displayedNextPage !== null && (
+      {!loading && !listingFailed && displayedNextPage !== null && (
         <div className="flex flex-col items-center gap-2 border-t border-border bg-background px-4 py-3">
           {pageError && (
             <p className="text-xs text-destructive" role="alert">{pageError}</p>
@@ -1826,13 +2072,33 @@ function RepositoryTable({
               type="button"
               variant="primary"
               disabled={creatingRow || templatesLoading}
-              onClick={() => void createRow(createTemplateId || undefined)}
+              onClick={() => void createRow(createTemplateId || undefined, initialValues)}
             >
               {creatingRow ? t('common.loading') : t('data.new')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+
+  return (
+    <div className="@container/repo flex h-full min-h-0 w-full min-w-0 bg-background text-foreground">
+      {listingView}
+      {side && renderSidePage && (
+        <RepositorySidePage
+          item={side.item}
+          items={visibleItems.filter((item) => !isPendingLibraryDataId(item.id))}
+          render={renderSidePage}
+          onChange={(item) => setSide({ ...side, item })}
+          onExpand={selectData}
+          onClose={closeSide}
+          onDeleted={() => {
+            reload()
+            onDataDeleted?.(side.item.id)
+          }}
+        />
+      )}
     </div>
   )
 }
