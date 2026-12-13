@@ -97,9 +97,10 @@ impl UpdateDataInteractorImpl {
 #[async_trait::async_trait]
 impl UpdateDataInputPort for UpdateDataInteractorImpl {
     #[tracing::instrument(skip(self))]
-    async fn execute(
+    async fn execute_with_version(
         &self,
         input: UpdateDataInputData<'_>,
+        expected_version: Option<crate::domain::RecordVersion>,
     ) -> errors::Result<Data> {
         let scope = DatabaseScope::new(input.tenant_id, input.database_id);
         let database =
@@ -145,6 +146,7 @@ impl UpdateDataInputPort for UpdateDataInteractorImpl {
             .patch_atomically(&PatchRecordCommand {
                 record: data.clone(),
                 changes,
+                expected_version,
             })
             .await?;
         // `data` was loaded before the write; report the version the write

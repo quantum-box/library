@@ -455,8 +455,11 @@ impl ImportMarkdownFromGitHubInputPort for ImportMarkdownFromGitHub {
                                 org_username: &input.org_username,
                                 repo_username: &input.repo_username,
                                 data_id: existing_id,
-                                data_name: &name,
-                                property_data,
+                                edit: super::DataEdit::Patch {
+                                    name: &name,
+                                    property_data,
+                                    expected_version: None,
+                                },
                             })
                             .await
                         {

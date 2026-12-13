@@ -21,6 +21,8 @@
 - [Database Manager tenant composite FK rollout](operations/database-manager-tenant-composite-fk-rollout.md)
 - [PropertyValue storage expand rollout](operations/property-value-storage-expand-rollout.md)
 - [RecordVersion expand/read rollout](operations/record-version-expand-read-rollout.md)
+- [Database レコードの関連と変更履歴](operations/record-history-and-links.md)
+- [Database レコードのブランチと変更提案](operations/record-branches.md)
 - [Record patch decision Unit of Work](operations/record-patch-decision-uow.md)
 - [Record create decision Unit of Work](operations/record-create-decision-uow.md)
 - [Record delete decision Unit of Work](operations/record-delete-decision-uow.md)

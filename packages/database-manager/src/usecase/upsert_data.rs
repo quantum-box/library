@@ -118,6 +118,7 @@ impl UpsertDataInteractorImpl {
             .patch_atomically(&PatchRecordCommand {
                 record: data.clone(),
                 changes,
+                expected_version: None,
             })
             .await?;
         data.apply_persisted_version(record_version);

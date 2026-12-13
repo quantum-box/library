@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryTableView } from './LibraryTableView'
+import { RepositorySession } from '../lib/libraryTable/repositorySession'
 import type { CachedRepoTable } from '../lib/libraryReadCache'
 
 const mocks = vi.hoisted(() => ({
@@ -123,6 +124,23 @@ describe('LibraryTableView', () => {
     expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
 
+  it('keeps the identifier visible in search results on wide tables', async () => {
+    const identifier = { id: 'ref', name: 'Identifier', typ: 'Id' }
+    const other = ['Status', 'Priority', 'Assignee', 'Start', 'End'].map((name) => ({
+      id: name, name, typ: 'String',
+    }))
+    const result = { id: 'data-1', name: 'First item', propertyData: [{ propertyId: 'ref', value: { id: 'DATA-103' } }] }
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce({
+      properties: [identifier, ...other], items: [result], repoName: 'docs',
+    })
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    expect(await screen.findByText('First item')).toBeVisible()
+    expect(screen.queryByText('Identifier')).toBeNull()
+    fireEvent.change(screen.getByTestId('library-table-global-filter'), { target: { value: 'DATA-103' } })
+    expect(screen.getByText('DATA-103')).toBeVisible()
+    expect(screen.getByText('First item')).toBeVisible()
+  })
+
   it('retries and paginates the opened branch without reopening the whole tree', async () => {
     const properties = [{ id: 'parent', name: 'Parent', typ: 'Parent' }]
     const parent = { id: 'root', name: 'Parent page', propertyData: [] }
@@ -185,6 +203,43 @@ describe('LibraryTableView', () => {
     })
     // Nothing asks for a name first; the editor does that.
     expect(screen.queryByTestId('library-table-new-row-name')).not.toBeInTheDocument()
+  })
+
+  it('keeps the inline draft on a rejected create and adds exactly one confirmed row in place', async () => {
+    const created = { id: 'quick', name: 'Release plan', propertyData: [] }
+    mocks.addLibraryData.mockRejectedValueOnce(new Error('Create rejected')).mockResolvedValueOnce(created)
+    const onDataCreated = vi.fn()
+    render(<LibraryTableView org="test" repo="docs" onSelectData={() => undefined} onDataCreated={onDataCreated} />)
+    fireEvent.click(await screen.findByTestId('quick-add-row'))
+    const title = screen.getByTestId('quick-row-name')
+    fireEvent.change(title, { target: { value: 'Release plan' } })
+    fireEvent.keyDown(title, { key: 'Enter', isComposing: true })
+    expect(mocks.addLibraryData).not.toHaveBeenCalled()
+    fireEvent.submit(title.closest('form')!)
+    await waitFor(() => expect(mocks.addLibraryData).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(title).toBeEnabled())
+    expect(title).toHaveValue('Release plan')
+    expect(screen.queryByText('Release plan')).not.toBeInTheDocument()
+    fireEvent.submit(title.closest('form')!)
+    expect(await screen.findByTestId('library-table-row-quick')).toBeVisible()
+    expect(screen.getAllByText('Release plan')).toHaveLength(1)
+    expect(mocks.addLibraryData.mock.calls[1][2]).toEqual({ name: 'Release plan', propertyData: [] })
+    expect(onDataCreated).not.toHaveBeenCalled()
+  })
+
+  it('opens a pending row immediately and does not navigate again on acknowledgement', async () => {
+    let finish!: (item: unknown) => void
+    mocks.updateLibraryData.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const onSelectData = vi.fn()
+    render(<LibraryTableView org="test" repo="docs" onSelectData={onSelectData} />)
+    fireEvent.click(await screen.findByTestId('library-table-rename-data-1'))
+    const input = screen.getByDisplayValue('First item')
+    fireEvent.change(input, { target: { value: 'New title' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(screen.getByTestId('library-table-open-data-1'))
+    expect(onSelectData).toHaveBeenCalledWith(expect.objectContaining({ name: 'New title' }))
+    await act(async () => finish({ id: 'data-1', name: 'New title', propertyData: [] }))
+    expect(onSelectData).toHaveBeenCalledTimes(1)
   })
 
   it('creates a record when one is requested from outside', async () => {
@@ -595,6 +650,46 @@ describe('LibraryTableView', () => {
       return { resolve: (value: unknown) => resolve(value), reject: (error: unknown) => reject(error) }
     }
 
+    it.each([true, false])('keeps one new row when an older refresh arrives (listed %s)', async (listed) => {
+      const created = { id: 'new', name: 'Added while refreshing', propertyData: [] }
+      mocks.addLibraryData.mockResolvedValueOnce(created)
+      render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={vi.fn()} />)
+      await screen.findByText('First item')
+      const listing = deferredListing()
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh data' }))
+      fireEvent.click(screen.getByTestId('quick-add-row'))
+      const title = screen.getByTestId('quick-row-name')
+      fireEvent.change(title, { target: { value: created.name } })
+      fireEvent.submit(title.closest('form')!)
+      expect(await screen.findByTestId('library-table-row-new')).toBeVisible()
+      listing.resolve({
+        ...remembered,
+        items: listed ? [...remembered.items, created] : remembered.items,
+        totalItems: listed ? 2 : 1,
+      })
+      expect(await screen.findByText('Remembered item')).toBeVisible()
+      expect(screen.getAllByText(created.name)).toHaveLength(1)
+    })
+
+    it.each([true, false])('finishes loading when a page save beats the listing (cache %s)', async (cached) => {
+      const session = new RepositorySession()
+      const item = remembered.items[0]!
+      const saved = { ...item, name: 'Saved from page' }
+      const finish = session.edits.beginPageWrite(item, saved)
+      if (cached) cache.peekRepoTable.mockReturnValue(remembered)
+      const listing = deferredListing()
+      render(<LibraryTableView session={session} org="quantum-box" repo="docs" onSelectData={vi.fn()} />)
+      act(() => finish(saved, new Map()))
+      listing.resolve({
+        ...remembered,
+        items: [item, { ...item, id: 'data-2', name: 'Another page' }],
+      })
+      expect(await screen.findByText('Another page')).toBeVisible()
+      expect(screen.getByText('Saved from page')).toBeVisible()
+      expect(screen.queryByText('Remembered item')).toBeNull()
+      expect(screen.getByTestId('library-table-add-row')).toBeEnabled()
+    })
+
     /**
      * The whole point: going back to a table draws it in the first frame, not
      * after a round trip. And a remembered row may not be written from --
@@ -752,7 +847,7 @@ describe('LibraryTableView', () => {
       expect(screen.getByText('First item')).toBeInTheDocument()
     })
 
-    fireEvent.doubleClick(screen.getByText('First item'))
+    fireEvent.click(screen.getByTestId('library-table-rename-data-1'))
     const input = screen.getByDisplayValue('First item')
     fireEvent.change(input, { target: { value: 'Renamed item' } })
     fireEvent.keyDown(input, { key: 'Enter' })

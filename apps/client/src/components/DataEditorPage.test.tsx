@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataEditorPage } from './DataEditorPage'
+import { RowEdits } from '../lib/libraryTable/rowEdits'
 import type { CachedDataDetail } from '../lib/libraryReadCache'
 import type { LibraryDataItem, LibraryProperty } from '../lib/recordsApi'
 
@@ -381,6 +382,95 @@ describe('DataEditorPage', () => {
     await waitFor(() => {
       expect(screen.queryByText('Saving')).not.toBeInTheDocument()
     })
+  })
+
+  it('keeps the last confirmed title when two quick renames end in a rejection', async () => {
+    const initial = record('Initial', 'whole body')
+    const edits = new RowEdits()
+    const published = vi.fn()
+    edits.onCommit(published)
+    mocks.fetchLibraryDataDetail.mockResolvedValue({ item: initial, properties })
+    let confirm!: (item: LibraryDataItem) => void
+    mocks.updateLibraryData
+      .mockReturnValueOnce(new Promise<LibraryDataItem>((resolve) => { confirm = resolve }))
+      .mockRejectedValueOnce(new Error('Second rename failed'))
+    render(<DataEditorPage dataId={initial.id} org="acme" repo="docs" edits={edits} onBack={() => undefined} />)
+
+    await screen.findByRole('heading', { name: initial.name })
+    function rename(name: string) {
+      fireEvent.click(screen.getByTestId('data-editor-title'))
+      const input = screen.getByTestId('data-editor-title-input')
+      fireEvent.change(input, { target: { value: name } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    rename('Accepted')
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1))
+    rename('Rejected')
+    expect(edits.snapshot().get(initial.id)?.draft.name).toBe('Rejected')
+    expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1)
+    confirm({ id: initial.id, name: 'Accepted', propertyData: [], recordVersion: '2' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Second rename failed')
+
+    const accepted = { ...initial, name: 'Accepted', recordVersion: '2' }
+    expect(screen.getByTestId('data-editor-title')).toHaveTextContent('Rejected')
+    expect(screen.getByTestId('body-editor')).toHaveTextContent('whole body')
+    expect(published).toHaveBeenCalledWith(accepted, initial)
+    expect(cache.rememberDataDetail).toHaveBeenLastCalledWith(
+      { org: 'acme', repo: 'docs' }, initial.id, { item: accepted, properties },
+    )
+    expect(edits.snapshot().get(initial.id)?.confirmed).toEqual(accepted)
+    expect(edits.snapshot().get(initial.id)?.draft.name).toBe('Rejected')
+    expect(mocks.updateLibraryData).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a failed property through a successful title save and retries just that property', async () => {
+    const initial = record('Before', 'original body')
+    mocks.fetchLibraryDataDetail.mockResolvedValue({
+      item: initial,
+      properties: [...properties, { id: 'prop-parent', name: 'Parent', typ: 'Parent' }],
+    })
+    mocks.updateLibraryData
+      .mockRejectedValueOnce(new Error('Parent write rejected'))
+      .mockResolvedValueOnce({ ...initial, name: 'Renamed' })
+      .mockImplementation(async (_target: unknown, _properties: unknown, item: LibraryDataItem) => item)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose parent' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Parent write rejected')
+    fireEvent.click(screen.getByTestId('data-editor-title'))
+    fireEvent.change(screen.getByTestId('data-editor-title-input'), { target: { value: 'Renamed' } })
+    fireEvent.keyDown(screen.getByTestId('data-editor-title-input'), { key: 'Enter' })
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(2))
+    expect(mocks.updateLibraryData.mock.calls[1][2].propertyData).toEqual([])
+    const retry = await screen.findByTestId('data-editor-retry-save')
+    expect(screen.getByRole('alert')).toHaveTextContent('Parent write rejected')
+    fireEvent.click(retry)
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(3))
+    expect(mocks.updateLibraryData.mock.calls[2][2]).toMatchObject({
+      name: 'Renamed', propertyData: [{ propertyId: 'prop-parent', value: { dataIds: ['new-parent'] } }],
+    })
+    expect(screen.getByTestId('body-editor')).toHaveTextContent('original body')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps editable metadata close to a page and remembers its details per repository', async () => {
+    window.localStorage.clear()
+    const full = [...properties, { id: 'owner', name: 'Assignee', typ: 'String' }, { id: 'date', name: 'Due', typ: 'Date' }]
+    mocks.fetchLibraryDataDetail.mockResolvedValue({ item: record('A', 'Full body'), properties: full })
+    const first = renderPage()
+    const toggle = await screen.findByTestId('data-page-toggle-properties')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('cell-prop-status')).toBeVisible()
+    expect(screen.getByTestId('cell-owner')).toBeVisible()
+    expect(screen.getByTestId('cell-date')).not.toBeVisible()
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('cell-date')).toBeVisible()
+    first.unmount()
+    const next = renderPage()
+    expect(await screen.findByTestId('data-page-toggle-properties')).toHaveAttribute('aria-expanded', 'true')
+    next.unmount()
+    render(<DataEditorPage dataId="data-1" org="acme" repo="other" onBack={() => undefined} />)
+    expect(await screen.findByTestId('data-page-toggle-properties')).toHaveAttribute('aria-expanded', 'false')
+    window.localStorage.clear()
   })
 
   it('sends a queued Parent edit even when an urgent body save overtakes it', async () => {

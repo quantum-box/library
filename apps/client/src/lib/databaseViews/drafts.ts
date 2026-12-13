@@ -41,11 +41,19 @@ export function loadDatabaseViewDraft(
 
 export function saveDatabaseViewDraft(view: DatabaseViewDefinition) {
   if (typeof window === 'undefined') return
-  const draft: StoredDraft = { ownerId: getDraftOwnerId(), view }
-  window.localStorage.setItem(getStorageKey(view), JSON.stringify(draft))
+  try {
+    const draft: StoredDraft = { ownerId: getDraftOwnerId(), view }
+    window.localStorage.setItem(getStorageKey(view), JSON.stringify(draft))
+  } catch {
+    // Editing the view remains available in memory in a private window.
+  }
 }
 
 export function clearDatabaseViewDraft(view: Pick<DatabaseViewDefinition, 'databaseId' | 'id'>) {
   if (typeof window === 'undefined') return
-  window.localStorage.removeItem(getStorageKey(view))
+  try {
+    window.localStorage.removeItem(getStorageKey(view))
+  } catch {
+    // Storage may be unavailable in a private window.
+  }
 }

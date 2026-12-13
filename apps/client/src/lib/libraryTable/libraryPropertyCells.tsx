@@ -1,4 +1,5 @@
-import { Check } from 'lucide-react'
+import { Check, Circle } from 'lucide-react'
+import { optionTone, tint } from '../databaseViews/presentation'
 import type { LibraryDataItem, LibraryProperty, LibraryPropertyDataValue } from '../recordsApi'
 import {
   getLibraryDataPropertyValue,
@@ -115,7 +116,16 @@ function renderByTyp(
 
   if (typ === 'Select') {
     const label = optionLabel(property, value.optionId) ?? value.optionId ?? '—'
-    return <BadgeCell labels={[label]} />
+    const option = property.meta?.options?.find((candidate) => candidate.id === value.optionId)
+    if (!option) return <BadgeCell labels={[label]} />
+    const color = optionTone(property, option)
+    return (
+      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-foreground"
+        style={{ backgroundColor: tint(color, 12) }}>
+        <Circle className="size-2 shrink-0" color={color} fill={color} aria-hidden />
+        <span className="truncate">{label}</span>
+      </span>
+    )
   }
 
   if (typ === 'MultiSelect') {

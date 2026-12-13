@@ -139,7 +139,7 @@ impl DataRepositoryImpl {
         .await?)
     }
 
-    fn persisted_property(
+    pub(super) fn persisted_property(
         &self,
         fields: &[FieldRow],
         requested: &Property,
@@ -285,10 +285,42 @@ impl DataRepositoryImpl {
                     "parent page not found",
                 ));
             }
-            let Some(stored) = row.flatten() else {
+            let Some(legacy) = row else {
                 return Ok(());
             };
-            let parent = PropertyData::from_storage(&property, stored)?;
+            // A missing legacy cell must not hide a canonical ancestor and
+            // permit a cycle. An opaque value cannot certify an acyclic path.
+            let canonical = if self
+                .property_value_mode
+                .reads_canonical_first()
+            {
+                sqlx::query_as::<_, PropertyValueRow>(
+                    "SELECT * FROM property_values WHERE tenant_id = ? AND database_id = ?
+                     AND data_id = ? AND property_id = ? FOR UPDATE",
+                )
+                .bind(property.tenant_id().as_str())
+                .bind(property.database_id().as_str())
+                .bind(ancestor.as_str())
+                .bind(property.id().as_str())
+                .fetch_optional(&mut **transaction)
+                .await?
+            } else {
+                None
+            };
+            let parent = match (canonical, legacy) {
+                (Some(row), _) => {
+                    PropertyData::from_envelope(&property, row.envelope()?)?
+                }
+                (None, Some(stored)) => {
+                    PropertyData::from_storage(&property, stored)?
+                }
+                (None, None) => return Ok(()),
+            };
+            if matches!(parent.envelope(), Some(PropertyValue::Opaque(_))) {
+                return Err(errors::Error::conflict(
+                    "unknown Parent Property value",
+                ));
+            }
             let Some(PropertyDataValue::Relation(_, targets)) =
                 parent.value()
             else {
@@ -393,7 +425,107 @@ impl DataRepositoryImpl {
         Ok(())
     }
 
-    fn validate_changes(
+    pub(super) async fn insert_record_header(
+        transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
+        record: &Data,
+    ) -> errors::Result<()> {
+        let result = sqlx::query(CREATE_DATA_SCOPED_SQL)
+            .bind(record.id().to_string())
+            .bind(record.tenant_id().to_string())
+            .bind(record.name().to_string())
+            .bind(record.created_at())
+            .bind(record.updated_at())
+            .bind(record.tenant_id().to_string())
+            .bind(record.database_id().to_string())
+            .execute(&mut **transaction)
+            .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(sqlx::Error::Database(error))
+                if error.is_unique_violation() =>
+            {
+                return Err(errors::Error::conflict(
+                    "data id already exists",
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if result.rows_affected() == 0 {
+            return Err(errors::Error::not_found("resource not found"));
+        }
+        Ok(())
+    }
+
+    /// The caller must check Parent changes before commit. A branch applies
+    /// all of its patches before following any changed Parent chain.
+    pub(super) async fn patch_before_parent_validation(
+        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
+        record: &Data,
+        changes: &[PropertyValueChange],
+        expected_version: Option<RecordVersion>,
+        fields: &[FieldRow],
+    ) -> errors::Result<RecordVersion> {
+        // The base version comes from the locked row, not from the
+        // caller's earlier read: another legacy writer may have advanced
+        // it in between, and reusing a stale base would hand out a version
+        // that already exists.
+        let locked = sqlx::query_as::<_, DataRow>(
+            r#"
+            SELECT * FROM data
+            WHERE tenant_id = ? AND object_id = ? AND id = ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(record.tenant_id().to_string())
+        .bind(record.database_id().to_string())
+        .bind(record.id().to_string())
+        .fetch_optional(&mut **transaction)
+        .await?
+        .ok_or_else(|| errors::Error::not_found("resource not found"))?;
+        let previous_version = RecordVersion::new(locked.record_version)?;
+        if expected_version.is_some_and(|v| v != previous_version) {
+            return Err(errors::Error::conflict(
+                "data was modified concurrently",
+            ));
+        }
+        // Exhaustion surfaces as the domain Conflict (409) before any value
+        // is written, rather than as a wrapped version or a CHECK failure.
+        let next_version = previous_version.checked_increment()?;
+        self.archive_locked_row(transaction, locked, fields).await?;
+        // The row lock already excludes other writers; the CAS predicate
+        // keeps the increment honest if that locking ever regresses, and
+        // matches the versioned boundary's single-increment statement.
+        let update = sqlx::query(
+            r#"
+            UPDATE data
+            SET name = ?, updated_at = ?, record_version = ?
+            WHERE tenant_id = ? AND object_id = ? AND id = ?
+              AND record_version = ?
+            "#,
+        )
+        .bind(record.name().to_string())
+        .bind(record.updated_at())
+        .bind(next_version.get())
+        .bind(record.tenant_id().to_string())
+        .bind(record.database_id().to_string())
+        .bind(record.id().to_string())
+        .bind(previous_version.get())
+        .execute(&mut **transaction)
+        .await?;
+        if update.rows_affected() != 1 {
+            return Err(errors::Error::internal_server_error(
+                "locked Record version update affected an unexpected row count",
+            ));
+        }
+        for change in changes {
+            self.apply_change(transaction, record, fields, change)
+                .await?;
+        }
+        Ok(next_version)
+    }
+
+    pub(super) fn validate_changes(
         changes: &[PropertyValueChange],
     ) -> errors::Result<()> {
         let mut property_ids = HashSet::with_capacity(changes.len());
@@ -426,6 +558,12 @@ impl DataRepositoryImpl {
             Err(error) if error.is_not_found() => return Ok(false),
             Err(error) => return Err(error),
         };
+        self.guard_referenced_record(
+            &mut transaction,
+            tenant_id,
+            &RecordReference::new(database_id, data_id),
+        )
+        .await?;
         let deleted = sqlx::query(
             "DELETE FROM data WHERE tenant_id = ? AND object_id = ? AND id = ?",
         )
@@ -440,12 +578,9 @@ impl DataRepositoryImpl {
             return Ok(false);
         }
 
-        // Parent is a single same-repository relation. Compare its exact
-        // encoded value while holding the same scoped lock as record writes.
-        let target = PropertyDataValue::Relation(
-            database_id.clone(),
-            vec![data_id.clone()],
-        );
+        // Use the same authoritative values for parent cleanup and backlinks.
+        // One child can have several Parent fields, but is archived only once.
+        let target = RecordReference::new(database_id, data_id);
         let mut children = BTreeMap::new();
         for field in
             fields.iter().filter(|field| field.datatype == "RELATION")
@@ -456,40 +591,47 @@ impl DataRepositoryImpl {
             if !property.property_type().is_parent() {
                 continue;
             }
-            let stored = LegacyPropertyValueCodec::encode(
-                &target,
-                property.property_type(),
-            )?;
-            let matches = sqlx::query_as::<_, (String, u64)>(&format!(
-                "SELECT id, record_version FROM data \
-                 WHERE tenant_id = ? AND object_id = ? AND value{} = ? \
-                 ORDER BY id FOR UPDATE",
-                field.field_num,
-            ))
-            .bind(tenant_id.to_string())
-            .bind(database_id.to_string())
-            .bind(stored)
-            .fetch_all(&mut *transaction)
-            .await?;
-            for (child_id, version) in matches {
-                field.ensure_canonical_definition_writable()?;
-                let child_id = child_id.parse::<DataId>()?;
-                if self.property_value_mode.writes_canonical() {
-                    Self::ensure_existing_canonical_is_writable(
+            let mut after = None;
+            loop {
+                let matches = self
+                    .lock_referencing_children(
+                        &mut transaction,
+                        field,
+                        &target,
+                        after.as_ref(),
+                    )
+                    .await?;
+                let Some(last) = matches.last() else { break };
+                after = Some(last.id.parse::<DataId>()?);
+                for child in matches {
+                    field.ensure_canonical_definition_writable()?;
+                    let child_id = child.id.parse::<DataId>()?;
+                    if !children.contains_key(&child.id) {
+                        children
+                            .insert(child.id.clone(), child.record_version);
+                        self.archive_locked_row(
+                            &mut transaction,
+                            child,
+                            &fields,
+                        )
+                        .await?;
+                    }
+                    if self.property_value_mode.writes_canonical() {
+                        Self::ensure_existing_canonical_is_writable(
+                            &mut transaction,
+                            &child_id,
+                            &property,
+                        )
+                        .await?;
+                    }
+                    self.clear_property_value(
                         &mut transaction,
                         &child_id,
                         &property,
+                        field.field_num,
                     )
                     .await?;
                 }
-                self.clear_property_value(
-                    &mut transaction,
-                    &child_id,
-                    &property,
-                    field.field_num,
-                )
-                .await?;
-                children.insert(child_id.to_string(), version);
             }
         }
 
@@ -523,6 +665,12 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         Self::validate_changes(&command.changes)?;
         let record = &command.record;
         let mut transaction = self.db.pool().begin().await?;
+        self.lock_relation_targets(
+            &mut transaction,
+            record,
+            &command.changes,
+        )
+        .await?;
         let fields = self
             .lock_database_and_fields(
                 &mut transaction,
@@ -530,30 +678,7 @@ impl RecordUnitOfWork for DataRepositoryImpl {
                 record.database_id(),
             )
             .await?;
-        let result = sqlx::query(CREATE_DATA_SCOPED_SQL)
-            .bind(record.id().to_string())
-            .bind(record.tenant_id().to_string())
-            .bind(record.name().to_string())
-            .bind(record.created_at())
-            .bind(record.updated_at())
-            .bind(record.tenant_id().to_string())
-            .bind(record.database_id().to_string())
-            .execute(&mut *transaction)
-            .await;
-        let result = match result {
-            Ok(result) => result,
-            Err(sqlx::Error::Database(error))
-                if error.is_unique_violation() =>
-            {
-                return Err(errors::Error::conflict(
-                    "data id already exists",
-                ));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if result.rows_affected() == 0 {
-            return Err(errors::Error::not_found("resource not found"));
-        }
+        Self::insert_record_header(&mut transaction, record).await?;
         for change in &command.changes {
             self.validate_parent_change(
                 &mut transaction,
@@ -569,9 +694,9 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         Ok(())
     }
 
-    /// Legacy last-writer-wins patch that still advances `record_version`.
+    /// Compatibility patch with an optional client version precondition.
     ///
-    /// The caller's snapshot is not compared (this is not a CAS port), but
+    /// Without an explicit precondition the caller's snapshot is not compared, but
     /// every accepted write gets a fresh version so versioned readers can
     /// tell that the stored record moved. Without the bump an ordinary save
     /// changed the body while `/live/authorize` kept reporting the old
@@ -589,6 +714,12 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         Self::validate_changes(&command.changes)?;
         let record = &command.record;
         let mut transaction = self.db.pool().begin().await?;
+        self.lock_relation_targets(
+            &mut transaction,
+            record,
+            &command.changes,
+        )
+        .await?;
         let fields = self
             .lock_database_and_fields(
                 &mut transaction,
@@ -596,52 +727,15 @@ impl RecordUnitOfWork for DataRepositoryImpl {
                 record.database_id(),
             )
             .await?;
-        // The base version comes from the locked row, not from the
-        // caller's earlier read: another legacy writer may have advanced
-        // it in between, and reusing a stale base would hand out a version
-        // that already exists.
-        let locked_version = sqlx::query_scalar::<_, u64>(
-            r#"
-            SELECT record_version FROM data
-            WHERE tenant_id = ? AND object_id = ? AND id = ?
-            FOR UPDATE
-            "#,
-        )
-        .bind(record.tenant_id().to_string())
-        .bind(record.database_id().to_string())
-        .bind(record.id().to_string())
-        .fetch_optional(&mut *transaction)
-        .await?
-        .ok_or_else(|| errors::Error::not_found("resource not found"))?;
-        let previous_version = RecordVersion::new(locked_version)?;
-        // Exhaustion surfaces as the domain Conflict (409) before any value
-        // is written, rather than as a wrapped version or a CHECK failure.
-        let next_version = previous_version.checked_increment()?;
-        // The row lock already excludes other writers; the CAS predicate
-        // keeps the increment honest if that locking ever regresses, and
-        // matches the versioned boundary's single-increment statement.
-        let update = sqlx::query(
-            r#"
-            UPDATE data
-            SET name = ?, updated_at = ?, record_version = ?
-            WHERE tenant_id = ? AND object_id = ? AND id = ?
-              AND record_version = ?
-            "#,
-        )
-        .bind(record.name().to_string())
-        .bind(record.updated_at())
-        .bind(next_version.get())
-        .bind(record.tenant_id().to_string())
-        .bind(record.database_id().to_string())
-        .bind(record.id().to_string())
-        .bind(previous_version.get())
-        .execute(&mut *transaction)
-        .await?;
-        if update.rows_affected() != 1 {
-            return Err(errors::Error::internal_server_error(
-                "locked Record version update affected an unexpected row count",
-            ));
-        }
+        let next_version = self
+            .patch_before_parent_validation(
+                &mut transaction,
+                record,
+                &command.changes,
+                command.expected_version,
+                &fields,
+            )
+            .await?;
         for change in &command.changes {
             self.validate_parent_change(
                 &mut transaction,
@@ -650,8 +744,6 @@ impl RecordUnitOfWork for DataRepositoryImpl {
                 change,
             )
             .await?;
-            self.apply_change(&mut transaction, record, &fields, change)
-                .await?;
         }
         transaction.commit().await?;
         Ok(next_version)

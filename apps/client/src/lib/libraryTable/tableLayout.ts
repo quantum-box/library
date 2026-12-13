@@ -2,7 +2,7 @@ import { appKitConfig, namespacedKey } from '../../app/kitConfig'
 import type { LibraryProperty } from '../recordsApi'
 
 /**
- * How one repository's table is laid out for this reader.
+ * How one view of a repository is laid out for this reader.
  *
  * The Library API has no column order, width, or visibility of its own: a
  * Property is a Property, and every client shows them in whatever order the
@@ -18,6 +18,7 @@ export interface LibraryTableLayout {
   /** Column width in pixels, by property id (or `name` / `updatedAt`). */
   widths: Record<string, number>
   hierarchy?: boolean
+  sort?: { id: string; desc: boolean }
 }
 
 export const emptyTableLayout: LibraryTableLayout = { order: [], hidden: [], widths: {} }
@@ -25,10 +26,10 @@ export const emptyTableLayout: LibraryTableLayout = { order: [], hidden: [], wid
 export const NAME_COLUMN_ID = 'name'
 export const UPDATED_COLUMN_ID = 'updatedAt'
 
-export function tableLayoutStorageKey(org: string, repo: string): string {
+export function tableLayoutStorageKey(org: string, repo: string, viewId?: string): string {
   return namespacedKey(
     appKitConfig.storage.tableLayoutKeyPrefix,
-    `${org.toLowerCase()}/${repo.toLowerCase()}`,
+    `${org.toLowerCase()}/${repo.toLowerCase()}${viewId ? `:${viewId}` : ''}`,
   )
 }
 
@@ -52,6 +53,8 @@ function readStoredLayout(key: string): LibraryTableLayout {
             )
           : {},
       ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
+      ...(typeof parsed.sort?.id === 'string'
+        ? { sort: { id: parsed.sort.id, desc: parsed.sort.desc === true } } : {}),
     }
   } catch {
     // A private window, cleared site data, or a half-written entry: the table
@@ -60,15 +63,15 @@ function readStoredLayout(key: string): LibraryTableLayout {
   }
 }
 
-export function loadTableLayout(org: string, repo: string): LibraryTableLayout {
+export function loadTableLayout(org: string, repo: string, viewId?: string): LibraryTableLayout {
   if (typeof window === 'undefined') return emptyTableLayout
-  return readStoredLayout(tableLayoutStorageKey(org, repo))
+  return readStoredLayout(tableLayoutStorageKey(org, repo, viewId))
 }
 
-export function saveTableLayout(org: string, repo: string, layout: LibraryTableLayout): void {
+export function saveTableLayout(org: string, repo: string, layout: LibraryTableLayout, viewId?: string): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(tableLayoutStorageKey(org, repo), JSON.stringify(layout))
+    window.localStorage.setItem(tableLayoutStorageKey(org, repo, viewId), JSON.stringify(layout))
   } catch {
     // Storage being unavailable costs the arrangement, not the table.
   }
@@ -150,5 +153,5 @@ export function setColumnWidth(
 export function resetTableLayout(layout: LibraryTableLayout): LibraryTableLayout {
   return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.widths).length === 0
     ? layout
-    : { ...emptyTableLayout, ...(layout.hierarchy ? { hierarchy: true } : {}) }
+    : { ...emptyTableLayout, hierarchy: layout.hierarchy, sort: layout.sort }
 }

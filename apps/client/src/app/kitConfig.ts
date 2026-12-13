@@ -179,6 +179,7 @@ export interface AppKitConfig {
     localeKey: string
     /** Key prefix for one repository table's column arrangement. */
     tableLayoutKeyPrefix: string
+    pagePropertiesKeyPrefix: string
     /** The organization the sidebar was last narrowed to (or "all"). */
     selectedOrganizationKey: string
     sidebarPreferencesKeyPrefix: string
@@ -686,6 +687,7 @@ export const appKitConfig: AppKitConfig = {
     themeKey: namespacedKey(appProfile.storageNamespace, 'theme'),
     localeKey: namespacedKey(appProfile.storageNamespace, 'locale'),
     tableLayoutKeyPrefix: namespacedKey(appProfile.storageNamespace, 'table-layout'),
+    pagePropertiesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'page-properties'),
     selectedOrganizationKey: namespacedKey(appProfile.storageNamespace, 'selected-organization'),
     sidebarPreferencesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'sidebar'),
   },

@@ -15,6 +15,12 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 | repo slug変更 | `rename_repo` | CLI / REST / GraphQLにあった操作をMCPにも追加 |
 | Data一覧・検索・取得 | `list_data`, `search_data`, `get_data` | 認証済みexecutorと実org IDを渡すよう修正。private repoの既存read権限を評価 |
 | 型付きData読み取り | `get_data` | Markdownを維持したまま、`property_data`, `url`, `record_version` を追加。型付き編集に利用可能 |
+| 参照元と参照先 | `get_data` | `include_relations: true` で両端の閲覧権限を確認した関連を返す。続きは `relations.nextCursor` を `relations_cursor` に渡す |
+| 変更履歴・差分 | `get_data` | 編集者は `include_versions: true` で履歴、`compare_version: "3"` で過去の第3版と現在の差分を取得できる。続きは `versions.nextBefore` を `versions_before` に渡す |
+| ブランチ一覧と差分 | `list_record_branches`, `get_record_branch` | 分岐元、本流、提案、競合、レビュー履歴を確認できる。全参加先の編集権限が必要 |
+| 下書きの作成と編集 | `create_record_branch`, `edit_record_branch` | 複数リポジトリの新規・既存レコードをまとめる。変更はブランチにのみ保存する |
+| 変更提案とレビュー | `review_record_branch` | 提出、コメント、修正依頼、別の編集者による承認、マージ、取り下げ。[手順と制約](../operations/record-branches.md)を参照 |
+| 版を復元 | `update_data` | `comparison.compatible` と変更内容を確認し、`restore_version` と `expected_record_version` に、比較した過去と現在の版番号を10進文字列で渡す。同時に別の値を編集することはできない |
 | Data作成・編集・削除 | `create_data`, `update_data`, `delete_data` | 既存。write結果にも最上位のURL（`data.url`にも互換維持）・型付き値・revisionを追加。`update_data`は指定Propertyだけをpatch。`property_data`の代わりにfrontmatter付き`markdown`でも書ける（未知キーは`warnings`に出して省略） |
 | 指定IDへのData保存 | `upsert_data` | RESTのupsert usecaseを公開。結果には最上位の正規URL（`data.url`にも互換維持）を返す。ID再利用で重複作成を防ぐ。同時更新の競合は防がない |
 | Property CRUD | `list_properties`, `get_property`, `create_property`, `update_property`, `delete_property` | 既存。Dataの入力にも欠けていた`id` / `location`を追加 |
@@ -24,7 +30,7 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 | メディア | `upload_media` | メディアをリポジトリに保存 |
 | シナリオ | `list_scenarios`, `get_scenario`, `simulate_scenario`, `propose_scenario` | 編集権限のあるリポジトリで根拠を取得し、試算して変数の変更を提案。ルール変更・承認・却下のツールは提供しない |
 
-合計38 tools。匿名時にもorg discovery用の`get_me` / `list_orgs`を広告するが、実行には認証が必要。write toolsは認証済み接続のカタログに追加される。カタログへの表示は操作権限の付与ではない。
+全43ツール。匿名接続でも一部の読み取りツールを表示するが、`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細、シナリオの参照・試算の実行には認証が必要。書き込みツールは書き込み可能な接続に表示する。カタログへの表示は操作権限の付与ではない。
 
 全toolは成功時のJSON形を`outputSchema`で広告する。返却値は構造化処理向けの`structuredContent`と、既存clientとの互換性を保つ同内容の`content[0].text`の両方に載せる。schema追加によってtoolの入力、認可、操作内容は変えない。
 
@@ -37,7 +43,7 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 - MCP HTTPとSSEで検証済みcaller tokenを同じように引き継ぐ。API keyのpolicy評価も呼び出し元のcredentialを使う。内部SystemUserの処理は従来のservice credentialを維持する。
 - `page`は1以上、`page_size`は1〜100。無効値は`-32602`。結果のないページは空配列と要求したページ番号を返す。
 - `search_data`は現行のDB queryに合わせた **Data名の完全一致**。空queryなら一覧になる。以前のtool説明にあった「indexed content検索」は実装と一致しないため訂正した。全文検索やorg横断検索は提供しない。
-- `record_version`は保存済みの版番号。MCP CRUDが使うlegacy経路を含め、レコードへの書き込みごとに1増加するため、読み取り時からの変更検知に使える。MCPのwriteは条件付き更新ではない（期待versionの引数がない）ため、同時更新の上書き防止には使えない。
+- `record_version` は保存済みの版番号。`update_data` に `expected_record_version` を渡すと、読んだ版と一致する場合だけ更新する。ブランチの保存とレビューには `input.expectedRevision`、競合解決にはさらに `input.expectedMainVersion` が必要。
 - `upsert_data`は有効なData IDが必要。固定IDを再利用できるが、compare-and-swapや副作用を含めたexactly-once処理を提供するものではない。
 - Property値は読み取りと書き込みで同じ`property_id` / `value_type` / `value`形式を使う。relationは対象Data IDの配列、locationは`latitude` / `longitude`、rich_textはJSON。自動生成Idは変更しない。
 - nullableな文字列系Propertyは明示nullでクリアできる。booleanのnullもクリア、relationのnullは空配列、multi_selectのnullは選択解除。locationのnullクリアは現行usecaseにないため未対応であり、無効入力として拒否する。

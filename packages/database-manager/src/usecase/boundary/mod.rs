@@ -135,6 +135,14 @@ pub trait UpdateDataInputPort: Debug + Send + Sync + 'static {
     async fn execute(
         &self,
         input: UpdateDataInputData<'_>,
+    ) -> errors::Result<Data> {
+        self.execute_with_version(input, None).await
+    }
+
+    async fn execute_with_version(
+        &self,
+        input: UpdateDataInputData<'_>,
+        expected_version: Option<crate::domain::RecordVersion>,
     ) -> errors::Result<Data>;
 }
 

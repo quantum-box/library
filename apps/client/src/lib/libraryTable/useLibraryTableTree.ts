@@ -17,7 +17,7 @@ interface Branch {
   cached?: boolean
 }
 
-type BranchMap = Map<string | null, Branch>
+export type BranchMap = Map<string | null, Branch>
 
 function branchesWithCachedFlatRoot(
   branches: BranchMap,
@@ -47,6 +47,8 @@ export function useLibraryTableTree(
   setProperties: (properties: LibraryProperty[]) => void,
   cachedItems: LibraryDataItem[],
   properties: LibraryProperty[],
+  initialOpened?: Set<string>,
+  viewId?: string,
 ) {
   const [storedBranches, setStoredBranches] = useState<BranchMap>(() => {
     const root = peekRepoTreeBranch(target, null)
@@ -68,7 +70,12 @@ export function useLibraryTableTree(
       return typeof update === 'function' ? update(currentWithCache) : update
     })
   }, [cachedItems, enabled, properties])
-  const [opened, setOpened] = useState(new Set<string>())
+  const [openingView, setOpeningView] = useState(viewId)
+  const [opened, setOpened] = useState(() => initialOpened ?? new Set<string>())
+  if (openingView !== viewId) {
+    setOpeningView(viewId)
+    setOpened(initialOpened ?? new Set<string>())
+  }
   const requests = useRef(new Map<string | null, AbortController>())
   const optimisticItems = useRef(new Map<string, LibraryDataItem>())
   const deletedItems = useRef(new Set<string>())

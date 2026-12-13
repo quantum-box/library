@@ -1,28 +1,16 @@
 extern crate library_api;
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+#[path = "util/ga_server.rs"]
+pub mod ga_server;
 
-use axum::{
-    extract::{Path, Query, State},
-    http::HeaderMap,
-    routing::{get, post},
-    Json, Router,
+use ga_server::{
+    create_test_client, delete, get_json, post_json, put_json,
+    request_text, setup_test_server, string_field, unique_suffix,
+    DENIED_TOKEN, LIBRARY_TENANT_ID, OUTSIDER_TOKEN, TOKEN, USER_ID,
 };
-use inbound_sync::interface_adapter::InMemoryOAuthTokenRepository;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
-use tokio::{net::TcpListener, sync::oneshot};
-use value_object::{DatabaseUrl, TenantId};
-
-const TOKEN: &str = "caller-user-token";
-const BASE_AUTH_TOKEN: &str = "base-service-token";
-const DENIED_TOKEN: &str = "mcp-denied-token";
-const OUTSIDER_TOKEN: &str = "mcp-outsider-token";
-const USER_ID: &str = "us_01hs2yepy5hw4rz8pdq2wywnwt";
-const LIBRARY_TENANT_ID: &str = "tn_01j702qf86pc2j35s0kv0gv3gy";
+use value_object::DatabaseUrl;
 
 /// Exercise the same HTTP transport a plugin uses, including authentication,
 /// tenant discovery, private reads, structured patches and retries.
@@ -206,13 +194,27 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
     }
     let updated = mcp_call(&client, &server, "update_data", json!({
         "org":org,"repo":repo,"data_id":data_id,"name":"MCP test record",
+        "expected_record_version": "1",
         "property_data":[{"property_id":body_id,"value_type":"markdown","value":"# Updated"}]
     })).await?;
-    // MCP writes use the legacy (non-CAS) path, which still advances the
-    // stored version once per write: Live and other versioned readers treat
-    // an unchanged version as an unchanged record. It is a change marker,
-    // not a concurrency token MCP accepts.
     assert_eq!(updated["data"]["record_version"], "2");
+    let stale: Value = mcp_rpc(
+        &client,
+        &server,
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"update_data","arguments":{
+            "org":org,"repo":repo,"data_id":data_id,"name":"stale",
+            "expected_record_version":"1"
+        }}),
+    )
+    .await?
+    .json()
+    .await?;
+    assert!(
+        stale["error"].is_object() || stale["result"]["isError"] == true,
+        "{stale}"
+    );
     assert_eq!(updated["url"], updated["data"]["url"]);
     assert!(updated["url"].as_str().unwrap().contains(data_id));
     let read = mcp_call(
@@ -244,6 +246,64 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
         values.iter().find(|v| v["property_id"] == body_id).unwrap()
             ["value"],
         "# Updated"
+    );
+    assert!(read.get("versions").is_none());
+    assert!(read.get("relations").is_none());
+    assert!(read.get("comparison").is_none());
+    let comparison = mcp_call(&client, &server, "get_data", json!({
+        "org":org, "repo":repo, "data_id":data_id,
+        "include_relations":true, "include_versions":true, "compare_version":"1"
+    })).await?;
+    assert_eq!(comparison["relations"]["items"], json!([]));
+    assert_eq!(comparison["versions"]["items"][0]["recordVersion"], "1");
+    assert_eq!(comparison["comparison"]["current"]["recordVersion"], "2");
+    assert_eq!(comparison["comparison"]["compatible"], true);
+    let original_body = comparison["comparison"]["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["propertyId"] == body_id)
+        .unwrap();
+    assert_eq!(original_body["value"], "# Original");
+    assert_eq!(original_body["currentValue"], "# Updated");
+    for invalid in [
+        json!({"restore_version":"1"}),
+        json!({"restore_version":"1","expected_record_version":"2","name":"unexpected"}),
+    ] {
+        let mut args = json!({"org":org,"repo":repo,"data_id":data_id});
+        args.as_object_mut()
+            .unwrap()
+            .extend(invalid.as_object().unwrap().clone());
+        let rejected: Value = mcp_rpc(
+            &client,
+            &server,
+            Some(TOKEN),
+            "tools/call",
+            json!({"name":"update_data","arguments":args}),
+        )
+        .await?
+        .json()
+        .await?;
+        assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    }
+    let restored = mcp_call(
+        &client,
+        &server,
+        "update_data",
+        json!({
+            "org":org,"repo":repo,"data_id":data_id,
+            "restore_version":"1","expected_record_version":"2"
+        }),
+    )
+    .await?;
+    assert_eq!(restored["data"]["record_version"], "3");
+    assert!(
+        restored["data"]["property_data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["property_id"] == body_id
+                && v["value"] == "# Original")
     );
 
     // Older clients authenticate on the GET stream and omit credentials on
@@ -901,6 +961,7 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
         &format!("{server_url}/v1beta/repos/{org}/{repo}/data/{data_id}"),
         json!({
             "name": format!("GA REST Data Updated {suffix}"),
+            "expected_record_version": "1",
             "property_data": [{
                 "property_id": property_id,
                 "value": "rest-value-updated"
@@ -940,12 +1001,153 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
         })?;
     assert_eq!(listed_data["recordVersion"], "2");
 
+    let base = format!("{server_url}/v1beta/repos/{org}/{repo}");
+    let record_url = format!("{base}/data/{data_id}");
+    let history = format!("{record_url}/versions");
+    let denied = client
+        .get(&history)
+        .bearer_auth(DENIED_TOKEN)
+        .header("x-platform-id", LIBRARY_TENANT_ID)
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let list = get_json(&client, &history, StatusCode::OK).await?;
+    assert_eq!(list["current"]["recordVersion"], "2");
+    assert_eq!(list["items"][0]["recordVersion"], "1");
+    assert!(list["items"][0].get("properties").is_none());
+    let diff =
+        get_json(&client, &format!("{history}/1"), StatusCode::OK).await?;
+    assert_eq!(diff["compatible"], true, "{diff}");
+    let field = diff["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["propertyId"] == property_id)
+        .unwrap();
+    assert_eq!(field["value"], "rest-value");
+    assert_eq!(field["currentValue"], "rest-value-updated");
+    assert_eq!(field["changed"], true);
+    request_text(&client, &record_url, Method::PUT,
+        Some(json!({"name":"stale", "expectedRecordVersion":"1", "property_data":[]})),
+        StatusCode::CONFLICT).await?;
+    let restore = format!("{history}/1/restore");
+    request_text(
+        &client,
+        &restore,
+        Method::POST,
+        Some(json!({"expectedRecordVersion":"1"})),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let restored = post_json(
+        &client,
+        &restore,
+        json!({"expectedRecordVersion":"2"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(restored["recordVersion"], "3");
+    assert_eq!(restored["name"], data["name"]);
+    let kept =
+        get_json(&client, &format!("{history}/2"), StatusCode::OK).await?;
+    assert_eq!(kept["version"]["name"], data_updated["name"]);
+    assert_eq!(kept["current"]["name"], data["name"]);
+    let record = get_json(&client, &record_url, StatusCode::OK).await?;
+    let items = record["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["property_id"] == property_id
+        && item["value"]["string"] == "rest-value"));
+    assert!(items
+        .iter()
+        .any(|item| item["property_id"] == id_property_id
+            && item["value"]["id"] == data_id));
+
+    // Configure a self-referencing Database, then verify both directions and
+    // the delete restriction before removing the link via a history restore.
+    let database_id = created_repo["databases"][0].as_str().unwrap();
+    request_text(
+        &client,
+        &format!("{base}/properties"),
+        Method::POST,
+        Some(json!({"name":"missing_db", "property_type":"relation"})),
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    let related = post_json(&client, &format!("{base}/properties"),
+        json!({"name":"related", "property_type":"relation","database_id":database_id}), StatusCode::OK).await?;
+    assert_eq!(related["database_id"], database_id);
+    let source = post_json(
+        &client,
+        &format!("{base}/data"),
+        json!({"name":"source", "property_data":[]}),
+        StatusCode::OK,
+    )
+    .await?;
+    let source_url =
+        format!("{base}/data/{}", string_field(&source, "id")?);
+    put_json(&client, &source_url, json!({"name":"source", "expected_record_version":"1",
+        "property_data":[{"property_id":related["id"], "value":{"relation":[data_id]}}]}), StatusCode::OK).await?;
+    let incoming = get_json(
+        &client,
+        &format!("{record_url}/relations"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(incoming["items"][0]["dataId"], source["id"], "{incoming}");
+    assert_eq!(incoming["items"][0]["incoming"], true);
+    let outgoing = get_json(
+        &client,
+        &format!("{source_url}/relations"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(outgoing["items"][0]["dataId"], data_id);
+    assert_eq!(outgoing["items"][0]["incoming"], false);
+    delete(&client, &record_url, StatusCode::CONFLICT).await?;
+    post_json(
+        &client,
+        &format!("{source_url}/versions/1/restore"),
+        json!({"expectedRecordVersion":"2"}),
+        StatusCode::OK,
+    )
+    .await?;
+    let cleared = get_json(
+        &client,
+        &format!("{record_url}/relations"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(cleared["items"], json!([]));
+    let linked_version = format!("{source_url}/versions/2");
+    let before = get_json(&client, &linked_version, StatusCode::OK).await?;
+    assert_eq!(
+        before["relationNames"][database_id][data_id.as_str()],
+        data["name"]
+    );
+    assert_eq!(before["compatible"], true);
+
     delete(
         &client,
         &format!("{server_url}/v1beta/repos/{org}/{repo}/data/{data_id}"),
         StatusCode::NO_CONTENT,
     )
     .await?;
+    let after = get_json(&client, &linked_version, StatusCode::OK).await?;
+    assert_eq!(after["compatible"], false, "{after}");
+    assert!(after["relationNames"][database_id][data_id.as_str()].is_null());
+    request_text(
+        &client,
+        &format!("{linked_version}/restore"),
+        Method::POST,
+        Some(json!({"expectedRecordVersion":"3"})),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert_eq!(
+        get_json(&client, &source_url, StatusCode::OK).await?
+            ["recordVersion"],
+        "3"
+    );
+    delete(&client, &source_url, StatusCode::NO_CONTENT).await?;
     request_text(
         &client,
         &format!("{server_url}/v1beta/repos/{org}/{repo}/data/{data_id}"),
@@ -1252,6 +1454,7 @@ async fn graphql_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
                 "repoUsername": repo,
                 "dataId": data_id,
                 "dataName": format!("GA GraphQL Data Updated {suffix}"),
+                "expectedRecordVersion": "1",
                 "propertyData": [{
                     "propertyId": property_id,
                     "value": {"string": "graphql-value-updated"}
@@ -1266,6 +1469,20 @@ async fn graphql_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
     );
     // GraphQL updateData uses the same legacy writer as REST PUT.
     assert_eq!(data_update["updateData"]["recordVersion"], "2");
+    let stale = post_json(
+        &client,
+        &format!("{server_url}/v1/graphql"),
+        json!({
+            "query": "mutation Stale($input: UpdateDataInputData!) { updateData(input: $input) { recordVersion } }",
+            "variables": { "input": {
+                "actor": USER_ID, "orgUsername": org, "repoUsername": repo,
+                "dataId": data_id, "dataName": "stale edit", "propertyData": [],
+                "expectedRecordVersion": "1"
+            }}
+        }),
+        StatusCode::OK,
+    ).await?;
+    assert_eq!(stale["errors"][0]["extensions"]["code"], "CONFLICT");
 
     let data_list = graphql(
         &client,
@@ -1289,6 +1506,7 @@ async fn graphql_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
             anyhow::anyhow!("GraphQL data list is missing record")
         })?;
     assert_eq!(listed_data["recordVersion"], "2");
+    assert_eq!(listed_data["name"], data_update["updateData"]["name"]);
 
     let deleted_data = graphql(
         &client,
@@ -1427,20 +1645,6 @@ async fn create_repo_forwards_general_users_caller_token_and_operator(
 
     shutdown_tx.send(()).ok();
     Ok(())
-}
-
-#[derive(Clone)]
-struct FakeAuthState {
-    library_tenant: String,
-    operators: Arc<Mutex<HashMap<String, String>>>,
-    policy_checks: Arc<Mutex<Vec<PolicyCheck>>>,
-}
-
-#[derive(Debug, Clone)]
-struct PolicyCheck {
-    authorization: Option<String>,
-    operator_id: Option<String>,
-    actions: Vec<String>,
 }
 
 /// The published-language allow-list is what gates the whole
@@ -1744,413 +1948,6 @@ async fn published_languages_round_trip_and_normalize() -> anyhow::Result<()>
     Ok(())
 }
 
-async fn setup_test_server(
-) -> anyhow::Result<(String, oneshot::Sender<()>, FakeAuthState)> {
-    std::env::set_var("ENVIRONMENT", "test");
-    // The docs read path caches a repo's published languages for a
-    // minute. Tests publish and read in the same breath, so the cache
-    // is switched off rather than have assertions depend on its timing.
-    std::env::set_var("DOCS_REPO_CACHE_TTL_SECS", "0");
-    std::env::set_var("SKIP_MINIO_SETUP", "1");
-    std::env::set_var("AWS_EC2_METADATA_DISABLED", "true");
-    std::env::set_var("ROOT_ID", LIBRARY_TENANT_ID);
-    std::env::set_var("LIBRARY_TENANT_ID", LIBRARY_TENANT_ID);
-    dotenvy::dotenv().ok();
-    let dsn = std::env::var("LIBRARY_DATABASE_URL")
-        .or_else(|_| {
-            std::env::var("DEV_DATABASE_URL")
-                .map(|url| format!("{}/library", url))
-        })
-        .or_else(|_| std::env::var("DATABASE_URL"))
-        .unwrap_or_else(|_| {
-            "mysql://root:@localhost:15000/library".to_string()
-        })
-        .parse::<DatabaseUrl>()?;
-
-    let (fake_auth_url, fake_auth_state) = spawn_fake_auth_server().await?;
-    let library_tenant = LIBRARY_TENANT_ID.parse::<TenantId>()?;
-    let sdk = Arc::new(library_api::sdk_auth::SdkAuthApp::new(
-        fake_auth_url,
-        &library_tenant,
-        BASE_AUTH_TOKEN,
-    ));
-    let database_app = Arc::new(
-        database_manager::factory_client(
-            dsn.use_database("tachyon_apps_database_manager"),
-        )
-        .await?,
-    );
-    let github = Arc::new(github_provider::GitHub::new(None));
-    let oauth_service: Arc<dyn inbound_sync_domain::OAuthService> =
-        Arc::new(MockOAuthService);
-    let oauth_token_repo: Arc<
-        dyn inbound_sync_domain::OAuthTokenRepository,
-    > = Arc::new(InMemoryOAuthTokenRepository::default());
-    let provider_secrets =
-        Arc::new(inbound_sync::WebhookSecretStore::new());
-    let database_layout =
-        library_api::DatabaseLayout::resolve(&dsn, Some("test"))?;
-
-    let app = library_api::router(
-        database_layout.open_pools(),
-        sdk.clone(),
-        database_app,
-        github,
-        oauth_service,
-        oauth_token_repo,
-        provider_secrets,
-        Arc::new(library_api::oauth_bootstrap::OAuthBootstrap::new(
-            sdk.clone(),
-            library_tenant.clone(),
-        )),
-    )
-    .await
-    .map_err(|error| anyhow::anyhow!("{error}"))?;
-
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    let server_url = format!("http://{addr}");
-    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-
-    tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                shutdown_rx.await.ok();
-            })
-            .await
-            .unwrap();
-    });
-
-    Ok((server_url, shutdown_tx, fake_auth_state))
-}
-
-async fn spawn_fake_auth_server() -> anyhow::Result<(String, FakeAuthState)>
-{
-    let state = FakeAuthState {
-        library_tenant: LIBRARY_TENANT_ID.to_string(),
-        operators: Arc::new(Mutex::new(HashMap::new())),
-        policy_checks: Arc::new(Mutex::new(Vec::new())),
-    };
-    let app = Router::new()
-        .route("/auth/v1beta/verify", post(fake_verify))
-        .route("/v1/auth/policies/check", post(fake_check_policy))
-        .route(
-            "/v1/auth/policies/check-for-resource",
-            post(fake_check_policy_for_resource),
-        )
-        .route("/v1/auth/operators", post(fake_create_operator))
-        .route(
-            "/v1/auth/operators/by-alias",
-            get(fake_get_operator_by_alias),
-        )
-        .route("/v1/auth/operators/{id}", get(fake_get_operator))
-        .route("/v1/auth/users/{id}", get(fake_get_user))
-        .route("/v1/auth/user-policies/attach", post(fake_ok))
-        .route("/v1/auth/user-policies/attach-with-scope", post(fake_ok))
-        .with_state(state.clone());
-
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    Ok((format!("http://{addr}"), state))
-}
-
-async fn fake_check_policy(
-    State(state): State<FakeAuthState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Json<Value> {
-    let actions = body["actions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|action| action.as_str().map(ToOwned::to_owned))
-        .collect::<Vec<_>>();
-    state.policy_checks.lock().unwrap().push(PolicyCheck {
-        authorization: headers
-            .get("authorization")
-            .and_then(|value| value.to_str().ok())
-            .map(ToOwned::to_owned),
-        operator_id: headers
-            .get("x-operator-id")
-            .and_then(|value| value.to_str().ok())
-            .map(ToOwned::to_owned),
-        actions: actions.clone(),
-    });
-    let allowed = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        != Some("Bearer mcp-denied-token");
-    let results = body["actions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|action| {
-            json!({
-                "action": action.as_str().unwrap_or_default(),
-                "allowed": allowed
-            })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({ "results": results }))
-}
-
-async fn fake_check_policy_for_resource(
-    State(state): State<FakeAuthState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Json<Value> {
-    let authorization = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .map(ToOwned::to_owned);
-    let allowed =
-        authorization.as_deref() != Some("Bearer mcp-denied-token");
-    state.policy_checks.lock().unwrap().push(PolicyCheck {
-        authorization,
-        operator_id: headers
-            .get("x-operator-id")
-            .and_then(|value| value.to_str().ok())
-            .map(ToOwned::to_owned),
-        actions: vec![body["action"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string()],
-    });
-    Json(json!({ "allowed": allowed }))
-}
-
-async fn fake_verify(
-    State(state): State<FakeAuthState>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let token = body["token"].as_str().unwrap_or_default();
-    if ![TOKEN, DENIED_TOKEN, OUTSIDER_TOKEN].contains(&token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "invalid test token"})),
-        );
-    }
-    let mut tenants = vec![LIBRARY_TENANT_ID.to_string()];
-    if token != OUTSIDER_TOKEN {
-        tenants.extend(state.operators.lock().unwrap().values().cloned());
-    }
-    (
-        StatusCode::OK,
-        Json(json!({
-            "user": {
-                "id": USER_ID,
-                "email": "ga-crud@example.com",
-                "name": "GA CRUD Test User",
-                "role": "General",
-                "tenants": tenants
-            }
-        })),
-    )
-}
-
-async fn fake_create_operator(
-    State(state): State<FakeAuthState>,
-    Json(body): Json<Value>,
-) -> Json<Value> {
-    let operator_alias = body["operatorAlias"].as_str().unwrap_or("ga-org");
-    let operator_name =
-        body["operatorName"].as_str().unwrap_or(operator_alias);
-    let operator_id = TenantId::default().to_string();
-    state
-        .operators
-        .lock()
-        .unwrap()
-        .insert(operator_alias.to_string(), operator_id.clone());
-    Json(json!({
-        "operator": {
-            "id": operator_id,
-            "name": operator_name,
-            "operatorName": operator_alias,
-            "platformId": state.library_tenant
-        },
-        "ownerId": USER_ID
-    }))
-}
-
-async fn fake_get_user(
-    State(state): State<FakeAuthState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Json<Value> {
-    let tenant = headers
-        .get("x-operator-id")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or(&state.library_tenant);
-    Json(json!({
-        "id": id,
-        "email": "ga-crud@example.com",
-        "name": "GA CRUD Test User",
-        "role": "Owner",
-        "tenants": [tenant]
-    }))
-}
-
-async fn fake_get_operator(
-    State(state): State<FakeAuthState>,
-    Path(id): Path<String>,
-) -> Json<Value> {
-    Json(json!({
-        "id": id,
-        "name": "GA CRUD Operator",
-        "operatorName": "ga-crud-operator",
-        "platformId": state.library_tenant
-    }))
-}
-
-async fn fake_get_operator_by_alias(
-    State(state): State<FakeAuthState>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Json<Value> {
-    let alias = query
-        .get("alias")
-        .map(String::as_str)
-        .unwrap_or("ga-crud-operator");
-    let operator_id = state
-        .operators
-        .lock()
-        .unwrap()
-        .get(alias)
-        .cloned()
-        .unwrap_or_else(|| TenantId::default().to_string());
-    Json(json!({
-        "id": operator_id,
-        "name": "GA CRUD Operator",
-        "operatorName": alias,
-        "platformId": state.library_tenant
-    }))
-}
-
-async fn fake_ok() -> Json<Value> {
-    Json(json!({}))
-}
-
-#[derive(Debug)]
-struct MockOAuthService;
-
-#[async_trait::async_trait]
-impl inbound_sync_domain::OAuthService for MockOAuthService {
-    async fn init_authorization(
-        &self,
-        _input: inbound_sync_domain::InitOAuthInput,
-    ) -> errors::Result<inbound_sync_domain::InitOAuthOutput> {
-        Ok(inbound_sync_domain::InitOAuthOutput {
-            authorization_url: "https://example.com/oauth".to_string(),
-            state: "mock-state".to_string(),
-        })
-    }
-
-    async fn exchange_code(
-        &self,
-        _input: inbound_sync_domain::ExchangeOAuthCodeInput,
-    ) -> errors::Result<inbound_sync_domain::StoredOAuthToken> {
-        unimplemented!("mock OAuth exchange is outside CRUD regression")
-    }
-
-    async fn refresh_token(
-        &self,
-        _tenant_id: &TenantId,
-        _provider: inbound_sync_domain::OAuthProvider,
-    ) -> errors::Result<inbound_sync_domain::StoredOAuthToken> {
-        unimplemented!("mock OAuth refresh is outside CRUD regression")
-    }
-
-    async fn revoke_token(
-        &self,
-        _tenant_id: &TenantId,
-        _provider: inbound_sync_domain::OAuthProvider,
-    ) -> errors::Result<()> {
-        Ok(())
-    }
-}
-
-fn create_test_client() -> Client {
-    Client::new()
-}
-
-async fn post_json(
-    client: &Client,
-    url: &str,
-    body: Value,
-    expected: StatusCode,
-) -> anyhow::Result<Value> {
-    request_json(client, Method::POST, url, Some(body), expected).await
-}
-
-async fn put_json(
-    client: &Client,
-    url: &str,
-    body: Value,
-    expected: StatusCode,
-) -> anyhow::Result<Value> {
-    request_json(client, Method::PUT, url, Some(body), expected).await
-}
-
-async fn get_json(
-    client: &Client,
-    url: &str,
-    expected: StatusCode,
-) -> anyhow::Result<Value> {
-    request_json(client, Method::GET, url, None, expected).await
-}
-
-async fn request_json(
-    client: &Client,
-    method: Method,
-    url: &str,
-    body: Option<Value>,
-    expected: StatusCode,
-) -> anyhow::Result<Value> {
-    let text = request_text(client, url, method, body, expected).await?;
-    serde_json::from_str(&text).map_err(Into::into)
-}
-
-async fn delete(
-    client: &Client,
-    url: &str,
-    expected: StatusCode,
-) -> anyhow::Result<()> {
-    request_text(client, url, Method::DELETE, None, expected).await?;
-    Ok(())
-}
-
-async fn request_text(
-    client: &Client,
-    url: &str,
-    method: Method,
-    body: Option<Value>,
-    expected: StatusCode,
-) -> anyhow::Result<String> {
-    let mut request = client
-        .request(method, url)
-        .header("Authorization", format!("Bearer {TOKEN}"))
-        .header("Content-Type", "application/json")
-        .header("x-platform-id", LIBRARY_TENANT_ID)
-        .header("x-user-id", USER_ID);
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-
-    let response = request.send().await?;
-    let status = response.status();
-    let text = response.text().await?;
-    if status != expected {
-        anyhow::bail!(
-            "expected status {expected}, got {status}; response: {text}"
-        );
-    }
-    Ok(text)
-}
-
 async fn graphql(
     client: &Client,
     server_url: &str,
@@ -2215,14 +2012,6 @@ async fn graphql_with_optional_operator(
         .ok_or_else(|| anyhow::anyhow!("GraphQL response missing data"))
 }
 
-fn string_field(value: &Value, field: &str) -> anyhow::Result<String> {
-    value
-        .get(field)
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| anyhow::anyhow!("missing string field: {field}"))
-}
-
 fn string_at(value: &Value, path: &[&str]) -> anyhow::Result<String> {
     let mut current = value;
     for segment in path {
@@ -2234,14 +2023,6 @@ fn string_at(value: &Value, path: &[&str]) -> anyhow::Result<String> {
         .as_str()
         .map(ToOwned::to_owned)
         .ok_or_else(|| anyhow::anyhow!("path is not a string: {path:?}"))
-}
-
-fn unique_suffix() -> String {
-    format!(
-        "{}-{}",
-        chrono::Utc::now().timestamp_millis(),
-        rand::random::<u32>()
-    )
 }
 
 #[tokio::test]
@@ -2323,6 +2104,42 @@ async fn numeric_recipe_mcp_rest_graphql_round_trip() -> anyhow::Result<()>
     }
     let created=mcp_call(&client,&server,"create_data",json!({"org":org,"repo":"recipes","name":"Recipe fixture","property_data":[{"property_id":relation,"value_type":"relation","value":ids},{"property_id":servings,"value_type":"integer","value":3}]})).await?;
     let recipe = created["data"]["id"].as_str().unwrap().to_string();
+    // A public recipe can reference private ingredients. Resolve their names
+    // only for readers of that repository, in either traversal direction.
+    let links_url = format!(
+        "{server}/v1beta/repos/{org}/recipes/data/{recipe}/relations"
+    );
+    let links = get_json(&client, &links_url, StatusCode::OK).await?;
+    let outgoing = links["items"].as_array().unwrap();
+    assert_eq!(outgoing.len(), 2);
+    assert!(outgoing.iter().all(|link| {
+        link["repo"] == "lines"
+            && link["incoming"] == false
+            && link["name"] == "Ingredient"
+            && link["propertyId"] == relation
+    }));
+    let private_links = get_json(
+        &client,
+        &format!(
+            "{server}/v1beta/repos/{org}/lines/data/{}/relations",
+            ids[0]
+        ),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(private_links["items"][0]["incoming"], true);
+    assert_eq!(private_links["items"][0]["dataId"], recipe);
+    let denied = client
+        .get(&links_url)
+        .bearer_auth(DENIED_TOKEN)
+        .header("x-platform-id", LIBRARY_TENANT_ID)
+        .header("x-user-id", USER_ID)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(denied["items"], json!([]));
     let value = |data: &Value, id: &str| {
         data["data"]["property_data"]
             .as_array()
@@ -2413,6 +2230,26 @@ async fn numeric_recipe_mcp_rest_graphql_round_trip() -> anyhow::Result<()>
     )
     .await?;
     assert_eq!(value(&empty, &total), json!({"status":"null"}));
+    let history = mcp_call(
+        &client,
+        &server,
+        "get_data",
+        json!({"org":org, "repo":"recipes", "data_id":recipe, "compare_version":"1"}),
+    ).await?;
+    let comparison = &history["comparison"];
+    assert_eq!(
+        comparison["relationNames"][target_db][&ids[0]],
+        "Ingredient"
+    );
+    assert_eq!(comparison["compatible"], true);
+    // Computed values depend on the current records and are never persisted.
+    let inputs = comparison["properties"].as_array().unwrap();
+    assert!(inputs
+        .iter()
+        .any(|p| p["propertyId"] == relation && p["changed"] == true));
+    assert!(inputs.iter().all(|p| p["propertyId"] != total
+        && p["propertyId"] != portion
+        && p["propertyId"] != rate));
     let invalid=mcp_rpc(&client,&server,Some(TOKEN),"tools/call",json!({"name":"update_data","arguments":{"org":org,"repo":"lines","data_id":ids[0],"name":"Ingredient","property_data":[{"property_id":quantity,"value_type":"quantity","value":{"value":"1","unit":"mL"}}]}})).await?;
     let invalid: Value = invalid.json().await?;
     assert!(
@@ -2420,5 +2257,115 @@ async fn numeric_recipe_mcp_rest_graphql_round_trip() -> anyhow::Result<()>
             || invalid["result"]["isError"] == true
     );
     shutdown.send(()).ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_database_proposal_uses_the_same_approval_and_revision_as_rest(
+) -> anyhow::Result<()> {
+    let (server, shutdown, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = ga_server::create_organization(&client, &server).await?;
+    let repo = "articles";
+    ga_server::create_database_repo(&client, &server, &org, repo).await?;
+    for name in ["list_record_branches", "get_record_branch"] {
+        let response = mcp_rpc(
+            &client,
+            &server,
+            None,
+            "tools/call",
+            json!({
+                "name": name, "arguments": {"org": org, "repo": repo}
+            }),
+        )
+        .await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let created = mcp_call(
+        &client,
+        &server,
+        "create_record_branch",
+        json!({
+            "org":org, "repo":repo, "input": {"name":"release-notes"}
+        }),
+    )
+    .await?;
+    let branch = &created["branch"]["id"];
+    let edited = mcp_call(&client, &server, "edit_record_branch", json!({
+        "org":org, "repo":repo, "branch_id":branch,
+        "input": {"operation":"edit", "expectedRevision":"1", "name":"Release notes"}
+    })).await?;
+    let data = &edited["records"][0]["dataId"];
+    let opened = mcp_call(&client, &server, "review_record_branch", json!({
+        "org":org, "repo":repo, "branch_id":branch,
+        "input": {"action":"submit", "expectedRevision":"2", "title":"Publish the notes"}
+    })).await?;
+    let list = mcp_call(
+        &client,
+        &server,
+        "list_record_branches",
+        json!({"org":org,"repo":repo}),
+    )
+    .await?;
+    assert_eq!(list["items"][0], opened["branch"]);
+    let args = json!({
+        "name":"review_record_branch",
+        "arguments": { "org":org, "repo":repo, "branch_id":branch,
+            "input": {"action":"approve", "expectedRevision":"3"} }
+    });
+    let denied: Value =
+        mcp_rpc(&client, &server, Some(TOKEN), "tools/call", args.clone())
+            .await?
+            .json()
+            .await?;
+    assert_eq!(denied["error"]["code"], -32001);
+    let approved: Value = mcp_rpc(
+        &client,
+        &server,
+        Some(ga_server::REVIEWER_TOKEN),
+        "tools/call",
+        args,
+    )
+    .await?
+    .json()
+    .await?;
+    assert_eq!(
+        approved["result"]["structuredContent"]["branch"]["status"],
+        "approved",
+        "{approved}"
+    );
+    let view = mcp_call(
+        &client,
+        &server,
+        "get_record_branch",
+        json!({
+            "org":org, "repo":repo, "branch_id":branch
+        }),
+    )
+    .await?;
+    let url = format!(
+        "{server}/v1beta/repos/{org}/{repo}/branches/{}",
+        branch.as_str().unwrap()
+    );
+    assert_eq!(get_json(&client, &url, StatusCode::OK).await?, view);
+    let merged = mcp_call(&client, &server, "review_record_branch", json!({
+        "org":org, "repo":repo, "branch_id":branch,
+        "input": {"action":"merge", "expectedRevision":view["branch"]["revision"]}
+    })).await?;
+    assert_eq!(merged["branch"]["status"], "merged");
+    let record = mcp_call(
+        &client,
+        &server,
+        "get_data",
+        json!({
+            "org":org, "repo":repo, "data_id":data, "include_versions":true
+        }),
+    )
+    .await?;
+    assert_eq!(
+        record["versions"]["current"]["proposal"]["branchId"],
+        *branch
+    );
+    let _ = shutdown.send(());
     Ok(())
 }

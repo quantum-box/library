@@ -122,6 +122,10 @@ Repo の閲覧を許可したあと、Data Platform が閲覧者の Bearer token
 | Method | Path | 認証 | 主な入力 | 主な出力 | 備考 |
 | --- | --- | --- | --- | --- | --- |
 | GET | `/v1beta/repos/{org}/{repo}/data/{data_id}` | 必要 | Path: `org`,`repo`,`data_id` | `DataResponse` | 1件取得 |
+| GET | `/v1beta/repos/{org}/{repo}/data/{data_id}/relations` | 両側の閲覧権限 | `cursor` | `Relations` | 参照元・参照先を100件ずつ取得 |
+| GET | `/v1beta/repos/{org}/{repo}/data/{data_id}/versions` | 編集権限 | `before` | `RecordVersions` | 現在の版と過去の版の見出しを取得 |
+| GET | `/v1beta/repos/{org}/{repo}/data/{data_id}/versions/{version}` | 編集権限 | 過去の版番号 | `RecordVersionDetail` | 現在の値との差分、参照先名、復元可否 |
+| POST | `/v1beta/repos/{org}/{repo}/data/{data_id}/versions/{version}/restore` | 編集権限 | `expectedRecordVersion` | `RecordVersionHeader` | 新しい版を作成。競合時は409 |
 | GET | `/v1beta/repos/{org}/{repo}/data/{data_id}/md` | 必要 | Path: `org`,`repo`,`data_id` | Markdown text | 文字列応答 |
 | GET | `/v1beta/repos/{org}/{repo}/data-list` | 必要 | Path: `org`,`repo` / Query: `include_body` | `DataListResponse` | 実装上 offset/limit 参照。RichText は既定で preview |
 | GET | `/v1beta/repos/{org}/{repo}/data` | 必要 | Query: `name`, `page`, `page_size` | `DataListResponse` | 条件検索 |
@@ -138,12 +142,17 @@ Repo の閲覧を許可したあと、Data Platform が閲覧者の Bearer token
 1 件取得（`/data/{data_id}`）を使うか、`?include_body=true` を付ける。
 後者はエクスポートのように本当に全件の本文が要る用途のためにある。
 
-`DataResponse.recordVersion` は Database BC の 1-origin record revision を
-10進文字列で返す。BIGINT を JavaScript number に変換してはならない。この
-expand/read 段階では更新要求に version を渡さず、write 時の CAS もまだ行わない。
-ただし PUT を含むレコードへの書き込みは、値の変更と同じトランザクションで
-`recordVersion` を1増やし、応答には書き込み後の値を返す。値が読み取り時と
-異なれば、その間にレコードが変更されている。
+`DataResponse.recordVersion` は1から始まる10進文字列。BIGINT の精度を保つため、
+JavaScript の number に変換せず、そのまま扱う。PUT の `expected_record_version`
+に読み取り時の版番号を渡すと、現在の版と一致したときだけ更新する。省略した場合は
+従来の更新動作を維持する。更新に成功すると版番号が1増え、更新直前の値が履歴に残る。
+
+たとえば第7版を表示中に第3版へ戻すときは、`GET .../versions/3` で
+`current.recordVersion`、`properties`、`compatible` を確認し、
+`POST .../versions/3/restore` に `{"expectedRecordVersion":"7"}` を渡す。
+成功すると第8版ができ、第7版も履歴に残る。409 のときは差分を読み直してから判断する。
+`nextBefore` と `nextCursor` はそれぞれ次ページの `before` と `cursor` に渡す。
+詳しくは [レコードの関連と変更履歴](../operations/record-history-and-links.md) を参照。
 
 `DataResponse.url` は当該ドキュメントを Library Client（`apps/client`）で
 開く絶対 URL。オリジンは環境変数 `LIBRARY_CLIENT_BASE_URL` から取得する
@@ -179,7 +188,43 @@ GET /v1beta/repos/{org}/{repo}/data-search?lat=43.0687&lng=141.3508&radius_m=100
 
 参照: [/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/data.rs](/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/data.rs), [apps/api/src/handler/data_search.rs](../../../apps/api/src/handler/data_search.rs)
 
+#### Database ブランチと変更提案
+
+| Method | Path | 主な入力 | 出力 |
+| --- | --- | --- | --- |
+| GET | `/v1beta/repos/{org}/{repo}/branches` | `page` は1から。1ページ25件まで | `BranchPage` |
+| POST | `/v1beta/repos/{org}/{repo}/branches` | `name`、任意の `dataId` と `baseVersion` | `BranchDetail` |
+| GET | `/v1beta/repos/{org}/{repo}/branches/{branch_id}` | 対象のブランチ ID | `BranchDetail` |
+| POST | `/v1beta/repos/{org}/{repo}/branches/{branch_id}/records` | `expectedRevision` と `operation`（`edit` / `remove` / `resolve`） | `BranchDetail` |
+| POST | `/v1beta/repos/{org}/{repo}/branches/{branch_id}/actions` | `expectedRevision` と `action`（`submit` / `comment` / `request_changes` / `approve` / `merge` / `close`） | `BranchDetail` |
+
+提案の所有元と全参加リポジトリの編集権限が必要。レスポンスは `private, no-store`。
+書き込みには表示した `branch.revision` を10進文字列で渡し、409 の場合は差分を再取得する。
+承認者と作成者は異なる必要がある。マージで作られた版では、履歴一覧の各見出しに
+閲覧可能な提案の `proposal`（`repo`、`branchId`、`title`）が付く。
+[操作例と競合解決](../operations/record-branches.md)も参照。
+
 ### 4.5 Property / Source
+
+Relation 列を追加するときは、対象 Repo の `databases[0]` を参照先に指定する。
+たとえば `POST .../properties` に
+`{"name":"reviewer","display_name":"確認者","property_type":"relation","database_id":"<参照先のDatabase ID>"}`
+を渡す。レコードには `{"property_id":"<列のID>","value":{"relation":["<参照先のレコードID>"]}}`
+を渡す。名前を変更してもリンクは維持される。リンクをすべて外すには
+`{"relation":[]}` を指定する。更新対象からこの列を省くと、既存のリンクを維持する。
+通常の Relation が参照するレコードの削除は409になるため、先に参照元のリンクを解除する。
+
+レコードの作成、更新、upsert では、型に応じて次の形式を使う。
+
+| 列の型 | `value` の例 | 保存時の扱い |
+| --- | --- | --- |
+| Relation | `{"relation":["<ID 1>","<ID 2>"]}` | 参照先を検証し、ID 順に保存する。重複は拒否する |
+| Select | `{"optionId":"<選択肢ID>"}` | 列に登録済みの選択肢を1つ指定する |
+| MultiSelect | `["<選択肢ID>"]` | 文字列の配列を使う。空配列で選択を解除する |
+| Location | `{"location":{"latitude":35.5,"longitude":139.75}}` | 緯度と経度を数値で指定する。範囲外の座標は拒否する |
+
+ID の配列に数値、オブジェクト、null などが混在した場合は、リクエスト全体が400になる。
+一部の ID だけが保存されたり、版番号が進んだりすることはない。
 
 | Method | Path | 認証 | 主な入力 | 主な出力 | 備考 |
 | --- | --- | --- | --- | --- | --- |

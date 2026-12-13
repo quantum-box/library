@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Button } from '@tachyon-sdk/native-ui'
 import {
   ArrowLeft,
   Check,
   ChevronRight,
-  Clock3,
   Database,
   FileText,
   GitBranch,
-  Paperclip,
   Link2,
   RefreshCw,
   Trash2,
@@ -50,16 +48,15 @@ import {
 } from '../lib/libraryTable/libraryDataCrud'
 import { getLibraryDataPropertyValue, propertyValueEditText } from '../lib/libraryTable/libraryPropertyFormat'
 import { mergeLibraryDataProperty } from '../lib/libraryTable/libraryPropertyInput'
-import { LibraryPropertyEditableCell } from '../lib/libraryTable/libraryPropertyEditableCell'
-import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
 import { createLibraryChildData, loadLibraryDataAncestors, moveLibraryDataToParent, selectLibraryDataParent } from '../lib/libraryTable/childData'
 import { repositoryDataId, repositoryPagePath } from '../lib/libraryTable/childPageLink'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
+import { pageWithDraft, savedRow, type RowEdits } from '../lib/libraryTable/rowEdits'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
 import { useDocumentTitle } from '../lib/ui/useDocumentTitle'
 import { toFileAttachment } from '../lib/attachments/presentation'
 import type { FileAttachment } from './files/types'
-import { FileChip } from './files/FileChip'
+import { PageProperties } from './PageProperties'
 import { FilePreviewModal } from './files/FilePreviewModal'
 import { DataEditorOfflineIndicator } from './DataEditorOfflineIndicator'
 import { DataEditorHeader } from './DataEditorHeader'
@@ -67,12 +64,15 @@ import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
 import { RecordBodyEditor } from './RecordBodyEditor'
 import { PageTitle } from './PageTitle'
 import { ShareLinkDialog } from './ShareLinkDialog'
-import { useI18n, t as translate, type I18nContextValue } from '../i18n'
+import { useI18n, t as translate } from '../i18n'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
 
 interface DataEditorPageProps {
   dataId: string
+  edits?: RowEdits
+  sideActions?: ReactNode
+  onDeleted?: () => void
   org: string
   repo: string
   operatorId?: string
@@ -83,19 +83,7 @@ interface DataEditorPageProps {
   autoFocusTitle?: boolean
   onBack: () => void
   onOpenData?: (dataId: string) => void | Promise<void>
-  onChildCreated?: (record: DatabaseRecord) => void
-}
-
-function formatEditorDate(value: string | undefined, i18n: I18nContextValue) {
-  if (!value) return i18n.t('home.time.recently')
-  return (
-    i18n.formatDate(value, {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    }) ?? value
-  )
+  onRecordSaved?: (record: DatabaseRecord) => void
 }
 
 function isMissingDataId(error: unknown) {
@@ -133,6 +121,9 @@ export function DataEditorPage(props: DataEditorPageProps) {
 
 function RecordPage({
   dataId,
+  edits,
+  sideActions,
+  onDeleted,
   org,
   repo,
   operatorId,
@@ -141,14 +132,9 @@ function RecordPage({
   autoFocusTitle = false,
   onBack,
   onOpenData,
-  onChildCreated,
+  onRecordSaved,
 }: DataEditorPageProps) {
-  const relationLoader = useMemo(
-    () => createLibraryRelationRecordLoader(),
-    [],
-  )
-  const i18n = useI18n()
-  const { t } = i18n
+  const { t } = useI18n()
   // Read once: the flag is cleared from history as soon as the page opens,
   // and the title mounts only after the record has loaded.
   const [focusTitleOnOpen] = useState(autoFocusTitle)
@@ -158,17 +144,20 @@ function RecordPage({
   // shown before -- or has a row for, in the table it was opened from -- is
   // on screen in the first frame.
   const [cached] = useState<CachedDataDetail | null>(() => peekDataDetail(cacheTarget, dataId))
-  const [item, setItem] = useState<LibraryDataItem | null>(() => cached?.item ?? null)
+  const [opening] = useState(() => edits?.opening(dataId))
+  const fullPage = !sideActions
+  const [item, setItem] = useState<LibraryDataItem | null>(() =>
+    opening?.merge(cached?.item ?? null) ?? cached?.item ?? null,
+  )
   const [properties, setProperties] = useState<LibraryProperty[]>(() => cached?.properties ?? [])
   /** Nothing on screen yet, and a request out for it. */
-  const [loading, setLoading] = useState(() => !cached)
+  const [loading, setLoading] = useState(() => !item)
   const [loadError, setLoadError] = useState<string | null>(null)
   /**
    * Whether what is on screen is what the detail request returned.
    *
    * Until then the page is this device's memory of the record, and it is
-   * read-only: a save sends the whole record, so a save made from a
-   * remembered one would put back every value someone has changed since.
+   * read-only. Do not edit a stale preview while a fresh copy is in flight.
    */
   const [confirmed, setConfirmed] = useState(false)
   /**
@@ -180,6 +169,11 @@ function RecordPage({
   const [bodyKnown, setBodyKnown] = useState(() => cached?.complete ?? false)
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  // A successful change to another field must never hide an earlier failure.
+  // The title is the only save without a property id.
+  const failures = useRef(new Map<string | undefined, string>())
+  const fieldRevisions = useRef(new Map<string | undefined, number>())
   const [liveOffline, setLiveOffline] = useState(false)
   const handleLiveOfflineChange = useCallback((offline: boolean) => {
     setLiveOffline(offline)
@@ -190,7 +184,10 @@ function RecordPage({
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null)
-  const itemRef = useRef<LibraryDataItem | null>(cached?.item ?? null)
+  const itemRef = useRef<LibraryDataItem | null>(item)
+  // A failed edit rolls back to the last acknowledged value, which may
+  // have arrived after the edit was queued.
+  const lastSaved = useRef<LibraryDataItem | null>(null)
   const bodyRef = useRef<HTMLElement>(null)
   const propertiesRef = useRef<LibraryProperty[]>(cached?.properties ?? [])
   const [saveQueue] = useState(() => new RecordSaveQueue())
@@ -254,7 +251,7 @@ function RecordPage({
     propertiesRef.current = child.properties
     setProperties(child.properties)
     try {
-      onChildCreated?.(libraryDataToRecord(child.item, child.properties, repoLabel ?? repo, {
+      onRecordSaved?.(libraryDataToRecord(child.item, child.properties, repoLabel ?? repo, {
         orgUsername: org,
         repoUsername: repo,
         operatorId,
@@ -304,6 +301,7 @@ function RecordPage({
       // preview of a rich text body rather than the body, so an editor fed
       // from it would save the preview over the document -- and reading the
       // whole repository to display one record was never worth it either.
+      if (edits?.snapshot().has(dataId)) await edits.whenSettled(dataId)
       const payload = await fetchLibraryDataDetail(dataId, repoTarget).catch(
         async (error: unknown) => {
           // Only "no such record" sends us looking, which is also what an
@@ -332,11 +330,28 @@ function RecordPage({
       if (deletedRef.current) return
       setProperties(payload.properties)
       propertiesRef.current = payload.properties
-      setItem(payload.item)
-      itemRef.current = payload.item
+      lastSaved.current = payload.item
+      const restored = payload.item && edits ? edits.restoreFailed(payload.item, failures.current) : payload.item
+      itemRef.current = restored
+      setItem(restored)
+      if (failures.current.size) {
+        setSaveState('failed')
+        setSaveError(failures.current.values().next().value ?? null)
+      }
       if (payload.item) {
         setConfirmed(true)
         setBodyKnown(true)
+        // A table unmounted during a save no longer receives the commit.
+        // Publish only the confirmed record, never a restored failed draft.
+        if (opening && fullPage) {
+          try {
+            onRecordSaved?.(libraryDataToRecord(payload.item, payload.properties, repoLabel ?? repo, {
+              orgUsername: org, repoUsername: repo, operatorId,
+            }))
+          } catch (error) {
+            console.warn('Could not update the Data list after opening a pending edit', error)
+          }
+        }
       } else {
         setLoadError(`${dataId} is not available in ${org}/${repo}.`)
       }
@@ -346,7 +361,7 @@ function RecordPage({
     } finally {
       setLoading(false)
     }
-  }, [cacheTarget, dataId, org, repo, repoTarget])
+  }, [cacheTarget, dataId, edits, fullPage, onRecordSaved, opening, operatorId, org, repo, repoLabel, repoTarget])
 
   useEffect(() => {
     void reload()
@@ -370,15 +385,16 @@ function RecordPage({
       if (itemRef.current && !remembered.complete) return
       setProperties(remembered.properties)
       propertiesRef.current = remembered.properties
-      setItem(remembered.item)
-      itemRef.current = remembered.item
+      const visible = opening?.merge(remembered.item) ?? remembered.item
+      setItem(visible)
+      itemRef.current = visible
       setBodyKnown(remembered.complete)
       setLoading(false)
     })
     return () => {
       cancelled = true
     }
-  }, [cacheTarget, cached, dataId])
+  }, [cacheTarget, cached, dataId, opening])
 
   /**
    * Save the record. Resolves `true` once this save is durable, `false` if it
@@ -391,31 +407,19 @@ function RecordPage({
   ): Promise<boolean> => {
     const properties = propertiesRef.current
     const bodyProperty = getBodyProperty(properties)
-    const liveBodyConfigured = Boolean(
-      appKitConfig.dataLive.baseUrl &&
-      bodyProperty &&
-      (bodyProperty.typ === 'Markdown' || bodyProperty.typ === 'RichText'),
-    )
-    // Only the body editor's own commit may carry the body.
-    //
-    // The record this page holds is whatever the API last returned, and that
-    // is older than the editor's document the moment anyone types -- whether
-    // the room is still carrying it or has already handed it back. Replaying
-    // it from a title or property save would overwrite their work, so a save
-    // that is not about the body simply leaves the body alone.
-    const protectsLiveBody = liveBodyConfigured && !options?.carriesBody
-    // Another page can remove a Parent while this editor still displays its
-    // old value. Send Parent only when the user edits that property.
-    const excluded = new Set(properties
-      .filter((property) => property.typ === 'Parent' && property.id !== options?.editedPropertyId)
-      .map((property) => property.id))
-    if (protectsLiveBody && bodyProperty) excluded.add(bodyProperty.id)
+    // A listing may carry a truncated document and other writers can change
+    // a parent or schedule at any time. Only the field being edited travels
+    // with the required data name, even on a retry.
+    const field = options?.carriesBody ? bodyProperty?.id : options?.editedPropertyId
     const durableNext = {
       ...next,
-      propertyData: next.propertyData.filter((entry) => !excluded.has(entry.propertyId)),
+      propertyData: next.propertyData.filter((entry) => entry.propertyId === field),
     }
-    const nameChanged = next.name !== itemRef.current?.name
+    const nameChanged = next.name !== itemRef.current?.name || failures.current.has(undefined)
     const revision = ++revisionRef.current
+    fieldRevisions.current.set(field, revision)
+    const previous = lastSaved.current ?? itemRef.current ?? next
+    const finish = edits?.beginPageWrite(previous, next)
     itemRef.current = next
     setItem(next)
     setSaveState('saving')
@@ -426,45 +430,56 @@ function RecordPage({
     // the queue whenever the urgent save leaves a property out.
     const urgent = Boolean(options?.carriesBody && options.keepalive)
     return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, { ...options, nameChanged })
-      .then(async (saved) => {
+      .then((saved) => {
         if (saved.recordVersion) ownVersionsRef.current.add(saved.recordVersion)
-        // Durable even when a newer save has been queued behind it; only the
-        // page state below belongs to the newest one.
-        if (revision !== revisionRef.current) return true
-        // A patch response may omit the body field. Preserve the local value
-        // for the page state while the Live editor remains the source of truth.
-        const nextBody = next.propertyData.find(
-          (entry) => entry.propertyId === bodyProperty?.id,
-        )
-        const savedHasBody = bodyProperty && saved.propertyData.some(
-          (entry) => entry.propertyId === bodyProperty.id,
-        )
-        const savedWithBody = nextBody && !savedHasBody
-          ? { ...saved, propertyData: [...saved.propertyData, nextBody] }
-          : saved
-        itemRef.current = savedWithBody
-        setItem(savedWithBody)
-        // Saved means saved everywhere this record is drawn from, the cached
-        // table row included: going back straight after must not draw the
-        // edit undone.
-        if (!deletedRef.current) {
-          await rememberDataDetail(cacheTarget, dataId, {
-            item: savedWithBody,
-            properties: propertiesRef.current,
-          })
-        }
-        if (revision !== revisionRef.current) return true
-        setSaveState('saved')
+        lastSaved.current = savedRow(lastSaved.current ?? previous, durableNext, saved)
+        if (fieldRevisions.current.get(field) === revision) failures.current.delete(field)
+        if (saved.name === itemRef.current?.name) failures.current.delete(undefined)
         return true
       })
       .catch((error: unknown) => {
-        if (revision === revisionRef.current) {
-          setSaveState('failed')
-          setSaveError(error instanceof Error ? error.message : translate('dataEditor.saveFailed'))
-        }
+        const message = error instanceof Error ? error.message : translate('dataEditor.saveFailed')
+        if (fieldRevisions.current.get(field) === revision) failures.current.set(field, message)
         return false
-      }), { urgent, supersedes: excluded.size === 0 })
-  }, [cacheTarget, dataId, repoTarget, saveQueue])
+      }), { urgent, supersedes: false }).then(async (ok) => {
+        if (revision !== revisionRef.current) return ok
+        const accepted = lastSaved.current ?? previous
+        // Cache successful work once the queue drains, even if the final
+        // edit failed. Only the editor and the session see failed values.
+        if (accepted !== previous && !deletedRef.current) {
+          await rememberDataDetail(cacheTarget, dataId, { item: accepted, properties: propertiesRef.current })
+            .catch((error: unknown) => console.warn('Could not cache the saved page', error))
+        }
+        if (revision !== revisionRef.current) return ok
+        const visible = pageWithDraft(accepted, next, failures.current)
+        itemRef.current = visible
+        setItem(visible)
+        const outstanding = failures.current.values().next().value
+        setSaveState(outstanding === undefined ? 'saved' : 'failed')
+        setSaveError(outstanding ?? null)
+        finish?.(accepted, failures.current)
+        return ok
+      })
+  }, [cacheTarget, dataId, edits, repoTarget, saveQueue])
+
+  function retryFailedEdits() {
+    const current = itemRef.current
+    if (!current) return
+    const body = getBodyProperty(propertiesRef.current)
+    for (const id of failures.current.keys()) {
+      void persistItem(current, { editedPropertyId: id, carriesBody: Boolean(body && id === body.id) })
+    }
+  }
+
+  useEffect(() => {
+    if (saveState !== 'failed') return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [saveState])
 
   /**
    * A Live body checkpointed as the page goes away while its room is out of
@@ -494,6 +509,7 @@ function RecordPage({
 
   const handleAttachFiles = useCallback((files: FileList | File[]) => {
     if (!item) return
+    setAttachmentError(null)
     void Promise.all(
       Array.from(files).map((file) =>
         createAttachment({
@@ -502,8 +518,7 @@ function RecordPage({
         }),
       ),
     ).catch((error: unknown) => {
-      setSaveState('failed')
-      setSaveError(error instanceof Error ? error.message : translate('dataEditor.attachFailed'))
+      setAttachmentError(error instanceof Error ? error.message : translate('dataEditor.attachFailed'))
     })
   }, [createAttachment, item])
 
@@ -514,23 +529,26 @@ function RecordPage({
     try {
       await deleteLibraryData(repoTarget, item.id)
       deletedRef.current = true
+      edits?.discard(item.id)
       // Before leaving: the table this goes back to draws from the cache in
       // its first frame, and the row must be gone from it by then.
       await forgetData(cacheTarget, item.id)
       setDeleteOpen(false)
+      onDeleted?.()
       onBack()
     } catch (error: unknown) {
       setDeleteError(error instanceof Error ? error.message : translate('dataEditor.deleteFailed'))
     } finally {
       setDeleteBusy(false)
     }
-  }, [cacheTarget, item, onBack, repoTarget])
+  }, [cacheTarget, edits, item, onBack, onDeleted, repoTarget])
 
   useDocumentTitle(item?.name)
+  const PageRoot = sideActions ? 'div' : 'main'
 
   if (!item) {
     return (
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
+      <PageRoot className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
           <Button variant="ghost" size="icon" className="size-7" onClick={onBack} aria-label={t('detail.backToData')}>
             <ArrowLeft className="size-4" aria-hidden="true" />
@@ -559,7 +577,7 @@ function RecordPage({
             )}
           </div>
         </div>
-      </main>
+      </PageRoot>
     )
   }
 
@@ -603,7 +621,7 @@ function RecordPage({
       }}
     >
     <h2 id="data-page-body" className="sr-only">{t('detail.body')}</h2>
-    {bodyProperty && !bodyKnown ? (
+    {!bodyKnown && (bodyProperty || (opening && !confirmed)) ? (
     <div className="space-y-2.5 py-1" data-testid="data-editor-body-pending" aria-busy="true">
     <span className="sr-only">{t('detail.openingHint')}</span>
     <div className="h-4 w-11/12 animate-pulse rounded bg-muted motion-reduce:animate-none" aria-hidden="true" />
@@ -661,90 +679,32 @@ function RecordPage({
 
   const titleAndProperties = (
     <>
-    <PageTitle
-    value={item.name}
-    disabled={!confirmed}
-    onCommit={(name) => persistItem({ ...itemRef.current!, name })}
-    autoFocus={focusTitleOnOpen}
-    onContinue={() => {
-      bodyRef.current
-        ?.querySelector<HTMLElement>('[contenteditable="true"], textarea')
-        ?.focus()
-    }}
-    />
-
-    <section className="mt-8" aria-labelledby="data-page-properties">
-    <h2 id="data-page-properties" className="sr-only">{t('viewSettings.properties')}</h2>
-    <div className="space-y-0.5">
-    {pageProperties.length > 0 ? pageProperties.map((property) => (
-    <div
-    key={property.id}
-    className="-mx-2 grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]"
-    >
-    <span className="truncate pt-0.5 text-sm text-muted-foreground" title={property.displayName ?? property.name}>
-    {property.displayName ?? property.name}
-    </span>
-    <LibraryPropertyEditableCell
-    item={item}
-    property={property}
-    disabled={!confirmed}
-    activation="single"
-    relationLoader={relationLoader}
-    onCommit={(next) => persistItem(next, { editedPropertyId: property.id })}
-    />
-    </div>
-    )) : (
-    <p className="py-1.5 text-sm text-muted-foreground">{t('dataEditor.noProperties')}</p>
-    )}
-
-    <div className="-mx-2 grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]">
-    <span className="truncate pt-0.5 text-sm text-muted-foreground">
-    {t('table.column.updated')}
-    </span>
-    <span className="flex min-h-6 items-center gap-1.5 text-sm text-foreground">
-    <Clock3 className="size-3.5 text-muted-foreground" aria-hidden="true" />
-    {formatEditorDate(item.updatedAt, i18n)}
-    </span>
-    </div>
-
-    <div className="-mx-2 grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]">
-    <span className="truncate pt-0.5 text-sm text-muted-foreground">
-    {t('detail.attachments')}
-    </span>
-    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
-    {attachments.length > 0 ? (
-    <div className="flex min-w-0 flex-wrap gap-2" data-testid="record-attachments">
-    {attachments.map((attachment) => (
-    <FileChip key={attachment.id} file={attachment} onPreview={setPreviewFile} />
-    ))}
-    </div>
-    ) : null}
-    <label className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground ${confirmed ? 'cursor-pointer hover:bg-selected hover:text-primary' : 'cursor-default opacity-50'}`}>
-    <Paperclip className="size-3.5" aria-hidden="true" />
-    {attachments.length > 0 ? t('common.add') : t('dataEditor.attachFile')}
-    <input
-    data-testid="record-attach-file"
-    type="file"
-    multiple
-    disabled={!confirmed}
-    accept={appKitConfig.attachments.acceptedTypes}
-    className="hidden"
-    onChange={(event) => {
-    if (event.target.files) handleAttachFiles(event.target.files)
-    event.target.value = ''
-    }}
-    />
-    </label>
-    </div>
-    </div>
-
-    </div>
-    </section>
+      <PageTitle
+        value={item.name}
+        disabled={!confirmed}
+        onCommit={(name) => persistItem({ ...itemRef.current!, name })}
+        autoFocus={focusTitleOnOpen}
+        onContinue={() => {
+          bodyRef.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus()
+        }}
+      />
+      <PageProperties
+        repository={`${org}/${repo}`}
+        item={item}
+        properties={pageProperties}
+        attachments={attachments}
+        confirmed={confirmed}
+        compact={Boolean(bodyProperty && !artifact && pageProperties.length > 2)}
+        onSave={(next, property) => persistItem(next, { editedPropertyId: property.id })}
+        onAttach={handleAttachFiles}
+        onPreview={setPreviewFile}
+      />
     </>
   )
 
+  const pendingSave = saveState === 'saving' || (!confirmed && opening?.saving && !loadError)
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
+    <PageRoot className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="data-editor-page">
       <LibraryDeleteDataDialog
         open={deleteOpen}
         dataName={item.name}
@@ -769,6 +729,7 @@ function RecordPage({
       ) : null}
 
       <DataEditorHeader
+        sideActions={sideActions}
         organization={<Link to="/organizations/$organization" params={{ organization: org }}>{org}</Link>}
         repository={<Link to="/$organization/$repository" params={{ organization: org, repository: repo }}>{repo}</Link>}
         item={item}
@@ -783,14 +744,14 @@ function RecordPage({
             className={`hidden items-center gap-1 text-xs sm:flex ${saveState === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
             title={saveError ?? undefined}
           >
-            {saveState === 'saving' ? <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+            {pendingSave ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
             {saveState === 'saved' ? <Check className="size-3.5 text-status-done" aria-hidden="true" /> : null}
             {saveState === 'failed' ? <TriangleAlert className="size-3.5" aria-hidden="true" /> : null}
-            {saveState === 'saving'
+            {pendingSave
               ? t('workflow.saving')
               : saveState === 'failed'
                 ? t('dataEditor.saveFailedShort')
-                : saveState === 'saved' || !liveBodyConfigured
+                : saveState === 'saved' || (confirmed && !liveBodyConfigured)
                   ? t('common.saved')
                   : null}
           </span>
@@ -825,7 +786,7 @@ function RecordPage({
               variant="ghost"
               size="icon"
               className="size-7 text-muted-foreground hover:text-destructive"
-              disabled={!confirmed}
+              disabled={!confirmed || saveState === 'saving'}
               onClick={() => setDeleteOpen(true)}
               aria-label={t('dataEditor.deleteData')}
               title={t('dataEditor.deleteData')}
@@ -835,6 +796,22 @@ function RecordPage({
           ) : null}
         </div>
       </DataEditorHeader>
+
+      {saveState === 'failed' && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border bg-destructive/5 px-4 py-2 text-xs">
+          <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
+          <p className="min-w-0 flex-1 break-words">{t('dataEditor.saveFailed')}{saveError && saveError !== t('dataEditor.saveFailed') ? ` · ${saveError}` : ''}</p>
+          <Button size="sm" variant="secondary" data-testid="data-editor-retry-save" onClick={retryFailedEdits}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      )}
+      {attachmentError && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-xs">
+          <p className="min-w-0 flex-1 text-destructive">{attachmentError}</p>
+          <Button size="sm" variant="ghost" onClick={() => setAttachmentError(null)}>{t('common.close')}</Button>
+        </div>
+      )}
 
       {loadError ? (
         <div
@@ -884,10 +861,7 @@ function RecordPage({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <article className="min-w-0">
-            <div className="mx-auto w-full max-w-3xl px-5 pb-24 pt-8 sm:px-8 md:pt-12">
-              <div className="mb-5 flex size-9 items-center justify-center rounded-md bg-selected text-primary">
-                <FileText className="size-5" aria-hidden="true" />
-              </div>
+            <div className={`mx-auto w-full max-w-[832px] px-5 pb-24 pt-8 sm:px-8 ${sideActions ? '' : 'md:pt-14'}`}>
               {titleAndProperties}
 
               {bodySection}
@@ -897,6 +871,6 @@ function RecordPage({
       )}
 
       {previewFile ? <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} /> : null}
-    </main>
+    </PageRoot>
   )
 }

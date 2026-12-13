@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from './test-fixtures'
 import { e2eAuthState } from './auth-state'
+import { openSchedule, id as scheduleId } from './repository-view-helpers'
 
 const api = 'http://127.0.0.1:50063'
 const route = '/quantum-box/photon-core/data/seed-data-201'
@@ -239,6 +240,57 @@ test('a different data record is isolated from the live body', async ({ browser,
     await expect(other.locator('.record-body-blocknote [contenteditable="true"]').first()).not.toContainText('Only the first record.')
   } finally {
     await context.close()
+  }
+})
+
+test('keeps a shared body and a timeline move made in another browser', async ({ page, browser }) => {
+  const { start, end } = await openSchedule(page)
+  const writer = await browser.newContext({ storageState: otherAuthState })
+  const first = ' Notes from the editor.'
+  const second = ' The schedule is ready.'
+  const complete = seed + first + second
+  async function readNote() {
+    const state = await (await page.request.get(`${api}/__e2e/state`)).json()
+    const note = state.data.find((item: { id: string }) => item.id === scheduleId)
+    const value = (key: string) => note.propertyData.find((field: { propertyId: string }) => field.propertyId === key)?.value
+    // End can land on BlockNote's trailing paragraph. Compare the entire
+    // document in order without depending on markdown's paragraph spacing.
+    const text = value('prop-description')?.markdown?.replace(/\s+/g, ' ').trim()
+    return { text, start: value(start)?.date, end: value(end)?.date }
+  }
+
+  try {
+    const other = await writer.newPage()
+    await other.goto(route)
+    await liveRoomAttached(other)
+    const editor = other.locator('.record-body-blocknote [contenteditable="true"]').first()
+    await expect(editor).toContainText(seed)
+    await editor.click()
+    await other.keyboard.press('ControlOrMeta+End')
+    await other.keyboard.insertText(first)
+    await expect.poll(async () => (await readNote()).text).toBe(seed + first)
+
+    // This table predates the edit. Its schedule write must omit the stale
+    // body, and the next checkpoint must preserve the two new dates.
+    const bar = page.getByTestId(`timeline-bar-${scheduleId}`)
+    await bar.press('Alt+ArrowRight')
+    await expect(bar).toHaveAccessibleName(/Dec 11, 2026.*Dec 15, 2026/)
+    await expect.poll(readNote).toEqual({
+      text: seed + first, start: '2026-12-11', end: '2026-12-15',
+    })
+    await editor.click()
+    await other.keyboard.press('ControlOrMeta+End')
+    await other.keyboard.insertText(second)
+    await expect.poll(readNote).toEqual({
+      text: complete, start: '2026-12-11', end: '2026-12-15',
+    })
+    await other.reload()
+    await liveRoomAttached(other)
+    await expect(editor).toHaveText(complete, { useInnerText: true })
+    await page.reload()
+    await expect(bar).toHaveAccessibleName(/Dec 11, 2026.*Dec 15, 2026/)
+  } finally {
+    await writer.close()
   }
 })
 

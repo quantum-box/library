@@ -175,6 +175,7 @@ jobs:
           cargo test -p database-manager --test record_version_schema -- --ignored --test-threads=1
           cargo test -p database-manager --test record_mutation_schema -- --ignored --test-threads=1
           cargo test -p database-manager --test record_patch_decision -- --ignored --test-threads=1
+          cargo test -p database-manager --test record_context -- --ignored --test-threads=1
           cargo test -p database-manager --test property_schema_concurrency -- --ignored --test-threads=1
           cargo test -p database-manager --test relation_definition_schema -- --ignored --test-threads=1
           cargo test -p database-manager --test relation_definition_contract -- --ignored --test-threads=1
@@ -192,7 +193,7 @@ jobs:
           SCENARIO_TEST_DATABASE_URL="${DEV_DATABASE_URL}/scenario_test" cargo test -p library-api --lib mysql_competing_approvals_preserve_history -- --ignored
           cargo test -p library-api --lib ingredient_catalog_db -- --ignored --test-threads=1
           cargo test -p library-api-preview-migrate --lib preview_migrations_replay_on_empty_mysql -- --ignored --test-threads=1
-          cargo test -p library-api --features integration_tests --test ga_crud_regression -- --test-threads=1
+          cargo test -p library-api --features integration_tests --test branches --test ga_crud_regression --test properties --test repos -- --test-threads=1
           NUMERIC_TEST_DATABASE_URL="${DEV_DATABASE_URL}" cargo test -p library-api --features integration_tests --test ga_crud_regression numeric_recipe_mcp_rest_graphql_round_trip -- --ignored --test-threads=1
 
   node:

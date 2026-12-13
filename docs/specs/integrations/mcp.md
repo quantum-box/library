@@ -122,7 +122,7 @@ MCP server 情報と tools capability を返す。
 
 ### `tools/list`
 
-匿名接続のカタログにも表示されるread tools（`get_me` / `list_orgs` / `search_repos`の実行は認証必須）:
+匿名接続のカタログにも次の読み取りツールが表示される。`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細を実行するには認証が必要。
 
 - `get_me`
 - `list_orgs`
@@ -133,6 +133,8 @@ MCP server 情報と tools capability を返す。
 - `list_data`
 - `search_data`
 - `get_data`
+- `list_record_branches`
+- `get_record_branch`
 - `list_properties`
 - `get_property`
 - `list_sources`
@@ -140,7 +142,7 @@ MCP server 情報と tools capability を返す。
 
 認証後は [シナリオ](#シナリオ) の参照・試算ツール `list_scenarios`、`get_scenario`、`simulate_scenario` も利用できます。
 
-認証後に追加される write tools:
+書き込み可能な接続では次のツールも表示される。
 
 - `create_org`
 - `update_org`
@@ -152,6 +154,14 @@ MCP server 情報と tools capability を返す。
 - `update_data`
 - `upsert_data`
 - `delete_data`
+- `create_record_branch`
+- `edit_record_branch`
+- `review_record_branch`
+- `create_share_link`
+- `list_share_links`（操作自体は読み取り専用）
+- `revoke_share_link`
+- `upload_image`
+- `upload_media`
 - `create_property`
 - `update_property`
 - `delete_property`
@@ -232,6 +242,30 @@ read権限のあるDataをMarkdownと型付き`property_data`で取得する。`
 }
 ```
 
+関連の取得には `include_relations: true` を使う。編集者は `include_versions: true` で履歴と作成元の提案、`compare_version: "3"` で第3版と現在の差分を取得できる。復元には `update_data` で `restore_version` と `expected_record_version` を一緒に渡す。
+
+### ブランチと変更提案
+
+- `list_record_branches` は `org`、`repo`、任意の `page` を受け取る。`get_record_branch` には `branch_id` も渡す。
+- `create_record_branch` は `org`、`repo`、`input` を受け取る。`edit_record_branch` と `review_record_branch` には `branch_id` も渡す。`input` は[REST のリクエスト本文](../operations/record-branches.md#api-の流れ)と共通。
+- 変更やレビューには表示した `branch.revision` を使う。作成者以外の編集者による承認が必要で、`merge` の確定まで本流は変わらない。
+
+例えば `edit_record_branch` で原材料を新規作成する引数は次のようになる。
+
+```json
+{
+  "org": "cafe",
+  "repo": "recipes",
+  "branch_id": "br_example",
+  "input": {
+    "operation": "edit",
+    "expectedRevision": "1",
+    "repo": "ingredients",
+    "name": "シナモン"
+  }
+}
+```
+
 ### `create_data`
 
 Data を作成する。認証必須。
@@ -279,7 +313,7 @@ Data を作成する。認証必須。
 
 - `update_data`: 必須`org`, `repo`, `data_id`。`name`は`markdown`のtitleがあれば省略可。`property_data`に指定したPropertyだけを更新し、他の値は保持する。
 - `upsert_data`: 同じ引数で、指定した有効な`data_id`のレコードを作成または更新する。戻り値の`outcome`は`created` / `updated`。同じIDへの再試行で別レコードを作らないが、再書き込みや同時更新の競合を防ぐものではない。
-- write後のData結果にも型付き値・URL・revisionを含む。`create_data` / `update_data` / `upsert_data` は、互換性のため `data.url` にも残しつつ、取り出しやすい最上位の `url` として正規URLを返す。`record_version`は書き込み後に保存された版番号を返す。MCP CRUDを含むレコードへの書き込み（名前・Property値の更新、upsert、Property削除による値の消去）は、この番号を同じトランザクション内で1ずつ増やす。再取得した値が読み取り時と異なれば、その間にレコードが変更されている。ただしMCPのwriteはlast-writer-winsで、条件付き更新（compare-and-swap）の引数はないため、同時更新の上書き防止には使えない。
+- 書き込み結果には型付きの値、URL、`record_version` が含まれる。`create_data` / `update_data` / `upsert_data` は正規 URL を `url` と `data.url` の両方に返す。同時更新の上書きを防ぐには、`update_data` の `expected_record_version` に読み取った `record_version` を10進文字列で渡す。
 
 ### Organization tools
 

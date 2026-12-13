@@ -1,0 +1,521 @@
+//! A real Library HTTP router against the test databases and a local policy server.
+//! Shared by the REST, GraphQL and MCP database regression suites.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use axum::{
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{get, post},
+    Json, Router,
+};
+use inbound_sync::interface_adapter::InMemoryOAuthTokenRepository;
+use library_api::handler::types::{CreateRepoRequest, RepoResponse};
+use reqwest::{Client, Method, StatusCode};
+use serde_json::{json, Value};
+use tokio::{net::TcpListener, sync::oneshot};
+use value_object::{DatabaseUrl, TenantId};
+
+pub const TOKEN: &str = "caller-user-token";
+pub const REVIEWER_TOKEN: &str = "second-editor-token";
+pub const REVIEWER_ID: &str = "us_01hs2yepy5hw4rz8pdq2wywnwv";
+const BASE_AUTH_TOKEN: &str = "base-service-token";
+pub const DENIED_TOKEN: &str = "mcp-denied-token";
+pub const OUTSIDER_TOKEN: &str = "mcp-outsider-token";
+pub const USER_ID: &str = "us_01hs2yepy5hw4rz8pdq2wywnwt";
+pub const LIBRARY_TENANT_ID: &str = "tn_01j702qf86pc2j35s0kv0gv3gy";
+
+#[derive(Clone)]
+pub struct FakeAuthState {
+    library_tenant: String,
+    operators: Arc<Mutex<HashMap<String, String>>>,
+    pub policy_checks: Arc<Mutex<Vec<PolicyCheck>>>,
+    pub denied_resource: Arc<Mutex<Option<String>>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PolicyCheck {
+    pub authorization: Option<String>,
+    pub operator_id: Option<String>,
+    pub actions: Vec<String>,
+}
+
+pub async fn setup_test_server(
+) -> anyhow::Result<(String, oneshot::Sender<()>, FakeAuthState)> {
+    std::env::set_var("ENVIRONMENT", "test");
+    // The docs read path caches a repo's published languages for a
+    // minute. Tests publish and read in the same breath, so the cache
+    // is switched off rather than have assertions depend on its timing.
+    std::env::set_var("DOCS_REPO_CACHE_TTL_SECS", "0");
+    std::env::set_var("SKIP_MINIO_SETUP", "1");
+    std::env::set_var("AWS_EC2_METADATA_DISABLED", "true");
+    std::env::set_var("ROOT_ID", LIBRARY_TENANT_ID);
+    std::env::set_var("LIBRARY_TENANT_ID", LIBRARY_TENANT_ID);
+    dotenvy::dotenv().ok();
+    let dsn = std::env::var("LIBRARY_DATABASE_URL")
+        .or_else(|_| {
+            std::env::var("DEV_DATABASE_URL")
+                .map(|url| format!("{}/library", url))
+        })
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .unwrap_or_else(|_| {
+            "mysql://root:@localhost:15000/library".to_string()
+        })
+        .parse::<DatabaseUrl>()?;
+
+    let (fake_auth_url, fake_auth_state) = spawn_fake_auth_server().await?;
+    let library_tenant = LIBRARY_TENANT_ID.parse::<TenantId>()?;
+    let sdk = Arc::new(library_api::sdk_auth::SdkAuthApp::new(
+        fake_auth_url,
+        &library_tenant,
+        BASE_AUTH_TOKEN,
+    ));
+    let database_app = Arc::new(
+        database_manager::factory_client(
+            dsn.use_database("tachyon_apps_database_manager"),
+        )
+        .await?,
+    );
+    let github = Arc::new(github_provider::GitHub::new(None));
+    let oauth_service: Arc<dyn inbound_sync_domain::OAuthService> =
+        Arc::new(MockOAuthService);
+    let oauth_token_repo: Arc<
+        dyn inbound_sync_domain::OAuthTokenRepository,
+    > = Arc::new(InMemoryOAuthTokenRepository::default());
+    let provider_secrets =
+        Arc::new(inbound_sync::WebhookSecretStore::new());
+    let database_layout =
+        library_api::DatabaseLayout::resolve(&dsn, Some("test"))?;
+
+    let app = library_api::router(
+        database_layout.open_pools(),
+        sdk.clone(),
+        database_app,
+        github,
+        oauth_service,
+        oauth_token_repo,
+        provider_secrets,
+        Arc::new(library_api::oauth_bootstrap::OAuthBootstrap::new(
+            sdk.clone(),
+            library_tenant.clone(),
+        )),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                shutdown_rx.await.ok();
+            })
+            .await
+            .unwrap();
+    });
+
+    Ok((server_url, shutdown_tx, fake_auth_state))
+}
+
+async fn spawn_fake_auth_server() -> anyhow::Result<(String, FakeAuthState)>
+{
+    let state = FakeAuthState {
+        library_tenant: LIBRARY_TENANT_ID.to_string(),
+        operators: Arc::new(Mutex::new(HashMap::new())),
+        policy_checks: Arc::new(Mutex::new(Vec::new())),
+        denied_resource: Arc::new(Mutex::new(None)),
+    };
+    let app = Router::new()
+        .route("/auth/v1beta/verify", post(fake_verify))
+        .route("/v1/auth/policies/check", post(fake_check_policy))
+        .route(
+            "/v1/auth/policies/check-for-resource",
+            post(fake_check_policy_for_resource),
+        )
+        .route("/v1/auth/operators", post(fake_create_operator))
+        .route(
+            "/v1/auth/operators/by-alias",
+            get(fake_get_operator_by_alias),
+        )
+        .route("/v1/auth/operators/{id}", get(fake_get_operator))
+        .route("/v1/auth/users/{id}", get(fake_get_user))
+        .route("/v1/auth/user-policies/attach", post(fake_ok))
+        .route("/v1/auth/user-policies/attach-with-scope", post(fake_ok))
+        .with_state(state.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    Ok((format!("http://{addr}"), state))
+}
+
+async fn fake_check_policy(
+    State(state): State<FakeAuthState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let actions = body["actions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|action| action.as_str().map(ToOwned::to_owned))
+        .collect::<Vec<_>>();
+    state.policy_checks.lock().unwrap().push(PolicyCheck {
+        authorization: headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned),
+        operator_id: headers
+            .get("x-operator-id")
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned),
+        actions: actions.clone(),
+    });
+    let allowed = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        != Some("Bearer mcp-denied-token");
+    let results = body["actions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|action| {
+            json!({
+                "action": action.as_str().unwrap_or_default(),
+                "allowed": allowed
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({ "results": results }))
+}
+
+async fn fake_check_policy_for_resource(
+    State(state): State<FakeAuthState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let authorization = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    let allowed = authorization.as_deref()
+        != Some("Bearer mcp-denied-token")
+        && !state
+            .denied_resource
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(|resource| body["resourceTrn"] == resource);
+    state.policy_checks.lock().unwrap().push(PolicyCheck {
+        authorization,
+        operator_id: headers
+            .get("x-operator-id")
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned),
+        actions: vec![body["action"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()],
+    });
+    Json(json!({ "allowed": allowed }))
+}
+
+async fn fake_verify(
+    State(state): State<FakeAuthState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let token = body["token"].as_str().unwrap_or_default();
+    if ![TOKEN, REVIEWER_TOKEN, DENIED_TOKEN, OUTSIDER_TOKEN]
+        .contains(&token)
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "invalid test token"})),
+        );
+    }
+    let mut tenants = vec![LIBRARY_TENANT_ID.to_string()];
+    if token != OUTSIDER_TOKEN {
+        tenants.extend(state.operators.lock().unwrap().values().cloned());
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "user": {
+                "id": if token == REVIEWER_TOKEN { REVIEWER_ID } else { USER_ID },
+                "email": "ga-crud@example.com",
+                "name": "GA CRUD Test User",
+                "role": "General",
+                "tenants": tenants
+            }
+        })),
+    )
+}
+
+async fn fake_create_operator(
+    State(state): State<FakeAuthState>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let operator_alias = body["operatorAlias"].as_str().unwrap_or("ga-org");
+    let operator_name =
+        body["operatorName"].as_str().unwrap_or(operator_alias);
+    let operator_id = TenantId::default().to_string();
+    state
+        .operators
+        .lock()
+        .unwrap()
+        .insert(operator_alias.to_string(), operator_id.clone());
+    Json(json!({
+        "operator": {
+            "id": operator_id,
+            "name": operator_name,
+            "operatorName": operator_alias,
+            "platformId": state.library_tenant
+        },
+        "ownerId": USER_ID
+    }))
+}
+
+async fn fake_get_user(
+    State(state): State<FakeAuthState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let tenant = headers
+        .get("x-operator-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or(&state.library_tenant);
+    Json(json!({
+        "id": id,
+        "email": "ga-crud@example.com",
+        "name": "GA CRUD Test User",
+        "role": "Owner",
+        "tenants": [tenant]
+    }))
+}
+
+async fn fake_get_operator(
+    State(state): State<FakeAuthState>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    Json(json!({
+        "id": id,
+        "name": "GA CRUD Operator",
+        "operatorName": "ga-crud-operator",
+        "platformId": state.library_tenant
+    }))
+}
+
+async fn fake_get_operator_by_alias(
+    State(state): State<FakeAuthState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let alias = query
+        .get("alias")
+        .map(String::as_str)
+        .unwrap_or("ga-crud-operator");
+    let operator_id = state
+        .operators
+        .lock()
+        .unwrap()
+        .get(alias)
+        .cloned()
+        .unwrap_or_else(|| TenantId::default().to_string());
+    Json(json!({
+        "id": operator_id,
+        "name": "GA CRUD Operator",
+        "operatorName": alias,
+        "platformId": state.library_tenant
+    }))
+}
+
+async fn fake_ok() -> Json<Value> {
+    Json(json!({}))
+}
+
+#[derive(Debug)]
+struct MockOAuthService;
+
+#[async_trait::async_trait]
+impl inbound_sync_domain::OAuthService for MockOAuthService {
+    async fn init_authorization(
+        &self,
+        _input: inbound_sync_domain::InitOAuthInput,
+    ) -> errors::Result<inbound_sync_domain::InitOAuthOutput> {
+        Ok(inbound_sync_domain::InitOAuthOutput {
+            authorization_url: "https://example.com/oauth".to_string(),
+            state: "mock-state".to_string(),
+        })
+    }
+
+    async fn exchange_code(
+        &self,
+        _input: inbound_sync_domain::ExchangeOAuthCodeInput,
+    ) -> errors::Result<inbound_sync_domain::StoredOAuthToken> {
+        unimplemented!("mock OAuth exchange is outside CRUD regression")
+    }
+
+    async fn refresh_token(
+        &self,
+        _tenant_id: &TenantId,
+        _provider: inbound_sync_domain::OAuthProvider,
+    ) -> errors::Result<inbound_sync_domain::StoredOAuthToken> {
+        unimplemented!("mock OAuth refresh is outside CRUD regression")
+    }
+
+    async fn revoke_token(
+        &self,
+        _tenant_id: &TenantId,
+        _provider: inbound_sync_domain::OAuthProvider,
+    ) -> errors::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn create_test_client() -> Client {
+    Client::new()
+}
+
+pub async fn create_organization(
+    client: &Client,
+    server: &str,
+) -> anyhow::Result<String> {
+    let org = format!("org-{}", unique_suffix());
+    let created = post_json(client, &format!("{server}/v1beta/orgs"),
+        json!({"name": "Editorial team", "username": org, "description": "Test organization"}),
+        StatusCode::OK,
+    ).await?;
+    assert_eq!(created["username"], org);
+    Ok(org)
+}
+
+pub async fn create_database_repo(
+    client: &Client,
+    server: &str,
+    org: &str,
+    username: &str,
+) -> anyhow::Result<RepoResponse> {
+    let request = CreateRepoRequest {
+        backend: None,
+        database_id: None,
+        name: format!("Test {username}"),
+        username: username.to_owned(),
+        description: Some("Test repository".into()),
+        is_public: true,
+    };
+    let created: RepoResponse = serde_json::from_value(
+        post_json(
+            client,
+            &format!("{server}/v1beta/repos/{org}"),
+            serde_json::to_value(&request)?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(created.name, request.name);
+    assert_eq!(created.username, request.username);
+    assert_eq!(created.description, request.description);
+    assert_eq!(created.is_public, request.is_public);
+    assert_eq!(created.databases.len(), 1);
+    assert!(created.databases[0].starts_with("db_"));
+    Ok(created)
+}
+
+pub async fn post_json(
+    client: &Client,
+    url: &str,
+    body: Value,
+    expected: StatusCode,
+) -> anyhow::Result<Value> {
+    request_json(client, Method::POST, url, Some(body), expected).await
+}
+
+pub async fn put_json(
+    client: &Client,
+    url: &str,
+    body: Value,
+    expected: StatusCode,
+) -> anyhow::Result<Value> {
+    request_json(client, Method::PUT, url, Some(body), expected).await
+}
+
+pub async fn get_json(
+    client: &Client,
+    url: &str,
+    expected: StatusCode,
+) -> anyhow::Result<Value> {
+    request_json(client, Method::GET, url, None, expected).await
+}
+
+async fn request_json(
+    client: &Client,
+    method: Method,
+    url: &str,
+    body: Option<Value>,
+    expected: StatusCode,
+) -> anyhow::Result<Value> {
+    let text = request_text(client, url, method, body, expected).await?;
+    serde_json::from_str(&text).map_err(Into::into)
+}
+
+pub async fn delete(
+    client: &Client,
+    url: &str,
+    expected: StatusCode,
+) -> anyhow::Result<()> {
+    request_text(client, url, Method::DELETE, None, expected).await?;
+    Ok(())
+}
+
+pub async fn request_text(
+    client: &Client,
+    url: &str,
+    method: Method,
+    body: Option<Value>,
+    expected: StatusCode,
+) -> anyhow::Result<String> {
+    let mut request = client
+        .request(method, url)
+        .header("Authorization", format!("Bearer {TOKEN}"))
+        .header("Content-Type", "application/json")
+        .header("x-platform-id", LIBRARY_TENANT_ID)
+        .header("x-user-id", USER_ID);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+
+    let response = request.send().await?;
+    let status = response.status();
+    let text = response.text().await?;
+    if status != expected {
+        anyhow::bail!(
+            "{url} expected status {expected}, got {status}, response was {text}"
+        );
+    }
+    Ok(text)
+}
+
+pub fn string_field(value: &Value, field: &str) -> anyhow::Result<String> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("missing string field: {field}"))
+}
+
+pub fn unique_suffix() -> String {
+    format!(
+        "{}-{}",
+        chrono::Utc::now().timestamp_millis(),
+        rand::random::<u32>()
+    )
+}

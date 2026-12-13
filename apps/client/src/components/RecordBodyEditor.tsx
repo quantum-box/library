@@ -40,7 +40,8 @@ import {
   takeImageWidthFragments,
   withImageWidthFragments,
 } from './blocknote/imageWidthFragments'
-import { t } from '../i18n'
+import { getActiveLocale, t } from '../i18n'
+import { bodyDictionary } from './blocknote/dictionary'
 import { appKitConfig } from '../app/kitConfig'
 import { PhotonLiveStatus } from './PhotonLiveStatus'
 import {
@@ -393,6 +394,8 @@ function useBodyEditor(
   const imageTargetRef = useRef(imageTarget)
   const parentPathRef = useRef(childPageParentPath)
   const [uploads] = useState(() => imageTarget !== undefined)
+  // A language change must not replace the document under the caret.
+  const [dictionary] = useState(() => bodyDictionary(getActiveLocale(), t('editor.blockHint')))
 
   useEffect(() => {
     imageTargetRef.current = imageTarget
@@ -402,6 +405,7 @@ function useBodyEditor(
   }, [childPageParentPath])
 
   return useCreateBlockNote({
+    dictionary,
     schema: recordBodySchema,
     extensions: [ChildPageExtension({ watch: watchChildPageTitle, getParentPath: () => parentPathRef.current })],
     // The local draft has no one else in it, so no awareness until a room.
@@ -1020,7 +1024,7 @@ function BlockRecordBodyEditor({
                   onItemClick: () => { void createChildPage() },
                 }] : []),
               ],
-              query,
+              query.normalize('NFKC').trim(),
             )
           }
         />

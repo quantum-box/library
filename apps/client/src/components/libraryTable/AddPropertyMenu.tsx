@@ -5,7 +5,7 @@ import {
   availablePropertyTypeChoices,
   propertyTypeLabel,
 } from '../../lib/repositoryPropertyTypes'
-import { tablePropertyTypeChoices } from '../../lib/libraryTable/propertyDrafts'
+import { tablePropertyTypeChoices, validPropertyKey, validPropertyLabel } from '../../lib/libraryTable/propertyDrafts'
 import type { RepositoryPropertyType } from '../../lib/repositorySettingsApi'
 import { useI18n } from '../../i18n'
 import {
@@ -46,10 +46,9 @@ export function AddPropertyMenu({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const trimmedName = name.trim()
-  const validKey = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(trimmedName)
+  const validKey = validPropertyKey(trimmedName)
   const trimmedDisplayName = displayName.trim()
-  const validDisplayName =
-    trimmedDisplayName.length > 0 && [...trimmedDisplayName].length <= 255
+  const validDisplayName = validPropertyLabel(trimmedDisplayName)
 
   useEffect(() => {
     if (open) nameRef.current?.focus()

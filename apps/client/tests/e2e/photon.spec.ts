@@ -188,7 +188,7 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('create-record-modal')).toBeVisible()
 
     const createDataRequest = page.waitForRequest(
-      (request) => request.method() === 'POST' && request.postData()?.includes('LibraryClientAddData'),
+      (request) => request.method() === 'POST' && request.postData()?.includes('LibraryClientAddData') === true,
       { timeout: 1_000 },
     ).then(() => true, () => false)
 
@@ -622,6 +622,7 @@ test.describe('Library shell', () => {
 
     await page.goto('/quantum-box/photon-core/data/seed-data-201')
     await expect(page.getByTestId('data-editor-page')).toBeVisible()
+    await page.getByTestId('data-page-toggle-properties').click()
     const relationCell = page.getByTestId('library-relation-cell-e2e-property-1')
     await expect(relationCell).toHaveText('No related records')
     await relationCell.click()

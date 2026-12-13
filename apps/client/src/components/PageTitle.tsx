@@ -19,6 +19,8 @@ export function PageTitle({
   const [editing, setEditing] = useState(autoFocus)
   const [draft, setDraft] = useState(value)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const returnFocus = useRef(false)
   const selectOnFirstFocusRef = useRef(autoFocus)
   const clickedOffsetRef = useRef<number | null>(null)
   /**
@@ -32,6 +34,10 @@ export function PageTitle({
   // drawn from memory first, read-only, and the input only exists once the
   // record is confirmed.
   useEffect(() => {
+    if (!editing && returnFocus.current) {
+      headingRef.current?.focus({ preventScroll: true })
+      returnFocus.current = false
+    }
     if (!editing || disabled) return
     settledRef.current = false
     inputRef.current?.focus()
@@ -82,13 +88,15 @@ export function PageTitle({
           onKeyDown={(event) => {
             // Enter also confirms an IME conversion; that one is not the
             // reader finishing the title.
-            if (event.nativeEvent.isComposing) return
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Enter') {
               event.preventDefault()
               commit()
               onContinue?.()
             }
             if (event.key === 'Escape') {
+              event.stopPropagation()
+              returnFocus.current = true
               settledRef.current = true
               setDraft(value)
               setEditing(false)
@@ -102,8 +110,18 @@ export function PageTitle({
 
   return (
     <h1
+      ref={headingRef}
       data-testid="data-editor-title"
-      className="-mx-1 cursor-text whitespace-pre-wrap break-words rounded px-1 text-3xl font-semibold tracking-tight hover:bg-muted/60 md:text-4xl"
+      tabIndex={0}
+      aria-keyshortcuts="Enter Space"
+      className="-mx-1 cursor-text whitespace-pre-wrap break-words rounded px-1 text-3xl font-semibold tracking-tight hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-4xl"
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        selectOnFirstFocusRef.current = true
+        setDraft(value)
+        setEditing(true)
+      }}
       onClick={(event) => {
         const heading = event.currentTarget
         const doc = heading.ownerDocument

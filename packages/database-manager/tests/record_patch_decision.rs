@@ -816,6 +816,24 @@ async fn record_patch_decision_is_atomic_cas_idempotent_and_fail_closed(
         "rollback-before"
     );
     assert_eq!(rollback_state.try_get::<u64, _>("record_version")?, 1);
+    for table in [
+        "record_versions",
+        "record_version_properties",
+        "record_version_values",
+    ] {
+        let rows = sqlx::query_scalar::<_, i64>(&format!(
+            "SELECT COUNT(*) FROM {table} WHERE tenant_id = ? AND database_id = ? AND data_id = ?",
+        ))
+        .bind(tenant_id.as_str())
+        .bind(database.id().as_str())
+        .bind(rollback_record.id().as_str())
+        .fetch_one(pool.as_ref())
+        .await?;
+        assert_eq!(
+            rows, 0,
+            "a failed outbox write must roll back {table} too"
+        );
+    }
     assert_eq!(
         rollback_state.try_get::<String, _>("legacy_value")?,
         "rollback-before"
@@ -1757,6 +1775,26 @@ async fn legacy_record_writes_advance_version_without_record_events(
         )
         .await?,
         ("upserted-name".to_string(), 5, "upserted-body".to_string())
+    );
+
+    let history = app
+        .record_context()
+        .versions(
+            &tenant_id,
+            &database_manager::domain::RecordReference::new(
+                database.id(),
+                record.id(),
+            ),
+            RecordVersion::new(5)?,
+            10,
+        )
+        .await?;
+    assert_eq!(
+        history
+            .iter()
+            .map(|item| item.version.get())
+            .collect::<Vec<_>>(),
+        [4, 3, 2, 1]
     );
 
     // Exhaustion is a Conflict before any value changes; it never wraps.

@@ -50,26 +50,7 @@ pub async fn view_repo(
     };
 
     let output = library_app.view_repo.execute(&input).await?;
-    let response = RepoResponse {
-        backend_kind: output.repo.backend().kind(),
-        id: output.repo.id().to_string(),
-        name: output.repo.name().to_string(),
-        username: output.repo.username().to_string(),
-        description: output
-            .repo
-            .description()
-            .as_ref()
-            .map(|d| d.to_string()),
-        is_public: *output.repo.is_public(),
-        organization_id: output.repo.organization_id().to_string(),
-        org_username: output.repo.org_username().to_string(),
-        public_docs_navigation_property_id: output
-            .repo
-            .public_docs_navigation_property_id()
-            .as_ref()
-            .map(ToString::to_string),
-    };
-    Ok(Json(response))
+    Ok(Json(RepoResponse::from(&output.repo)))
 }
 
 #[utoipa::path(
@@ -112,21 +93,7 @@ pub async fn create_repo(
     };
 
     let repo = library_app.create_repo.execute(input).await?;
-    let response = RepoResponse {
-        backend_kind: repo.backend().kind(),
-        id: repo.id().to_string(),
-        name: repo.name().to_string(),
-        username: repo.username().to_string(),
-        description: repo.description().as_ref().map(|d| d.to_string()),
-        is_public: *repo.is_public(),
-        organization_id: repo.organization_id().to_string(),
-        org_username: repo.org_username().to_string(),
-        public_docs_navigation_property_id: repo
-            .public_docs_navigation_property_id()
-            .as_ref()
-            .map(ToString::to_string),
-    };
-    Ok(Json(response))
+    Ok(Json(RepoResponse::from(&repo)))
 }
 
 #[utoipa::path(
@@ -194,21 +161,7 @@ pub async fn update_repo(
     };
 
     let repo = library_app.update_repo.execute(input).await?;
-    let response = RepoResponse {
-        backend_kind: repo.backend().kind(),
-        id: repo.id().to_string(),
-        name: repo.name().to_string(),
-        username: repo.username().to_string(),
-        description: repo.description().as_ref().map(|d| d.to_string()),
-        is_public: *repo.is_public(),
-        organization_id: repo.organization_id().to_string(),
-        org_username: repo.org_username().to_string(),
-        public_docs_navigation_property_id: repo
-            .public_docs_navigation_property_id()
-            .as_ref()
-            .map(ToString::to_string),
-    };
-    Ok(Json(response))
+    Ok(Json(RepoResponse::from(&repo)))
 }
 
 #[utoipa::path(
@@ -274,24 +227,7 @@ pub async fn change_repo_username(
 
     let updated_repo =
         library_app.change_repo_username.execute(input).await?;
-    let response = RepoResponse {
-        backend_kind: updated_repo.backend().kind(),
-        id: updated_repo.id().to_string(),
-        name: updated_repo.name().to_string(),
-        username: updated_repo.username().to_string(),
-        description: updated_repo
-            .description()
-            .as_ref()
-            .map(|d| d.to_string()),
-        is_public: *updated_repo.is_public(),
-        organization_id: updated_repo.organization_id().to_string(),
-        org_username: updated_repo.org_username().to_string(),
-        public_docs_navigation_property_id: updated_repo
-            .public_docs_navigation_property_id()
-            .as_ref()
-            .map(ToString::to_string),
-    };
-    Ok(Json(response))
+    Ok(Json(RepoResponse::from(&updated_repo)))
 }
 
 #[utoipa::path(
@@ -322,22 +258,7 @@ pub async fn search_repo(
     };
 
     let repos = library_app.search_repo.execute(&input).await?;
-    let response: Vec<RepoResponse> = repos
-        .into_iter()
-        .map(|repo| RepoResponse {
-            backend_kind: repo.backend().kind(),
-            id: repo.id().to_string(),
-            name: repo.name().to_string(),
-            username: repo.username().to_string(),
-            description: repo.description().as_ref().map(|d| d.to_string()),
-            is_public: *repo.is_public(),
-            organization_id: repo.organization_id().to_string(),
-            org_username: repo.org_username().to_string(),
-            public_docs_navigation_property_id: repo
-                .public_docs_navigation_property_id()
-                .as_ref()
-                .map(ToString::to_string),
-        })
-        .collect();
+    let response: Vec<RepoResponse> =
+        repos.iter().map(RepoResponse::from).collect();
     Ok(Json(response))
 }

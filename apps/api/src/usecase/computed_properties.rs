@@ -259,14 +259,33 @@ async fn authorized_target(
     tenant: &TenantId,
     target: &domain::DatabaseId,
 ) -> bool {
+    readable_database_repo(repos, auth, executor, tenancy, tenant, target)
+        .await
+        .is_some()
+}
+
+pub(super) async fn readable_database_repo(
+    repos: &dyn GetRepoByUsernameQuery,
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    tenancy: &dyn MultiTenancyAction,
+    tenant: &TenantId,
+    target: &domain::DatabaseId,
+) -> Option<crate::domain::Repo> {
     let Ok(Some(repo)) = repos.find_by_database(tenant, target).await
     else {
-        return false;
+        return None;
     };
+    if repo.organization_id() != tenant
+        || repo.backend().kind() != crate::domain::RepoBackendKind::Database
+        || repo.first_database_id().ok() != Some(target)
+    {
+        return None;
+    }
     match crate::domain::VisibilityService::new()
         .check_access(&repo, executor)
     {
-        Ok(false) => true,
+        Ok(false) => Some(repo),
         Ok(true) => authorize_private_repo_read(
             auth,
             executor,
@@ -275,8 +294,9 @@ async fn authorized_target(
             repo.id().as_ref(),
         )
         .await
-        .is_ok(),
-        Err(_) => false,
+        .ok()
+        .map(|_| repo),
+        Err(_) => None,
     }
 }
 
@@ -290,6 +310,23 @@ pub(super) async fn authorize_definition(
     typ: &PropertyType,
 ) -> errors::Result<()> {
     let (executor, tenancy) = actor;
+    if let PropertyType::Relation(relation) = typ {
+        if &relation.database_id != source
+            && (relation.parent
+                || !authorized_target(
+                    repos,
+                    auth,
+                    executor,
+                    tenancy,
+                    tenant,
+                    &relation.database_id,
+                )
+                .await)
+        {
+            return Err(errors::Error::not_found("relation target"));
+        }
+        return Ok(());
+    }
     let PropertyType::Rollup(config) = typ else {
         return Ok(());
     };

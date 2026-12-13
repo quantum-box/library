@@ -50,6 +50,7 @@ use database_manager::domain::{
 };
 use value_object::{LongText, OffsetPage, OffsetPaginator, Text, Url};
 
+mod branches;
 mod oauth_resource;
 mod scenarios;
 pub(crate) use oauth_resource::Scopes as OAuthScopes;
@@ -184,6 +185,13 @@ struct GetDataArgs {
     org: String,
     repo: String,
     data_id: String,
+    #[serde(default)]
+    include_relations: bool,
+    relations_cursor: Option<String>,
+    #[serde(default)]
+    include_versions: bool,
+    versions_before: Option<String>,
+    compare_version: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -213,6 +221,9 @@ struct UpdateDataArgs {
     org: String,
     repo: String,
     data_id: String,
+    #[serde(default)]
+    expected_record_version: Option<String>,
+    restore_version: Option<String>,
     #[serde(default)]
     name: Option<String>,
     /// A Markdown document with YAML frontmatter, in the shape `get_data`
@@ -487,6 +498,7 @@ struct McpPropertyData {
 #[derive(Debug, Serialize)]
 struct McpRepo {
     id: String,
+    databases: Vec<String>,
     org: String,
     username: String,
     name: String,
@@ -783,6 +795,16 @@ async fn call_tool(
         "get_data" => {
             let args: GetDataArgs = parse_tool_args(params.arguments)?;
             let output = get_data(library_app, auth, args).await?;
+            Ok(tool_text_result(output))
+        }
+        name @ ("list_record_branches"
+        | "get_record_branch"
+        | "create_record_branch"
+        | "edit_record_branch"
+        | "review_record_branch") => {
+            let output =
+                branches::call(&library_app, auth, name, params.arguments)
+                    .await?;
             Ok(tool_text_result(output))
         }
         "list_properties" => {
@@ -1513,9 +1535,89 @@ async fn get_data(
         .execute(&input)
         .await
         .map_err(tool_execution_error)?;
-    let data = data_to_mcp(&data, &properties, &args.org, &args.repo);
-
-    Ok(json!({ "data": data }))
+    let mut output = json!({ "data": data_to_mcp(&data, &properties, &args.org, &args.repo) });
+    if args.include_relations || args.relations_cursor.is_some() {
+        let caller = auth.caller_auth.as_ref().map(CallerAuthApp::auth_app);
+        let links = library_app
+            .view_data
+            .relations(
+                &input,
+                caller.as_deref(),
+                args.relations_cursor.as_deref(),
+            )
+            .await
+            .map_err(tool_execution_error)?;
+        if links.record_version != data.record_version().to_string() {
+            return Err(json_rpc_error(
+                -32000,
+                "Record changed, retry get_data",
+            ));
+        }
+        output["relations"] = json!(links);
+    }
+    if args.include_versions
+        || args.versions_before.is_some()
+        || args.compare_version.is_some()
+    {
+        let caller = auth
+            .caller_auth
+            .as_ref()
+            .ok_or_else(|| {
+                json_rpc_error(
+                    -32001,
+                    "Record history requires authentication",
+                )
+            })?
+            .auth_app();
+        if args.include_versions || args.versions_before.is_some() {
+            let before = args
+                .versions_before
+                .as_deref()
+                .map(crate::usecase::parse_record_version)
+                .transpose()
+                .map_err(tool_execution_error)?;
+            let page = library_app
+                .view_data
+                .versions(&input, caller.as_ref(), before)
+                .await
+                .map_err(tool_execution_error)?;
+            if page.current.version != *data.record_version() {
+                return Err(json_rpc_error(
+                    -32000,
+                    "Record changed, retry get_data",
+                ));
+            }
+            output["versions"] =
+                json!(super::record_context::RecordVersions::from(page));
+        }
+        if let Some(version) = args.compare_version {
+            let comparison = library_app
+                .view_data
+                .compare_version(
+                    &input,
+                    caller.as_ref(),
+                    crate::usecase::parse_record_version(&version)
+                        .map_err(tool_execution_error)?,
+                )
+                .await
+                .map_err(tool_execution_error)?;
+            if comparison.scope.data.record_version()
+                != data.record_version()
+            {
+                return Err(json_rpc_error(
+                    -32000,
+                    "Record changed, retry get_data",
+                ));
+            }
+            output["comparison"] = json!(
+                super::record_context::RecordVersionDetail::try_from(
+                    comparison
+                )
+                .map_err(tool_execution_error)?
+            );
+        }
+    }
+    Ok(output)
 }
 
 async fn list_properties(
@@ -1752,12 +1854,13 @@ async fn create_data(
         .await
         .map_err(tool_execution_error)?;
 
-    let data = data_to_mcp(&data, &properties, &args.org, &args.repo);
-    let url = data.url.clone();
-    let mut response = serde_json::to_value(data)
-        .map_err(|err| json_rpc_error(-32603, err.to_string()))?;
-    response["property_count"] = json!(properties.len());
-    Ok(json!({ "data": response, "url": url, "warnings": write.warnings }))
+    updated_data_response(
+        &data,
+        &properties,
+        &args.org,
+        &args.repo,
+        write.warnings,
+    )
 }
 
 async fn update_data(
@@ -1765,10 +1868,54 @@ async fn update_data(
     auth: McpAuthContext,
     args: UpdateDataArgs,
 ) -> Result<Value, Value> {
+    let caller_auth = auth.caller_auth.clone();
     let executor = require_executor(auth, "update_data")?;
     let library_org = resolve_library_org(&library_app, &args.org)
         .await
         .map_err(tool_execution_error)?;
+    if let Some(version) = args.restore_version {
+        if args.name.is_some()
+            || args.markdown.is_some()
+            || !args.property_data.is_empty()
+        {
+            return Err(invalid_tool_arg(
+                "restore_version cannot be combined with new values",
+            ));
+        }
+        let expected =
+            args.expected_record_version.as_deref().ok_or_else(|| {
+                invalid_tool_arg(
+                    "restore_version requires expected_record_version",
+                )
+            })?;
+        let caller = caller_auth
+            .ok_or_else(|| {
+                json_rpc_error(-32001, "Restore requires authentication")
+            })?
+            .auth_app();
+        let (data, properties) = super::record_context::restore(
+            &library_app,
+            &ViewDataInputData {
+                executor: &executor,
+                multi_tenancy: &library_org,
+                org_username: args.org.clone(),
+                repo_username: args.repo.clone(),
+                data_id: args.data_id,
+            },
+            caller.as_ref(),
+            &version,
+            expected,
+        )
+        .await
+        .map_err(tool_execution_error)?;
+        return updated_data_response(
+            &data,
+            &properties,
+            &args.org,
+            &args.repo,
+            vec![],
+        );
+    }
     let write = data_write_input(
         &library_app,
         &executor,
@@ -1789,8 +1936,16 @@ async fn update_data(
         org_username: &args.org,
         repo_username: &args.repo,
         data_id: &args.data_id,
-        data_name: &write.name,
-        property_data: write.property_data,
+        edit: crate::usecase::DataEdit::Patch {
+            name: &write.name,
+            property_data: write.property_data,
+            expected_version: args
+                .expected_record_version
+                .as_deref()
+                .map(crate::usecase::parse_record_version)
+                .transpose()
+                .map_err(tool_execution_error)?,
+        },
     };
     let (data, properties) = library_app
         .update_data
@@ -1798,12 +1953,28 @@ async fn update_data(
         .await
         .map_err(tool_execution_error)?;
 
-    let data = data_to_mcp(&data, &properties, &args.org, &args.repo);
+    updated_data_response(
+        &data,
+        &properties,
+        &args.org,
+        &args.repo,
+        write.warnings,
+    )
+}
+
+fn updated_data_response(
+    data: &Data,
+    properties: &[Property],
+    org: &str,
+    repo: &str,
+    warnings: Vec<Value>,
+) -> Result<Value, Value> {
+    let data = data_to_mcp(data, properties, org, repo);
     let url = data.url.clone();
     let mut response = serde_json::to_value(data)
         .map_err(|err| json_rpc_error(-32603, err.to_string()))?;
     response["property_count"] = json!(properties.len());
-    Ok(json!({ "data": response, "url": url, "warnings": write.warnings }))
+    Ok(json!({ "data": response, "url": url, "warnings": warnings }))
 }
 
 async fn delete_data(
@@ -2489,6 +2660,11 @@ where
 fn repo_to_mcp(repo: &crate::domain::Repo) -> McpRepo {
     McpRepo {
         id: repo.id().to_string(),
+        databases: repo
+            .databases()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         org: repo.org_username().to_string(),
         username: repo.username().to_string(),
         name: repo.name().to_string(),
@@ -2507,7 +2683,7 @@ fn property_to_mcp(property: &Property) -> McpProperty {
             property.property_type(),
         ),
         meta: match property.property_type() {
-            PropertyType::Relation(relation) if relation.parent => {
+            PropertyType::Relation(_) => {
                 property.property_type().get_meta().ok()
             }
             database_manager::domain::PropertyType::Date(_)
@@ -2675,13 +2851,18 @@ fn tools_for_access(is_authenticated: bool, writes: bool) -> Value {
         }),
         json!({
             "name": "get_data",
-            "description": "Get a record as Markdown and typed property_data with its canonical URL and record_version, a counter every write to the record advances (a changed value means the record changed since you read it; MCP writes do not accept it as a compare-and-swap guard). Private records require read permission.",
+            "description": "Get Markdown, typed property_data, URL and record_version. Optionally include readable links in both directions. Editors can list previous versions and compare one with the current record. Pass data.record_version to update_data as expected_record_version.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "org": { "type": "string" },
                     "repo": { "type": "string" },
-                    "data_id": { "type": "string" }
+                    "data_id": { "type": "string" },
+                    "include_relations": { "type": "boolean", "description": "Include incoming and outgoing Relation links." },
+                    "relations_cursor": { "type": "string", "description": "Continue from relations.nextCursor." },
+                    "include_versions": { "type": "boolean", "description": "Include the current and up to 25 earlier version headers. Requires edit access." },
+                    "versions_before": { "type": "string", "pattern": "^[1-9][0-9]*$", "description": "Continue from versions.nextBefore." },
+                    "compare_version": { "type": "string", "pattern": "^[1-9][0-9]*$", "description": "Compare this earlier version with current inputs before a restore. Requires edit access." }
                 },
                 "required": ["org", "repo", "data_id"]
             }
@@ -2724,6 +2905,7 @@ fn tools_for_access(is_authenticated: bool, writes: bool) -> Value {
         }),
     ];
 
+    tools.extend(branches::reads());
     if is_authenticated {
         tools.extend(scenarios::catalog().into_iter().filter(|tool| {
             writes
@@ -2732,6 +2914,7 @@ fn tools_for_access(is_authenticated: bool, writes: bool) -> Value {
     }
 
     if writes {
+        tools.extend(branches::writes());
         tools.extend([
             json!({
                 "name": "rename_repo",
@@ -2863,8 +3046,8 @@ fn tools_for_access(is_authenticated: bool, writes: bool) -> Value {
             }),
             json!({
                 "name": "update_data",
-                "description": "Update a Library data record. Send the Markdown get_data returned, edited, to rewrite frontmatter properties and the body without assembling typed values.",
-                "inputSchema": data_write_schema(["org", "repo", "data_id"])
+                "description": "Update a record using Markdown or typed properties. Supply expected_record_version to reject a stale edit. To restore a reviewed version as a new revision, send restore_version and expected_record_version without other edits.",
+                "inputSchema": update_data_schema()
             }),
             json!({
                 "name": "delete_data",
@@ -2981,6 +3164,11 @@ fn output_schema_for_tool(name: &str) -> Value {
     match name {
         "list_scenarios" | "get_scenario" | "simulate_scenario"
         | "propose_scenario" => scenarios::output(name),
+        "list_record_branches"
+        | "get_record_branch"
+        | "create_record_branch"
+        | "edit_record_branch"
+        | "review_record_branch" => branches::output(name),
         "get_me" => schema_object(
             json!({
                 "id": { "type": "string" },
@@ -3028,9 +3216,7 @@ fn output_schema_for_tool(name: &str) -> Value {
             }),
             &["data", "paginator"],
         ),
-        "get_data" => {
-            schema_object(json!({ "data": mcp_data_schema() }), &["data"])
-        }
+        "get_data" => mcp_get_data_schema(),
         "list_properties" => schema_object(
             json!({ "properties": schema_array(mcp_property_schema()) }),
             &["properties"],
@@ -3172,6 +3358,57 @@ fn mcp_data_summary_schema() -> Value {
             "url": { "type": "string" }
         }),
         &["id", "title", "url"],
+    )
+}
+
+fn mcp_get_data_schema() -> Value {
+    let header = schema_object(
+        json!({
+            "recordVersion": { "type": "string" },
+            "name": { "type": "string" },
+            "updatedAt": { "type": "string" }
+        }),
+        &["recordVersion", "name", "updatedAt"],
+    );
+    let link = schema_object(
+        json!({
+            "incoming": { "type": "boolean" },
+            "propertyId": { "type": "string" },
+            "propertyLabel": { "type": "string" },
+            "databaseId": { "type": "string" },
+            "repo": { "type": "string" },
+            "repoName": { "type": "string" },
+            "dataId": { "type": "string" },
+            "name": { "type": ["string", "null"] },
+            "recordVersion": { "type": ["string", "null"] }
+        }),
+        &["incoming", "propertyId", "databaseId", "repo", "dataId"],
+    );
+    let property = schema_object(
+        json!({
+            "propertyId": { "type": "string" }, "typeKey": { "type": "string" },
+            "label": { "type": "string" }, "key": { "type": "string" },
+            "changed": { "type": "boolean" }, "value": {}, "currentValue": {}
+        }),
+        &["propertyId", "typeKey", "changed", "value", "currentValue"],
+    );
+    schema_object(
+        json!({
+            "data": mcp_data_schema(),
+            "relations": schema_object(json!({
+                "recordVersion": { "type": "string" }, "items": schema_array(link),
+                "nextCursor": { "type": ["string", "null"] }
+            }), &["recordVersion", "items", "nextCursor"]),
+            "versions": schema_object(json!({
+                "current": header, "items": schema_array(header.clone()),
+                "nextBefore": { "type": ["string", "null"] }
+            }), &["current", "items", "nextBefore"]),
+            "comparison": schema_object(json!({
+                "current": header, "version": header, "properties": schema_array(property),
+                "relationNames": { "type": "object" }, "compatible": { "type": "boolean" }
+            }), &["current", "version", "properties", "relationNames", "compatible"])
+        }),
+        &["data"],
     )
 }
 
@@ -3333,6 +3570,8 @@ fn is_read_tool(name: &str) -> bool {
             | "list_data"
             | "search_data"
             | "get_data"
+            | "list_record_branches"
+            | "get_record_branch"
             | "list_properties"
             | "get_property"
             | "list_sources"
@@ -3351,6 +3590,8 @@ fn is_destructive_tool(name: &str) -> bool {
             | "update_repo"
             | "delete_repo"
             | "update_data"
+            | "edit_record_branch"
+            | "review_record_branch"
             | "delete_data"
             | "update_property"
             | "delete_property"
@@ -3471,6 +3712,19 @@ fn data_write_schema<const N: usize>(required: [&str; N]) -> Value {
         },
         "required": required
     })
+}
+
+fn update_data_schema() -> Value {
+    let mut schema = data_write_schema(["org", "repo", "data_id"]);
+    schema["properties"]["expected_record_version"] = json!({
+        "type": "string", "pattern": "^[1-9][0-9]*$",
+        "description": "Decimal record_version returned by get_data."
+    });
+    schema["properties"]["restore_version"] = json!({
+        "type": "string", "pattern": "^[1-9][0-9]*$",
+        "description": "Earlier revision reviewed via get_data.compare_version. Requires expected_record_version from the comparison, with no name, markdown, or property changes."
+    });
+    schema
 }
 
 fn upsert_data_schema<const N: usize>(required: [&str; N]) -> Value {
@@ -3848,6 +4102,11 @@ fn requires_auth_tool(name: &str) -> bool {
             | "get_scenario"
             | "simulate_scenario"
             | "propose_scenario"
+            | "list_record_branches"
+            | "get_record_branch"
+            | "create_record_branch"
+            | "edit_record_branch"
+            | "review_record_branch"
             | "list_orgs"
             | "search_repos"
             | "create_org"
@@ -4601,6 +4860,16 @@ mod tests {
         assert!(!names.contains(&"list_share_links"));
         assert!(!names.contains(&"propose_scenario"));
         assert!(!names.contains(&"create_data"));
+        assert!(names.contains(&"list_record_branches"));
+        assert!(names.contains(&"get_record_branch"));
+        for name in [
+            "create_record_branch",
+            "edit_record_branch",
+            "review_record_branch",
+        ] {
+            assert!(!names.contains(&name));
+            assert!(!auth.allows_tool(name));
+        }
         for tool in tools_list_result(true)["tools"].as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             let request = JsonRpcRequest {
@@ -4688,6 +4957,11 @@ mod tests {
             "list_data",
             "search_data",
             "get_data",
+            "list_record_branches",
+            "get_record_branch",
+            "create_record_branch",
+            "edit_record_branch",
+            "review_record_branch",
             "list_properties",
             "get_property",
             "list_sources",
