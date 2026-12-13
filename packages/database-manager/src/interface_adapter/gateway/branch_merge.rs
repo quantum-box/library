@@ -145,7 +145,7 @@ impl DataRepositoryImpl {
         }
 
         let mut merged = Vec::with_capacity(writes.len());
-        for write in writes {
+        for write in &writes {
             let changed = write.changed();
             let fields = &schemas[write.record.database_id()];
             self.lock_relation_targets(tx, &write.record, &write.changes)
@@ -153,13 +153,6 @@ impl DataRepositoryImpl {
             let version = match write.expected_version {
                 None => {
                     for change in &write.changes {
-                        self.validate_parent_change(
-                            tx,
-                            write.record.id(),
-                            fields,
-                            change,
-                        )
-                        .await?;
                         self.apply_change(
                             tx,
                             &write.record,
@@ -172,23 +165,21 @@ impl DataRepositoryImpl {
                 }
                 Some(current) if !changed => current,
                 Some(current) if versioned => {
-                    self.merge_versioned_patch(tx, actor, &write, current)
+                    self.merge_versioned_patch(tx, actor, write, current)
                         .await?
                 }
                 Some(current) => {
-                    self.patch_in_transaction(
+                    self.patch_before_parent_validation(
                         tx,
-                        &PatchRecordCommand {
-                            record: write.record,
-                            changes: write.changes,
-                            expected_version: Some(current),
-                        },
+                        &write.record,
+                        &write.changes,
+                        Some(current),
                         fields,
                     )
                     .await?
                 }
             };
-            let target = write.draft.target;
+            let target = write.draft.target.clone();
             if changed {
                 sqlx::query("INSERT INTO record_version_proposals
                     (tenant_id,database_id,data_id,record_version,branch_database_id,branch_id)
@@ -199,6 +190,21 @@ impl DataRepositoryImpl {
                     .execute(&mut **tx).await?;
             }
             merged.push((target, version));
+        }
+        // Reversing A <- B can temporarily contain both A -> B and B -> A.
+        // Only the final graph is observable. Under the same database locks,
+        // every new cycle must pass through at least one changed Parent edge.
+        for write in &writes {
+            let fields = &schemas[write.record.database_id()];
+            for change in &write.changes {
+                self.validate_parent_change(
+                    tx,
+                    write.record.id(),
+                    fields,
+                    change,
+                )
+                .await?;
+            }
         }
         Ok(merged)
     }

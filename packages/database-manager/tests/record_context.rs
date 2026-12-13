@@ -624,6 +624,191 @@ async fn removing_a_parent_preserves_the_previous_child_revision(
 
 #[tokio::test]
 #[ignore = "requires MySQL configured by DEV_DATABASE_URL"]
+async fn branch_checks_the_final_parent_graph_and_rolls_back_real_cycles(
+) -> anyhow::Result<()> {
+    use database_manager::{
+        domain::{PropertyValueChange, RecordActor, RecordActorKind},
+        usecase::branches::*,
+    };
+
+    for mode in [
+        PropertyValueStorageMode::DualWriteLegacyRead,
+        PropertyValueStorageMode::DualWriteCanonicalRead,
+    ] {
+        let f = Fixture::new(mode).await?;
+        let db = f.database("branch-tree").await?;
+        let parent = f
+            .property(
+                &db,
+                "parent",
+                PropertyType::Relation(TypeRelation::parent(db.clone())),
+            )
+            .await?;
+        let mut pages = [
+            f.record(&db, "page", vec![]).await?,
+            f.record(&db, "page", vec![]).await?,
+        ];
+        // The new edge is applied before the old one is removed in ID order.
+        pages.sort_by_key(|p| p.id().clone());
+        f.patch(
+            &pages[1],
+            "page",
+            vec![set(
+                &parent,
+                Value::Relation(vec![pages[0].id().clone()]),
+            )],
+        )
+        .await?;
+        let read = async |page: &Data| {
+            f.app
+                .get_data_usecase()
+                .execute(&database_manager::GetDataInputData {
+                    executor: &Executor::SystemUser,
+                    multi_tenancy: &f.scope,
+                    tenant_id: &f.tenant,
+                    database_id: &db,
+                    data_id: page.id(),
+                })
+                .await
+        };
+        let scope = BranchScope {
+            tenant_id: f.tenant.clone(),
+            database_id: db.clone(),
+        };
+        let store = f.app.branches();
+        let author = RecordActor::new(RecordActorKind::User, "editor-a")?;
+        let reviewer = RecordActor::new(RecordActorKind::User, "editor-b")?;
+        let id = "br_move";
+        store.create(&scope, id, "move", &author, None).await?;
+        let mut drafts = Vec::new();
+        for (index, page) in pages.iter().enumerate() {
+            let record = read(page).await?;
+            let link = (index == 0).then(
+                || json!({"database_id":db,"data_ids":[pages[1].id()]}),
+            );
+            let value = BranchValue::from_input(&parent, link)?;
+            let draft = BranchRecord {
+                target: RecordReference::new(&db, record.id()),
+                base: Some(BranchBase {
+                    version: *record.record_version(),
+                    created_at: *record.created_at(),
+                }),
+                name: "page".into(),
+                values: [(parent.id().clone(), value)].into(),
+                merged_version: None,
+                merged_creation: None,
+            };
+            let revision = 1 + 3 * index as u64;
+            store
+                .apply(
+                    &scope,
+                    id,
+                    revision,
+                    &author,
+                    BranchAction::Save(draft.clone()),
+                )
+                .await?;
+            drafts.push(draft);
+            store
+                .apply(
+                    &scope,
+                    id,
+                    revision + 1,
+                    &author,
+                    BranchAction::Submit {
+                        title: "move".into(),
+                        description: None,
+                    },
+                )
+                .await?;
+            store
+                .apply(
+                    &scope,
+                    id,
+                    revision + 2,
+                    &reviewer,
+                    BranchAction::Approve(None),
+                )
+                .await?;
+            let mut writes = Vec::new();
+            for (page, draft) in pages.iter().zip(&drafts) {
+                let value = draft.values[parent.id()].decode(&parent)?;
+                writes.push(BranchWrite {
+                    draft: draft.clone(),
+                    record: read(page).await?,
+                    expected_version: draft
+                        .base
+                        .as_ref()
+                        .map(|b| b.version),
+                    changes: vec![PropertyValueChange::from_property_data(
+                        &parent, &value,
+                    )?],
+                    rename: false,
+                });
+            }
+            let result = store
+                .apply(
+                    &scope,
+                    id,
+                    revision + 3,
+                    &author,
+                    BranchAction::Merge {
+                        writes,
+                        versioned: false,
+                    },
+                )
+                .await;
+            if index == 0 {
+                let error = result.unwrap_err();
+                assert!(
+                    error.to_string().contains("page cycle"),
+                    "{error:?}"
+                );
+                assert_eq!(
+                    store.get(&scope, id).await?.head.status,
+                    BranchStatus::Approved
+                );
+                assert_eq!(
+                    read(&pages[0]).await?.record_version().get(),
+                    1
+                );
+                assert_eq!(
+                    read(&pages[1]).await?.record_version().get(),
+                    2
+                );
+            } else {
+                result?;
+            }
+        }
+        assert_eq!(
+            store.get(&scope, id).await?.head.status,
+            BranchStatus::Merged
+        );
+        assert_eq!(read(&pages[0]).await?.record_version().get(), 2);
+        assert_eq!(read(&pages[1]).await?.record_version().get(), 3);
+        for (index, page) in pages.iter().enumerate() {
+            let links = f
+                .app
+                .record_context()
+                .backlinks(
+                    &f.tenant,
+                    &db,
+                    &RecordReference::new(&db, page.id()),
+                    None,
+                    10,
+                )
+                .await?;
+            assert_eq!(links.len(), index);
+            if index == 1 {
+                assert_eq!(&links[0].source.id, pages[0].id());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL configured by DEV_DATABASE_URL"]
 async fn rejected_merge_rolls_back_records_versions_and_outbox(
 ) -> anyhow::Result<()> {
     use database_manager::{

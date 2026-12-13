@@ -456,13 +456,16 @@ impl DataRepositoryImpl {
         Ok(())
     }
 
-    pub(super) async fn patch_in_transaction(
+    /// The caller must check Parent changes before commit. A branch applies
+    /// all of its patches before following any changed Parent chain.
+    pub(super) async fn patch_before_parent_validation(
         &self,
         transaction: &mut sqlx::Transaction<'_, sqlx::MySql>,
-        command: &PatchRecordCommand,
+        record: &Data,
+        changes: &[PropertyValueChange],
+        expected_version: Option<RecordVersion>,
         fields: &[FieldRow],
     ) -> errors::Result<RecordVersion> {
-        let record = &command.record;
         // The base version comes from the locked row, not from the
         // caller's earlier read: another legacy writer may have advanced
         // it in between, and reusing a stale base would hand out a version
@@ -481,10 +484,7 @@ impl DataRepositoryImpl {
         .await?
         .ok_or_else(|| errors::Error::not_found("resource not found"))?;
         let previous_version = RecordVersion::new(locked.record_version)?;
-        if command
-            .expected_version
-            .is_some_and(|v| v != previous_version)
-        {
+        if expected_version.is_some_and(|v| v != previous_version) {
             return Err(errors::Error::conflict(
                 "data was modified concurrently",
             ));
@@ -518,14 +518,7 @@ impl DataRepositoryImpl {
                 "locked Record version update affected an unexpected row count",
             ));
         }
-        for change in &command.changes {
-            self.validate_parent_change(
-                transaction,
-                record.id(),
-                fields,
-                change,
-            )
-            .await?;
+        for change in changes {
             self.apply_change(transaction, record, fields, change)
                 .await?;
         }
@@ -735,8 +728,23 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             )
             .await?;
         let next_version = self
-            .patch_in_transaction(&mut transaction, command, &fields)
+            .patch_before_parent_validation(
+                &mut transaction,
+                record,
+                &command.changes,
+                command.expected_version,
+                &fields,
+            )
             .await?;
+        for change in &command.changes {
+            self.validate_parent_change(
+                &mut transaction,
+                record.id(),
+                &fields,
+                change,
+            )
+            .await?;
+        }
         transaction.commit().await?;
         Ok(next_version)
     }
