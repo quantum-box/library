@@ -64,11 +64,16 @@ test('reduced motion starts still and can play on request at phone width', async
 	const first = await globe.screenshot()
 	await page.screenshot({ path: info.outputPath('globe-phone.png') })
 	expect((await globe.screenshot()).equals(first)).toBe(true)
+	const pause = page.getByRole('button', { name: 'Pause globe rotation' })
 	await play.click()
-	await expect(
-		page.getByRole('button', { name: 'Pause globe rotation' }),
-	).toBeVisible()
+	await expect(pause).toBeVisible()
+	await pause.click()
+	await expect(play).toBeVisible()
+
+	// Wait for each setting to change playback. Chromium can coalesce media
+	// query changes if both preferences are applied within the same frame.
 	await page.emulateMedia({ reducedMotion: 'no-preference' })
+	await expect(pause).toBeVisible()
 	await page.emulateMedia({ reducedMotion: 'reduce' })
 	await expect(play).toBeVisible()
 })
