@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** Italian catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const it: LocaleMessages = {
+  "scenario.example": "Esempio di assunzioni · Prova senza salvare",
+  "scenario.question": "Quando possiamo assumere {count} persone con un budget di {budget}?",
+  "scenario.exampleHelp": "Ogni persona costa {salary} al mese. Scegli le date di inizio e confronta i costi da aprile a marzo.",
+  "scenario.overBy": "{amount} oltre il budget",
+  "scenario.shortBy": "Mancano {count} persone",
+  "scenario.noApril": "Nessun ingresso ad aprile",
+  "scenario.overBudget": "Il piano supera il budget di {amount}. Prova a posticipare quattro ingressi a ottobre.",
+  "scenario.shortfall": "Il budget è rispettato, ma mancano {count} persone. Prova a posticipare gli ingressi senza ridurre il personale.",
+  "scenario.needApril": "Gli ingressi di giugno non coprono il fabbisogno di aprile. Prova a distribuirli tra aprile e ottobre.",
+  "scenario.savings": "Rispetto all’ingresso di tutte e 12 le persone ad aprile, questo piano fa risparmiare {amount} nell’esercizio.",
+  "scenario.useExample": "Inizia da questo piano",
+  "scenario.ruleStep": "Definisci i calcoli e le condizioni. Dopo l’approvazione delle regole, scegli «{action}» per confrontare i piani alle stesse condizioni.",
+  "scenario.tryStep": "Modifica i numeri e confronta il risultato con la versione di riferimento. La simulazione viene salvata solo quando scegli «{action}».",
   "scenario.retryLatest": "Prova con le regole più recenti",
   "scenario.carry": "Si copiano solo le variabili con la stessa chiave e unità. Gli altri valori provengono dall’ultima versione.",
   "scenario.advanced": "Impostazioni dettagliate",

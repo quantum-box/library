@@ -11,14 +11,18 @@ import {
   type ScenarioTarget,
 } from '../../lib/scenariosApi'
 import {
+  aprilMinimum,
+  amount,
   asDraft,
   blankInput,
   hiring,
+  hiringTerms,
   isHiring,
   signs,
   toPolicy,
   validKey,
   type Draft,
+  type HiringChoice,
   type Template,
 } from './model'
 import { Field, Group, ProposalFields, Remove, Warning, card, input, muted, quiet } from './shared'
@@ -138,6 +142,7 @@ function RecordPicker({
 
 export function PolicyEditor({
   template,
+  choice,
   initialRecord,
   base,
   target,
@@ -145,20 +150,21 @@ export function PolicyEditor({
   cancel,
 }: {
   template: Template
+  choice?: HiringChoice
   initialRecord?: Picked
   base?: Scenario
   target: ScenarioTarget
   submit: (proposal: Proposal) => Promise<void>
   cancel: () => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const collection = template === 'records'
   const [model, setModel] = useState(() => base?.summary.model ?? `m_${crypto.randomUUID().slice(0, 8)}`)
   const [draft, setDraft] = useState<Draft>(() =>
     base
       ? asDraft(base.snapshot)
       : template === 'hiring'
-        ? hiring(t)
+        ? hiring(t, choice)
         : {
             name: '',
             recordIds: [],
@@ -189,7 +195,7 @@ export function PolicyEditor({
     })
   const bound = draft.inputs.flatMap((row) => (row.kind === 'source' && row.source ? [row.source.dataId] : []))
   const early = draft.constraints.find(
-    (rule) => rule.metric === 'apr' && rule.operator === 'gte' && rule.limit === '8',
+    (rule) => rule.metric === 'apr' && rule.operator === 'gte' && rule.limit === String(hiringTerms.minimumApril),
   )
   const salary = draft.inputs.findIndex((row) => row.key === 'salary' && row.kind === 'constant')
   const budget = draft.constraints.findIndex((row) => row.metric === 'cost' && row.operator === 'lte')
@@ -233,6 +239,7 @@ export function PolicyEditor({
           {t('common.cancel')}
         </button>
       </div>
+      {!base && !collection && <p className={muted}>{t('scenario.ruleStep', { action: t('scenario.branch') })}</p>}
       <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr]">
         <Field label={t('strategy.name')}>
           <input
@@ -255,6 +262,15 @@ export function PolicyEditor({
       {!keysOk && <Warning>{t('scenario.keyHelp')}</Warning>}
       {!collection && compact && (
         <Group title={t('scenario.hiring')}>
+          {choice && !detailed && (
+            <p className={muted}>
+              {t('scenario.preview')} ·{' '}
+              {draft.inputs
+                .filter((row) => row.kind === 'variable')
+                .map((row) => [row.label, amount(locale, row.value, row.unit)].join(' '))
+                .join(' · ')}
+            </p>
+          )}
           {!detailed && (
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label={draft.inputs[salary].label + ' · ' + draft.inputs[salary].unit}>
@@ -292,10 +308,7 @@ export function PolicyEditor({
                   change({
                     constraints: early
                       ? draft.constraints.filter((c) => c !== early)
-                      : [
-                          ...draft.constraints,
-                          { label: t('scenario.early'), metric: 'apr', operator: 'gte', limit: '8' },
-                        ],
+                      : [...draft.constraints, aprilMinimum(t)],
                   })
                 }
               />
@@ -363,7 +376,9 @@ export function PolicyEditor({
                           className={input}
                           value={row.source?.dataId ?? ''}
                           onChange={(e) =>
-                            edit({ source: { dataId: e.target.value, propertyId: row.source?.propertyId ?? '' } })
+                            edit({
+                              source: { dataId: e.target.value, propertyId: row.source?.propertyId ?? '' },
+                            })
                           }
                         >
                           <option value="">—</option>

@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** French catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const fr: LocaleMessages = {
+  "scenario.example": "Exemple de recrutement · Essai sans enregistrement",
+  "scenario.question": "Quand recruter {count} personnes avec un budget de {budget} ?",
+  "scenario.exampleHelp": "Chaque personne coûte {salary} par mois. Choisissez un calendrier pour comparer les coûts d’avril à mars.",
+  "scenario.overBy": "Dépassement de {amount}",
+  "scenario.shortBy": "Il manque {count} personnes",
+  "scenario.noApril": "Aucune arrivée en avril",
+  "scenario.overBudget": "Le budget est dépassé de {amount}. Essayez de décaler quatre arrivées à octobre.",
+  "scenario.shortfall": "Le budget est respecté, mais il manque {count} personnes. Essayez de décaler les arrivées en gardant le même effectif.",
+  "scenario.needApril": "Les arrivées de juin ne couvrent pas les besoins d’avril. Essayez de les répartir entre avril et octobre.",
+  "scenario.savings": "Ce plan économise {amount} sur l’exercice par rapport à une arrivée des 12 personnes en avril.",
+  "scenario.useExample": "Partir de ce plan",
+  "scenario.ruleStep": "Définissez les calculs et les conditions. Une fois les règles approuvées, choisissez « {action} » pour comparer les plans à conditions égales.",
+  "scenario.tryStep": "Modifiez les chiffres pour comparer le résultat à la version de référence. La simulation est enregistrée uniquement si vous choisissez « {action} ».",
   "scenario.retryLatest": "Tester les dernières règles",
   "scenario.carry": "Seules les variables de même clé et unité sont reprises. Les autres valeurs proviennent de la dernière version.",
   "scenario.advanced": "Réglages détaillés",

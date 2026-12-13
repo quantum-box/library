@@ -168,12 +168,13 @@
   inset: 41.5% 21.2% 46.8% 60.3%;
 }
 .lp-product-focus[data-step='plan'] {
-  inset: 55.8% 2.2% 27.4% 38.9%;
+  inset: 43.7% 53.6% 51.2% 38.5%;
 }
 .lp-product-focus[data-step='plan'] > span {
-  top: auto;
-  bottom: calc(100% + 10px);
-  right: 2%;
+  right: auto;
+  left: calc(100% + 12px);
+  top: 50%;
+  translate: 0 -50%;
 }
 .lp-product-tools,
 .lp-product-tools .lp-product-open {
@@ -367,7 +368,7 @@ body:has(.lp-product-dialog[open]) {
     inset: 34.5% 3% 46.5% 52.5%;
   }
   .lp-product-focus[data-step='plan'] {
-    inset: 49.5% 2.5% 31.5% 2.5%;
+    inset: 36% 86% 58.5% 1%;
   }
   .lp-product-tools {
     min-height: 42px;

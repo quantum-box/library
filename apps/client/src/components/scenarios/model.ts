@@ -45,12 +45,25 @@ export const hiringPlans = [
   { labelKey: 'scenario.planD', values: { apr: '8', jun: '0', oct: '4' } },
 ] as const
 
-export function hiring(t: I18nContextValue['t']): Draft {
+export type HiringChoice = { plan: (typeof hiringPlans)[number]; early: boolean }
+export const hiringTerms = { salary: 500_000, budget: 60_000_000, target: 12, minimumApril: 8 }
+
+export function aprilMinimum(t: I18nContextValue['t']): Constraint {
+  return {
+    label: t('scenario.early'),
+    metric: 'apr',
+    operator: 'gte',
+    limit: String(hiringTerms.minimumApril),
+  }
+}
+
+export function hiring(t: I18nContextValue['t'], choice?: HiringChoice): Draft {
   return {
     name: t('scenario.hiring'),
     inputs: [
       ...(['apr', 'jun', 'oct'] as const).map((key) => ({
         ...blankInput(key),
+        value: choice?.plan.values[key] ?? '0',
         label: t(`scenario.${key}`),
         minimum: '0',
         integer: true,
@@ -61,17 +74,23 @@ export function hiring(t: I18nContextValue['t']): Draft {
         label: t('scenario.salary'),
         unit: 'JPY',
         kind: 'constant',
-        value: '500000',
+        value: String(hiringTerms.salary),
         minimum: '0',
       },
     ],
     formulas: [
       { key: 'hired', label: t('scenario.hired'), unit: t('scenario.people'), formula: 'apr + jun + oct' },
-      { key: 'cost', label: t('scenario.cost'), unit: 'JPY', formula: '(apr * 12 + jun * 10 + oct * 6) * salary' },
+      {
+        key: 'cost',
+        label: t('scenario.cost'),
+        unit: 'JPY',
+        formula: '(apr * 12 + jun * 10 + oct * 6) * salary',
+      },
     ],
     constraints: [
-      { label: t('scenario.budget'), metric: 'cost', operator: 'lte', limit: '60000000' },
-      { label: t('scenario.target'), metric: 'hired', operator: 'gte', limit: '12' },
+      { label: t('scenario.budget'), metric: 'cost', operator: 'lte', limit: String(hiringTerms.budget) },
+      { label: t('scenario.target'), metric: 'hired', operator: 'gte', limit: String(hiringTerms.target) },
+      ...(choice?.early ? [aprilMinimum(t)] : []),
     ],
     recordIds: [],
   }
@@ -165,5 +184,8 @@ export function changedLines(before: string, after: string) {
   let end = 0
   while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++
   while (end < Math.min(a.length, b.length) - start && a[a.length - end - 1] === b[b.length - end - 1]) end++
-  return { removed: a.slice(start, a.length - end).join('\n'), added: b.slice(start, b.length - end).join('\n') }
+  return {
+    removed: a.slice(start, a.length - end).join('\n'),
+    added: b.slice(start, b.length - end).join('\n'),
+  }
 }

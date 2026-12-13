@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** Spanish catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const es: LocaleMessages = {
+  "scenario.example": "Ejemplo de contratación · Prueba sin guardar",
+  "scenario.question": "¿Cuándo podemos contratar a {count} personas con {budget}?",
+  "scenario.exampleHelp": "Cada persona cuesta {salary} al mes. Elige un plan de incorporaciones y compara los costes de abril a marzo.",
+  "scenario.overBy": "Exceso de {amount}",
+  "scenario.shortBy": "Faltan {count} personas",
+  "scenario.noApril": "Sin incorporaciones en abril",
+  "scenario.overBudget": "El plan supera el presupuesto en {amount}. Prueba a aplazar cuatro incorporaciones hasta octubre.",
+  "scenario.shortfall": "El coste se ajusta al presupuesto, pero faltan {count} personas. Prueba a retrasar las incorporaciones sin reducir la plantilla.",
+  "scenario.needApril": "Las incorporaciones de junio no cubren abril. Prueba a repartirlas entre abril y octubre.",
+  "scenario.savings": "Este plan ahorra {amount} en el ejercicio frente a incorporar a las 12 personas en abril.",
+  "scenario.useExample": "Usar este plan como base",
+  "scenario.ruleStep": "Define los cálculos y las condiciones. Tras aprobar las reglas, elige «{action}» para comparar planes en las mismas condiciones.",
+  "scenario.tryStep": "Cambia las cifras para comparar el resultado con la versión de referencia. La simulación solo se guarda al elegir «{action}».",
   "scenario.retryLatest": "Probar con las últimas reglas",
   "scenario.carry": "Solo se copian las variables con la misma clave y unidad. El resto de los valores provienen de la última versión.",
   "scenario.advanced": "Configuración detallada",

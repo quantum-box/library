@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** Brazilian Portuguese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ptBR: LocaleMessages = {
+  "scenario.example": "Exemplo de contratação · Teste sem salvar",
+  "scenario.question": "Quando podemos contratar {count} pessoas com um orçamento de {budget}?",
+  "scenario.exampleHelp": "Cada pessoa custa {salary} por mês. Escolha as datas de início e compare os custos de abril a março.",
+  "scenario.overBy": "{amount} acima do orçamento",
+  "scenario.shortBy": "Faltam {count} pessoas",
+  "scenario.noApril": "Sem admissões em abril",
+  "scenario.overBudget": "Este plano ultrapassa o orçamento em {amount}. Tente adiar quatro admissões para outubro.",
+  "scenario.shortfall": "O custo cabe no orçamento, mas faltam {count} pessoas. Tente adiar as admissões sem reduzir a equipe.",
+  "scenario.needApril": "Quem começa em junho não atende à demanda de abril. Tente dividir as admissões entre abril e outubro.",
+  "scenario.savings": "Este plano economiza {amount} no ano fiscal em relação à admissão das 12 pessoas em abril.",
+  "scenario.useExample": "Começar com este plano",
+  "scenario.ruleStep": "Defina os cálculos e as condições. Após a aprovação das regras, escolha “{action}” para comparar os planos nas mesmas condições.",
+  "scenario.tryStep": "Altere os números para comparar o resultado com a versão de referência. A simulação só é salva ao escolher “{action}”.",
   "scenario.retryLatest": "Testar com as regras atuais",
   "scenario.carry": "Apenas as variáveis com a mesma chave e unidade são copiadas. Os demais valores vêm da versão mais recente.",
   "scenario.advanced": "Configurações detalhadas",

@@ -8,6 +8,7 @@ import {
 	baseline,
 	currentFerry,
 	evaluate,
+	extraSailing,
 	observatory,
 	planSearch,
 	sailingCost,
@@ -35,24 +36,36 @@ export function Scenarios({
 		url.searchParams.set('shows', String(nextPlan.shows))
 		window.history.replaceState(window.history.state, '', url)
 	}
+	const options = [
+		{ label: ja ? '元の計画' : 'Original plan', plan: baseline },
+		{
+			label: ja ? '観測会を1回増やす' : 'Add one session',
+			plan: { ...baseline, shows: baseline.shows + 1 },
+		},
+		{ label: ja ? '船を1便増やす' : 'Add one sailing', plan: extraSailing },
+	]
 	const result = evaluate(plan)
 	const original = evaluate(baseline)
 	const next = `${planSearch(plan)}#experience`
 	const hint = result.passes
 		? ja
-			? '60人を予算内で迎えられます。'
-			: 'This plan fits all 60 guests within the budget.'
+			? `船の座席は${guests(result.ferry)}分。観測枠は${guests(result.venue)}分あるので、予算内で全員を招けます。`
+			: `With ${result.ferry} ferry seats and ${result.venue} observatory places, everyone can come within budget.`
 		: !result.budgetOK
 			? ja
 				? '予算を超えています。便数か回数を減らしてみてください。'
 				: 'This plan costs too much. Try fewer sailings or sessions.'
-			: result.ferry < target
+			: result.ferry < target && result.venue < target
 				? ja
-					? '船の席が足りません。便数を増やしてみてください。'
-					: 'Try adding a sailing to make room on the ferry.'
-				: ja
-					? '天文台の枠が足りません。観測の回数を増やしてみてください。'
-					: 'Try adding a session to make room at the observatory.'
+					? '船の席も観測枠も足りません。便数と観測の回数を両方増やしてみましょう。'
+					: 'The ferry and observatory both need more space. Try more sailings and more sessions.'
+				: result.ferry < target
+					? ja
+						? '船の席が足りません。観測枠を増やしても島に渡れる人数は変わりません。船を増やしてみましょう。'
+						: 'More sessions cannot bring more guests to the island. Try adding a sailing.'
+					: ja
+						? '天文台の枠が足りません。観測の回数を増やしてみてください。'
+						: 'Try adding a session to make room at the observatory.'
 	const controls = [
 		{
 			key: 'boats',
@@ -90,16 +103,39 @@ export function Scenarios({
 			}
 			instructions={
 				<>
-					<p>
-						{ja
-							? '「シナリオ」の「モデルを作成」から「自由に設計」を選びます。便数や観測回数を変数に、船や天文台の定員を記録の値にします。'
-							: 'Create a custom model in Scenarios. Make the number of sailings and sessions editable variables, then reference the ferry and observatory capacity records.'}
-					</p>
-					<p>
-						{ja
-							? '費用の式、最低人数、予算の上限を登録して、ルールの承認を依頼します。「別案を試す」で変数を変えると、同じ版から始めた案を比較できます。'
-							: 'Set the cost formula, guest minimum and budget ceiling. Once the rules are approved, compare alternatives by varying the inputs from the same revision.'}
-					</p>
+					<ol className='lp-scenario-steps'>
+						<li>
+							<strong>{ja ? '比べる条件を決める' : 'Set the rules'}</strong>
+							{ja
+								? '「シナリオ」で「モデルを作成」→「自由に設計」を選びます。船の座席数や観測枠を記録から取り込み、便数と観測回数を変数にします。費用と定員の式を設定し、最低60人、予算8万円のルールで承認を依頼します。'
+								: 'In Scenarios, choose New model, then Custom model. Make sailings and sessions editable. Use the capacity records to calculate places and costs, then submit the 60-guest minimum and ¥80,000 budget for review.'}
+						</li>
+						<li>
+							<strong>
+								{ja
+									? '「別案を試す」で数値を変える'
+									: 'Choose “Try another plan”'}
+							</strong>
+							{ja
+								? '承認済みの版を開き、船の便数を2から3に変えます。定員は48人から60人、費用は6万円から8万円。元の計画は変わりません。'
+								: 'Open the approved revision and raise the number of sailings from two to three. Capacity rises from 48 to 60 and cost from ¥60,000 to ¥80,000. The original stays intact.'}
+						</li>
+						<li>
+							<strong>
+								{ja ? '選んだ理由を残す' : 'Record your decision'}
+							</strong>
+							{ja
+								? '「観測枠を増やしても船の席が足りない」と理由を添えて増便案の承認を依頼します。履歴から各案を開き、判断の根拠と差分をあとで確認できます。'
+								: 'Submit the extra sailing for review and explain why another session would leave guests stranded. History keeps the alternatives, their differences and the reasons for the choice.'}
+						</li>
+					</ol>
+					<a
+						className='lp-link'
+						href={`${pagePath(lang, 'use-cases')}#capabilities`}
+					>
+						{ja ? '採用計画の例でも試す' : 'Compare hiring plans'}
+						<ArrowRight size={16} aria-hidden />
+					</a>
 				</>
 			}
 		>
@@ -109,10 +145,46 @@ export function Scenarios({
 				</h2>
 				<p>
 					{ja
-						? '元の計画は船2便、観測会2回。便数や回数を変えて、定員と運営費を確かめましょう。'
-						: 'Try changing the original two sailings and two sessions. Watch capacity and cost change together.'}
+						? '今の計画は船2便、観測会2回。あと12人を招くには、どちらを増やすとよいでしょう。案を選んで比べてみましょう。'
+						: 'With two sailings and two sessions, 12 guests are left out. Pick a plan to see which change makes room for everyone.'}
 				</p>
 			</header>
+			<fieldset
+				className='lp-plan-options'
+				aria-label={
+					ja
+						? '同じ条件で3案を比較'
+						: 'Compare three plans under the same rules'
+				}
+			>
+				{options.map(({ label, plan: option }) => {
+					const { capacity, cost, passes } = evaluate(option)
+					return (
+						<button
+							type='button'
+							key={label}
+							aria-pressed={
+								option.boats === plan.boats && option.shows === plan.shows
+							}
+							onClick={() => setPlan(option)}
+						>
+							<strong>{label}</strong>
+							<span>
+								{guests(capacity)} · {price(cost)}
+							</span>
+							<span data-ok={passes}>
+								{passes
+									? ja
+										? '目標達成'
+										: 'Meets goal'
+									: ja
+										? `${target - capacity}人不足`
+										: `${target - capacity} short`}
+							</span>
+						</button>
+					)
+				})}
+			</fieldset>
 			<div className='lp-planner'>
 				<div className='lp-config'>
 					{controls.map(

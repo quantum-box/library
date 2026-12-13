@@ -25,7 +25,9 @@ vi.mock('../../lib/scenariosApi', async () => ({
   scenarioApi: () => api,
 }))
 vi.mock('../RepositoryTabs', () => ({ RepositoryTabs: () => null }))
-vi.mock('../DataLink', () => ({ DataLink: ({ children }: { children: ReactNode }) => <span>{children}</span> }))
+vi.mock('../DataLink', () => ({
+  DataLink: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+}))
 vi.mock('../../lib/recordsApi', () => ({
   fetchLibraryRepoTableData: vi.fn(),
   fetchLibraryDataName: async () => 'Rate schedule',
@@ -242,6 +244,7 @@ describe('repository scenario review', () => {
       />,
     )
     await screen.findByText('Rate schedule')
+    expect(screen.queryByText(/Try without saving/)).toBeNull()
     expect(api.list).toHaveBeenCalledWith(expect.objectContaining({ dataId: 'schedule' }), expect.any(AbortSignal))
     click('All history')
     expect(clear).toHaveBeenCalledOnce()
@@ -260,6 +263,71 @@ describe('repository scenario review', () => {
         }),
       ),
     )
+  })
+
+  it('lets people test the four hiring choices before saving any rules or plans', async () => {
+    api.list.mockResolvedValue({ items: [], next: null })
+    render(<RepositoryScenarios organization="org" repository="plans" select={select} />)
+    await screen.findByRole('heading', { name: /When can we hire 12 people/ })
+    expect(screen.getByRole('status')).toHaveTextContent(/exceeds the budget by ¥12M/)
+    click(/10 in April/)
+    expect(screen.getByRole('status')).toHaveTextContent(/short by 2 hires/)
+    click(/12 in June/)
+    expect(screen.getByRole('status')).toHaveTextContent(/saves ¥12M/)
+    expect(screen.getAllByRole('button', { name: /All checks passed/ })).toHaveLength(2)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'At least 8 in April' }))
+    expect(screen.getByRole('status')).toHaveTextContent(/June hires cannot cover April/)
+    expect(screen.getAllByRole('button', { name: /All checks passed/ })).toHaveLength(1)
+    click(/8 in April, 4 in October/)
+    expect(screen.getByRole('status')).toHaveTextContent(/saves ¥12M/)
+    click('Start with this plan')
+    expect(screen.getByRole('checkbox', { name: 'At least 8 in April' })).toBeChecked()
+    expect(screen.getByText(/April hires 8 people/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Submit for review' })).toBeDisabled()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0])
+    expect(screen.getByRole('button', { name: /8 in April, 4 in October/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('checkbox', { name: 'At least 8 in April' })).toBeChecked()
+    click('Start with this plan')
+    expect(api.simulate).not.toHaveBeenCalled()
+    expect(api.propose).not.toHaveBeenCalled()
+    expect(api.review).not.toHaveBeenCalled()
+
+    api.propose.mockResolvedValue(parent)
+    fill('Reason', 'Meet the budget and cover the April opening')
+    click('Submit for review')
+    await waitFor(() => expect(api.propose).toHaveBeenCalledOnce())
+    expect(api.propose.mock.calls[0][0]).toMatchObject({
+      base: 0,
+      values: { apr: '8', jun: '0', oct: '4', salary: '500000' },
+      policy: {
+        constraints: expect.arrayContaining([expect.objectContaining({ metric: 'apr', limit: '8' })]),
+      },
+    })
+    expect(api.review).not.toHaveBeenCalled()
+  })
+
+  it('keeps examples out of an existing revision and uses the server for real comparisons', async () => {
+    mount()
+    await screen.findByRole('heading', { name: 'Draft for April' })
+    expect(screen.queryByText(/Try without saving/)).toBeNull()
+    click('New model')
+    expect(screen.getByRole('heading', { name: /When can we hire/ })).toBeVisible()
+    click('Cancel')
+    click(t('scenario.branch'))
+    await screen.findByText(/Change the numbers to compare/)
+    expect(api.simulate).toHaveBeenCalledWith(
+      'hiring',
+      1,
+      { apr: '0', jun: '12', oct: '0' },
+      expect.any(AbortSignal),
+    )
+    click(/12 in June/)
+    expect(screen.getByLabelText('June hires · people')).toHaveValue('12')
+    expect(screen.getByRole('button', { name: /12 in June/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(api.propose).not.toHaveBeenCalled()
   })
 
   it('opens an editable hiring template and includes the optional April minimum', async () => {

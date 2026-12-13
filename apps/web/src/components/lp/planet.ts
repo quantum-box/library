@@ -1,4 +1,4 @@
-// Orthographic projection of Natural Earth land. See scripts/land-scanlines.mjs.
+// Perspective globe built from Natural Earth land. See scripts/land-scanlines.mjs.
 // Coordinates belong to the illustration, not to the records in a visitor's Library.
 import coast from './land.json'
 
@@ -119,9 +119,21 @@ const links = [
 	[30, 6],
 	[31, 2],
 	[32, 34],
+	[7, 28],
+	[0, 20],
+	[3, 27],
 ]
 
-function vector(lon: number, lat: number) {
+type Point = [number, number, number]
+const tau = Math.PI * 2
+
+// Camera distance in Earth radii. Scale the focal length so the silhouette
+// stays aligned with the poster, independent of the camera's viewing angle.
+const distance = 7
+const focal = radius * Math.sqrt(distance ** 2 - 1)
+const horizon = 1 / distance
+
+function vector(lon: number, lat: number): Point {
 	const parallel = Math.cos(lat * rad)
 	return [
 		Math.sin(lon * rad) * parallel,
@@ -130,9 +142,37 @@ function vector(lon: number, lat: number) {
 	]
 }
 
-// Even spacing on parallels, sampled once. Dragging only changes the view matrix.
+// Project a point in camera space. Far-side arcs are still visible where
+// they rise above the limb. All of our geometry is on or above the surface.
+function project(x: number, y: number, z: number) {
+	const scale = focal / (distance - z)
+	const u = x * scale
+	const v = y * scale
+	return {
+		x: u,
+		y: v,
+		z,
+		visible: z >= horizon || u * u + v * v >= radius * radius,
+	}
+}
+
+export function camera(longitude: number, latitude: number) {
+	const sl = Math.sin(longitude * rad)
+	const cl = Math.cos(longitude * rad)
+	const st = Math.sin(latitude * rad)
+	const ct = Math.cos(latitude * rad)
+	const cos = Math.cos(-0.19)
+	const sin = Math.sin(-0.19)
+	return ([x, y, z]: Point) => {
+		const depth = x * sl + z * cl
+		const u = x * cl - z * sl
+		const v = depth * st - y * ct
+		return project(u * cos - v * sin, u * sin + v * cos, y * st + depth * ct)
+	}
+}
+
 function landPoints() {
-	const points: number[][] = []
+	const points: Point[] = []
 	coast.forEach((row, i) => {
 		const latitude = 90 - ((i + 0.5) * 180) / coast.length
 		const spacing =
@@ -147,9 +187,58 @@ function landPoints() {
 	return points
 }
 
-export function createPlanet(context: CanvasRenderingContext2D) {
-	const points = landPoints()
-	const cities = sites.map(([lon, lat]) => vector(lon, lat))
+function gridLines() {
+	const lines: Point[][] = []
+	for (let lon = -180; lon < 180; lon += 15)
+		lines.push(Array.from({ length: 61 }, (_, i) => vector(lon, i * 3 - 90)))
+	for (let lat = -75; lat <= 75; lat += 15)
+		lines.push(Array.from({ length: 121 }, (_, i) => vector(i * 3 - 180, lat)))
+	return lines
+}
+
+// An elevated great-circle arc fixed to two pins, even when viewed end-on.
+export function route(a: Point, b: Point, t: number): Point {
+	const x = a[0] + (b[0] - a[0]) * t
+	const y = a[1] + (b[1] - a[1]) * t
+	const z = a[2] + (b[2] - a[2]) * t
+	const span = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+	const scale = (1 + Math.sin(Math.PI * t) * span * 0.19) / Math.hypot(x, y, z)
+	return [x * scale, y * scale, z * scale]
+}
+
+const orbits = [
+	{ radius: 1.39, angle: -24, tilt: 74, period: 15, phase: 0.39 },
+	{ radius: 1.31, angle: 36, tilt: 64, period: 23, phase: 0.11 },
+]
+
+export function satellite(orbit: (typeof orbits)[number], time: number) {
+	const angle = tau * (orbit.phase - time / orbit.period)
+	const side = orbit.radius * Math.sin(angle)
+	return project(
+		orbit.radius * Math.cos(angle),
+		side * Math.cos(orbit.tilt * rad),
+		side * Math.sin(orbit.tilt * rad),
+	)
+}
+
+type ScreenPoint = ReturnType<typeof project>
+function trace(context: CanvasRenderingContext2D, points: ScreenPoint[]) {
+	let pen = false
+	for (const { x, y, visible } of points) {
+		if (visible) {
+			if (pen) context.lineTo(x, y)
+			else context.moveTo(x, y)
+		}
+		pen = visible
+	}
+}
+
+// The sea and lighting stay put while the continents turn. Cache their
+// shaded pixels, then rasterize the moving point cloud in one pass instead
+// of issuing a separate drawing command for every dot.
+function surface(context: CanvasRenderingContext2D) {
+	const scale = context.canvas.width / planetSize
+	const half = context.canvas.width / 2
 	const ink = context.createRadialGradient(-110, -110, 24, -100, -125, 420)
 	ink.addColorStop(0, '#80aefe')
 	ink.addColorStop(0.54, '#336eff')
@@ -164,109 +253,169 @@ export function createPlanet(context: CanvasRenderingContext2D) {
 	light.addColorStop(0, 'rgba(255,255,255,0)')
 	light.addColorStop(0.92, 'rgba(255,255,255,.06)')
 	light.addColorStop(1, 'rgba(255,255,255,.5)')
+	const extent = Math.ceil(radius * scale)
+	const side = extent * 2
+	const start = half - extent
 
-	return (longitude: number, latitude = 23) => {
-		const sl = Math.sin(longitude * rad)
-		const cl = Math.cos(longitude * rad)
-		const st = Math.sin(latitude * rad)
-		const ct = Math.cos(latitude * rad)
-		function project([x, y, z]: number[]) {
-			const depth = x * sl + z * cl
-			return [
-				(x * cl - z * sl) * radius,
-				(depth * st - y * ct) * radius,
-				y * st + depth * ct,
-			]
-		}
-
-		context.clearRect(-380, -380, planetSize, planetSize)
+	function shade(color: CanvasGradient) {
+		context.clearRect(-380, -380, 760, 760)
 		context.save()
-		context.rotate(-0.19)
 		context.beginPath()
-		context.arc(0, 0, radius, 0, 2 * Math.PI)
-		context.fillStyle = sea
-		context.fill()
-		context.save()
+		context.arc(0, 0, radius, 0, tau)
 		context.clip()
-		context.beginPath()
-		for (let lon = -180; lon < 180; lon += 15) {
-			for (let lat = -90; lat <= 90; lat += 2) {
-				const [x, y, z] = project(vector(lon, lat))
-				if (lat === -90 || z < 0) context.moveTo(x, y)
-				else context.lineTo(x, y)
-			}
-		}
-		for (let lat = -75; lat <= 75; lat += 15) {
-			for (let lon = -180; lon <= 180; lon += 2) {
-				const [x, y, z] = project(vector(lon, lat))
-				if (lon === -180 || z < 0) context.moveTo(x, y)
-				else context.lineTo(x, y)
-			}
-		}
-		context.strokeStyle = 'rgba(47,106,229,.18)'
-		context.lineWidth = 0.65
-		context.stroke()
-		context.fillStyle = ink
-		let batch = 0
-		context.beginPath()
-		for (const [px, py, pz] of points) {
-			const depth = px * sl + pz * cl
-			const z = py * st + depth * ct
-			if (z <= 0) continue
-			const x = (px * cl - pz * sl) * radius
-			const y = (depth * st - py * ct) * radius
-			const size = 0.75 + 0.63 * z
-			context.moveTo(x + size, y)
-			context.arc(x, y, size, 0, Math.PI * 2)
-			// Many disjoint subpaths in one fill make the rasterizer do unnecessary work.
-			if (++batch === 80) {
-				context.fill()
-				context.beginPath()
-				batch = 0
-			}
-		}
-		context.fill()
+		context.fillStyle = color
+		context.fillRect(-radius, -radius, 2 * radius, 2 * radius)
 		context.fillStyle = light
 		context.fillRect(-radius, -radius, 2 * radius, 2 * radius)
 		context.restore()
-		const nodes = cities.map(project)
-		for (const [i, j] of links) {
-			const a = nodes[i]
-			const b = nodes[j]
-			if (a[2] < -0.35 || b[2] < -0.35) continue
-			const height = Math.hypot(a[0] - b[0], a[1] - b[1]) / radius
-			let visible = false
-			context.beginPath()
-			for (let n = 0; n <= 40; n++) {
-				const t = n / 40
-				const x = (a[0] * (1 - t) + b[0] * t) / radius
-				const y = (a[1] * (1 - t) + b[1] * t) / radius
-				const z = a[2] * (1 - t) + b[2] * t
-				const scale =
-					(1 + Math.sin(t * Math.PI) * height * 0.19) / Math.hypot(x, y, z)
-				if (z < 0 && Math.hypot(x, y) * scale < 1) {
-					visible = false
-					continue
+		return context.getImageData(start, start, side, side).data
+	}
+
+	const water = shade(sea)
+	const color = shade(ink)
+	const frame = context.createImageData(side, side)
+	const pixels = frame.data
+	const points = landPoints()
+	return (view: ReturnType<typeof camera>) => {
+		pixels.set(water)
+		for (const point of points) {
+			const { x, y, z } = view(point)
+			if (z <= horizon) continue
+			const r = (0.7 + 0.77 * z) * scale
+			const cx = x * scale + extent - 0.5
+			const cy = y * scale + extent - 0.5
+			const left = Math.max(0, Math.ceil(cx - r - 0.5))
+			const right = Math.min(side - 1, cx + r + 0.5)
+			const top = Math.max(0, Math.ceil(cy - r - 0.5))
+			const bottom = Math.min(side - 1, cy + r + 0.5)
+			for (let py = top; py <= bottom; py++) {
+				for (let px = left; px <= right; px++) {
+					const weight = r + 0.5 - Math.sqrt((px - cx) ** 2 + (py - cy) ** 2)
+					if (weight <= 0) continue
+					const i = (py * side + px) * 4
+					for (let j = i; j < i + 3; j++)
+						pixels[j] += (color[j] - pixels[j]) * Math.min(1, weight)
 				}
-				if (visible) context.lineTo(x * radius * scale, y * radius * scale)
-				else context.moveTo(x * radius * scale, y * radius * scale)
-				visible = true
 			}
-			context.lineWidth = i === 0 ? 1.4 : 0.85
-			context.strokeStyle = i === 0 ? '#134dea' : 'rgba(44,94,230,.50)'
-			context.stroke()
 		}
-		for (const [i, [x, y, z]] of nodes.entries()) {
-			if (z < 0.04) continue
-			const r = i < 4 ? 5 : 3
-			context.fillStyle = '#144be7'
-			context.strokeStyle = '#fff'
-			context.lineWidth = 1.7
+		context.putImageData(frame, start, start)
+	}
+}
+
+export function createPlanet(context: CanvasRenderingContext2D) {
+	// All geometry is sampled once. Only the camera and the moving lights
+	// change between frames. Canvas also works on devices without WebGL.
+	const drawSurface = surface(context)
+	const grid = gridLines()
+	const cities = sites.map(([lon, lat]) => vector(lon, lat))
+	const routes = links.map(([from, to]) => ({
+		from,
+		to,
+		path: Array.from({ length: 49 }, (_, i) =>
+			route(cities[from], cities[to], i / 48),
+		),
+	}))
+	const tracks = orbits.map(orbit =>
+		Array.from({ length: 181 }, (_, i) =>
+			satellite(orbit, (i / 180) * orbit.period),
+		),
+	)
+	function marker(point: ScreenPoint, size: number, glow = false) {
+		if (!point.visible) return
+		const { x, y } = point
+		if (glow) {
+			context.fillStyle = 'rgba(56,126,255,.18)'
 			context.beginPath()
-			context.arc(x, y, r, 0, 2 * Math.PI)
+			context.arc(x, y, size * 2.25, 0, tau)
 			context.fill()
+		}
+		context.beginPath()
+		context.arc(x, y, size, 0, tau)
+		context.fillStyle = '#144be7'
+		context.fill()
+		context.strokeStyle = '#fff'
+		context.lineWidth = glow ? 2.2 : 1.6
+		context.stroke()
+	}
+
+	const ring = context.createLinearGradient(-370, 0, 370, 0)
+	ring.addColorStop(0, '#94b3ff')
+	ring.addColorStop(0.25, '#235dfa')
+	ring.addColorStop(0.7, '#fff')
+	ring.addColorStop(1, '#427fee')
+
+	function orbitLights(time: number) {
+		for (const [i, orbit] of orbits.entries()) {
+			context.save()
+			context.rotate(orbit.angle * rad)
+			context.beginPath()
+			trace(context, tracks[i])
+			context.strokeStyle = i === 0 ? ring : 'rgba(67,120,246,.46)'
+			context.lineWidth = i === 0 ? 1.85 : 0.9
 			context.stroke()
+			const light = satellite(orbit, time)
+			if (light.visible) {
+				const tail = satellite(orbit, time - 0.85)
+				const trail = context.createLinearGradient(
+					tail.x,
+					tail.y,
+					light.x,
+					light.y,
+				)
+				trail.addColorStop(0, 'rgba(61,126,255,0)')
+				trail.addColorStop(0.85, '#3876ff')
+				trail.addColorStop(1, '#fff')
+				context.beginPath()
+				trace(
+					context,
+					Array.from({ length: 15 }, (_, n) =>
+						satellite(orbit, time - n * 0.06),
+					),
+				)
+				context.strokeStyle = trail
+				context.lineWidth = i === 0 ? 3.4 : 2.3
+				context.stroke()
+				marker(
+					light,
+					((i === 0 ? 6.5 : 4.4) * distance) / (distance - light.z),
+					true,
+				)
+			}
+			context.restore()
+		}
+	}
+
+	return (longitude: number, latitude: number, time: number) => {
+		const view = camera(longitude, latitude)
+		const half = planetSize / 2
+		context.clearRect(-half, -half, planetSize, planetSize)
+		drawSurface(view)
+		context.save()
+		context.beginPath()
+		for (const line of grid) trace(context, line.map(view))
+		context.strokeStyle = 'rgba(47,106,229,.18)'
+		context.lineWidth = 0.65
+		context.stroke()
+		const nodes = cities.map(view)
+		for (const [i, { from, to, path }] of routes.entries()) {
+			if (nodes[from].z < horizon && nodes[to].z < horizon) continue
+			const major = from === 0 || from === 20 || from === 21 || to === 23
+			context.beginPath()
+			trace(context, path.map(view))
+			context.lineWidth = major ? 1.45 : 0.9
+			context.strokeStyle = major ? '#134dea' : 'rgba(44,94,230,.52)'
+			context.stroke()
+			if (i % 3 === 0) {
+				const phase = (time / 3.2 + i * 0.153) % 1
+				marker(view(route(cities[from], cities[to], phase)), 2.6, true)
+			}
+		}
+		for (const [i, point] of nodes.entries()) {
+			if (point.z < horizon) continue
+			const hub = i < 4 || i === 20 || i === 21 || i === 23
+			marker(point, (hub ? 5.5 : 3.4) * (0.65 + point.z * 0.35))
 		}
 		context.restore()
+		orbitLights(time)
 	}
 }

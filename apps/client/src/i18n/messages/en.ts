@@ -13,6 +13,19 @@
  * `src/i18n/catalogs.test.ts` fails until the translations catch up.
  */
 export const en = {
+  "scenario.example": "Sample hiring plans · Try without saving",
+  "scenario.question": "When can we hire {count} people on a {budget} budget?",
+  "scenario.exampleHelp": "Each hire costs {salary} per month. Choose a start date plan to compare costs from April through March.",
+  "scenario.overBy": "{amount} over budget",
+  "scenario.shortBy": "{count} hires short",
+  "scenario.noApril": "No April hires",
+  "scenario.overBudget": "This exceeds the budget by {amount}. Try moving four start dates to October.",
+  "scenario.shortfall": "This fits the budget but falls short by {count} hires. Try a later start instead of a smaller team.",
+  "scenario.needApril": "June hires cannot cover April. Try splitting the hires between April and October.",
+  "scenario.savings": "This saves {amount} this fiscal year compared with starting all 12 people in April.",
+  "scenario.useExample": "Start with this plan",
+  "scenario.ruleStep": "Set the calculations and conditions first. Once the rules are approved, choose “{action}” to compare plans under the same conditions.",
+  "scenario.tryStep": "Change the numbers to compare the result with the base revision. Nothing is saved until you select “{action}”.",
   "scenario.retryLatest": "Try with the latest rules",
   "scenario.carry": "Only variables with matching keys and units are copied. Other values come from the latest revision.",
   "scenario.advanced": "Detailed settings",

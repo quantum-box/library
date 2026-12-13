@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** Traditional Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHant: LocaleMessages = {
+  "scenario.example": "招募計畫範例 · 試算不會儲存",
+  "scenario.question": "如何在 {budget} 的預算內招募 {count} 人？",
+  "scenario.exampleHelp": "每人每月費用為 {salary}。選擇不同的到職時間，比較 4 月至隔年 3 月的費用。",
+  "scenario.overBy": "超支 {amount}",
+  "scenario.shortBy": "還差 {count} 人",
+  "scenario.noApril": "4 月無人到職",
+  "scenario.overBudget": "超出預算 {amount}。試試將 4 人的到職時間延至 10 月。",
+  "scenario.shortfall": "費用在預算內，但還差 {count} 人。試試延後到職，維持原本的人數。",
+  "scenario.needApril": "6 月到職無法滿足 4 月的人數要求。試試分成 4 月和 10 月兩批到職。",
+  "scenario.savings": "與 12 人全部在 4 月到職相比，本會計年度可省下 {amount}。",
+  "scenario.useExample": "以此方案開始設定",
+  "scenario.ruleStep": "先設定計算方式和條件。規則核准後，選擇「{action}」即可在相同條件下比較方案。",
+  "scenario.tryStep": "變更數值，查看結果與基準版本的差異。選擇「{action}」後才會儲存試算。",
   "scenario.retryLatest": "依最新規則重新試算",
   "scenario.carry": "僅沿用識別碼和單位相符的變數，其餘數值採用最新版本。",
   "scenario.advanced": "詳細設定",

@@ -372,8 +372,35 @@
 .lp-orbit > canvas:active {
   cursor: grabbing;
 }
+.lp-orbit:has(> canvas[data-drawn]) .lp-poster-ring,
 .lp-orbit > canvas[data-drawn] + img {
   display: none;
+}
+.lp-globe-control {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  bottom: 1.5%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  color: #435d87;
+  font-size: 12px;
+}
+.lp-globe-control button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid #d4e2ff;
+  background: #ffffffed;
+  color: var(--blue);
+  transition: box-shadow 0.2s;
+}
+.lp-globe-control button:hover {
+  box-shadow: 0 4px 18px -4px #285abc42;
 }
 .lp-orbit-key {
   position: absolute;
@@ -431,9 +458,6 @@
   .lp [data-enter-media] {
     animation: lp-settle 1.1s var(--ease);
   }
-  .lp-spark {
-    animation: lp-route 2.2s 0.2s var(--ease) 2 forwards;
-  }
   .lp-tree {
     animation: lp-plant 0.45s var(--ease);
     transform-box: fill-box;
@@ -449,14 +473,6 @@
 @keyframes lp-settle {
   from {
     transform: scale(0.965);
-  }
-}
-@keyframes lp-route {
-  from {
-    stroke-dashoffset: 34;
-  }
-  to {
-    stroke-dashoffset: -885;
   }
 }
 @keyframes lp-plant {
@@ -1083,6 +1099,9 @@
     width: min(118%, 480px);
     max-width: none;
     margin-block: 0 4px;
+  }
+  .lp-globe-control {
+    bottom: 0;
   }
   .lp-orbit-key {
     font-size: 13px;

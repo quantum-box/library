@@ -10,16 +10,17 @@ import {
   type ScenarioTarget,
 } from '../../lib/scenariosApi'
 import { RepositoryTabs } from '../RepositoryTabs'
+import { HiringExample } from './HiringExample'
 import { PlanEditor } from './PlanEditor'
 import { PolicyEditor } from './PolicyEditor'
 import { Revision } from './Revision'
 import { errorMessage, fetchRevision, type RevisionData } from './requests'
 import { Field, Status, Verdict, Warning, card, input, link, muted, primary, quiet } from './shared'
-import type { Template } from './model'
+import { hiringPlans, type HiringChoice, type Template } from './model'
 
 type Mode =
   | { type: 'view' | 'choose' }
-  | { type: 'policy'; template: Template; base?: Scenario }
+  | { type: 'policy'; template: Template; base?: Scenario; choice?: HiringChoice }
   | { type: 'plan'; base: Scenario; start?: Scenario }
 const templates = [
   { key: 'hiring', icon: Users },
@@ -47,6 +48,7 @@ export function RepositoryScenarios({
   const [history, setHistory] = useState<ScenarioHistory>()
   const [data, setData] = useState<RevisionData>()
   const [mode, setMode] = useState<Mode>({ type: 'view' })
+  const [choice, setChoice] = useState<HiringChoice>({ plan: hiringPlans[0], early: false })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [refresh, setRefresh] = useState(0)
@@ -140,7 +142,8 @@ export function RepositoryScenarios({
     setLookup('')
     panel.current?.scrollTo(0, 0)
   }
-  const cancel = () => edit({ type: 'view' })
+  const cancel = () =>
+    edit({ type: mode.type === 'policy' && mode.choice && history?.items.length ? 'choose' : 'view' })
   const reload = () => {
     setError('')
     setLookup('')
@@ -175,6 +178,13 @@ export function RepositoryScenarios({
   )
   const editing = mode.type === 'plan' || mode.type === 'policy'
   const empty = history && !items.length && !id
+  const example = !dataId && (
+    <HiringExample
+      choice={choice}
+      onChange={setChoice}
+      onUse={() => edit({ type: 'policy', template: 'hiring', choice })}
+    />
+  )
   return (
     <section
       className="flex min-h-0 flex-1 flex-col bg-background text-foreground"
@@ -278,6 +288,7 @@ export function RepositoryScenarios({
             {mode.type === 'policy' ? (
               <PolicyEditor
                 template={mode.template}
+                choice={mode.choice}
                 base={mode.base}
                 initialRecord={dataId && !mode.base ? { id: dataId, name: recordName ?? dataId } : undefined}
                 target={target}
@@ -295,18 +306,19 @@ export function RepositoryScenarios({
                 cancel={cancel}
               />
             ) : mode.type === 'choose' || empty ? (
-              <div className="space-y-5 py-5 sm:py-10">
+              <div className="space-y-5">
+                {mode.type === 'view' && example}
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="text-xl font-semibold tracking-tight">{t('scenario.new')}</h2>
-                  {!!items.length && (
+                  {(!!items.length || mode.type === 'choose') && (
                     <button className={quiet} onClick={cancel}>
                       {t('common.cancel')}
                     </button>
                   )}
                 </div>
-                <p className="text-sm text-muted-foreground">
-                  {t(dataId && empty ? 'scenario.noRecordHistory' : 'scenario.intro')}
-                </p>
+                {dataId && empty && (
+                  <p className="text-sm text-muted-foreground">{t('scenario.noRecordHistory')}</p>
+                )}
                 <div className="grid gap-3 md:grid-cols-3">
                   {templates.map(({ key, icon: Icon }) => (
                     <button
@@ -320,6 +332,7 @@ export function RepositoryScenarios({
                     </button>
                   ))}
                 </div>
+                {mode.type === 'choose' && example}
               </div>
             ) : current ? (
               <>

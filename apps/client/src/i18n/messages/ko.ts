@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** Korean catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ko: LocaleMessages = {
+  "scenario.example": "채용 계획 예시 · 저장 없이 체험",
+  "scenario.question": "예산 {budget}으로 {count}명을 언제 채용할 수 있을까요?",
+  "scenario.exampleHelp": "1인당 월 비용은 {salary}입니다. 입사 시기가 다른 안을 골라 4월부터 다음 해 3월까지의 비용을 비교하세요.",
+  "scenario.overBy": "예산 {amount} 초과",
+  "scenario.shortBy": "{count}명 부족",
+  "scenario.noApril": "4월 입사자 없음",
+  "scenario.overBudget": "예산을 {amount} 초과합니다. 4명의 입사 시기를 10월로 미뤄 보세요.",
+  "scenario.shortfall": "예산에는 맞지만 목표보다 {count}명이 부족합니다. 인원을 유지하고 입사 시기를 늦춰 보세요.",
+  "scenario.needApril": "6월에 입사하면 4월 인원이 부족합니다. 4월과 10월로 나누어 보세요.",
+  "scenario.savings": "12명 모두 4월에 입사할 때보다 이번 회계연도에 {amount}을 절약합니다.",
+  "scenario.useExample": "이 안으로 설정 시작",
+  "scenario.ruleStep": "먼저 계산 방법과 조건을 정하세요. 규칙이 승인되면 ‘{action}’에서 같은 조건으로 여러 안을 비교할 수 있습니다.",
+  "scenario.tryStep": "숫자를 변경해 기준 버전과 결과를 비교하세요. ‘{action}’을 선택하기 전에는 계산 결과가 저장되지 않습니다.",
   "scenario.retryLatest": "최신 규칙으로 다시 계산",
   "scenario.carry": "식별자와 단위가 일치하는 변수만 가져옵니다. 나머지는 최신 버전의 값을 사용합니다.",
   "scenario.advanced": "세부 설정",

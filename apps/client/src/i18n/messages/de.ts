@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** German catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const de: LocaleMessages = {
+  "scenario.example": "Beispiel für die Personalplanung · Ohne Speichern testen",
+  "scenario.question": "Wann können wir mit {budget} Budget {count} Personen einstellen?",
+  "scenario.exampleHelp": "Jede Person kostet {salary} im Monat. Wählen Sie die Eintrittstermine und vergleichen Sie die Kosten von April bis März.",
+  "scenario.overBy": "{amount} über Budget",
+  "scenario.shortBy": "{count} Personen fehlen",
+  "scenario.noApril": "Keine Neuzugänge im April",
+  "scenario.overBudget": "Das Budget wird um {amount} überschritten. Verschieben Sie vier Eintrittstermine auf Oktober.",
+  "scenario.shortfall": "Das Budget reicht, aber es fehlen {count} Personen. Versuchen Sie es mit einem späteren Eintritt bei gleicher Teamgröße.",
+  "scenario.needApril": "Ein Start im Juni deckt den Bedarf im April nicht. Verteilen Sie die Einstellungen auf April und Oktober.",
+  "scenario.savings": "Gegenüber einem Start aller 12 Personen im April sparen Sie in diesem Geschäftsjahr {amount}.",
+  "scenario.useExample": "Mit diesem Plan beginnen",
+  "scenario.ruleStep": "Legen Sie Berechnungen und Bedingungen fest. Wählen Sie nach der Genehmigung der Regeln „{action}“, um Pläne unter gleichen Bedingungen zu vergleichen.",
+  "scenario.tryStep": "Ändern Sie die Zahlen und vergleichen Sie das Ergebnis mit der Basisversion. Erst mit „{action}“ wird die Simulation gespeichert.",
   "scenario.retryLatest": "Mit aktuellen Regeln prüfen",
   "scenario.carry": "Nur Variablen mit gleichem Schlüssel und gleicher Einheit werden übernommen. Die anderen Werte stammen aus der neuesten Version.",
   "scenario.advanced": "Detaileinstellungen",

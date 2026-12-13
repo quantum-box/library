@@ -2,6 +2,19 @@ import type { LocaleMessages } from '../translate'
 
 /** Simplified Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHans: LocaleMessages = {
+  "scenario.example": "招聘计划示例 · 试算不会保存",
+  "scenario.question": "如何在 {budget} 的预算内招聘 {count} 人？",
+  "scenario.exampleHelp": "每人每月费用为 {salary}。选择不同的入职时间，比较 4 月至次年 3 月的费用。",
+  "scenario.overBy": "超支 {amount}",
+  "scenario.shortBy": "还差 {count} 人",
+  "scenario.noApril": "4 月无人入职",
+  "scenario.overBudget": "超出预算 {amount}。试试将 4 人的入职时间推迟到 10 月。",
+  "scenario.shortfall": "费用在预算内，但还差 {count} 人。试试推迟入职，而不减少人数。",
+  "scenario.needApril": "6 月入职无法满足 4 月的人数要求。试试分成 4 月和 10 月两批入职。",
+  "scenario.savings": "与 12 人全部在 4 月入职相比，本财年可节省 {amount}。",
+  "scenario.useExample": "以此方案开始设置",
+  "scenario.ruleStep": "先设置计算方式和条件。规则获批后，选择“{action}”即可在相同条件下比较方案。",
+  "scenario.tryStep": "更改数值，查看结果与基准版本的差异。选择“{action}”后才会保存试算。",
   "scenario.retryLatest": "按最新规则重新试算",
   "scenario.carry": "仅沿用标识符和单位匹配的变量，其他值取自最新版本。",
   "scenario.advanced": "详细设置",

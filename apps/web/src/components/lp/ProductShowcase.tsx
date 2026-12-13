@@ -81,17 +81,17 @@ const screens = {
 		ja: {
 			label: 'シナリオ',
 			action: 'を比べる',
-			next: 'この案を試す',
+			next: '別案を試す',
 			description:
-				'船を1便増やすと、定員は48人から60人に。承認済みの版を残したまま、予算8万円に収まるかを確かめます。',
+				'左の履歴から案を選び、「別案を試す」で便数を変えます。元の計画を残したまま、定員と費用がどう変わるかを比べられます。',
 			alt: 'シナリオの比較画面。船を2便から3便に増やす案が定員60人と予算8万円の両方の条件を満たしている',
 		},
 		en: {
 			label: 'Scenarios',
 			action: 'Compare plans',
-			next: 'Try this plan',
+			next: 'Try another plan',
 			description:
-				'One extra sailing raises capacity from 48 to 60. Check each option against the ¥80,000 budget while keeping the approved version intact.',
+				'Pick a plan in History and select “Try another plan” to change the number of sailings. Compare capacity and cost without changing the original.',
 			alt: 'A scenario diff showing that three sailings instead of two meet both the 60-guest target and the ¥80,000 budget',
 		},
 	},

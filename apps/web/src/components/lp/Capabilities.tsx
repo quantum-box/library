@@ -24,7 +24,7 @@ const copy = {
 		equation: (n: number) => `${n}人月 × 50万円`,
 		months: ['4', '5', '6', '7', '8', '9', '10', '11', '12', '1', '2', '3'],
 		unit: '月',
-		note: '架空のチームの試算です。ここで変更した条件は保存されません。',
+		note: 'この試算は保存されません。Libraryで始めるには、編集できるリポジトリで「シナリオ」を開きます。履歴がある場合は「モデルを作成」を選ぶと、同じ4案を試せます。',
 	},
 	en: {
 		eyebrow: 'Hiring simulator',
@@ -62,7 +62,7 @@ const copy = {
 			'Mar',
 		],
 		unit: '',
-		note: 'This demo uses sample data. Your changes stay on this page.',
+		note: 'This example does not save changes. To try the same four plans in Library, open Scenarios in a repository you can edit. If it has a history, select New model.',
 	},
 }
 

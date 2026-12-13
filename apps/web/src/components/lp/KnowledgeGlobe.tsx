@@ -1,5 +1,6 @@
-import { GitBranch, History, Network } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { GitBranch, History, Network, Pause, Play } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { mountGlobe } from './globeMotion'
 import type { LpLanguage } from './seo'
 
 export const views = ['connections', 'history', 'futures'] as const
@@ -23,93 +24,62 @@ const labels = {
 	},
 }
 
-// The still and the interactive canvas share the same map and projection.
-// Ordinary page views never load the coordinates or start a render loop.
-function Earth() {
+function Earth({ lang }: { lang: LpLanguage }) {
 	const ref = useRef<HTMLCanvasElement>(null)
+	const controller = useRef<ReturnType<typeof mountGlobe>>()
+	const [playing, setPlaying] = useState<boolean>()
+	const help = useId()
+	const ja = lang === 'ja'
+	const label = playing
+		? ja
+			? '地球儀の自動回転を一時停止'
+			: 'Pause globe rotation'
+		: ja
+			? '地球儀の自動回転を再生'
+			: 'Play globe rotation'
+
 	useEffect(() => {
 		const canvas = ref.current
 		if (!canvas) return
-		let drag: { id: number; x: number; y: number; width: number } | null = null
-		let offset = 0
-		let tilt = 23
-		let frame = 0
-		let draw: (() => void) | undefined
 		let disposed = false
-		let started = false
-		function paint() {
-			frame = 0
-			draw?.()
-		}
-		async function activate() {
-			if (!canvas || started) return
-			started = true
-			try {
-				const { createPlanet, initialLongitude, planetSize } = await import(
-					'./planet'
-				)
-				if (disposed) return
-				const context = canvas.getContext('2d')
-				if (!context) return
-				const side = Math.min(
-					planetSize * 2,
-					Math.ceil(canvas.clientWidth * window.devicePixelRatio),
-				)
-				canvas.width = side
-				canvas.height = side
-				context.scale(side / planetSize, side / planetSize)
-				context.translate(planetSize / 2, planetSize / 2)
-				const render = createPlanet(context)
-				draw = () => {
-					render(initialLongitude + offset, tilt)
-					canvas.dataset.drawn = 'true'
+		let visible = false
+		let loading = false
+		const observer = new IntersectionObserver(async ([entry]) => {
+			visible = entry.isIntersecting
+			if (controller.current) {
+				controller.current.resume(visible)
+			} else if (visible && !loading) {
+				loading = true
+				try {
+					const { mountGlobe } = await import('./globeMotion')
+					if (disposed || !visible) return
+					const ctx = canvas.getContext('2d')
+					if (ctx) controller.current = mountGlobe(canvas, ctx, setPlaying)
+				} catch {
+					// Keep the server-rendered poster when the chunk is unavailable.
+				} finally {
+					loading = false
 				}
-				if (offset !== 0 || tilt !== 23) paint()
-			} catch {
-				// The server-rendered atlas stays visible when offline.
-				started = false
 			}
-		}
-		function start(e: PointerEvent) {
-			if (!canvas || !e.isPrimary || e.button !== 0) return
-			void activate()
-			drag = {
-				id: e.pointerId,
-				x: e.clientX,
-				y: e.clientY,
-				width: canvas.clientWidth,
-			}
-			canvas.setPointerCapture(e.pointerId)
-		}
-		function move(e: PointerEvent) {
-			if (!drag || drag.id !== e.pointerId) return
-			offset = (offset - ((e.clientX - drag.x) * 200) / drag.width) % 360
-			if (e.pointerType !== 'touch')
-				tilt = Math.max(
-					-75,
-					Math.min(75, tilt + ((e.clientY - drag.y) * 160) / drag.width),
-				)
-			drag.x = e.clientX
-			drag.y = e.clientY
-			if (!frame && draw) frame = requestAnimationFrame(paint)
-		}
-		function stop() {
-			drag = null
-		}
-		canvas.addEventListener('pointerdown', start)
-		canvas.addEventListener('pointermove', move)
-		canvas.addEventListener('lostpointercapture', stop)
+		})
+		observer.observe(canvas)
 		return () => {
 			disposed = true
-			cancelAnimationFrame(frame)
-			canvas.removeEventListener('pointerdown', start)
-			canvas.removeEventListener('pointermove', move)
-			canvas.removeEventListener('lostpointercapture', stop)
+			observer.disconnect()
+			controller.current?.dispose()
+			controller.current = undefined
 		}
 	}, [])
 	return (
 		<>
-			<canvas ref={ref} width='760' height='760' />
+			<canvas
+				ref={ref}
+				width='760'
+				height='760'
+				aria-label={
+					ja ? '知識のつながりを描いた地球儀' : 'Globe of connected knowledge'
+				}
+			/>
 			<img
 				width='1520'
 				height='1520'
@@ -117,6 +87,40 @@ function Earth() {
 				alt=''
 				draggable={false}
 			/>
+			{playing !== undefined && (
+				<div className='lp-globe-control'>
+					<button
+						type='button'
+						aria-label={label}
+						title={label}
+						aria-describedby={help}
+						onClick={() => controller.current?.toggle()}
+						onKeyDown={event => {
+							if (
+								!event.altKey &&
+								!event.ctrlKey &&
+								!event.metaKey &&
+								controller.current?.key(event.key)
+							)
+								event.preventDefault()
+						}}
+					>
+						{playing ? (
+							<Pause size={14} fill='currentColor' aria-hidden />
+						) : (
+							<Play size={14} fill='currentColor' aria-hidden />
+						)}
+					</button>
+					<span id={help}>
+						{ja ? 'ドラッグで回転' : 'Drag to rotate'}
+						<span className='sr-only'>
+							{ja
+								? '。矢印キーでも回転できます。Homeキーで最初の位置に戻ります。'
+								: '. Use the arrow keys to rotate or Home to reset.'}
+						</span>
+					</span>
+				</div>
+			)}
 		</>
 	)
 }
@@ -142,6 +146,7 @@ export function KnowledgeGlobe({
 						strokeDasharray='2 6'
 					/>
 					<ellipse
+						className='lp-poster-ring'
 						cx='380'
 						cy='380'
 						rx='382'
@@ -150,6 +155,7 @@ export function KnowledgeGlobe({
 						opacity='.65'
 					/>
 					<ellipse
+						className='lp-poster-ring'
 						cx='380'
 						cy='380'
 						rx='352'
@@ -200,7 +206,7 @@ export function KnowledgeGlobe({
 					/>
 				))}
 			</svg>
-			<Earth />
+			<Earth lang={lang} />
 			<svg
 				viewBox='0 0 760 760'
 				fill='none'
@@ -215,20 +221,11 @@ export function KnowledgeGlobe({
 						<stop offset='1' stopColor='#427fee' />
 					</linearGradient>
 				</defs>
-				<g transform='rotate(-24 380 380)'>
+				<g className='lp-poster-ring' transform='rotate(-24 380 380)'>
 					<path
 						d='M-2 380a382 114 0 0 0 764 0'
-						id='lp-orbit-path'
 						stroke='url(#lp-ring-ink)'
 						strokeWidth='2'
-					/>
-					<use
-						href='#lp-orbit-path'
-						className='lp-spark'
-						stroke='#fff'
-						strokeLinecap='round'
-						strokeDasharray='32 1000'
-						strokeWidth='3'
 					/>
 					<circle
 						cx='105'

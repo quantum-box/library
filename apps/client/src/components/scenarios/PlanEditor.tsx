@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { GitBranch } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import type { Evaluation, Proposal, Scenario, ScenarioApi, Values } from '../../lib/scenariosApi'
+import { HiringOptions } from './HiringOptions'
 import { amount, hiringPlans, isHiring, variableValues } from './model'
 import { errorMessage } from './requests'
 import { Dependencies, PinnedRecords, Results } from './SnapshotView'
-import { Field, ProposalFields, Verdict, Warning, card, input, muted, quiet } from './shared'
+import { Field, ProposalFields, Warning, card, input, muted, quiet } from './shared'
 
 export function PlanEditor({
   api,
@@ -88,39 +89,23 @@ export function PlanEditor({
       {start && (start.summary.version ?? start.summary.base) !== version && (
         <p className={muted}>{t('scenario.carry')}</p>
       )}
+      <p className={muted}>{t('scenario.tryStep', { action: t('scenario.propose') })}</p>
       {showOptions && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {hiringPlans.map((plan, i) => {
-            const row = results?.[i]
-            return (
-              <button
-                key={plan.labelKey}
-                aria-pressed={i === active}
-                onClick={() => edit(plan.values)}
-                className={`flex flex-wrap items-center justify-between gap-1.5 rounded-lg border p-3 text-left text-sm hover:bg-muted/60 ${i === active ? 'border-blue-500 bg-blue-500/10' : 'border-border'}`}
-              >
-                <span className="font-medium">{t(plan.labelKey)}</span>
-                {row && (
-                  <span aria-hidden>
-                    <Verdict compact passed={row.passed} />
-                  </span>
-                )}
-                {row && (
-                  <span className={`${muted} w-full tabular-nums`}>
-                    {amount(locale, row.values.cost, policy.formulas.find((m) => m.key === 'cost')?.unit)}
-                    {' · '}
-                    {row.passed
-                      ? t('scenario.passed')
-                      : policy.constraints
-                          .filter((_, j) => !row.findings[j].passed)
-                          .map((rule) => rule.label)
-                          .join(' · ') || t('scenario.failed')}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
+        <HiringOptions
+          active={active}
+          select={(index) => edit(hiringPlans[index].values)}
+          options={results?.map(
+            (row) =>
+              row && {
+                passed: row.passed,
+                cost: amount(locale, row.values.cost, policy.formulas.find((m) => m.key === 'cost')?.unit),
+                failure: policy.constraints
+                  .filter((_, j) => !row.findings[j].passed)
+                  .map((rule) => rule.label)
+                  .join(' · '),
+              },
+          )}
+        />
       )}
       <div className="grid gap-3 sm:grid-cols-3">
         {policy.inputs

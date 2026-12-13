@@ -5,6 +5,19 @@ import type { LocaleMessages } from '../translate'
  * text differs. `src/i18n/catalogs.test.ts` fails if the two drift apart.
  */
 export const ja: LocaleMessages = {
+  "scenario.example": "採用計画の例 · 保存せずに試す",
+  "scenario.question": "予算{budget}で{count}人を採用するには？",
+  "scenario.exampleHelp": "1人あたり月額{salary}で、4月から翌3月までの費用を比べます。入社時期の違う案を選んでみてください。",
+  "scenario.overBy": "{amount}超過",
+  "scenario.shortBy": "{count}人不足",
+  "scenario.noApril": "4月の入社は0人",
+  "scenario.overBudget": "予算を{amount}超えます。4人の入社を10月にずらしてみましょう。",
+  "scenario.shortfall": "予算内ですが、目標まであと{count}人です。人数を減らさずに入社月を変えてみましょう。",
+  "scenario.needApril": "6月入社では4月に人が足りません。4月と10月に分ける案を試してみましょう。",
+  "scenario.savings": "12人全員が4月に入社する案より、年度内の費用を{amount}抑えられます。",
+  "scenario.useExample": "この案をもとに設定する",
+  "scenario.ruleStep": "まず計算方法や条件を決めます。ルールの承認後に「{action}」から、同じ条件で計画を比べられます。",
+  "scenario.tryStep": "数値を変えると結果と基準の版との差がわかります。「{action}」を押すまで、試算は保存されません。",
   "scenario.retryLatest": "最新版で再試算",
   "scenario.carry": "識別子と単位が一致する変数だけを引き継ぎ、ほかは最新版の値を使います。",
   "scenario.advanced": "詳細設定",
