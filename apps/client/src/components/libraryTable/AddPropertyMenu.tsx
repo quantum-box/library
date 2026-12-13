@@ -5,8 +5,9 @@ import {
   availablePropertyTypeChoices,
   propertyTypeLabel,
 } from '../../lib/repositoryPropertyTypes'
-import { tablePropertyTypeChoices, validPropertyKey, validPropertyLabel } from '../../lib/libraryTable/propertyDrafts'
-import type { RepositoryPropertyType } from '../../lib/repositorySettingsApi'
+import { newPropertyDraft, tablePropertyTypeChoices, validPropertyKey, validPropertyLabel } from '../../lib/libraryTable/propertyDrafts'
+import { useRelationRepositories } from '../../lib/libraryTable/useRelationRepositories'
+import type { RepositoryPropertyDraft, RepositoryPropertyType, RepositorySettingsTarget } from '../../lib/repositorySettingsApi'
 import { useI18n } from '../../i18n'
 import {
   DEFAULT_DATE_PROPERTY_OPTIONS,
@@ -17,29 +18,27 @@ import { DatePropertyOptionsFields } from './DatePropertyOptionsFields'
 /**
  * The `+` that ends the header row: a key, a display name, a type, and the column exists.
  *
- * Anything richer -- Select options, a Relation target -- is left to the
- * repository's Properties screen; this is the two-field version that keeps a
- * column one gesture away while reading the table.
+ * Only load target repositories after the user chooses Relation.
  */
 export function AddPropertyMenu({
+  target,
   busy,
   error,
   onCreate,
 }: {
+  target: RepositorySettingsTarget
   busy: boolean
   error: string | null
-  onCreate: (
-    name: string,
-    displayName: string,
-    type: RepositoryPropertyType,
-    dateOptions?: DatePropertyOptions,
-  ) => Promise<boolean>
+  onCreate: (draft: RepositoryPropertyDraft) => Promise<boolean>
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [type, setType] = useState<RepositoryPropertyType>('STRING')
+  const [relationId, setRelationId] = useState('')
+  const repositories = useRelationRepositories(target, open && type === 'RELATION')
+  const validTarget = type !== 'RELATION' || repositories.options.some((option) => option.value === relationId)
   const [dateOptions, setDateOptions] = useState<DatePropertyOptions>(
     DEFAULT_DATE_PROPERTY_OPTIONS,
   )
@@ -55,17 +54,15 @@ export function AddPropertyMenu({
   }, [open])
 
   const submit = async () => {
-    if (!validKey || !validDisplayName || busy) return
-    const created = await onCreate(
-      name,
-      displayName,
-      type,
-      type === 'DATE' ? dateOptions : undefined,
-    )
+    if (!validKey || !validDisplayName || !validTarget || busy) return
+    const draft = newPropertyDraft(name, type, displayName, dateOptions)
+    if (type === 'RELATION') draft.relationDatabaseId = relationId
+    const created = await onCreate(draft)
     if (!created) return
     setName('')
     setDisplayName('')
     setType('STRING')
+    setRelationId('')
     setDateOptions(DEFAULT_DATE_PROPERTY_OPTIONS)
     setOpen(false)
   }
@@ -145,6 +142,35 @@ export function AddPropertyMenu({
             ))}
           </select>
 
+          {type === 'RELATION' && (
+            <div className="mt-2 space-y-1 text-xs font-normal normal-case">
+              <label className="block text-muted-foreground">
+                {t('repoSettings.relationLabel')}
+                <select
+                  aria-label={t('repoSettings.relationLabel')}
+                  className="mt-1 h-8 w-full rounded-md border border-border-strong bg-background px-2 text-foreground focus-visible:border-primary"
+                  disabled={busy || !repositories.options.length}
+                  value={validTarget ? relationId : ''}
+                  onChange={(event) => setRelationId(event.target.value)}
+                >
+                  <option value="" disabled>
+                    {repositories.loading ? t('common.loading') : repositories.options.length
+                      ? t('repoSettings.relationPlaceholder') : t('repoSettings.relationUnavailable')}
+                  </option>
+                  {repositories.options.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+              {repositories.failed && (
+                <div role="alert" className="text-destructive">
+                  {t('repoSettings.relationLoadFailed')}{' '}
+                  <button type="button" onClick={repositories.retry} className="underline">{t('common.retry')}</button>
+                </div>
+              )}
+            </div>
+          )}
+
           {type === 'DATE' ? (
             <div className="mt-2">
               <DatePropertyOptionsFields
@@ -173,7 +199,7 @@ export function AddPropertyMenu({
               type="button"
               data-testid="library-table-add-column-submit"
               className="rounded bg-primary px-2 py-1 text-2xs font-medium normal-case text-primary-foreground disabled:opacity-50"
-              disabled={busy || !validKey || !validDisplayName}
+              disabled={busy || !validKey || !validDisplayName || !validTarget}
               onClick={() => void submit()}
             >
               {busy ? t('common.creating') : t('common.create')}

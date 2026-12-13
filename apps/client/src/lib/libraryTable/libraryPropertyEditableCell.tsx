@@ -172,9 +172,10 @@ export function LibraryPropertyEditableCell({
    */
   activation?: 'single' | 'double'
   relationLoader?: LibraryRelationRecordLoader
-  onCommit: (item: LibraryDataItem) => void
+  onCommit: (item: LibraryDataItem, baseVersion?: string) => void
 }) {
-  const [editing, setEditing] = useState(false)
+  // Refreshing a row must not advance the base revision of an open input.
+  const [editing, setEditing] = useState<{ version?: string }>()
   const currentValue = getLibraryDataPropertyValue(item, property.id)
 
   if (property.typ === 'Parent' || property.typ === 'Relation') {
@@ -186,6 +187,7 @@ export function LibraryPropertyEditableCell({
       <LibraryRelationEditor
         propertyName={property.displayName ?? property.name}
         propertyId={property.id}
+        recordVersion={item.recordVersion}
         databaseId={databaseId}
         value={currentValue?.dataIds ?? []}
         childPageId={property.typ === 'Parent' ? item.id : undefined}
@@ -241,7 +243,7 @@ export function LibraryPropertyEditableCell({
     && (!currentValue?.date || isDateTimeValue(currentValue.date))
 
   const handleCommitRaw = (raw: string) => {
-    setEditing(false)
+    setEditing(undefined)
     // An emptied field has to keep travelling as an explicit empty value:
     // updateData patches, so dropping the entry would leave the old value on
     // the server while the screen showed the field as cleared.
@@ -250,10 +252,10 @@ export function LibraryPropertyEditableCell({
       onCommit({
         ...item,
         propertyData: item.propertyData.filter((entry) => entry.propertyId !== property.id),
-      })
+      }, editing?.version)
       return
     }
-    onCommit(mergeLibraryDataProperty(item, property.id, parsed))
+    onCommit(mergeLibraryDataProperty(item, property.id, parsed), editing?.version)
   }
 
   if (editing) {
@@ -264,7 +266,7 @@ export function LibraryPropertyEditableCell({
           value={currentValue?.optionId ?? ''}
           testId={`library-editable-input-${property.id}`}
           onCommit={(optionId) => handleCommitRaw(optionId)}
-          onCancel={() => setEditing(false)}
+          onCancel={() => setEditing(undefined)}
         />
       )
     }
@@ -272,7 +274,7 @@ export function LibraryPropertyEditableCell({
     if (property.typ === 'Quantity') {
       let allowedUnits = ['g', 'kg']
       try { allowedUnits = JSON.parse(property.meta?.json ?? '{}').allowed_units ?? allowedUnits } catch { /* legacy metadata */ }
-      return <EditableQuantity value={editText} units={allowedUnits} onCommit={handleCommitRaw} onCancel={() => setEditing(false)} />
+      return <EditableQuantity value={editText} units={allowedUnits} onCommit={handleCommitRaw} onCancel={() => setEditing(undefined)} />
     }
     return (
       <EditableTextInput
@@ -283,7 +285,7 @@ export function LibraryPropertyEditableCell({
           : 'text'}
         multiline={isMultilineEditableProperty(property, editText)}
         onCommit={handleCommitRaw}
-        onCancel={() => setEditing(false)}
+        onCancel={() => setEditing(undefined)}
       />
     )
   }
@@ -292,7 +294,7 @@ export function LibraryPropertyEditableCell({
   const beginEditing = (event: { stopPropagation: () => void }) => {
     if (disabled) return
     event.stopPropagation()
-    setEditing(true)
+    setEditing({ version: item.recordVersion })
   }
 
   return (
@@ -340,19 +342,19 @@ export function LibraryNameEditableCell({
   showActions: boolean
   item: LibraryDataItem
   disabled?: boolean
-  onCommit: (name: string) => void
+  onCommit: (name: string, baseVersion?: string) => void
 }) {
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<{ version?: string }>()
 
   if (editing) {
     return (
       <EditableTextInput
         value={item.name}
         onCommit={(next) => {
-          setEditing(false)
-          onCommit(next.trim() || item.name)
+          setEditing(undefined)
+          onCommit(next.trim() || item.name, editing.version)
         }}
-        onCancel={() => setEditing(false)}
+        onCancel={() => setEditing(undefined)}
       />
     )
   }
@@ -370,7 +372,7 @@ export function LibraryNameEditableCell({
           aria-label={t('common.editNamed', { name: item.name })}
           onClick={(event) => {
             event.stopPropagation()
-            setEditing(true)
+            setEditing({ version: item.recordVersion })
           }}>
           <Pencil className="size-3.5" aria-hidden />
         </button>}

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataEditorPage } from './DataEditorPage'
 import { RowEdits } from '../lib/libraryTable/rowEdits'
 import type { CachedDataDetail } from '../lib/libraryReadCache'
-import type { LibraryDataItem, LibraryProperty } from '../lib/recordsApi'
+import { RecordApiError, type LibraryDataItem, type LibraryProperty } from '../lib/recordsApi'
 
 const mocks = vi.hoisted(() => ({
   fetchLibraryDataDetail: vi.fn(),
@@ -42,6 +42,7 @@ const cache = vi.hoisted(() => ({
   ),
   rememberDataDetail: vi.fn<(target: unknown, dataId: string, detail: unknown) => Promise<void>>(async () => undefined),
   forgetData: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
+  forgetDataPages: vi.fn(async () => undefined),
 }))
 
 vi.mock('../lib/libraryReadCache', () => cache)
@@ -421,6 +422,36 @@ describe('DataEditorPage', () => {
     expect(edits.snapshot().get(initial.id)?.confirmed).toEqual(accepted)
     expect(edits.snapshot().get(initial.id)?.draft.name).toBe('Rejected')
     expect(mocks.updateLibraryData).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a conflicting draft across navigation without retrying it over the newer version', async () => {
+    const edits = new RowEdits()
+    const initial = { ...record('Before', ''), recordVersion: '9007199254740993' }
+    const current = { ...initial, name: 'From another editor', recordVersion: '9007199254740994' }
+    const fields = properties.filter((p) => p.typ !== 'Markdown')
+    mocks.fetchLibraryDataDetail
+      .mockResolvedValueOnce({ item: initial, properties: fields })
+      .mockResolvedValue({ item: current, properties: fields })
+    mocks.updateLibraryData.mockRejectedValueOnce(new RecordApiError('Conflict', 409))
+    const open = () => render(<DataEditorPage dataId={initial.id} org="acme" repo="docs" edits={edits} onBack={() => undefined} />)
+    const page = open()
+    fireEvent.click(await screen.findByTestId('data-editor-title'))
+    const input = screen.getByTestId('data-editor-title-input')
+    fireEvent.change(input, { target: { value: 'My draft' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('A newer version exists')
+    expect(mocks.updateLibraryData.mock.calls[0][3].expectedRecordVersion).toBe(initial.recordVersion)
+    expect(edits.snapshot().get(initial.id)?.conflicted).toBe(true)
+    expect(screen.queryByTestId('data-editor-retry-save')).toBeNull()
+    page.unmount()
+    open()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('A newer version exists')
+    expect(screen.getByTestId('data-editor-title')).toHaveTextContent('My draft')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByRole('heading', { name: current.name })).toBeVisible()
+    expect(edits.snapshot().size).toBe(0)
+    expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a failed property through a successful title save and retries just that property', async () => {

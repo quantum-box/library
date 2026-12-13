@@ -16,6 +16,7 @@ function mergeOptions(
 export function LibraryRelationEditor({
   propertyName,
   propertyId,
+  recordVersion,
   databaseId,
   value,
   childPageId,
@@ -26,6 +27,7 @@ export function LibraryRelationEditor({
 }: {
   propertyName: string
   propertyId: string
+  recordVersion?: string
   databaseId: string
   value: readonly string[]
   childPageId?: string
@@ -40,12 +42,16 @@ export function LibraryRelationEditor({
     () => valueKey ? [...new Set(valueKey.split('\u0000'))] : [],
     [valueKey],
   )
-  const [open, setOpen] = useState(false)
+  // Keep the draft through unrelated re-renders, but never save it on top
+  // of a revision or target the user did not see when they opened the picker.
+  const source = JSON.stringify([recordVersion, databaseId, propertyId, valueKey])
+  const [openedFor, setOpenedFor] = useState<string>()
+  const open = openedFor !== undefined
+  const changed = open && openedFor !== source
   const [options, setOptions] = useState<RelationRecordOption[]>([])
   const [selected, setSelected] = useState<string[]>(canonicalValue)
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
   const [selectedLoadFailed, setSelectedLoadFailed] = useState(false)
   const [nextPage, setNextPage] = useState<number | undefined>()
@@ -79,10 +85,6 @@ export function LibraryRelationEditor({
     void loadSelected()
   }, [loadSelected])
 
-  useEffect(() => {
-    setSelected(canonicalValue)
-  }, [canonicalValue])
-
   const loadPage = useCallback(async (page = 1) => {
     setLoading(true)
     setPageError(null)
@@ -104,7 +106,7 @@ export function LibraryRelationEditor({
     event.stopPropagation()
     setSelected(canonicalValue)
     setQuery('')
-    setOpen(true)
+    setOpenedFor(source)
     if (!loadedFirstPage || pageError) void loadPage()
     if (selectedLoadFailed) void loadSelected()
   }
@@ -125,11 +127,15 @@ export function LibraryRelationEditor({
       : firstLabel
     : t(childPageId ? 'workflow.noParent' : 'relationPicker.empty')
 
+  // Removing all references only needs edit access to the source record.
+  // Do not mistake a failed read for an empty selection.
+  const clearing = canonicalValue.length > 0 && selected.length === 0
+  const saveDisabled = disabled || loading || changed ||
+    (!clearing && (Boolean(pageError) || selectedLoadFailed))
   const save = () => {
-    setSaving(true)
+    if (saveDisabled) return
     onCommit([...new Set(selected)])
-    setOpen(false)
-    setSaving(false)
+    setOpenedFor(undefined)
   }
 
   return (
@@ -148,13 +154,13 @@ export function LibraryRelationEditor({
       </button>
 
       <Dialog open={open} onOpenChange={(next) => {
-        if (!next && !saving) setOpen(false)
+        if (!next) setOpenedFor(undefined)
       }}>
         <DialogContent className="max-w-lg" onClick={(event) => event.stopPropagation()}>
           <DialogHeader>
             <DialogTitle>{t('relationPicker.title', { property: propertyName })}</DialogTitle>
             <DialogDescription>
-              {repositoryLabel || t('relationPicker.targetLoading')}
+              {repositoryLabel || t(pageError ? 'repoSettings.relationUnavailable' : 'relationPicker.targetLoading')}
             </DialogDescription>
           </DialogHeader>
 
@@ -166,7 +172,9 @@ export function LibraryRelationEditor({
             disabled={loading && options.length === 0}
           />
 
-          {pageError || selectedLoadFailed ? (
+          {changed ? (
+            <p className="text-sm text-destructive" role="alert">{t('recordContext.conflict')}</p>
+          ) : pageError || selectedLoadFailed ? (
             <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
               <span>{pageError ?? t('relationPicker.loadFailed')}</span>
               <Button type="button" size="sm" onClick={() => {
@@ -192,6 +200,7 @@ export function LibraryRelationEditor({
                   type="button"
                   key={option.id}
                   aria-pressed={checked}
+                  disabled={changed}
                   className="flex w-full items-center gap-3 border-b border-border px-3 py-2 text-left last:border-b-0 hover:bg-muted/60"
                   onClick={() => setSelected((current) =>
                     current.includes(option.id)
@@ -222,15 +231,15 @@ export function LibraryRelationEditor({
           ) : null}
 
           <DialogFooter>
-            {childPageId && selected.length > 0 && (
-              <Button type="button" onClick={() => setSelected([])} disabled={saving}>
-                {t('workflow.noParent')}
+            {selected.length > 0 && (
+              <Button type="button" onClick={() => setSelected([])} disabled={changed}>
+                {t(childPageId ? 'workflow.noParent' : 'recordContext.clearLinks')}
               </Button>
             )}
-            <Button type="button" onClick={() => setOpen(false)} disabled={saving}>
+            <Button type="button" onClick={() => setOpenedFor(undefined)}>
               {t('common.cancel')}
             </Button>
-            <Button type="button" variant="primary" onClick={save} disabled={loading || Boolean(pageError) || selectedLoadFailed || saving}>
+            <Button type="button" variant="primary" onClick={save} disabled={saveDisabled}>
               {childPageId ? t('common.save') : t('relationPicker.save', { count: selected.length })}
             </Button>
           </DialogFooter>

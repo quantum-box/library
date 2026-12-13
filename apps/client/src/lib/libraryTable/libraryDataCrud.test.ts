@@ -72,6 +72,40 @@ describe('libraryDataCrud', () => {
     ).resolves.toMatchObject({ name: 'Updated' })
   })
 
+  it('passes the version guard through GraphQL and the REST Relation fallback', async () => {
+    const expectedRecordVersion = '9007199254740993'
+    const requests = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({
+        id: 'record', name: 'Notes', recordVersion: '9007199254740994',
+        items: [{ property_id: 'owner', value: { relation: { database_id: 'people', data_id: ['one'] } } }],
+      }))
+    vi.stubGlobal('fetch', requests)
+    const updated = await updateLibraryData({ org: 'acme', repo: 'docs' },
+      [{ id: 'owner', name: 'Owner', typ: 'Relation' }],
+      { id: 'record', name: 'Notes', propertyData: [{ propertyId: 'owner', value: { dataIds: ['one'] } }] },
+      { expectedRecordVersion })
+    expect(JSON.parse(String(requests.mock.calls[0][1]?.body)).variables.input.expectedRecordVersion).toBe(expectedRecordVersion)
+    expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({
+      name: 'Notes', expected_record_version: expectedRecordVersion,
+      property_data: [{ property_id: 'owner', value: { relation: ['one'] } }],
+    })
+    expect(updated.recordVersion).toBe('9007199254740994')
+    expect(updated.propertyData[0].value).toEqual({ dataIds: ['one'], databaseId: 'people' })
+  })
+
+  it('never falls back to an unguarded write after a GraphQL conflict', async () => {
+    const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      errors: [{ message: 'Concurrent change', extensions: { code: 'CONFLICT' } }],
+    }))
+    vi.stubGlobal('fetch', requests)
+    await expect(updateLibraryData({ org: 'acme', repo: 'docs' }, [],
+      { id: 'r', name: 'Notes', propertyData: [], recordVersion: '4' },
+    )).rejects.toMatchObject({ status: 409 })
+    expect(requests).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(requests.mock.calls[0][1]?.body)).variables.input.expectedRecordVersion).toBe('4')
+  })
+
   it('keeps numeric and computed values across creation and consecutive GraphQL saves', async () => {
     const properties = [
       { id: 'decimal', name: 'Cost', typ: 'Decimal' },

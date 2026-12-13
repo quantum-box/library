@@ -67,16 +67,12 @@ export function propertyRenameDraft(
 }
 
 /**
- * Types the header's two-field picker can create on its own.
- *
- * Relation is left out: it cannot be created without a target repository, and
- * this picker has nowhere to ask for one. It stays available on the
- * repository's Properties screen.
+ * Computed properties still require the expression editor in settings.
  */
 export function tablePropertyTypeChoices<T extends { value: RepositoryPropertyType }>(
   choices: T[],
 ): T[] {
-  return choices.filter((choice) => !['RELATION', 'FORMULA', 'ROLLUP'].includes(choice.value))
+  return choices.filter((choice) => !['FORMULA', 'ROLLUP'].includes(choice.value))
 }
 
 /** The draft that creates a column from the table header. */

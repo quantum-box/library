@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryTableView } from './LibraryTableView'
 import { RepositorySession } from '../lib/libraryTable/repositorySession'
+import { RecordApiError } from '../lib/recordsApi'
 import type { CachedRepoTable } from '../lib/libraryReadCache'
 
 const mocks = vi.hoisted(() => ({
+  fetchLibraryRepositories: vi.fn(),
   fetchLibraryRepoTableData: vi.fn(),
   fetchLibraryRepoTreeData: vi.fn(),
   canDeleteLibraryData: vi.fn(() => Promise.resolve(true)),
@@ -52,7 +54,9 @@ const cache = vi.hoisted(() => ({
 
 vi.mock('../lib/libraryReadCache', () => cache)
 
-vi.mock('../lib/recordsApi', () => ({
+vi.mock('../lib/recordsApi', async (importOriginal) => ({
+  RecordApiError: (await importOriginal<typeof import('../lib/recordsApi')>()).RecordApiError,
+  fetchLibraryRepositories: mocks.fetchLibraryRepositories,
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
   fetchLibraryRepoTreeData: mocks.fetchLibraryRepoTreeData,
   canDeleteLibraryData: mocks.canDeleteLibraryData,
@@ -90,6 +94,7 @@ describe('LibraryTableView', () => {
         {
           id: 'data-1',
           name: 'First item',
+          recordVersion: '9007199254740993',
           updatedAt: '2026-06-01T00:00:00.000Z',
           propertyData: [
             { propertyId: 'prop-title', value: { string: 'Alpha' } },
@@ -509,6 +514,58 @@ describe('LibraryTableView', () => {
     )
   })
 
+  it('creates a Relation from the table with a same-organization Database target', async () => {
+    mocks.fetchLibraryRepositories.mockResolvedValue([
+      { id: 'rp_1', orgUsername: 'quantum-box', username: 'people', name: 'People', databases: ['db_people'] },
+      { id: 'rp_2', orgUsername: 'other', username: 'hidden', name: 'Other org', databases: ['db_hidden'] },
+      { id: 'rp_3', orgUsername: 'quantum-box', username: 'docs', name: 'Markdown', backendKind: 'CLOUDFLARE_ARTIFACTS' },
+      { id: 'rp_4', orgUsername: 'quantum-box', username: 'legacy', name: 'Missing DB' },
+    ])
+    mocks.createRepositoryProperty.mockResolvedValue({
+      id: 'prop-owner', name: 'owner', displayName: 'Owner', typ: 'Relation', meta: { databaseId: 'db_people' },
+    })
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    await screen.findByText('First item')
+    fireEvent.click(screen.getByTestId('library-table-add-column'))
+    expect(mocks.fetchLibraryRepositories).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByTestId('library-table-add-column-name'), { target: { value: 'owner' } })
+    fireEvent.change(screen.getByTestId('library-table-add-column-display-name'), { target: { value: 'Owner' } })
+    fireEvent.change(screen.getByTestId('library-table-add-column-type'), { target: { value: 'RELATION' } })
+    await screen.findByRole('option', { name: 'quantum-box / People' })
+    expect(screen.queryByRole('option', { name: /Other org|Markdown|Missing DB/ })).toBeNull()
+    const submit = screen.getByTestId('library-table-add-column-submit')
+    expect(submit).toBeDisabled()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Related repository' }), { target: { value: 'db_people' } })
+    fireEvent.click(submit)
+    await waitFor(() => expect(mocks.createRepositoryProperty).toHaveBeenCalledWith(
+      { orgUsername: 'quantum-box', repoUsername: 'docs' },
+      { name: 'owner', displayName: 'Owner', type: 'RELATION', relationDatabaseId: 'db_people' },
+    ))
+    expect(await screen.findByText('Owner')).toBeVisible()
+  })
+
+  it('keeps an unsaved relation selection when the surrounding view re-renders', async () => {
+    mocks.fetchLibraryRepositories.mockResolvedValue([
+      { id: 'rp_people', orgUsername: 'quantum-box', username: 'people', databases: ['db_people'] },
+    ])
+    mocks.fetchLibraryRepoTableData
+      .mockResolvedValueOnce({
+        items: [{ id: 'data-1', name: 'Article', recordVersion: '3', propertyData: [] }],
+        properties: [{ id: 'prop-owner', name: 'Owner', typ: 'Relation', meta: { databaseId: 'db_people' } }],
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'person-1', name: 'Aoi Tanaka' }], properties: [],
+      })
+    const table = () => <LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />
+    const { rerender } = render(table())
+    fireEvent.click(await screen.findByTestId('library-relation-cell-prop-owner'))
+    fireEvent.click(await screen.findByRole('button', { name: /Aoi Tanaka/ }))
+    expect(screen.getByRole('button', { name: /Aoi Tanaka/ })).toHaveAttribute('aria-pressed', 'true')
+    rerender(table())
+    expect(screen.getByRole('button', { name: /Aoi Tanaka/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeEnabled()
+  })
+
   /**
    * Hiding is the reader's own arrangement rather than a change to the
    * repository, so it has to survive the table being opened again.
@@ -858,5 +915,57 @@ describe('LibraryTableView', () => {
         'data-1'
       )
     })
+    expect(mocks.updateLibraryData).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(),
+      expect.objectContaining({ name: 'Renamed item', propertyData: [] }),
+      { expectedRecordVersion: '9007199254740993', nameChanged: true },
+    )
+  })
+
+  it.each(['name', 'property'])('does not rebase an open %s editor on a background refresh', async (field) => {
+    const table = (recordsRevision: string) => (
+      <LibraryTableView org="quantum-box" repo="docs" recordsRevision={new Map([['data-1', recordsRevision]])} onSelectData={() => undefined} />
+    )
+    const { rerender } = render(table('initial'))
+    await screen.findByText('First item')
+    if (field === 'name') fireEvent.click(screen.getByTestId('library-table-rename-data-1'))
+    else fireEvent.click(screen.getByTestId('library-editable-cell-prop-title'))
+    const input = screen.getByDisplayValue(field === 'name' ? 'First item' : 'Alpha')
+    fireEvent.change(input, { target: { value: 'My draft' } })
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce({
+      items: [{
+        id: 'data-1', name: 'Changed title', recordVersion: '9007199254740994',
+        propertyData: [{ propertyId: 'prop-title', value: { string: 'Beta' } }],
+      }],
+      properties: [{ id: 'prop-title', name: 'Title', typ: 'String' }],
+      repoName: 'docs',
+    })
+    rerender(table('new revision'))
+    await screen.findByText(field === 'name' ? 'Beta' : 'Changed title')
+    fireEvent.keyDown(screen.getByDisplayValue('My draft'), { key: 'Enter' })
+    expect(await screen.findByTestId('library-table-mutation-error')).toHaveTextContent('The record changed')
+    expect(mocks.updateLibraryData).not.toHaveBeenCalled()
+    expect(screen.getByText('Changed title')).toBeVisible()
+    expect(screen.getByText('Beta')).toBeVisible()
+  })
+
+  it('keeps conflicting edits for copying and reloads the current row on discard', async () => {
+    mocks.updateLibraryData.mockRejectedValueOnce(new RecordApiError('Conflict', 409))
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    fireEvent.click(await screen.findByTestId('library-table-rename-data-1'))
+    const input = screen.getByDisplayValue('First item')
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce({
+      items: [{ id: 'data-1', name: 'Restored title', recordVersion: '9007199254740994', propertyData: [] }],
+      properties: [], repoName: 'docs',
+    })
+    fireEvent.change(input, { target: { value: 'Older title' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const alert = await screen.findByTestId('unsaved-row-data-1')
+    expect(alert).toHaveTextContent('The record changed')
+    expect(alert).toHaveTextContent('Older title')
+    expect(within(alert).queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(within(alert).getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByText('Restored title')).toBeVisible()
+    expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1)
   })
 })

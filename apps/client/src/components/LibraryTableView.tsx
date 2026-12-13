@@ -1,5 +1,6 @@
 import { compareDecimal, compareQuantity } from '../lib/numericPropertyConfig'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { BranchDialog } from './branches/BranchDialog'
 import {
   Button,
   Dialog,
@@ -29,6 +30,7 @@ import {
   X,
   ChevronsDown,
   ChevronRight,
+  GitBranch,
   Inbox,
   ListTree,
   Plus,
@@ -53,6 +55,7 @@ import {
   libraryPageSize,
   libraryDataToRecord,
   normalizeLibraryPropertyType,
+  RecordApiError,
   type LibraryDataItem,
   type LibraryProperty,
 } from '../lib/recordsApi'
@@ -63,9 +66,8 @@ import {
   isRepositoryPermissionError,
   updateRepositoryProperty,
   type RichTextTemplate,
-  type RepositoryPropertyType,
+  type RepositoryPropertyDraft,
 } from '../lib/repositorySettingsApi'
-import type { DatePropertyOptions } from '../lib/propertyDateFormat'
 import { addLibraryData, deleteLibraryData, updateLibraryData } from '../lib/libraryTable/libraryDataCrud'
 import {
   forgetData,
@@ -417,6 +419,7 @@ function RepositoryTable({
     if (isPendingLibraryDataId(item.id)) return
     selectData(edits.snapshot().get(item.id)?.draft ?? item)
   }, [edits, selectData])
+  const [branchesOpen, setBranchesOpen] = useState(false)
   const [internalGlobalFilter, setInternalGlobalFilter] = useState('')
   const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
   const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
@@ -808,7 +811,7 @@ function RepositoryTable({
   ), [operatorId, org, properties, repo, repoLabel])
 
   const writeEdit = useCallback(async (patch: LibraryDataItem, nameChanged: boolean) => {
-    const saved = await updateLibraryData(repoTarget, properties, patch, { nameChanged })
+    const saved = await updateLibraryData(repoTarget, properties, patch, { nameChanged, expectedRecordVersion: patch.recordVersion })
     // A cache eviction failure must not turn a successful write into a retry.
     await forgetDataPages(cacheTarget, saved.id).catch((error: unknown) => {
       console.warn('Could not clear the old cached page', error)
@@ -847,15 +850,19 @@ function RepositoryTable({
   }), [edits, properties, publishRecord, resetTree, updateTreeItem])
 
   const handlePropertyCommit = useCallback(
-    (previous: LibraryDataItem, next: LibraryDataItem) => {
+    (previous: LibraryDataItem, next: LibraryDataItem, baseVersion = previous.recordVersion) => {
       if (isPendingLibraryDataId(previous.id)) return
+      if (previous.recordVersion !== baseVersion) {
+        setMutationError(t('recordContext.conflict'))
+        return
+      }
       edits.edit(previous, next, writeEdit)
     },
-    [edits, writeEdit],
+    [edits, t, writeEdit],
   )
 
   const handleNameCommit = useCallback(
-    (item: LibraryDataItem, name: string) => handlePropertyCommit(item, { ...item, name }),
+    (item: LibraryDataItem, name: string, baseVersion?: string) => handlePropertyCommit(item, { ...item, name }, baseVersion),
     [handlePropertyCommit],
   )
 
@@ -1021,7 +1028,8 @@ function RepositoryTable({
       onDataDeleted?.(deletedItem.id)
       setPendingDelete(null)
     } catch (deleteErr: unknown) {
-      const message = repositoryLoadErrorMessage(deleteErr)
+      const message = deleteErr instanceof RecordApiError && deleteErr.status === 409
+        ? translate('recordContext.referenced') : repositoryLoadErrorMessage(deleteErr)
       if (optimistic) {
         pendingDeletedDataIdsRef.current.delete(deletedItem.id)
         if (treeEnabled) {
@@ -1075,19 +1083,11 @@ function RepositoryTable({
   )
 
   const handleCreateProperty = useCallback(
-    async (
-      name: string,
-      displayName: string,
-      type: RepositoryPropertyType,
-      dateOptions?: DatePropertyOptions,
-    ) => {
+    async (draft: RepositoryPropertyDraft) => {
       setPropertyBusy(true)
       setPropertyError(null)
       try {
-        const created = await createRepositoryProperty(
-          propertyTarget,
-          newPropertyDraft(name, type, displayName, dateOptions),
-        )
+        const created = await createRepositoryProperty(propertyTarget, draft)
         setProperties((current) => [
           ...current,
           {
@@ -1319,8 +1319,8 @@ function RepositoryTable({
             )}
             <LibraryNameEditableCell
               item={row.original}
-              disabled={rowWritesLocked || sideId === row.original.id || isPendingLibraryDataId(row.original.id)}
-              onCommit={(name) => handleNameCommit(row.original, name)}
+              disabled={rowWritesLocked || sideId === row.original.id || pending.get(row.original.id)?.conflicted || isPendingLibraryDataId(row.original.id)}
+              onCommit={(name, baseVersion) => handleNameCommit(row.original, name, baseVersion)}
               showActions={sideId === row.original.id}
             >
               {renderSidePage && (
@@ -1382,13 +1382,13 @@ function RepositoryTable({
               <LibraryPropertyEditableCell
                 item={row.original}
                 property={property}
-                disabled={rowWritesLocked || sideId === row.original.id || isPendingLibraryDataId(row.original.id)}
+                disabled={rowWritesLocked || sideId === row.original.id || pending.get(row.original.id)?.conflicted || isPendingLibraryDataId(row.original.id)}
                 // One click opens the editor, the way a spreadsheet cell does.
                 // Opening the record moved to the name column's own button, so
                 // the two no longer compete for the same click.
                 activation="single"
                 relationLoader={relationLoader}
-                onCommit={(next) => handlePropertyCommit(row.original, next)}
+                onCommit={(next, baseVersion) => handlePropertyCommit(row.original, next, baseVersion)}
               />
             ),
             sortingFn: (rowA, rowB, columnId) =>
@@ -1506,7 +1506,7 @@ function RepositoryTable({
     creating: isPendingLibraryDataId,
     addField: {
       busy: propertyBusy, error: propertyError,
-      create: propertyWritesOpen ? (key: string, label: string) => handleCreateProperty(key, label, 'DATE') : undefined,
+      create: propertyWritesOpen ? (key: string, label: string) => handleCreateProperty(newPropertyDraft(key, 'DATE', label)) : undefined,
     },
     onEdit: rowWritesLocked ? undefined : move,
     onAdd: rowWritesLocked || searching ? undefined
@@ -1543,6 +1543,8 @@ function RepositoryTable({
     () => new Map(shownProperties.map((property) => [`property:${property.id}`, property])),
     [shownProperties]
   )
+
+
 
   /**
    * Wide enough for every column at its current width, so a column dragged
@@ -1633,6 +1635,14 @@ function RepositoryTable({
               </div>
             )}
           </div>
+          <Button type="button" variant="ghost" size="sm" className="h-8 px-2" disabled={rowWritesLocked || creatingRow || pending.size > 0}
+            aria-label={t('branch.branches')} title={t('branch.branches')} onClick={() => setBranchesOpen(true)}>
+            <GitBranch className="size-4" aria-hidden="true" />
+            <span className="hidden xl:inline">{t('branch.branches')}</span>
+          </Button>
+          {branchesOpen && (
+            <BranchDialog target={repoTarget} onClose={() => setBranchesOpen(false)} onMerged={() => void reload()} />
+          )}
           {view && onChangeView && <RepositoryFilters view={view} properties={arrangedProperties} sortable={shownProperties}
             sort={layout.sort} onChange={onChangeView} onSort={(sort) => updateLayout({ ...layout, sort })} />}
           {mode === 'table' && (layout.hierarchy || properties.some((property) => property.typ === 'Parent')) && (
@@ -1681,11 +1691,18 @@ function RepositoryTable({
           <AlertCircle className="size-4 text-destructive" aria-hidden />
           <p className="min-w-0 flex-1 break-words">
             {t('libraryTable.failedEdit', { name: entry.draft.name })}
+            {entry.conflicted && <span> {t('recordContext.conflict')}</span>}
             {isRepositoryPermissionError(entry.error) && <span> {t('repoSettings.permissionRequired')}</span>}
           </p>
-          <Button variant="secondary" size="sm" disabled={loading || listingFailed || rowWritesLocked}
-            onClick={() => edits.retry(id, writeEdit)}>{t('common.retry')}</Button>
-          <Button variant="ghost" size="sm" onClick={() => edits.discard(id)}>{t('viewTabs.discard')}</Button>
+          {!entry.conflicted && <Button variant="secondary" size="sm" disabled={loading || listingFailed || rowWritesLocked}
+            onClick={() => edits.retry(id, writeEdit)}>{t('common.retry')}</Button>}
+          <Button variant="ghost" size="sm" onClick={() => {
+            edits.discard(id)
+            if (entry.conflicted) {
+              void forgetDataPages(cacheTarget, id).catch(() => undefined)
+              reload()
+            }
+          }}>{t('viewTabs.discard')}</Button>
         </div>
       ))}
       {missingLink && (
@@ -1867,6 +1884,7 @@ function RepositoryTable({
                             >
                               {propertyWritesOpen && (
                                 <AddPropertyMenu
+                                  target={propertyTarget}
                                   busy={propertyBusy}
                                   error={propertyError}
                                   onCreate={async (...args) => Boolean(await handleCreateProperty(...args))}
