@@ -31,18 +31,20 @@ export function Hero({
 					<p className='lp-lead'>
 						{ja ? (
 							<>
-								知識をつなぎ、過去のある日を再現する。
+								Libraryは、文書とデータをつなぐ
 								<br />
-								同じ事実から、いくつもの未来を試す。
+								ワークスペースです。過去の記録をたどり、
+								<br />
+								人とAIが同じ条件で未来を試せます。
 							</>
 						) : (
-							'Connect records and revisit any saved moment. People and AI can start from the same facts and test different futures.'
+							'Library is a workspace for connected documents and data. People and AI can revisit the same records and test different futures.'
 						)}
 					</p>
 					<div className='lp-cta-row'>
 						<OpenLibrary lang={lang} />
-						<a className='lp-btn lp-secondary' href='#features'>
-							{ja ? '仕組みを体験する' : 'Try the model'}
+						<a className='lp-btn lp-secondary' href='#product'>
+							{ja ? '製品画面を見る' : 'See Library'}
 							<ArrowDown size={18} aria-hidden />
 						</a>
 					</div>

@@ -5,6 +5,7 @@ import {
 	LIBRARY_MCP_GUIDE_URL,
 	LIBRARY_USER_GUIDE_URL,
 } from './components/lp/links'
+import { productImage, productViews } from './components/lp/product'
 import {
 	type LpLanguage,
 	type PageName,
@@ -61,6 +62,9 @@ export function renderLanding(lang: LpLanguage, name: PageName = 'home') {
 				alternateName: 'Library',
 				url: `${landingOrigin}/`,
 				image: logo,
+				screenshot: productViews.map(
+					view => landingOrigin + productImage(lang, view),
+				),
 				description: pageInfo(lang).description,
 				applicationCategory: 'BusinessApplication',
 				applicationSubCategory: 'Knowledge management',

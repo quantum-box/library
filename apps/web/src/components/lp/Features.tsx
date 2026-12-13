@@ -15,7 +15,7 @@ const copy = {
 	ja: {
 		title: 'ひとつの街の、過去と未来。',
 		intro:
-			'100ヘクタールの架空の街で、緑地の変化をたどり、次の公園をつくる場所を比べてみましょう。',
+			'Libraryでは、関連する記録をひとつの版にまとめて保存できます。架空の街の地図と緑地台帳を、一緒にさかのぼってみましょう。',
 		connections: [
 			'知識をつなぐ',
 			'街の面積は地図から、緑地の面積は台帳から。2つの記録をつなぐと、街に占める緑地の割合がわかります。',
@@ -42,7 +42,7 @@ const copy = {
 	en: {
 		title: 'One town, many possible futures.',
 		intro:
-			'Follow the records of a fictional 100-hectare town from its first land survey through two proposals for new parks.',
+			'Library can save linked records together as one revision. Revisit a fictional town’s map and parks register as they were in each year.',
 		connections: [
 			'Connect the records',
 			'Link the map to the parks register to see how much of the town is green and where the figures came from.',

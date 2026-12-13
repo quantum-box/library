@@ -19,9 +19,10 @@ export const budget = 80_000
 export const sailings = [1, 2, 3, 4]
 export const sessions = [1, 2, 3]
 export type Plan = { boats: number; shows: number }
+export const extraSailing: Plan = { boats: 3, shows: 2 }
 export const proposals = [
 	{ boats: 2, shows: 2 },
-	{ boats: 3, shows: 2 },
+	extraSailing,
 	{ boats: 3, shows: 3 },
 ]
 export const baseline = proposals[0]

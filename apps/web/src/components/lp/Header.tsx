@@ -8,6 +8,10 @@ export function siteLinks(lang: LpLanguage) {
 	const ja = lang === 'ja'
 	return [
 		{
+			label: ja ? 'Libraryとは' : 'Product',
+			href: `${pagePath(lang)}#product`,
+		},
+		{
 			label: ja ? '世界モデル' : 'World model',
 			href: `${pagePath(lang)}#features`,
 		},
@@ -52,6 +56,7 @@ export function Header({
 }: { lang: LpLanguage; page: PageName; localeSuffix?: string }) {
 	const ja = lang === 'ja'
 	const next = ja ? 'en' : 'ja'
+	const [product, ...links] = siteLinks(lang)
 	const toggle = useRef<HTMLButtonElement>(null)
 	const [open, setOpen] = useState(false)
 	const [showTour, setShowTour] = useState(false)
@@ -122,6 +127,9 @@ export function Header({
 					aria-label={ja ? 'メインメニュー' : 'Main menu'}
 					data-open={open}
 				>
+					<a href={product.href} onClick={close}>
+						{product.label}
+					</a>
 					<div
 						className='lp-tour-nav'
 						onBlur={event => {
@@ -165,7 +173,7 @@ export function Header({
 							))}
 						</div>
 					</div>
-					{siteLinks(lang).map(item => (
+					{links.map(item => (
 						<a
 							key={item.href}
 							href={item.href}

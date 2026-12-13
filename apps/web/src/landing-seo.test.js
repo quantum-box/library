@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { landingLocation, legacyDestination } from './components/lp/seo'
 import worker from '../public/_worker.js'
@@ -11,7 +12,9 @@ function request(path, host = 'planet-library.txcloud.app') {
 }
 
 const tourSlugs = ['connections', 'history', 'scenarios', 'ai']
+const productViews = ['table', 'page', 'board', 'plan']
 const indexablePaths = [
+  ...productViews.flatMap(view => [`/brand/product/${view}-ja.jpg`, `/brand/product/${view}-en.jpg`]),
   ...tourSlugs.flatMap(name => [
     `/${name}/`,
     `/en/${name}/`,
@@ -120,6 +123,34 @@ describe('public landing SEO', () => {
     expect(pricing).not.toContain('id="capabilities"')
   })
 
+  it.each(['ja', 'en'])('introduces the product before the illustrated model in %s', lang => {
+    const base = lang === 'ja' ? '/' : '/en/'
+    const { body, head } = renderLanding(lang)
+    const gallery = body.split('id="product"')[1].split('</section>')[0]
+    expect(body.indexOf('id="product"')).toBeLessThan(body.indexOf('id="features"'))
+    expect(body).toContain('href="#product"')
+    expect(body).toContain(`href="${base}#product"`)
+    expect(legacyDestination(lang, '#product')).toBeNull()
+    expect(gallery).toContain(lang === 'ja' ? '表の一行が' : 'Every row is a page.')
+    expect(gallery).toContain(lang === 'ja' ? 'サンプルデータ' : 'Sample data')
+    expect(gallery).toContain('/public/library/userguide/')
+    expect(gallery).toContain(`href="${base}scenarios/?boats=3&amp;shows=2#experience"`)
+    expect(gallery).toContain(lang === 'ja' ? 'ページを開く' : 'Open page')
+    expect(gallery.match(/aria-controls="product-preview"/g)).toHaveLength(4)
+    expect(gallery.match(/aria-pressed="true"/g)).toHaveLength(1)
+    expect(gallery).toContain('aria-haspopup="dialog"')
+    const images = gallery.match(/<img [^>]*data-view="[^"]+"[^>]*>/g)
+    expect(images).toHaveLength(productViews.length)
+    for (const [index, view] of productViews.entries()) {
+      const asset = `/brand/product/${view}-${lang}.jpg`
+      expect(existsSync(new URL(`../public${asset}`, import.meta.url))).toBe(true)
+      expect(images[index]).toContain(`src="${asset}"`)
+      expect(images[index]).toMatch(/alt="[^"]+"/)
+      expect(images[index]).toContain(`aria-hidden="${index !== 0}"`)
+      expect(head).toContain(publicOrigin + asset)
+    }
+  })
+
   it.each(['ja', 'en'])('preserves %s bookmarks without redirecting the live sections', lang => {
     const path = lang === 'ja' ? '/' : '/en/'
     expect(legacyDestination(lang, '#pricing')).toBe(`${path}pricing/`)
@@ -136,6 +167,7 @@ describe('public landing SEO', () => {
     const graph = JSON.parse(json)['@graph']
     const app = graph.find(node => node['@type'] === 'SoftwareApplication')
     expect(app).toMatchObject({ name: 'Planet Library', operatingSystem: 'Web' })
+    expect(app.screenshot).toEqual(productViews.map(view => `${publicOrigin}/brand/product/${view}-ja.jpg`))
     expect(app.image).toBe(`${publicOrigin}/brand/planet-library-logo-512.png`)
     const page = graph.find(node => node['@type'] === 'WebPage')
     expect(page.about).toEqual({ '@id': app['@id'] })

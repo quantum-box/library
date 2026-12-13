@@ -13,6 +13,10 @@ const indexablePaths = new Set([
   '/brand/planet-library-logo-512.png',
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
+  ...['table', 'page', 'board', 'plan'].flatMap(view => [
+    `/brand/product/${view}-ja.jpg`,
+    `/brand/product/${view}-en.jpg`,
+  ]),
   ...chapters.flatMap(page => [`/brand/hoshimi/${page}-ja.jpg`, `/brand/hoshimi/${page}-en.jpg`]),
 ])
 const standaloneAppRoutes = new Set([

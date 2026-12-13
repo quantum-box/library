@@ -1,0 +1,407 @@
+/* The same record in the Library client, before the illustrated demos. */
+.lp .lp-product {
+  padding-block: var(--pad);
+  background:
+    radial-gradient(ellipse 58% 64% at 76% 51%, #d4e5ff 7%, transparent 93%),
+    linear-gradient(#f8fbff, #f1f6ff);
+  scroll-margin-top: var(--nav);
+}
+.lp-product .lp-wrap {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(292px, 26%) minmax(0, 1fr);
+  grid-template-areas: 'intro preview' 'views preview' 'links preview';
+  justify-content: space-between;
+  gap: 22px 4.5%;
+}
+.lp-product-intro {
+  grid-area: intro;
+  align-self: end;
+}
+.lp-product .lp-kicker {
+  margin-bottom: 15px;
+}
+.lp-product h2 {
+  font-size: clamp(36px, 3vw, 44px);
+}
+.lp-product-intro p:last-child {
+  line-height: 1.85;
+  margin-top: 16px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+.lp-product-views {
+  grid-area: views;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.lp-product-views button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: clamp(54px, 7.5svh, 68px);
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 17px;
+  letter-spacing: -0.015em;
+  border-bottom: 1px solid var(--line);
+  transition:
+    color 0.2s,
+    border-color 0.2s;
+}
+.lp-product-views button svg:last-child {
+  margin-left: auto;
+  opacity: 0;
+  transform: translateX(-6px);
+  transition:
+    transform 0.25s var(--ease),
+    opacity 0.2s;
+}
+.lp-product-views button:is([aria-pressed='true'], :hover) {
+  color: var(--blue);
+}
+.lp-product-views button[aria-pressed='true'] {
+  border-color: var(--blue);
+}
+.lp-product-views button[aria-pressed='true'] svg:last-child {
+  opacity: 1;
+  transform: none;
+}
+.lp-product-links {
+  grid-area: links;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  align-self: start;
+}
+.lp-product-links .lp-link {
+  font-size: 14px;
+  gap: 5px;
+}
+.lp-product-preview {
+  grid-area: preview;
+  min-width: 0;
+}
+.lp-product-photo {
+  position: relative;
+  isolation: isolate;
+}
+.lp-product-photo .lp-product-open::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: zoom-in;
+}
+.lp-product-window {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1422 / 800;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px #1d3d731a,
+    0 7px 16px -6px #133e901a,
+    0 24px 56px -14px #1c55ca29;
+  background: white;
+}
+.lp-product-window img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  opacity: 1;
+  transition: opacity 0.2s;
+}
+.lp-product-window img[aria-hidden='true'] {
+  opacity: 0;
+}
+/* Each cue aligns with a record or a field in the 1422 × 800 screen. */
+.lp-product-focus {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px var(--blue);
+  background: #3b78ff0d;
+}
+.lp-product-focus > span {
+  display: inline-flex;
+  position: absolute;
+  right: 4%;
+  top: calc(100% + 7px);
+  align-items: center;
+  justify-content: center;
+  padding: 9px 15px;
+  gap: 8px;
+  line-height: 1.45;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: white;
+  background: var(--blue);
+  border-radius: 30px;
+  box-shadow:
+    0 4px 14px #174bde35,
+    0 0 0 3px #ffffffbf;
+  transition: transform 0.2s var(--ease);
+}
+.lp-product-focus:is(:hover, :focus-visible) > span {
+  transform: translateX(3px);
+  background: #0e3ac1;
+}
+.lp-product-focus[data-step='table'] {
+  inset: 26% 2% 68.5% 18%;
+}
+.lp-product-focus[data-step='page'] {
+  inset: 27.5% 52% 67.5% 32.5%;
+}
+.lp-product-focus[data-step='page'] > span {
+  right: auto;
+  left: calc(100% + 12px);
+  top: 50%;
+  translate: 0 -50%;
+}
+.lp-product-focus[data-step='board'] {
+  inset: 41.5% 21.2% 46.8% 60.3%;
+}
+.lp-product-focus[data-step='plan'] {
+  inset: 55.8% 2.2% 27.4% 38.9%;
+}
+.lp-product-focus[data-step='plan'] > span {
+  top: auto;
+  bottom: calc(100% + 10px);
+  right: 2%;
+}
+.lp-product-tools,
+.lp-product-tools .lp-product-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lp-product-tools {
+  justify-content: space-between;
+  min-height: 48px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.lp-product-tools .lp-product-open {
+  font-size: 14px;
+  color: var(--blue);
+  font-weight: 500;
+}
+.lp-product-tools .lp-product-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.lp-product-preview figcaption {
+  margin-top: 6px;
+  min-height: 3.5em;
+  line-height: 1.75;
+  max-width: 100%;
+  text-wrap: balance;
+}
+/* Keep the photo inspectable down to the original pixels. */
+body:has(.lp-product-dialog[open]) {
+  overflow: hidden;
+}
+.lp-product-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1422px, 96vw);
+  max-width: none;
+  max-height: 96dvh;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.lp-product-dialog::backdrop {
+  background: #041435bc;
+}
+.lp-product-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 6px 10px 6px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.lp-product-bar strong {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-weight: 600;
+  margin-right: auto;
+}
+.lp-product-bar strong span {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 14px;
+}
+.lp-product-bar button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.lp-product-bar button:hover {
+  background: var(--ground);
+  color: var(--blue);
+}
+.lp-product-dialog .lp-product-bar button:focus-visible {
+  outline-offset: -3px;
+}
+.lp-product-zoom {
+  overflow: auto;
+  max-height: calc(96dvh - 58px);
+  overscroll-behavior: contain;
+}
+.lp-product-zoom img {
+  display: block;
+  margin-inline: auto;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(96dvh - 58px);
+}
+.lp-product-zoom[data-full='true'] img {
+  max-width: none;
+  max-height: none;
+  width: 1422px;
+}
+@media (max-width: 1050px) {
+  .lp-product .lp-wrap {
+    grid-template-areas: 'intro' 'views' 'preview' 'links';
+    grid-template-columns: 100%;
+    row-gap: 24px;
+  }
+  .lp-product-intro h2 br,
+  .lp-product-views svg:last-child,
+  .lp-product-action {
+    display: none;
+  }
+  .lp-product-intro p:last-child {
+    max-width: 42em;
+  }
+  .lp-product-views {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-top: 0;
+  }
+  .lp-product-views button {
+    justify-content: center;
+    min-height: 54px;
+    gap: 9px;
+    border-bottom-width: 2px;
+  }
+  .lp-product-links {
+    gap: 24px;
+    margin-top: -12px;
+  }
+}
+@media (max-width: 640px) {
+  .lp .lp-product {
+    padding-block: 48px;
+  }
+  .lp-product .lp-wrap {
+    row-gap: 18px;
+  }
+  .lp-product h2 {
+    font-size: clamp(26px, 6.6vw, 34px);
+  }
+  .lp-product-intro p:last-child {
+    margin-top: 12px;
+    font-size: 15px;
+  }
+  .lp-product-views button {
+    flex-direction: column;
+    gap: 5px;
+    font-size: 14px;
+    min-height: 70px;
+  }
+  .lp-product .lp-product-window {
+    aspect-ratio: 1.2;
+    border-radius: 9px;
+  }
+  /* Focus on the relevant part of each desktop view at phone widths.
+     The dialog still shows the entire, unmodified capture. */
+  .lp-product-window [data-view='table'] {
+    width: 304%;
+    left: -51%;
+    top: -24%;
+  }
+  .lp-product-window [data-view='page'] {
+    width: 200%;
+    left: -64%;
+    top: -23%;
+  }
+  .lp-product-window [data-view='board'] {
+    width: 240%;
+    left: -92%;
+    top: -33%;
+  }
+  .lp-product-window [data-view='plan'] {
+    width: 166%;
+    left: -63%;
+    top: -13%;
+  }
+  .lp-product-focus > span {
+    font-size: 12px;
+    gap: 4px;
+    padding: 9px 11px;
+  }
+  .lp-product-focus[data-step='table'] {
+    inset: 29.5% 2.5% 59.5% 2.5%;
+  }
+  .lp-product-focus[data-step='page'] {
+    inset: 14% 68% 79% 2.5%;
+  }
+  .lp-product-focus[data-step='board'] {
+    inset: 34.5% 3% 46.5% 52.5%;
+  }
+  .lp-product-focus[data-step='plan'] {
+    inset: 49.5% 2.5% 31.5% 2.5%;
+  }
+  .lp-product-tools {
+    min-height: 42px;
+    font-size: 12px;
+  }
+  .lp-product-tools .lp-product-open {
+    font-size: 13px;
+  }
+  .lp-product-preview figcaption {
+    font-size: 15px;
+    min-height: 5.25em;
+  }
+  .lp-product-bar {
+    padding-inline: 12px 4px;
+    gap: 0;
+  }
+  .lp-product-bar strong {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .lp-product-bar strong span {
+    font-size: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .lp-product-intro h2 br {
+    display: block;
+  }
+}
+@media (max-width: 360px) {
+  .lp-product-links {
+    gap: 10px;
+  }
+  .lp-product-bar strong span {
+    display: none;
+  }
+}

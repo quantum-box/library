@@ -5,6 +5,7 @@ import { Header } from '@/components/lp/Header'
 import { Hero } from '@/components/lp/Hero'
 import type { View } from '@/components/lp/KnowledgeGlobe'
 import { Pricing } from '@/components/lp/Pricing'
+import { ProductShowcase } from '@/components/lp/ProductShowcase'
 import { UseCases } from '@/components/lp/UseCases'
 import type { LpLanguage, PageName } from '@/components/lp/seo'
 import { Connections } from '@/components/lp/tour/Connections'
@@ -16,6 +17,7 @@ import { type Plan, planSearch, readPlan } from '@/components/lp/tour/model'
 import { useEffect, useState } from 'react'
 import '@/components/lp/landing.css'
 import '@/components/lp/details.css'
+import '@/components/lp/product.css'
 import '@/components/lp/tour/tour.css'
 
 export type { LpLanguage } from '@/components/lp/seo'
@@ -34,6 +36,7 @@ function Home({ lang }: { lang: LpLanguage }) {
 					document.getElementById('features')?.scrollIntoView()
 				}}
 			/>
+			<ProductShowcase lang={lang} />
 			<Features lang={lang} view={view} onChoose={choose} />
 			<Challenges lang={lang} />
 			<Explore lang={lang} />

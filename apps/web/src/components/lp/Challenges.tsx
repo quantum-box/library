@@ -1,13 +1,14 @@
-import { ArrowRight, Check, GitBranch, Minus } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, GitBranch, Minus } from 'lucide-react'
 import { useState } from 'react'
 import { checkPlans, currentIndex, district } from './district'
+import { LIBRARY_MCP_GUIDE_URL } from './links'
 import { type LpLanguage, pagePath } from './seo'
 
 const copy = {
 	ja: {
 		title: 'AIが提案し、人が決める。',
 		intro:
-			'人が定めた条件を、AIの提案は満たしているか。Libraryがすべての案を同じ式で検証し、人が選んだ案とその理由を記録します。',
+			'Libraryに接続したAIは、保存した版をもとに計画を提案できます。Libraryが各案を同じ式で検証し、人が理由を添えて承認します。',
 		label: '2030年の緑地率の目標',
 		unit: '以上',
 		base: '2025年の記録',
@@ -26,7 +27,7 @@ const copy = {
 	en: {
 		title: 'AI proposes. People decide.',
 		intro:
-			'People set a goal. AI proposes plans based on the same records. Library checks each one with the same formula. People choose a plan and record why.',
+			'Connect an AI assistant to Library to propose plans from a saved revision. Library checks each one with the same formula. A person approves a plan and records why.',
 		label: 'Minimum green space in 2030',
 		unit: '',
 		base: '2025 record',
@@ -137,10 +138,16 @@ export function Challenges({ lang }: { lang: LpLanguage }) {
 						</output>
 					</div>
 				</div>
-				<a className='lp-link' href={`${pagePath(lang)}#tour`}>
-					{t.more}
-					<ArrowRight size={18} aria-hidden />
-				</a>
+				<div className='lp-check-links'>
+					<a className='lp-link' href={`${pagePath(lang)}#tour`}>
+						{t.more}
+						<ArrowRight size={18} aria-hidden />
+					</a>
+					<a className='lp-link' href={LIBRARY_MCP_GUIDE_URL}>
+						{ja ? 'AIとつなぐ手順（MCP）' : 'Connect via MCP (JA)'}
+						<ArrowUpRight size={18} aria-hidden />
+					</a>
+				</div>
 			</div>
 		</section>
 	)

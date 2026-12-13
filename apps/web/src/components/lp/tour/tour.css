@@ -813,7 +813,7 @@
     font-size: 14px;
   }
 }
-@media (max-width: 940px) {
+@media (max-width: 1060px) {
   .lp-tour-nav > button {
     width: 100%;
     min-height: 56px;
@@ -832,6 +832,8 @@
   #lp-tour-menu a {
     white-space: normal;
   }
+}
+@media (max-width: 940px) {
   .lp-trip-title {
     display: block;
   }
