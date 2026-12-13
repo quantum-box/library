@@ -10,7 +10,14 @@ function request(path, host = 'planet-library.txcloud.app') {
   return new Request(pagesOrigin + path, { headers: { 'X-Forwarded-Host': host } })
 }
 
+const tourSlugs = ['connections', 'history', 'scenarios', 'ai']
 const indexablePaths = [
+  ...tourSlugs.flatMap(name => [
+    `/${name}/`,
+    `/en/${name}/`,
+    `/brand/hoshimi/${name}-ja.jpg`,
+    `/brand/hoshimi/${name}-en.jpg`,
+  ]),
   '/',
   '/en/',
   '/pricing/',
@@ -46,6 +53,14 @@ describe('public landing SEO', () => {
     ['en', 'use-cases', '/en/use-cases/', 'How teams use Library'],
     ['ja', 'pricing', '/pricing/', '料金とお見積もり'],
     ['en', 'pricing', '/en/pricing/', 'Usage-based pricing'],
+    ['ja', 'connections', '/connections/', 'ひとつの数字から、'],
+    ['en', 'connections', '/en/connections/', 'One number.'],
+    ['ja', 'history', '/history/', 'あの日の判断を、'],
+    ['en', 'history', '/en/history/', 'See what people'],
+    ['ja', 'scenarios', '/scenarios/', '同じ今日から、'],
+    ['en', 'scenarios', '/en/scenarios/', 'One starting point.'],
+    ['ja', 'ai', '/ai/', 'AIが提案し、'],
+    ['en', 'ai', '/en/ai/', 'AI proposes.'],
   ])('renders %s %s and its canonical metadata before hydration', (lang, page, path, heading) => {
     const { body, head } = renderLanding(lang, page)
     const base = lang === 'ja' ? '/' : '/en/'
@@ -62,7 +77,11 @@ describe('public landing SEO', () => {
     expect(head).toContain(`hreflang="ja" href="${publicOrigin}/${suffix}"`)
     expect(head).toContain(`hreflang="en" href="${publicOrigin}/en/${suffix}"`)
     expect(head).toContain(`hreflang="x-default" href="${publicOrigin}/${suffix}"`)
-    expect(head).toContain(`/brand/planet-library-share-${lang}.png`)
+    const image = tourSlugs.includes(page)
+      ? `/brand/hoshimi/${page}-${lang}.jpg`
+      : `/brand/planet-library-share-${lang}.png`
+    expect(head).toContain(`property="og:image" content="${publicOrigin}${image}"`)
+    expect(head).toContain(`name="twitter:image" content="${publicOrigin}${image}"`)
     expect(renderSitemap()).toContain(`<loc>${publicOrigin + path}</loc>`)
   })
 
@@ -74,6 +93,17 @@ describe('public landing SEO', () => {
     expect(home).toContain('id="features"')
     expect(home).toContain('id="challenges"')
     expect(home).toContain('id="roadmap"')
+    expect(home).toContain('id="tour"')
+    const tour = home.split('id="tour"')[1].split('</section>')[0]
+    for (const slug of tourSlugs) {
+      const prefix = ja ? '/' : '/en/'
+      expect(tour).toContain(`href="${prefix}${slug}/"`)
+      expect(landingLocation(prefix + slug)).toEqual({ lang, page: slug })
+      const chapter = renderLanding(lang, slug).body
+      expect(chapter).toContain('id="experience"')
+      expect(chapter).toContain(`href="${prefix}#tour"`)
+      expect(chapter).not.toMatch(/Request Count|Request Unit|6,000万円|¥60M/)
+    }
     expect(home).toContain('planet-library-earth.webp')
     expect(home).toContain(ja ? 'B案だけが目標を満たします' : 'Only plan B meets the goal.')
     expect(home).not.toMatch(/id="(?:capabilities|use-cases|pricing)"|Request Count|Request Unit|6,000万円|¥60M/)
@@ -114,8 +144,8 @@ describe('public landing SEO', () => {
   it('lists hreflang alternates for every page in the sitemap', () => {
     const sitemap = renderSitemap()
     expect(sitemap).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"')
-    expect(sitemap.match(/hreflang="en"/g)).toHaveLength(6)
-    expect(sitemap.match(/hreflang="x-default"/g)).toHaveLength(6)
+    expect(sitemap.match(/hreflang="en"/g)).toHaveLength(14)
+    expect(sitemap.match(/hreflang="x-default"/g)).toHaveLength(14)
   })
 
   it('summarizes all pages and the guides in llms.txt', () => {
@@ -133,7 +163,7 @@ describe('public landing SEO', () => {
     expect(response.headers.get('X-Robots-Tag')).toBe('index, follow, max-image-preview:large')
   })
 
-  it.each(['/', '/en/pricing/', '/use-cases/'])('keeps previews of %s and their sitemaps out of search', async path => {
+  it.each(['/', '/en/pricing/', '/use-cases/', '/connections/', '/en/history/', '/scenarios/', '/en/ai/'])('keeps previews of %s and their sitemaps out of search', async path => {
     const preview = 'pr123--planet-library.txcloud.app'
     const response = await worker.fetch(request(path, preview), env)
     expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow')
@@ -146,6 +176,10 @@ describe('public landing SEO', () => {
     ['/?lang=en&utm_source=newsletter', '/en/?utm_source=newsletter'],
     ['/?lang=ja', '/'],
     ['/en', '/en/'],
+    ['/history', '/history/'],
+    ['/en/connections', '/en/connections/'],
+    ['/scenarios/?lang=en&boats=2&shows=1', '/en/scenarios/?boats=2&shows=1'],
+    ['/en/ai?boats=3&shows=2', '/en/ai/?boats=3&shows=2'],
     ['/pricing?campaign=demo', '/pricing/?campaign=demo'],
     ['/en/use-cases', '/en/use-cases/'],
     ['/pricing/?lang=en', '/en/pricing/'],

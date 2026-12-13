@@ -19,7 +19,7 @@ const copy = {
 			'B案だけが目標を満たします。',
 			'どちらの案も目標を満たします。',
 		],
-		more: '企業での活用を見る',
+		more: '次は星見島で試す',
 		limit:
 			'目標を動かして、条件を満たす案がどう変わるか試してみてください。ここでは用意した2案を使います。',
 	},
@@ -38,7 +38,7 @@ const copy = {
 			'Only plan B meets the goal.',
 			'Both plans meet the goal.',
 		],
-		more: 'See company use cases',
+		more: 'Explore Hoshimi Island',
 		limit:
 			'This demo uses two preset proposals. Change the target to check both again.',
 	},
@@ -137,7 +137,7 @@ export function Challenges({ lang }: { lang: LpLanguage }) {
 						</output>
 					</div>
 				</div>
-				<a className='lp-link' href={pagePath(lang, 'use-cases')}>
+				<a className='lp-link' href={`${pagePath(lang)}#tour`}>
 					{t.more}
 					<ArrowRight size={18} aria-hidden />
 				</a>

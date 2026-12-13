@@ -7,9 +7,16 @@ import type { View } from '@/components/lp/KnowledgeGlobe'
 import { Pricing } from '@/components/lp/Pricing'
 import { UseCases } from '@/components/lp/UseCases'
 import type { LpLanguage, PageName } from '@/components/lp/seo'
-import { useState } from 'react'
+import { Connections } from '@/components/lp/tour/Connections'
+import { Explore } from '@/components/lp/tour/Explore'
+import { History } from '@/components/lp/tour/History'
+import { Review } from '@/components/lp/tour/Review'
+import { Scenarios } from '@/components/lp/tour/Scenarios'
+import { type Plan, planSearch, readPlan } from '@/components/lp/tour/model'
+import { useEffect, useState } from 'react'
 import '@/components/lp/landing.css'
 import '@/components/lp/details.css'
+import '@/components/lp/tour/tour.css'
 
 export type { LpLanguage } from '@/components/lp/seo'
 
@@ -29,25 +36,39 @@ function Home({ lang }: { lang: LpLanguage }) {
 			/>
 			<Features lang={lang} view={view} onChoose={choose} />
 			<Challenges lang={lang} />
+			<Explore lang={lang} />
 		</>
 	)
+}
+
+const pages = {
+	home: Home,
+	'use-cases': UseCases,
+	pricing: Pricing,
+	connections: Connections,
+	history: History,
+	scenarios: Scenarios,
+	ai: Review,
 }
 
 export default function LP({
 	lang,
 	page = 'home',
 }: { lang: LpLanguage; page?: PageName }) {
+	const Content = pages[page]
+	// Both sides of the comparison and the language link use the same inputs.
+	// Read a shared plan after hydration so that page HTML stays independent of the query.
+	const [personal, setPersonal] = useState<Plan | null>(null)
+	useEffect(() => {
+		if (page === 'ai' || page === 'scenarios')
+			setPersonal(readPlan(window.location.search))
+	}, [page])
+	const localeSuffix = personal ? `${planSearch(personal)}#experience` : ''
 	return (
 		<div className='lp' lang={lang}>
-			<Header lang={lang} page={page} />
+			<Header lang={lang} page={page} localeSuffix={localeSuffix} />
 			<main id='top'>
-				{page === 'home' ? (
-					<Home lang={lang} />
-				) : page === 'pricing' ? (
-					<Pricing lang={lang} />
-				) : (
-					<UseCases lang={lang} />
-				)}
+				<Content lang={lang} personal={personal} onPlanChange={setPersonal} />
 			</main>
 			<Footer lang={lang} page={page} />
 		</div>

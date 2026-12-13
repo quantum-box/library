@@ -1,7 +1,8 @@
-import { ArrowUpRight, Globe2, Menu, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Globe2, Menu, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { LIBRARY_APP_URL } from './links'
 import { type LpLanguage, type PageName, pagePath } from './seo'
+import { chapters, tourCopy } from './tour/chapters'
 
 export function siteLinks(lang: LpLanguage) {
 	const ja = lang === 'ja'
@@ -44,20 +45,32 @@ export function OpenLibrary({ lang }: { lang: LpLanguage }) {
 	)
 }
 
-export function Header({ lang, page }: { lang: LpLanguage; page: PageName }) {
+export function Header({
+	lang,
+	page,
+	localeSuffix = '',
+}: { lang: LpLanguage; page: PageName; localeSuffix?: string }) {
 	const ja = lang === 'ja'
 	const next = ja ? 'en' : 'ja'
 	const toggle = useRef<HTMLButtonElement>(null)
 	const [open, setOpen] = useState(false)
+	const [showTour, setShowTour] = useState(false)
+	const tourButton = useRef<HTMLButtonElement>(null)
+	const close = () => {
+		setOpen(false)
+		setShowTour(false)
+	}
 	const header = useRef<HTMLElement>(null)
 	useEffect(() => {
-		if (!open) return
+		if (!open && !showTour) return
 		function closeOutside(event: Event) {
 			if (
 				event.target instanceof Node &&
 				!header.current?.contains(event.target)
-			)
+			) {
 				setOpen(false)
+				setShowTour(false)
+			}
 		}
 		document.addEventListener('pointerdown', closeOutside)
 		document.addEventListener('focusin', closeOutside)
@@ -65,12 +78,16 @@ export function Header({ lang, page }: { lang: LpLanguage; page: PageName }) {
 			document.removeEventListener('pointerdown', closeOutside)
 			document.removeEventListener('focusin', closeOutside)
 		}
-	}, [open])
+	}, [open, showTour])
 	return (
 		<header
 			className='lp-header'
 			onKeyDown={e => {
-				if (e.key === 'Escape' && open) {
+				if (e.key !== 'Escape') return
+				if (showTour) {
+					setShowTour(false)
+					tourButton.current?.focus()
+				} else if (open) {
 					setOpen(false)
 					toggle.current?.focus()
 				}
@@ -91,7 +108,10 @@ export function Header({ lang, page }: { lang: LpLanguage; page: PageName }) {
 						aria-expanded={open}
 						aria-controls='lp-menu'
 						aria-label={ja ? 'メニュー' : 'Menu'}
-						onClick={() => setOpen(!open)}
+						onClick={() => {
+							setShowTour(false)
+							setOpen(!open)
+						}}
 					>
 						{open ? <X aria-hidden /> : <Menu aria-hidden />}
 					</button>
@@ -102,6 +122,49 @@ export function Header({ lang, page }: { lang: LpLanguage; page: PageName }) {
 					aria-label={ja ? 'メインメニュー' : 'Main menu'}
 					data-open={open}
 				>
+					<div
+						className='lp-tour-nav'
+						onBlur={event => {
+							if (
+								event.relatedTarget &&
+								!event.currentTarget.contains(event.relatedTarget)
+							)
+								setShowTour(false)
+						}}
+					>
+						<button
+							type='button'
+							ref={tourButton}
+							aria-expanded={showTour}
+							aria-controls='lp-tour-menu'
+							data-active={chapters.some(c => c === page)}
+							onClick={() => setShowTour(!showTour)}
+						>
+							{ja ? '体験ツアー' : 'Guided tour'}
+							<ChevronDown size={16} aria-hidden />
+						</button>
+						<div hidden={!showTour} id='lp-tour-menu'>
+							<a
+								href={`${pagePath(lang)}#tour`}
+								className='lp-tour-index'
+								onClick={close}
+							>
+								{ja ? '星見島の観測会' : 'Stargazing on Hoshimi Island'}
+								<ArrowUpRight size={16} aria-hidden />
+							</a>
+							{chapters.map((stop, index) => (
+								<a
+									key={stop}
+									href={pagePath(lang, stop)}
+									aria-current={page === stop ? 'page' : undefined}
+									onClick={close}
+								>
+									<span>0{index + 1}</span>
+									{tourCopy[lang][stop].label}
+								</a>
+							))}
+						</div>
+					</div>
 					{siteLinks(lang).map(item => (
 						<a
 							key={item.href}
@@ -109,7 +172,7 @@ export function Header({ lang, page }: { lang: LpLanguage; page: PageName }) {
 							aria-current={
 								item.href === pagePath(lang, page) ? 'page' : undefined
 							}
-							onClick={() => setOpen(false)}
+							onClick={close}
 						>
 							{item.label}
 						</a>
@@ -119,7 +182,7 @@ export function Header({ lang, page }: { lang: LpLanguage; page: PageName }) {
 						hrefLang={next}
 						lang={next}
 						aria-label={ja ? 'English' : '日本語'}
-						href={pagePath(next, page)}
+						href={pagePath(next, page) + localeSuffix}
 					>
 						<Globe2 size={17} aria-hidden />
 						{ja ? 'EN' : '日本語'}

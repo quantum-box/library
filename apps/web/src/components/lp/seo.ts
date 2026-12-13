@@ -1,7 +1,9 @@
+import { chapters, tourCopy } from './tour/chapters'
+
 export const landingOrigin = 'https://planet-library.txcloud.app'
 export const landingLanguages = ['ja', 'en'] as const
 export type LpLanguage = (typeof landingLanguages)[number]
-export const pageNames = ['home', 'use-cases', 'pricing'] as const
+export const pageNames = ['home', ...chapters, 'use-cases', 'pricing'] as const
 export type PageName = (typeof pageNames)[number]
 
 const copy = {
@@ -46,14 +48,28 @@ export function pagePath(lang: LpLanguage, page: PageName = 'home') {
 }
 
 export function pageInfo(lang: LpLanguage, page: PageName = 'home') {
+	const path = pagePath(lang, page)
+	const locale = lang === 'ja' ? 'ja_JP' : 'en_US'
+	if (page === 'home' || page === 'pricing' || page === 'use-cases') {
+		return {
+			...copy[lang][page],
+			path,
+			locale,
+			image: `/brand/planet-library-share-${lang}.png`,
+			imageAlt:
+				lang === 'ja'
+					? 'Planet Library — 人とAIのための世界モデル'
+					: 'Planet Library — A world model for people and AI',
+		}
+	}
+	const chapter = tourCopy[lang][page]
 	return {
-		...copy[lang][page],
-		path: pagePath(lang, page),
-		locale: lang === 'ja' ? 'ja_JP' : 'en_US',
-		imageAlt:
-			lang === 'ja'
-				? 'Planet Library — 人とAIのための世界モデル'
-				: 'Planet Library — A world model for people and AI',
+		path,
+		locale,
+		title: `${chapter.label} | Planet Library`,
+		description: chapter.description,
+		image: `/brand/hoshimi/${page}-${lang}.jpg`,
+		imageAlt: chapter.title.join(lang === 'ja' ? '' : ' '),
 	}
 }
 

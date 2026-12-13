@@ -6,11 +6,19 @@ import {
 	contactUrl,
 } from './links'
 import { type LpLanguage, type PageName, pagePath } from './seo'
+import { chapters, tourCopy } from './tour/chapters'
 
 export function Footer({ lang, page }: { lang: LpLanguage; page: PageName }) {
 	const ja = lang === 'ja'
 	const columns = [
 		{ title: 'Library', items: siteLinks(lang) },
+		{
+			title: ja ? '体験ツアー' : 'Guided tour',
+			items: chapters.map(page => ({
+				label: tourCopy[lang][page].label,
+				href: pagePath(lang, page),
+			})),
+		},
 		{
 			title: ja ? 'ガイド' : 'Guides',
 			items: [

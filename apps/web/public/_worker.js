@@ -1,5 +1,10 @@
 const publicHost = 'planet-library.txcloud.app'
-const landingPaths = new Set(['/', '/en/', '/pricing/', '/en/pricing/', '/use-cases/', '/en/use-cases/'])
+const chapters = ['connections', 'history', 'scenarios', 'ai']
+const landingPaths = new Set([
+  '/',
+  '/en/',
+  ...['pricing', 'use-cases', ...chapters].flatMap(page => [`/${page}/`, `/en/${page}/`]),
+])
 const indexablePaths = new Set([
   ...landingPaths,
   '/sitemap.xml',
@@ -8,6 +13,7 @@ const indexablePaths = new Set([
   '/brand/planet-library-logo-512.png',
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
+  ...chapters.flatMap(page => [`/brand/hoshimi/${page}-ja.jpg`, `/brand/hoshimi/${page}-en.jpg`]),
 ])
 const standaloneAppRoutes = new Set([
   '/sign_in',
