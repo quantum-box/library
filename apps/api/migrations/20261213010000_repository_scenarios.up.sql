@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS repository_scenarios (
     id CHAR(36) NOT NULL UNIQUE,
     repo_id VARCHAR(29) NOT NULL,
     org_id VARCHAR(64) NOT NULL,
-    model VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs NOT NULL,
+    -- Model keys are case-sensitive ASCII identifiers on both MySQL and TiDB.
+    model VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     base BIGINT UNSIGNED NOT NULL,
     kind VARCHAR(16) NOT NULL,
     title VARCHAR(140) NOT NULL,
