@@ -1,91 +1,147 @@
-import type { LpLanguage } from '@/app/lp'
-import { SectionHeader } from './SectionHeader'
+import { ArrowRight, Check, GitBranch, Minus } from 'lucide-react'
+import { useState } from 'react'
+import { checkPlans, currentIndex, district } from './district'
+import { type LpLanguage, pagePath } from './seo'
 
 const copy = {
 	ja: {
-		eyebrow: '人とAIの役割',
-		title: 'AIが提案し、Library が検証し、人が決める。',
-		lead: '案を出す人やAIが変わっても、同じ版と入力には同じ判定を返します。',
-		steps: [
-			[
-				'人',
-				'目標を決める',
-				'採用人数や予算、守るべき条件を登録します。条件の変更には理由と承認が必要です。',
-			],
-			[
-				'AI',
-				'選択肢を探す',
-				'MCP で承認済みの版を参照し、変更を許された変数を動かして別案を提出できます。',
-			],
-			[
-				'Library',
-				'すべての条件を検証する',
-				'保存された計算式と条件で再計算します。予算超過や計算エラーのある計画は確定できません。',
-			],
-			[
-				'人',
-				'採用する案を選ぶ',
-				'差分と根拠を確認し、判断の理由を残します。採用した計画と実際の記録は区別して扱えます。',
-			],
+		title: 'AIが提案し、人が決める。',
+		intro:
+			'人が定めた条件を、AIの提案は満たしているか。Libraryがすべての案を同じ式で検証し、人が選んだ案とその理由を記録します。',
+		label: '2030年の緑地率の目標',
+		unit: '以上',
+		base: '2025年の記録',
+		output: '目標を満たす案',
+		pass: '目標達成',
+
+		plans: [
+			'両案とも目標に届きません。',
+			'B案だけが目標を満たします。',
+			'どちらの案も目標を満たします。',
 		],
+		more: '企業での活用を見る',
+		limit:
+			'目標を動かして、条件を満たす案がどう変わるか試してみてください。ここでは用意した2案を使います。',
 	},
 	en: {
-		eyebrow: 'People & AI',
-		title: 'AI proposes. Library checks. People decide.',
-		lead: 'People and AI get the same verdict for the same version and inputs.',
-		steps: [
-			[
-				'People',
-				'Set the goals',
-				'Define the budget, hiring target and requirements. A change to the rules needs a reason and approval.',
-			],
-			[
-				'AI',
-				'Explore alternatives',
-				'An MCP client can read the approved version, adjust permitted variables and submit a plan for review.',
-			],
-			[
-				'Library',
-				'Check every constraint',
-				'Library runs the saved calculations again. An over-budget plan or a failed calculation blocks approval.',
-			],
-			[
-				'People',
-				'Choose a plan',
-				'Review the changes and evidence. Record why you made the decision and keep the approved plan distinct from actual outcomes.',
-			],
+		title: 'AI proposes. People decide.',
+		intro:
+			'People set a goal. AI proposes plans based on the same records. Library checks each one with the same formula. People choose a plan and record why.',
+		label: 'Minimum green space in 2030',
+		unit: '',
+		base: '2025 record',
+		output: 'Eligible plans',
+		pass: 'Meets goal',
+
+		plans: [
+			'Neither plan meets the goal.',
+			'Only plan B meets the goal.',
+			'Both plans meet the goal.',
 		],
+		more: 'See company use cases',
+		limit:
+			'This demo uses two preset proposals. Change the target to check both again.',
 	},
 }
 
 export function Challenges({ lang }: { lang: LpLanguage }) {
 	const t = copy[lang]
+	const ja = lang === 'ja'
+	const [goal, setGoal] = useState(40)
+	const results = checkPlans(goal)
+	const count = results.filter(p => p.passes).length
 	return (
-		<section
-			id='challenges'
-			className='scroll-mt-24 border-t border-slate-200 py-16 sm:py-20'
-		>
-			<SectionHeader
-				chapter='03'
-				eyebrow={t.eyebrow}
-				title={t.title}
-				lead={t.lead}
-			/>
-			<ol className='mt-10 divide-y divide-slate-200 border-y border-slate-200'>
-				{t.steps.map(([actor, title, body], index) => (
-					<li
-						className='grid gap-2 py-5 sm:grid-cols-[1fr_2fr_3fr] sm:gap-5'
-						key={title}
-					>
-						<span className='flex items-baseline gap-4 font-mono text-sm text-blue-700'>
-							<span className='text-slate-500'>0{index + 1}</span>
-							{actor}
-						</span>
-						<h3 className='font-semibold text-slate-900'>{title}</h3>
-						<p className='text-sm leading-6 text-slate-600'>{body}</p>
-					</li>
-				))}
-			</ol>
+		<section className='lp-checks' id='challenges'>
+			<div className='lp-wrap'>
+				<div className='lp-section-head'>
+					<h2>{t.title}</h2>
+					<p>{t.intro}</p>
+				</div>
+				<div className='lp-review'>
+					<div className='lp-goal'>
+						<label htmlFor='lp-target'>{t.label}</label>
+						<div>
+							<strong>{goal}%</strong> {t.unit}
+						</div>
+						<input
+							id='lp-target'
+							type='range'
+							min={32}
+							max={44}
+							step={1}
+							aria-valuetext={`${goal}%${t.unit}`}
+							value={goal}
+							onChange={event => setGoal(Number(event.target.value))}
+						/>
+						<div className='lp-scale'>
+							<span>32%</span>
+							<span>44%</span>
+						</div>
+						<p>{t.limit}</p>
+					</div>
+					<div className='lp-branches'>
+						<div className='lp-base'>
+							<GitBranch size={20} aria-hidden />
+							<span>{t.base}</span>
+							<strong>{district(currentIndex).share}%</strong>
+						</div>
+						<svg
+							className='lp-fork'
+							viewBox='0 0 500 54'
+							preserveAspectRatio='none'
+							fill='none'
+							aria-hidden='true'
+						>
+							<path
+								d='M250 0V10Q250 27 232 27H142Q125 27 125 44V54M250 10Q250 27 268 27H358Q375 27 375 44V54'
+								stroke='currentColor'
+								strokeWidth='1.6'
+							/>
+						</svg>
+						<div className='lp-plans'>
+							{results.map(plan => (
+								<div
+									className='lp-option'
+									key={plan.id}
+									data-pass={plan.passes}
+								>
+									<span>
+										{ja ? `${plan.id}案` : `Plan ${plan.id}`}　+
+										{plan.plots.length} ha
+									</span>
+									<strong>{plan.share}%</strong>
+									<span>
+										{plan.passes ? (
+											<>
+												<Check size={17} aria-hidden />
+												{t.pass}
+											</>
+										) : (
+											<>
+												<Minus size={17} aria-hidden />
+												{ja
+													? `${goal - plan.share}ポイント不足`
+													: `${goal - plan.share} points short`}
+											</>
+										)}
+									</span>
+								</div>
+							))}
+						</div>
+						<output
+							htmlFor='lp-target'
+							aria-label={t.output}
+							aria-live='polite'
+						>
+							{t.plans[count]}
+						</output>
+					</div>
+				</div>
+				<a className='lp-link' href={pagePath(lang, 'use-cases')}>
+					{t.more}
+					<ArrowRight size={18} aria-hidden />
+				</a>
+			</div>
 		</section>
 	)
 }

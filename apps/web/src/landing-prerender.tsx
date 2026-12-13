@@ -1,16 +1,18 @@
 import { renderToString } from 'react-dom/server'
 import LP from './app/lp'
 import {
-	landingLanguages,
-	landingOrigin,
-	landingPages,
-	type LpLanguage,
-} from './components/lp/seo'
-import {
 	LIBRARY_APP_URL,
 	LIBRARY_MCP_GUIDE_URL,
 	LIBRARY_USER_GUIDE_URL,
 } from './components/lp/links'
+import {
+	type LpLanguage,
+	type PageName,
+	landingLanguages,
+	landingOrigin,
+	pageInfo,
+	pageNames,
+} from './components/lp/seo'
 
 function escapeHtml(value: string) {
 	return value
@@ -29,8 +31,8 @@ const publisher = {
 	url: 'https://quantum-box.com/',
 }
 
-export function renderLanding(lang: LpLanguage) {
-	const page = landingPages[lang]
+export function renderLanding(lang: LpLanguage, name: PageName = 'home') {
+	const page = pageInfo(lang, name)
 	const url = landingOrigin + page.path
 	const image = `${landingOrigin}/brand/planet-library-share-${lang}.png`
 	const title = escapeHtml(page.title)
@@ -38,7 +40,7 @@ export function renderLanding(lang: LpLanguage) {
 	const imageAlt = escapeHtml(page.imageAlt)
 	const alternateLinks = landingLanguages.map(
 		language =>
-			`<link rel="alternate" hreflang="${language}" href="${landingOrigin + landingPages[language].path}" />`,
+			`<link rel="alternate" hreflang="${language}" href="${landingOrigin + pageInfo(language, name).path}" />`,
 	)
 	const schema = {
 		'@context': 'https://schema.org',
@@ -59,7 +61,7 @@ export function renderLanding(lang: LpLanguage) {
 				alternateName: 'Library',
 				url: `${landingOrigin}/`,
 				image: logo,
-				description: page.description,
+				description: pageInfo(lang).description,
 				applicationCategory: 'BusinessApplication',
 				applicationSubCategory: 'Knowledge management',
 				operatingSystem: 'Web',
@@ -83,7 +85,7 @@ export function renderLanding(lang: LpLanguage) {
 	}
 
 	return {
-		body: renderToString(<LP lang={lang} />),
+		body: renderToString(<LP lang={lang} page={name} />),
 		head: [
 			`<title>${title}</title>`,
 			`<meta name="description" content="${description}" />`,
@@ -91,11 +93,11 @@ export function renderLanding(lang: LpLanguage) {
 			'<meta name="theme-color" content="#ffffff" />',
 			`<link rel="canonical" href="${url}" />`,
 			...alternateLinks,
-			`<link rel="alternate" hreflang="x-default" href="${landingOrigin}/" />`,
+			`<link rel="alternate" hreflang="x-default" href="${landingOrigin + pageInfo('ja', name).path}" />`,
 			'<meta property="og:type" content="website" />',
 			`<meta property="og:site_name" content="${siteName}" />`,
 			`<meta property="og:locale" content="${page.locale}" />`,
-			`<meta property="og:locale:alternate" content="${landingPages[lang === 'ja' ? 'en' : 'ja'].locale}" />`,
+			`<meta property="og:locale:alternate" content="${pageInfo(lang === 'ja' ? 'en' : 'ja').locale}" />`,
 			`<meta property="og:title" content="${title}" />`,
 			`<meta property="og:description" content="${description}" />`,
 			`<meta property="og:url" content="${url}" />`,
@@ -114,19 +116,21 @@ export function renderLanding(lang: LpLanguage) {
 }
 
 export function renderSitemap() {
-	const alternates = [
-		...landingLanguages.map(
-			language =>
-				`    <xhtml:link rel="alternate" hreflang="${language}" href="${landingOrigin + landingPages[language].path}" />`,
-		),
-		`    <xhtml:link rel="alternate" hreflang="x-default" href="${landingOrigin}/" />`,
-	]
-	const urls = landingLanguages.flatMap(lang => [
-		'  <url>',
-		`    <loc>${landingOrigin + landingPages[lang].path}</loc>`,
-		...alternates,
-		'  </url>',
-	])
+	const urls = pageNames.flatMap(name => {
+		const alternates = [
+			...landingLanguages.map(
+				language =>
+					`    <xhtml:link rel="alternate" hreflang="${language}" href="${landingOrigin + pageInfo(language, name).path}" />`,
+			),
+			`    <xhtml:link rel="alternate" hreflang="x-default" href="${landingOrigin + pageInfo('ja', name).path}" />`,
+		]
+		return landingLanguages.flatMap(lang => [
+			'  <url>',
+			`    <loc>${landingOrigin + pageInfo(lang, name).path}</loc>`,
+			...alternates,
+			'  </url>',
+		])
+	})
 	return [
 		'<?xml version="1.0" encoding="UTF-8"?>',
 		'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
@@ -141,14 +145,18 @@ export function renderLlmsTxt() {
 	return [
 		`# ${siteName}`,
 		'',
-		`> ${landingPages.en.description}`,
+		`> ${pageInfo('en').description}`,
 		'',
-		landingPages.ja.description,
+		pageInfo('ja').description,
 		'',
 		'## Pages',
 		'',
-		`- [Planet Library (日本語)](${landingOrigin}/): ${landingPages.ja.title}`,
-		`- [Planet Library (English)](${landingOrigin}/en/): ${landingPages.en.title}`,
+		...pageNames.flatMap(name =>
+			landingLanguages.map(lang => {
+				const page = pageInfo(lang, name)
+				return `- [${page.title}](${landingOrigin + page.path})`
+			}),
+		),
 		'',
 		'## Docs',
 		'',
@@ -159,4 +167,4 @@ export function renderLlmsTxt() {
 	].join('\n')
 }
 
-export { landingLanguages, landingOrigin, landingPages }
+export { landingLanguages, landingOrigin, pageNames, pageInfo }

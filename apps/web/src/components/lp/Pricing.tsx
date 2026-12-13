@@ -1,182 +1,215 @@
-import type { LpLanguage } from '@/app/lp'
-import { Check } from 'lucide-react'
-import { SectionHeader } from './SectionHeader'
+import { ArrowRight, ArrowUpRight } from 'lucide-react'
+import { useState } from 'react'
+import { DetailIntro } from './DetailIntro'
+import { contactUrl } from './links'
+import { estimateRequests, requestRate } from './request-cost'
+import { type LpLanguage, pagePath } from './seo'
 
-type PlanKey = 'rc' | 'ru'
-
-type Plan = {
-	title: string
-	subtitle: string
-	highlight: string
-	bullets: string[]
-}
-
-type FooterItem = {
-	title: string
-	body: string
-}
-
-const planOrder: PlanKey[] = ['rc', 'ru']
-
-const copy: Record<
-	LpLanguage,
-	{
-		eyebrow: string
-		title: string
-		subtitle: string
-		plans: Record<PlanKey, Plan>
-		footers: FooterItem[]
-	}
-> = {
-	en: {
-		eyebrow: 'Pricing',
-		title: 'Scale knowledge without guessing the bill',
-		subtitle:
-			'Library lets you match billing to how teams consume and create knowledge. Start simple with request counts or dial into resource-based units.',
-		plans: {
-			rc: {
-				title: 'RC (Request Count)',
-				subtitle: 'Predictable usage-based billing for event-driven workloads.',
-				highlight: '2–10 JPY / RC',
-				bullets: [
-					'Straightforward budgeting with pay-per-request transparency.',
-					'Volume tiers adapt to traffic bursts and seasonal peaks.',
-					'No idle fees—pause services without paying for unused capacity.',
-				],
-			},
-			ru: {
-				title: 'RU (Request Unit)',
-				subtitle: 'Granular billing aligned to compute, storage, and AI usage.',
-				highlight: 'Metered by resource class',
-				bullets: [
-					'Metered resource classes let you optimize for latency or cost.',
-					'Audit tokens, embeddings, and transformations in one dashboard.',
-					'Enterprise guardrails with budget alerts and anomaly detection.',
-				],
-			},
-		},
-		footers: [
-			{
-				title: 'Launch with clarity',
-				body: 'Usage explorer and scenario simulator included.',
-			},
-			{
-				title: 'Enterprise ready',
-				body: 'SOC2, regional residency, custom invoicing.',
-			},
-			{
-				title: 'Open roadmap',
-				body: 'Open-source plans with transparent maintainer compensation.',
-			},
-		],
-	},
+const copy = {
 	ja: {
-		eyebrow: '料金',
-		title: '料金を予測しながらナレッジを拡張する',
-		subtitle:
-			'Library はチームの利用実態に合わせた課金モデルを選べます。まずはリクエスト数ベースで始め、必要に応じてリソース単位まで細かく制御できます。',
-		plans: {
-			rc: {
-				title: 'RC（Request Count）',
-				subtitle: 'イベントドリブンなワークロード向けのシンプルな従量課金。',
-				highlight: '1RC あたり 2〜10 円',
-				bullets: [
-					'リクエスト単位の明瞭な課金で予算管理を簡単にします。',
-					'ピークや季節要因に合わせてボリューム階層が自動調整されます。',
-					'アイドル時の費用はゼロ。停止すると余分なコストは発生しません。',
-				],
-			},
-			ru: {
-				title: 'RU（Request Unit）',
-				subtitle: '計算・ストレージ・AI 利用量に連動する細かな課金モデル。',
-				highlight: 'リソースクラス単位の従量制',
-				bullets: [
-					'リソースクラスごとのメーターでレイテンシーとコストを両立。',
-					'トークン・埋め込み・変換処理を一つのダッシュボードで監査。',
-					'異常検知と予算アラートでエンタープライズ要件に対応。',
-				],
-			},
-		},
-		footers: [
-			{
-				title: 'スムーズな立ち上げ',
-				body: '利用状況シミュレーターを同梱しています。',
-			},
-			{
-				title: 'エンタープライズ対応',
-				body: 'SOC2、リージョン指定、請求書払いに対応。',
-			},
-			{
-				title: 'オープンな開発',
-				body: 'OSS ロードマップとメンテナ補償を公開予定。',
-			},
+		title: '料金とお見積もり',
+		description:
+			'従量課金はベータ版です。リクエスト回数で計算するRCと、リソースの利用量で計算するRUがあります。',
+		rc: 'リクエスト数で試算',
+		ru: 'リソース別の料金',
+		contact: '見積もりの相談',
+		rcTitle: 'リクエスト数で計算する',
+		rcNote:
+			'検索やデータ取得など、月間のリクエスト数から試算できます。適用単価は利用規模に応じて変わります。',
+		volume: '月間リクエスト数',
+		presets: 'リクエスト数の例',
+		invalid: '0以上の整数を入力してください。',
+		tooLarge: '数値が大きすぎて試算できません。',
+		estimate: 'RCの月額目安',
+		formula: '月間リクエスト数 × 1 RCの単価',
+		note: '下限と上限の単価で計算した概算です。RUの費用は含みません。実際の単価や請求条件はお見積もり時にご確認ください。',
+		ruTitle: 'リソースごとに計算する',
+		ruNote:
+			'同じ回数のリクエストでも、扱うデータの大きさやAIの処理量で負荷が変わる場合に向いています。種類ごとの利用量と単価から見積もります。',
+		quote: '個別見積もり',
+		factors: [
+			[
+				'計算処理',
+				'データの形式変換や集計を、どのくらいの頻度と規模で行うか。',
+			],
+			[
+				'ストレージ',
+				'文書や添付ファイルをどれだけ保存し、毎月どのくらい増えるか。',
+			],
+			[
+				'AIの利用',
+				'検索用の埋め込みを作る文書量や、AIに入出力するトークン数。',
+			],
 		],
+		contactTitle: '見積もりに必要な情報',
+		contactNote:
+			'予定している使い方と、月間リクエスト数の目安をお知らせください。RUを検討中なら、わかる範囲でデータ量やAIの利用頻度もお伝えください。',
+		contactLink: '料金を相談する',
+		cases: '企業での活用を見る',
+	},
+	en: {
+		title: 'Usage-based pricing',
+		description:
+			'Estimate costs by request count (RC) or by the resources a workload uses (RU). Usage-based billing is in beta.',
+		rc: 'Request calculator',
+		ru: 'Resource pricing',
+		contact: 'Get a quote',
+		rcTitle: 'Pay per request',
+		rcNote:
+			'Use this estimate if you can forecast monthly requests, such as searches or reads. Rates vary with volume.',
+		volume: 'Requests per month',
+		presets: 'Example request counts',
+		invalid: 'Enter a whole number of zero or more.',
+		tooLarge: 'This number is too large to estimate.',
+		estimate: 'Estimated monthly RC cost',
+		formula: 'Monthly requests × price per RC',
+		note: 'This range uses the low and high RC rates. It excludes RU charges. Ask for a quote to confirm your rate and billing terms.',
+		ruTitle: 'Pay by resource',
+		ruNote:
+			'The same number of requests can take different amounts of work depending on data size and AI use. Estimates account for the volume and rate of each resource.',
+		quote: 'Custom quote',
+		factors: [
+			[
+				'Compute',
+				'How often you transform or aggregate data and the typical size of each job.',
+			],
+			[
+				'Storage',
+				'The size of saved documents and attachments and how much data you add per month.',
+			],
+			[
+				'AI usage',
+				'How much text you embed for search and how many input and output tokens your AI tools use.',
+			],
+		],
+		contactTitle: 'Request a quote',
+		contactNote:
+			'Tell us what you plan to do and roughly how many requests you expect each month. For RU pricing, include any estimates for storage and AI usage.',
+		contactLink: 'Contact us',
+		cases: 'Explore use cases',
 	},
 }
 
 export function Pricing({ lang }: { lang: LpLanguage }) {
 	const t = copy[lang]
-
+	const ja = lang === 'ja'
+	const [input, setInput] = useState('1,000')
+	const estimate = estimateRequests(input)
+	const result = 'error' in estimate ? null : estimate
+	const format = (n: number) => n.toLocaleString(ja ? 'ja-JP' : 'en-US')
+	const range = (min: number, max: number) => {
+		if (min === max) return ja ? `${format(min)}円` : `¥${format(min)}`
+		return ja
+			? `${format(min)}〜${format(max)}円`
+			: `¥${format(min)} – ¥${format(max)}`
+	}
+	const rate = range(requestRate.min, requestRate.max)
 	return (
-		<section
-			id='pricing'
-			className='scroll-mt-24 border-t border-slate-200 py-16 sm:py-20'
-		>
-			<SectionHeader
-				chapter='04'
-				eyebrow={t.eyebrow}
+		<div className='lp-detail' id='pricing'>
+			<DetailIntro
 				title={t.title}
-				lead={t.subtitle}
+				description={t.description}
+				jumps={(['rc', 'ru', 'contact'] as const).map(id => ({
+					id,
+					label: t[id],
+				}))}
 			/>
-
-			<div className='mt-12 grid gap-6 md:grid-cols-2'>
-				{planOrder.map(plan => {
-					const planCopy = t.plans[plan]
-					return (
-						<div
-							key={plan}
-							className='flex flex-col rounded-lg border border-slate-200 bg-white p-6 sm:p-8'
-						>
-							<p className='font-mono text-xs uppercase tracking-[0.2em] text-blue-700'>
-								{plan.toUpperCase()}
-							</p>
-							<h3 className='mt-3 text-lg font-semibold text-slate-900'>
-								{planCopy.title}
-							</h3>
-							<p className='mt-1.5 text-sm leading-relaxed text-slate-600'>
-								{planCopy.subtitle}
-							</p>
-							<p className='mt-5 font-display text-2xl text-slate-900'>
-								{planCopy.highlight}
-							</p>
-							<ul className='mt-6 space-y-3 border-t border-slate-200 pt-5'>
-								{planCopy.bullets.map(item => (
-									<li
-										key={item}
-										className='flex items-start gap-3 text-sm leading-relaxed text-slate-700'
-									>
-										<Check className='mt-0.5 h-4 w-4 shrink-0 text-emerald-600' />
-										{item}
-									</li>
-								))}
-							</ul>
-						</div>
-					)
-				})}
-			</div>
-
-			<div className='mt-8 grid gap-6 border-t border-slate-200 pt-6 sm:grid-cols-3'>
-				{t.footers.map(footer => (
-					<div key={footer.title}>
-						<p className='text-sm font-semibold text-slate-900'>
-							{footer.title}
+			<div className='lp-wrap'>
+				<section className='lp-rate' id='rc' aria-labelledby='rc-title'>
+					<div>
+						<p className='lp-kicker' lang='en'>
+							RC · Request Count
 						</p>
-						<p className='mt-1 text-sm leading-relaxed text-slate-600'>
-							{footer.body}
+						<h2 id='rc-title'>{t.rcTitle}</h2>
+						<p className='lp-rate-amount'>
+							{ja ? `1 RCあたり ${rate}` : `${rate} per RC`}
 						</p>
+						<p>{t.rcNote}</p>
 					</div>
-				))}
+					<div className='lp-calculator'>
+						<label htmlFor='lp-count'>{t.volume}</label>
+						<div className='lp-count'>
+							<input
+								id='lp-count'
+								type='text'
+								inputMode='numeric'
+								autoComplete='off'
+								value={input}
+								aria-invalid={!result}
+								aria-describedby={result ? 'lp-formula' : 'lp-count-error'}
+								onChange={e => setInput(e.target.value)}
+							/>
+							<span>RC</span>
+						</div>
+						{estimate.error && (
+							<p id='lp-count-error' role='alert'>
+								{t[estimate.error]}
+							</p>
+						)}
+						<fieldset className='lp-samples' aria-label={t.presets}>
+							{[1000, 10000, 100000].map(n => (
+								<button
+									type='button'
+									key={n}
+									aria-pressed={result?.requests === n}
+									onClick={() => setInput(format(n))}
+								>
+									{format(n)}
+								</button>
+							))}
+						</fieldset>
+						<div className='lp-amount'>
+							<p>{t.estimate}</p>
+							<output
+								htmlFor='lp-count'
+								aria-label={t.estimate}
+								aria-live='polite'
+								aria-atomic='true'
+							>
+								{result ? range(result.low, result.high) : '—'}
+							</output>
+							<p id='lp-formula'>
+								{result
+									? `${format(result.requests)} RC × ${rate} / RC`
+									: t.formula}
+							</p>
+						</div>
+						<p className='lp-fine-print'>{t.note}</p>
+					</div>
+				</section>
+				<section className='lp-rate' id='ru' aria-labelledby='ru-title'>
+					<div>
+						<p className='lp-kicker' lang='en'>
+							RU · Request Unit
+						</p>
+						<h2 id='ru-title'>{t.ruTitle}</h2>
+						<p className='lp-rate-amount'>{t.quote}</p>
+						<p>{t.ruNote}</p>
+					</div>
+					<dl className='lp-factors'>
+						{t.factors.map(([label, detail]) => (
+							<div key={label}>
+								<dt>{label}</dt>
+								<dd>{detail}</dd>
+							</div>
+						))}
+					</dl>
+				</section>
+				<section className='lp-quote' id='contact'>
+					<h2>{t.contactTitle}</h2>
+					<p>{t.contactNote}</p>
+					<div className='lp-cta-row'>
+						<a className='lp-btn lp-open' href={contactUrl}>
+							{t.contactLink}
+							<ArrowUpRight size={18} aria-hidden />
+						</a>
+						<a className='lp-link' href={pagePath(lang, 'use-cases')}>
+							{t.cases}
+							<ArrowRight size={17} aria-hidden />
+						</a>
+					</div>
+				</section>
 			</div>
-		</section>
+		</div>
 	)
 }

@@ -1,79 +1,180 @@
-import type { LpLanguage } from '@/app/lp'
-import { GitBranch, History, Network } from 'lucide-react'
-import { SectionHeader } from './SectionHeader'
+import { ArrowDown, ArrowRight, Map as MapIcon } from 'lucide-react'
+import { useState } from 'react'
+import { DistrictMap } from './DistrictMap'
+import { type View, icons, views } from './KnowledgeGlobe'
+import {
+	currentIndex,
+	district,
+	districtArea,
+	plans,
+	revisions,
+} from './district'
+import type { LpLanguage } from './seo'
 
 const copy = {
 	ja: {
-		eyebrow: '特徴',
-		title: '人とAIが共有する、構造化された世界モデル',
-		lead: '一つの数字にも、出典と有効な期間があります。Library では、事実のつながりと時間の流れを一緒に記録します。',
-		items: [
-			{
-				icon: Network,
-				title: '横にたどる',
-				body: '採用予算から月額費用の出典へ。数字を変えると、どの計算や条件に影響するかをたどれます。',
-			},
-			{
-				icon: History,
-				title: '時間をさかのぼる',
-				body: '出張規程と関連する申請書を一つの版にまとめます。改訂後も、出張した日に有効だった版を開けます。',
-			},
-			{
-				icon: GitBranch,
-				title: '未来を分岐させる',
-				body: '同じ版から「もし入社を2か月遅らせたら」を試算。元のデータを保ったまま、別の案と結果を比べられます。',
-			},
+		title: 'ひとつの街の、過去と未来。',
+		intro:
+			'100ヘクタールの架空の街で、緑地の変化をたどり、次の公園をつくる場所を比べてみましょう。',
+		connections: [
+			'知識をつなぐ',
+			'街の面積は地図から、緑地の面積は台帳から。2つの記録をつなぐと、街に占める緑地の割合がわかります。',
 		],
+		history: [
+			'時間をさかのぼる',
+			'年を選ぶと、地図と台帳が一緒に切り替わります。15年間で、どこに緑が増えたでしょうか。',
+		],
+		futures: [
+			'未来を分岐させる',
+			'2025年の記録を起点に、緑地を4 ha増やす案と8 ha増やす案を比べます。どちらを試しても元の地図は残ります。',
+		],
+		next: '2つの案を検証する',
+		share: '緑地率',
+		area: '緑地台帳',
+		city: '街の面積',
+		record: '土地利用図',
+		proposal: '計画案',
+		year: '記録年',
+		which: '計画案の選択',
+		data: '街の緑地の記録',
+		stage: '世界モデルの見方',
 	},
 	en: {
-		eyebrow: 'Features',
-		title: 'A shared model of the world for people and AI',
-		lead: 'Every number has a source and a period when it applies. Library keeps those connections and their history together.',
-		items: [
-			{
-				icon: Network,
-				title: 'Follow the connections',
-				body: 'Trace a hiring budget to the source of a monthly cost. See which calculations and checks depend on that figure.',
-			},
-			{
-				icon: History,
-				title: 'Go back in time',
-				body: 'Save a travel policy and its claim form in one revision. After an update, open the version that applied on the day of the trip.',
-			},
-			{
-				icon: GitBranch,
-				title: 'Try another future',
-				body: 'What if the new hires start two months later? Compare alternatives from the same version while keeping the original records intact.',
-			},
+		title: 'One town, many possible futures.',
+		intro:
+			'Follow the records of a fictional 100-hectare town from its first land survey through two proposals for new parks.',
+		connections: [
+			'Connect the records',
+			'Link the map to the parks register to see how much of the town is green and where the figures came from.',
 		],
+		history: [
+			'Revisit the past',
+			'Choose a year. The map and the register move together, so you can check a decision against the figures available then.',
+		],
+		futures: [
+			'Branch into the future',
+			'Test two plans for new parks, adding four or eight hectares. Both keep the original 2025 records intact.',
+		],
+		next: 'Check both plans',
+		share: 'Green space',
+		area: 'Parks register',
+		city: 'Town area',
+		record: 'Land use',
+		proposal: 'Proposal',
+		year: 'Record year',
+		which: 'Choose a plan',
+		data: 'Green space by year',
+		stage: 'Views of the world model',
 	},
 }
 
-export function Features({ lang }: { lang: LpLanguage }) {
+export function Features({
+	lang,
+	view,
+	onChoose,
+}: { lang: LpLanguage; view: View; onChoose: (v: View) => void }) {
 	const t = copy[lang]
+	const ja = lang === 'ja'
+	const [year, setYear] = useState(0)
+	const [plan, setPlan] = useState(1)
+	const model = district(
+		view === 'history' ? year : currentIndex,
+		view === 'futures' ? plans[plan] : undefined,
+	)
+	const date = (n: number) => n + (ja ? '年' : '')
 	return (
-		<section
-			id='features'
-			className='scroll-mt-24 border-t border-slate-200 py-16 sm:py-20'
-		>
-			<SectionHeader
-				chapter='01'
-				eyebrow={t.eyebrow}
-				title={t.title}
-				lead={t.lead}
-			/>
-			<div className='mt-10 grid gap-y-8 sm:grid-cols-3 sm:divide-x sm:divide-slate-200'>
-				{t.items.map(({ icon: Icon, title, body }) => (
-					<div key={title} className='sm:px-7 sm:first:pl-0 sm:last:pr-0'>
-						<Icon
-							className='h-6 w-6 text-blue-700'
-							strokeWidth={1.6}
-							aria-hidden
-						/>
-						<h3 className='mt-4 font-semibold text-slate-900'>{title}</h3>
-						<p className='mt-2 text-sm leading-7 text-slate-600'>{body}</p>
+		<section id='features' className='lp-model' aria-labelledby='model-title'>
+			<div className='lp-wrap'>
+				<div className='lp-section-head'>
+					<h2 id='model-title'>{t.title}</h2>
+					<p>{t.intro}</p>
+				</div>
+				<div className='lp-explorer'>
+					<div className='lp-views'>
+						<fieldset aria-label={t.stage}>
+							{views.map(key => {
+								const Icon = icons[key]
+								return (
+									<button
+										key={key}
+										type='button'
+										id={`model-${key}`}
+										aria-pressed={view === key}
+										aria-controls='lp-atlas'
+										onClick={() => onChoose(key)}
+									>
+										<Icon size={22} aria-hidden />
+										<span>{t[key][0]}</span>
+										<ArrowRight size={20} aria-hidden />
+									</button>
+								)
+							})}
+						</fieldset>
+						<p>{t[view][1]}</p>
+						<a className='lp-link' href='#challenges'>
+							{t.next}
+							<ArrowDown size={16} aria-hidden />
+						</a>
 					</div>
-				))}
+					<figure className='lp-atlas' id='lp-atlas' aria-label={t.data}>
+						<div className='lp-atlas-top' aria-live='polite' aria-atomic='true'>
+							<span>
+								<MapIcon size={18} aria-hidden />
+								{view === 'futures' ? t.proposal : t.record} &nbsp; / &nbsp;{' '}
+								{date(model.year)}
+							</span>
+							<span>
+								{t.share} <strong>{model.share}%</strong>
+							</span>
+						</div>
+						<DistrictMap model={model} />
+						{view === 'connections' ? (
+							<div className='lp-relation'>
+								<span>
+									{t.area}
+									<strong>{model.area} ha</strong>
+								</span>
+								<b>÷</b>
+								<span>
+									{t.city}
+									<strong>{districtArea} ha</strong>
+								</span>
+								<b>=</b>
+								<span>
+									{t.share}
+									<strong>{model.share}%</strong>
+								</span>
+							</div>
+						) : view === 'history' ? (
+							<fieldset className='lp-choices lp-years' aria-label={t.year}>
+								{revisions.map((revision, i) => (
+									<button
+										key={revision.year}
+										type='button'
+										aria-pressed={year === i}
+										onClick={() => setYear(i)}
+									>
+										{date(revision.year)}
+										<span>{district(i).area} ha</span>
+									</button>
+								))}
+							</fieldset>
+						) : (
+							<fieldset className='lp-choices' aria-label={t.which}>
+								{plans.map((p, i) => (
+									<button
+										key={p.id}
+										type='button'
+										aria-pressed={plan === i}
+										onClick={() => setPlan(i)}
+									>
+										{ja ? `${p.id}案` : `Plan ${p.id}`}　+{p.plots.length} ha
+									</button>
+								))}
+							</fieldset>
+						)}
+					</figure>
+				</div>
 			</div>
 		</section>
 	)

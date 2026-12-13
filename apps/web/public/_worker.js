@@ -1,7 +1,7 @@
 const publicHost = 'planet-library.txcloud.app'
+const landingPaths = new Set(['/', '/en/', '/pricing/', '/en/pricing/', '/use-cases/', '/en/use-cases/'])
 const indexablePaths = new Set([
-  '/',
-  '/en/',
+  ...landingPaths,
   '/sitemap.xml',
   '/llms.txt',
   '/favicon.ico',
@@ -41,9 +41,12 @@ export default {
     }
 
     const legacyLanguage = url.searchParams.get('lang')
-    if (path === '/en' || (path === '/' && (legacyLanguage === 'ja' || legacyLanguage === 'en'))) {
-      url.pathname = path === '/en' || legacyLanguage === 'en' ? '/en/' : '/'
-      url.searchParams.delete('lang')
+    const canonical = path.endsWith('/') ? path : path + '/'
+    const languageSwitch = legacyLanguage === 'ja' || legacyLanguage === 'en'
+    if (landingPaths.has(canonical) && (canonical !== path || languageSwitch)) {
+      const suffix = canonical.replace(/^\/en\//, '/')
+      url.pathname = languageSwitch ? (legacyLanguage === 'en' ? '/en' : '') + suffix : canonical
+      if (languageSwitch) url.searchParams.delete('lang')
       // Keep the redirect on the original host when a proxy fronts this deployment.
       return new Response(null, {
         status: 308,
