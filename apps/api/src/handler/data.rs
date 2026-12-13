@@ -35,18 +35,18 @@ use crate::handler::library_executor_extractor::{
     LibraryExecutor, LibraryExecutorKind,
 };
 use crate::handler::types::{
-    convert_property_value, AddDataRequest, DataPaginationQuery,
-    DataResponse, PropertyDataValue as PropertyDataValueResponse,
-    SearchDataQuery, UpdateDataRequest, UpsertDataRequest,
+    property_inputs, AddDataRequest, DataPaginationQuery, DataResponse,
+    PropertyDataValue as PropertyDataValueResponse, SearchDataQuery,
+    UpdateDataRequest, UpsertDataRequest,
 };
 use crate::sdk_auth::SdkAuthApp;
 use crate::usecase::library_client_url::data_url;
 use crate::usecase::markdown_composer::compose_markdown_with_ui_url;
 use crate::usecase::LibraryOrg;
 use crate::usecase::{
-    AddDataInputData, DeleteDataInputData, PropertyDataInputData,
-    SearchDataInputData, UpdateDataInputData, UpsertDataInputData,
-    ViewDataInputData, ViewDataListInputData,
+    AddDataInputData, DeleteDataInputData, SearchDataInputData,
+    UpdateDataInputData, UpsertDataInputData, ViewDataInputData,
+    ViewDataListInputData,
 };
 use database_manager::usecase::UpsertOutcome;
 use tachyon_sdk::auth::{ExecutorAction, MultiTenancyAction};
@@ -367,14 +367,7 @@ pub async fn add_data(
     Extension(library_app): Extension<Arc<LibraryApp>>,
     Json(payload): Json<AddDataRequest>,
 ) -> errors::Result<Json<DataResponse>> {
-    let property_data = payload
-        .property_data
-        .into_iter()
-        .map(|p| PropertyDataInputData {
-            property_id: p.property_id,
-            value: convert_property_value(p.value),
-        })
-        .collect();
+    let property_data = property_inputs(payload.property_data)?;
 
     let input = AddDataInputData {
         executor: &executor,
@@ -422,7 +415,8 @@ pub async fn add_data(
     responses(
         (status = 200, description = "Data updated", body = DataResponse),
         (status = 400, description = "Invalid request"),
-        (status = 404, description = "Data not found")
+        (status = 404, description = "Data not found"),
+        (status = 409, description = "The expected record version is stale")
     )
 )]
 #[axum::debug_handler]
@@ -433,14 +427,7 @@ pub async fn update_data(
     Extension(library_app): Extension<Arc<LibraryApp>>,
     Json(payload): Json<UpdateDataRequest>,
 ) -> errors::Result<Json<DataResponse>> {
-    let property_data = payload
-        .property_data
-        .into_iter()
-        .map(|p| PropertyDataInputData {
-            property_id: p.property_id,
-            value: convert_property_value(p.value),
-        })
-        .collect();
+    let property_data = property_inputs(payload.property_data)?;
 
     let input = UpdateDataInputData {
         executor: &executor,
@@ -449,8 +436,15 @@ pub async fn update_data(
         org_username: &org,
         repo_username: &repo,
         data_id: &data_id,
-        data_name: &payload.name,
-        property_data,
+        edit: crate::usecase::DataEdit::Patch {
+            name: &payload.name,
+            property_data,
+            expected_version: payload
+                .expected_record_version
+                .as_deref()
+                .map(crate::usecase::parse_record_version)
+                .transpose()?,
+        },
     };
 
     let (data, properties) = library_app.update_data.execute(input).await?;
@@ -517,14 +511,7 @@ pub async fn upsert_data(
     Extension(library_app): Extension<Arc<LibraryApp>>,
     Json(payload): Json<UpsertDataRequest>,
 ) -> errors::Result<(StatusCode, Json<DataResponse>)> {
-    let property_data = payload
-        .property_data
-        .into_iter()
-        .map(|p| PropertyDataInputData {
-            property_id: p.property_id,
-            value: convert_property_value(p.value),
-        })
-        .collect();
+    let property_data = property_inputs(payload.property_data)?;
 
     let input = UpsertDataInputData {
         executor: &executor,
@@ -579,7 +566,8 @@ pub async fn upsert_data(
     ),
     responses(
         (status = 204, description = "Data deleted"),
-        (status = 404, description = "Data not found")
+        (status = 404, description = "Data not found"),
+        (status = 409, description = "Other records still reference this record")
     )
 )]
 #[axum::debug_handler]

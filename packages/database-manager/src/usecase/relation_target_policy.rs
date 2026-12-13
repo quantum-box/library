@@ -59,10 +59,22 @@ impl RelationTargetValidationPort for RelationTargetPolicy {
             .require_database(self.database_repo.as_ref())
             .await?;
 
-        for target_data_id in target_data_ids {
-            target_scope
-                .require_data(self.data_repo.as_ref(), target_data_id)
+        for ids in target_data_ids.chunks(256) {
+            let rows = self
+                .data_repo
+                .find_by_ids(ids, target_database_id, tenant_id)
                 .await?;
+            let found = rows
+                .iter()
+                .filter(|row| {
+                    row.database_id() == target_database_id
+                        && row.tenant_id() == tenant_id
+                })
+                .map(|row| row.id())
+                .collect::<std::collections::HashSet<_>>();
+            if ids.iter().any(|id| !found.contains(id)) {
+                return Err(DatabaseScope::not_found());
+            }
         }
 
         Ok(())

@@ -12,10 +12,10 @@ use utoipa_redoc::{Redoc, Servable};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::handler::{
-    auth::*, data::*, data_search::*, docs::*, global_id_mapping::*,
-    image::*, ingredient_catalog::*, live::*, organization::*, property::*,
-    repo_backend::*, repository::*, share_link::*, source::*,
-    translation::*,
+    auth::*, branches::*, data::*, data_search::*, docs::*,
+    global_id_mapping::*, image::*, ingredient_catalog::*, live::*,
+    organization::*, property::*, record_context::*, repo_backend::*,
+    repository::*, share_link::*, source::*, translation::*,
 };
 
 // TODO: add English comment
@@ -40,6 +40,15 @@ use crate::handler::{
         describe_dataset,
         preview_dataset,
         view_data,
+        list_record_branches,
+        create_record_branch,
+        get_record_branch,
+        edit_record_branch,
+        review_record_branch,
+        list_record_relations,
+        list_record_versions,
+        view_record_version,
+        restore_record_version,
         view_data_markdown,
         workflow_document,
         view_data_list,
@@ -97,6 +106,27 @@ use crate::handler::{
         crate::handler::types::SearchRepoQuery,
         crate::handler::types::DataListResponse,
         crate::handler::types::DataResponse,
+        crate::usecase::branches::CreateBranchRequest,
+        crate::usecase::branches::BranchFieldInput,
+        crate::usecase::branches::ConflictChoice,
+        crate::usecase::branches::BranchEdit,
+        crate::usecase::branches::BranchRecordRequest,
+        crate::usecase::branches::ProposalAction,
+        crate::usecase::branches::BranchActionRequest,
+        crate::usecase::branches::BranchSummary,
+        crate::usecase::branches::BranchPage,
+        crate::usecase::branches::BranchReviewItem,
+        crate::usecase::branches::BranchField,
+        crate::usecase::branches::BranchRecordDetail,
+        crate::usecase::branches::BranchDetail,
+        crate::usecase::record_context::Relations,
+        crate::usecase::record_context::RecordLink,
+        crate::usecase::record_context::ProposalLink,
+        RecordVersionHeader,
+        RecordVersions,
+        RecordVersionDetail,
+        VersionProperty,
+        RestoreVersionRequest,
         crate::handler::types::ParquetResponse,
         crate::handler::types::AddDataRequest,
         crate::handler::types::UpdateDataRequest,
@@ -179,6 +209,14 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(describe_dataset))
         .routes(routes!(preview_dataset))
         .routes(routes!(view_data))
+        .routes(routes!(list_record_branches, create_record_branch))
+        .routes(routes!(get_record_branch))
+        .routes(routes!(edit_record_branch))
+        .routes(routes!(review_record_branch))
+        .routes(routes!(list_record_relations))
+        .routes(routes!(list_record_versions))
+        .routes(routes!(view_record_version))
+        .routes(routes!(restore_record_version))
         .routes(routes!(view_data_markdown))
         .routes(routes!(workflow_document))
         .routes(routes!(view_data_list))

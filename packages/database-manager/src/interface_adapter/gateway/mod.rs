@@ -1,3 +1,5 @@
+mod branch_merge;
+mod branches;
 mod data_query_service;
 pub mod data_repository;
 pub mod database_repository;
@@ -5,6 +7,8 @@ mod index_definition_repository;
 pub mod property_repository;
 mod property_value_backfill;
 mod property_value_storage;
+mod record_context;
+mod record_history;
 mod record_mutation_uow;
 #[cfg(test)]
 mod record_mutation_uow_create_tests;

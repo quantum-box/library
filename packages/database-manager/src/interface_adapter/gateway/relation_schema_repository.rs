@@ -532,9 +532,19 @@ async fn replace_property(
 }
 
 async fn delete_property(
+    repository: &PropertyRepositoryImpl,
     transaction: &mut Transaction<'_, MySql>,
     definition: &PropertyDefinition,
 ) -> errors::Result<()> {
+    repository
+        .records()
+        .archive_before_schema_change(
+            transaction,
+            definition.tenant_id(),
+            definition.database_id(),
+            None,
+        )
+        .await?;
     let field_num = definition.property_num();
     // Same contract as the plain Property delete: every Record of the
     // Database loses this value, so every Record advances its version once
@@ -687,10 +697,10 @@ async fn delete_relation_schema(
         ));
     }
     if let Some(inverse) = owned_inverse.as_ref() {
-        delete_property(&mut transaction, inverse).await?;
+        delete_property(repository, &mut transaction, inverse).await?;
     }
     let source_projection = source_property.to_property()?;
-    delete_property(&mut transaction, &source_property).await?;
+    delete_property(repository, &mut transaction, &source_property).await?;
     transaction.commit().await?;
     Ok(Some((definition, source_projection)))
 }
@@ -790,7 +800,7 @@ impl RelationSchemaMutationPort for PropertyRepositoryImpl {
         .await?;
         if let InversePropertyMutation::Delete(inverse) = &inverse_mutation
         {
-            delete_property(&mut transaction, inverse).await?;
+            delete_property(self, &mut transaction, inverse).await?;
         }
         transaction.commit().await?;
         Ok(definition)

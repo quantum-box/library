@@ -974,8 +974,15 @@ impl LibraryMutation {
                 org_username: &input.org_username,
                 repo_username: &input.repo_username,
                 data_id: &input.data_id,
-                data_name: &input.data_name,
-                property_data: input.property_data.clone(),
+                edit: usecase::DataEdit::Patch {
+                    name: &input.data_name,
+                    property_data: input.property_data,
+                    expected_version: input
+                        .expected_record_version
+                        .as_deref()
+                        .map(usecase::parse_record_version)
+                        .transpose()?,
+                },
             })
             .await?
             .0;
@@ -2914,6 +2921,8 @@ pub struct UpdateDataInputData {
     pub data_id: String,
     pub data_name: String,
     pub property_data: Vec<usecase::PropertyDataInputData>,
+    /// Only commit if the record is still at this decimal revision.
+    pub expected_record_version: Option<String>,
 }
 
 #[derive(Debug, Clone, InputObject)]

@@ -2037,10 +2037,12 @@ impl DataRepositoryImpl {
         Ok(())
     }
 
-    async fn load_locked_canonical_values(
+    pub(super) async fn load_locked_canonical_values(
         &self,
         transaction: &mut Transaction<'_, MySql>,
-        command: &DecideRecordPatchCommand,
+        tenant_id: &str,
+        database_id: &str,
+        data_id: &str,
     ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
         if !self.property_value_mode.reads_or_shadows_canonical() {
             return Ok(HashMap::new());
@@ -2055,9 +2057,9 @@ impl DataRepositoryImpl {
             FOR UPDATE
             "#,
         )
-        .bind(command.tenant_id().to_string())
-        .bind(command.database_id().to_string())
-        .bind(command.data_id().to_string())
+        .bind(tenant_id)
+        .bind(database_id)
+        .bind(data_id)
         .fetch_all(&mut **transaction)
         .await?;
         Ok(rows
@@ -2068,7 +2070,7 @@ impl DataRepositoryImpl {
             .collect())
     }
 
-    fn encoded_snapshot_value(
+    pub(super) fn encoded_snapshot_value(
         &self,
         fields: &[FieldRow],
         property_data: &PropertyData,
@@ -2788,6 +2790,22 @@ impl VersionedRecordMutationUnitOfWork for DataRepositoryImpl {
         &self,
         command: &DecideRecordPatchCommand,
     ) -> errors::Result<RecordMutationDecision> {
+        self.decide_patch_in_transaction(
+            self.db.pool().begin().await?,
+            command,
+        )
+        .await
+    }
+}
+
+impl DataRepositoryImpl {
+    // An atomic multi-record merge passes a savepoint here so the same
+    // idempotency journal and outbox are part of the outer commit.
+    pub(super) async fn decide_patch_in_transaction(
+        &self,
+        mut transaction: Transaction<'_, MySql>,
+        command: &DecideRecordPatchCommand,
+    ) -> errors::Result<RecordMutationDecision> {
         if self.relation_edge_mode.writes_edges()
             && !self.property_value_mode.writes_canonical()
         {
@@ -2795,7 +2813,6 @@ impl VersionedRecordMutationUnitOfWork for DataRepositoryImpl {
                 "RelationEdge dual-write requires canonical PropertyValue dual-write",
             ));
         }
-        let mut transaction = self.db.pool().begin().await?;
         let operation = OperationRequest::patch(command);
         match Self::claim_operation(&mut transaction, &operation).await? {
             OperationClaim::Replay(decision) => {
@@ -3002,7 +3019,12 @@ impl VersionedRecordMutationUnitOfWork for DataRepositoryImpl {
             .await;
         };
         let canonical = self
-            .load_locked_canonical_values(&mut transaction, command)
+            .load_locked_canonical_values(
+                &mut transaction,
+                &row.tenant_id,
+                &row.object_id,
+                &row.id,
+            )
             .await?;
         let current = hydrate_data_row(
             row,
@@ -3208,6 +3230,8 @@ impl VersionedRecordMutationUnitOfWork for DataRepositoryImpl {
             }
         }
 
+        self.archive_current(&mut transaction, &current, &fields)
+            .await?;
         let mut updated = current.clone();
         let name_delta =
             command.patch().name().as_ref().map(|name| RecordNameDelta {
@@ -3540,6 +3564,20 @@ impl VersionedRecordDeletionUnitOfWork for DataRepositoryImpl {
 
         let occurred_at = Utc::now();
         for update in &source_updates {
+            let fields = schema
+                .fields_by_database
+                .get(update.source.database_id().as_str())
+                .ok_or_else(|| {
+                    errors::Error::internal_server_error(
+                        "missing Nullify source schema",
+                    )
+                })?;
+            let row = sqlx::query_as::<_, DataRow>(
+                "SELECT * FROM data WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE"
+            ).bind(command.tenant_id().as_str()).bind(update.source.database_id().as_str())
+                .bind(update.source.data_id().as_str()).fetch_one(&mut *transaction).await?;
+            self.archive_locked_row(&mut transaction, row, fields)
+                .await?;
             for rewrite in &update.rewrites {
                 Self::persist_source_relation_rewrite(
                     &mut transaction,

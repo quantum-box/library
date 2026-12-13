@@ -16,7 +16,7 @@ use crate::usecase::{
 };
 use database_manager::domain::{
     DateFormat, Property as DomainProperty, PropertyType, TimeFormat,
-    TypeDate, TypeId,
+    TypeDate, TypeId, TypeRelation,
 };
 
 fn property_type_from_request(
@@ -35,6 +35,12 @@ fn property_type_from_request(
     if payload.property_type != "id" && payload.auto_generate.is_some() {
         return Err(errors::Error::invalid(
             "auto_generate is only valid for an Id property",
+        ));
+    }
+    if payload.property_type != "relation" && payload.database_id.is_some()
+    {
+        return Err(errors::Error::invalid(
+            "database_id is only valid for a Relation property",
         ));
     }
     if payload.property_type != "date"
@@ -67,7 +73,21 @@ fn property_type_from_request(
         "integer" => Ok(PropertyType::Integer),
         "html" => Ok(PropertyType::Html),
         "markdown" => Ok(PropertyType::Markdown),
-        "relation" => Ok(PropertyType::Relation(Default::default())),
+        "relation" => {
+            let database_id = payload
+                .database_id
+                .as_deref()
+                .ok_or_else(|| {
+                    errors::Error::invalid(
+                        "database_id is required for a Relation property",
+                    )
+                })?
+                .parse()
+                .map_err(|_| {
+                    errors::Error::invalid("invalid database_id")
+                })?;
+            Ok(PropertyType::Relation(TypeRelation::new(database_id)))
+        }
         "select" => Ok(PropertyType::Select(Default::default())),
         "multi_select" => Ok(PropertyType::MultiSelect(Default::default())),
         "id" => Ok(PropertyType::Id(TypeId::new(
@@ -179,9 +199,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rest_relation_requires_an_explicit_database_id() {
+        let mut request: AddPropertyRequest = serde_json::from_value(
+            serde_json::json!({"name":"owner", "property_type":"relation"}),
+        )
+        .unwrap();
+        assert!(property_type_from_request(&request).is_err());
+        let target = database_manager::domain::DatabaseId::default();
+        request.database_id = Some(target.to_string());
+        assert!(matches!(property_type_from_request(&request).unwrap(),
+            AddPropertyType::Defined(PropertyType::Relation(r)) if r.database_id == target && !r.parent
+        ));
+        request.property_type = "parent".into();
+        assert!(property_type_from_request(&request).is_err());
+    }
+
+    #[test]
     fn rest_parent_property_derives_its_target_from_the_repository() {
         let property_type =
             property_type_from_request(&AddPropertyRequest {
+                database_id: None,
                 config: None,
                 name: "parent".to_string(),
                 display_name: None,
@@ -194,7 +231,7 @@ mod tests {
             .unwrap();
         assert!(matches!(property_type, AddPropertyType::Parent));
         assert!(matches!(
-            crate::handler::types::convert_property_value(serde_json::json!({"relation": []})),
+            crate::handler::types::convert_property_value(serde_json::json!({"relation": []})).unwrap(),
             crate::usecase::PropertyDataValueInputData::Relation(ids) if ids.is_empty()
         ));
     }
@@ -203,6 +240,7 @@ mod tests {
     fn rest_id_property_preserves_auto_generate() {
         let property_type =
             property_type_from_request(&AddPropertyRequest {
+                database_id: None,
                 config: None,
                 name: "id".to_string(),
                 display_name: None,
@@ -225,6 +263,7 @@ mod tests {
     #[test]
     fn rest_id_property_requires_auto_generate() {
         let error = property_type_from_request(&AddPropertyRequest {
+            database_id: None,
             config: None,
             name: "id".to_string(),
             display_name: None,
@@ -247,6 +286,7 @@ mod tests {
     fn rest_date_property_is_accepted() {
         let property_type =
             property_type_from_request(&AddPropertyRequest {
+                database_id: None,
                 config: None,
                 name: "published".to_string(),
                 display_name: None,
@@ -267,6 +307,7 @@ mod tests {
     #[test]
     fn rest_non_id_property_rejects_auto_generate() {
         let error = property_type_from_request(&AddPropertyRequest {
+            database_id: None,
             config: None,
             name: "title".to_string(),
             display_name: None,

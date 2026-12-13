@@ -125,6 +125,14 @@ impl UpsertDataInputPort for UpsertData {
                 })
             })
             .collect::<errors::Result<Vec<_>>>()?;
+        super::record_context::authorize_links(
+            self.get_repo_by_username.as_ref(),
+            self.auth.as_ref(),
+            (input.executor, input.multi_tenancy),
+            &properties,
+            &property_data,
+        )
+        .await?;
 
         let (data, outcome) = self
             .database

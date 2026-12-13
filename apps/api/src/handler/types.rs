@@ -17,6 +17,9 @@ pub struct OrganizationResponse {
 pub struct RepoResponse {
     #[serde(default)]
     pub backend_kind: crate::domain::RepoBackendKind,
+    /// Stable Database IDs, in the same order as GraphQL Repo.databases.
+    #[serde(default)]
+    pub databases: Vec<String>,
     pub id: String,
     pub name: String,
     pub username: String,
@@ -25,6 +28,33 @@ pub struct RepoResponse {
     pub organization_id: String,
     pub org_username: String,
     pub public_docs_navigation_property_id: Option<String>,
+}
+
+impl From<&crate::domain::Repo> for RepoResponse {
+    fn from(repo: &crate::domain::Repo) -> Self {
+        Self {
+            backend_kind: repo.backend().kind(),
+            databases: repo
+                .databases()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            id: repo.id().to_string(),
+            name: repo.name().to_string(),
+            username: repo.username().to_string(),
+            description: repo
+                .description()
+                .as_ref()
+                .map(ToString::to_string),
+            is_public: *repo.is_public(),
+            organization_id: repo.organization_id().to_string(),
+            org_username: repo.org_username().to_string(),
+            public_docs_navigation_property_id: repo
+                .public_docs_navigation_property_id()
+                .as_ref()
+                .map(ToString::to_string),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -299,6 +329,9 @@ pub struct PropertyDataRequest {
 pub struct UpdateDataRequest {
     pub name: String,
     pub property_data: Vec<PropertyDataRequest>,
+    /// Only commit if the record is still at this decimal revision.
+    #[serde(default, alias = "expectedRecordVersion")]
+    pub expected_record_version: Option<String>,
 }
 
 /// Body of a create-or-update at a caller-supplied record id.
@@ -318,6 +351,9 @@ pub struct UpsertDataRequest {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AddPropertyRequest {
+    /// Required for relation. Use the target Repo's first Database ID.
+    #[serde(default, alias = "databaseId")]
+    pub database_id: Option<String>,
     /// Versioned kernel configuration for numeric and computed property types.
     #[serde(default)]
     pub config: Option<serde_json::Value>,
@@ -433,56 +469,64 @@ pub struct DataPaginationQuery {
     pub include_body: bool,
 }
 
-// TODO: add English comment
-use crate::usecase::PropertyDataValueInputData;
+use crate::usecase::{PropertyDataInputData, PropertyDataValueInputData};
+
+pub(super) fn property_inputs(
+    fields: Vec<PropertyDataRequest>,
+) -> errors::Result<Vec<PropertyDataInputData>> {
+    fields
+        .into_iter()
+        .map(|field| {
+            Ok(PropertyDataInputData {
+                property_id: field.property_id,
+                value: convert_property_value(field.value)?,
+            })
+        })
+        .collect()
+}
 
 pub fn convert_property_value(
     value: serde_json::Value,
-) -> PropertyDataValueInputData {
-    match value {
-        serde_json::Value::String(s) => {
-            PropertyDataValueInputData::String(s)
-        }
-        serde_json::Value::Number(n) => {
-            PropertyDataValueInputData::Integer(n.to_string())
-        }
-        serde_json::Value::Bool(flag) => {
-            PropertyDataValueInputData::Boolean(flag)
-        }
-        serde_json::Value::Array(arr) => {
-            if let Some(first) = arr.first() {
-                if first.is_string() {
-                    // TODO: add English comment
-                    PropertyDataValueInputData::MultiSelect(
-                        arr.into_iter()
-                            .filter_map(|v| {
-                                v.as_str().map(|s| s.to_string())
-                            })
-                            .collect(),
-                    )
-                } else {
-                    // TODO: add English comment
-                    PropertyDataValueInputData::Relation(
-                        arr.into_iter()
-                            .filter_map(|v| {
-                                v.as_str().map(|s| s.to_string())
-                            })
-                            .collect(),
-                    )
+) -> errors::Result<PropertyDataValueInputData> {
+    use PropertyDataValueInputData as Input;
+    Ok(match value {
+        serde_json::Value::String(s) => Input::String(s),
+        serde_json::Value::Number(n) => Input::Integer(n.to_string()),
+        serde_json::Value::Bool(flag) => Input::Boolean(flag),
+        // Never discard malformed members. In particular, a bare array
+        // containing objects must not turn into a request to clear links.
+        values @ serde_json::Value::Array(_) => Input::MultiSelect(
+            serde_json::from_value(values)
+                .map_err(errors::Error::invalid)?,
+        ),
+        serde_json::Value::Object(mut obj) => {
+            if let Some(value) = obj.remove("relation") {
+                if !obj.is_empty() {
+                    return Err(errors::Error::invalid(
+                        "ambiguous Relation input",
+                    ));
                 }
-            } else {
-                PropertyDataValueInputData::MultiSelect(vec![])
+                let ids = serde_json::from_value(value).map_err(|_| {
+                    errors::Error::invalid(
+                        "relation must be an array of record IDs",
+                    )
+                })?;
+                return Ok(Input::Relation(ids));
             }
-        }
-        serde_json::Value::Object(obj) => {
+            if let Some(value) = obj.remove("location") {
+                let point: Location = serde_json::from_value(value)
+                    .map_err(errors::Error::invalid)?;
+                return Ok(Input::Location(Location::new(
+                    point.latitude(),
+                    point.longitude(),
+                )?));
+            }
             if let Some(value) = obj.get("decimal").and_then(|v| v.as_str())
             {
-                return PropertyDataValueInputData::Decimal(value.into());
+                return Ok(Input::Decimal(value.into()));
             }
             if let Some(value) = obj.get("quantity") {
-                return PropertyDataValueInputData::Quantity(
-                    value.to_string(),
-                );
+                return Ok(Input::Quantity(value.to_string()));
             }
             // Checked before the `html` fallback below, which stringifies
             // any unrecognized object and would otherwise silently swallow
@@ -492,15 +536,15 @@ pub fn convert_property_value(
                 .or_else(|| obj.get("rich_text"))
                 .and_then(|value| value.as_str())
             {
-                PropertyDataValueInputData::RichText(rich_text.to_string())
+                Input::RichText(rich_text.to_string())
             } else if let Some(markdown) =
                 obj.get("markdown").and_then(|value| value.as_str())
             {
-                PropertyDataValueInputData::Markdown(markdown.to_string())
+                Input::Markdown(markdown.to_string())
             } else if let Some(html) =
                 obj.get("html").and_then(|value| value.as_str())
             {
-                PropertyDataValueInputData::Html(html.to_string())
+                Input::Html(html.to_string())
             } else if let Some(option_id) = obj
                 .get("optionId")
                 .or_else(|| obj.get("option_id"))
@@ -515,23 +559,14 @@ pub fn convert_property_value(
                 // strings. Select has no such free slot, so it is tagged like
                 // the rich text family. Must stay above the `html` fallback
                 // below, which stringifies any unrecognized object.
-                PropertyDataValueInputData::Select(option_id.to_string())
-            } else if let Some(ids) =
-                obj.get("relation").and_then(|value| {
-                    serde_json::from_value::<Vec<String>>(value.clone())
-                        .ok()
-                })
-            {
-                PropertyDataValueInputData::Relation(ids)
+                Input::Select(option_id.to_string())
             } else {
                 // TODO: add English comment
-                PropertyDataValueInputData::Html(
-                    serde_json::to_string(&obj).unwrap_or_default(),
-                )
+                Input::Html(serde_json::to_string(&obj).unwrap_or_default())
             }
         }
-        _ => PropertyDataValueInputData::String("".to_string()),
-    }
+        _ => Input::String("".to_string()),
+    })
 }
 
 impl From<database_manager::domain::PropertyDataValue>
@@ -606,7 +641,8 @@ mod tests {
 
     #[test]
     fn tagged_option_id_becomes_a_select() {
-        let value = convert_property_value(json!({ "optionId": "opt-1" }));
+        let value =
+            convert_property_value(json!({ "optionId": "opt-1" })).unwrap();
         assert!(matches!(
             value,
             PropertyDataValueInputData::Select(ref id) if id == "opt-1"
@@ -619,7 +655,7 @@ mod tests {
             json!({ "option_id": "opt-1" }),
             json!({ "select": "opt-1" }),
         ] {
-            let value = convert_property_value(body);
+            let value = convert_property_value(body).unwrap();
             assert!(matches!(
                 value,
                 PropertyDataValueInputData::Select(ref id) if id == "opt-1"
@@ -631,7 +667,8 @@ mod tests {
     /// `Select` rather than falling through to the stringify-as-Html arm.
     #[test]
     fn an_empty_option_id_still_reaches_the_select_arm() {
-        let value = convert_property_value(json!({ "optionId": "" }));
+        let value =
+            convert_property_value(json!({ "optionId": "" })).unwrap();
         assert!(matches!(
             value,
             PropertyDataValueInputData::Select(ref id) if id.is_empty()
@@ -643,7 +680,8 @@ mod tests {
     /// would be accepted by the handler and then rejected against the Property.
     #[test]
     fn an_unknown_object_still_falls_back_to_html() {
-        let value = convert_property_value(json!({ "somethingElse": "x" }));
+        let value = convert_property_value(json!({ "somethingElse": "x" }))
+            .unwrap();
         assert!(matches!(value, PropertyDataValueInputData::Html(_)));
     }
 
@@ -652,13 +690,26 @@ mod tests {
     #[test]
     fn select_tagging_leaves_the_untagged_encodings_alone() {
         assert!(matches!(
-            convert_property_value(json!("opt-1")),
+            convert_property_value(json!("opt-1")).unwrap(),
             PropertyDataValueInputData::String(_)
         ));
         assert!(matches!(
-            convert_property_value(json!(["opt-1", "opt-2"])),
+            convert_property_value(json!(["opt-1", "opt-2"])).unwrap(),
             PropertyDataValueInputData::MultiSelect(_)
         ));
+    }
+
+    #[test]
+    fn malformed_values_never_turn_into_a_partial_write_or_empty_links() {
+        for value in [
+            json!([{"id":"data_1"}]),
+            json!(["option", 12]),
+            json!({"relation": ["data_1", null]}),
+            json!({"relation": [], "html": "text"}),
+            json!({"location": {"latitude": 91.0, "longitude": 0.0}}),
+        ] {
+            assert!(convert_property_value(value).is_err());
+        }
     }
 
     fn document(text: &str) -> database_manager::domain::PropertyDataValue {

@@ -66,6 +66,8 @@ pub struct CreateRecordCommand {
 pub struct PatchRecordCommand {
     pub record: Data,
     pub changes: Vec<PropertyValueChange>,
+    /// An explicit client precondition, independent of the caller's read.
+    pub expected_version: Option<RecordVersion>,
 }
 
 #[async_trait::async_trait]

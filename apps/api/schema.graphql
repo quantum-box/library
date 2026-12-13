@@ -2570,6 +2570,10 @@ input UpdateDataInputData {
 	dataId: String!
 	dataName: String!
 	propertyData: [PropertyDataInputData!]!
+	"""
+	Only commit if the record is still at this decimal revision.
+	"""
+	expectedRecordVersion: String
 }
 
 """

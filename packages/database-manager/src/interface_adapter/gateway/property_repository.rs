@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Debug)]
 pub struct PropertyRepositoryImpl {
     pub db: Arc<Db>,
+    pub value_mode: crate::property_value_rollout::PropertyValueStorageMode,
     pub definition_mode:
         crate::property_definition_rollout::PropertyDefinitionStorageMode,
 }
@@ -16,10 +17,31 @@ impl PropertyRepositoryImpl {
         db: Arc<Db>,
         definition_mode: crate::property_definition_rollout::PropertyDefinitionStorageMode,
     ) -> Arc<Self> {
+        Self::new_with_storage_modes(
+            db,
+            Default::default(),
+            definition_mode,
+        )
+    }
+
+    pub fn new_with_storage_modes(
+        db: Arc<Db>,
+        value_mode: crate::property_value_rollout::PropertyValueStorageMode,
+        definition_mode: crate::property_definition_rollout::PropertyDefinitionStorageMode,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
+            value_mode,
             definition_mode,
         })
+    }
+
+    pub(super) fn records(&self) -> Arc<DataRepositoryImpl> {
+        DataRepositoryImpl::new_with_storage_modes(
+            self.db.clone(),
+            self.value_mode,
+            self.definition_mode,
+        )
     }
 }
 
@@ -485,6 +507,14 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         // event is emitted: this is a schema mutation, not a Record patch.
         // A record already at u64::MAX makes the unsigned column reject the
         // statement, so the delete rolls back instead of wrapping a version.
+        self.records()
+            .archive_before_schema_change(
+                &mut transaction,
+                tenant_id,
+                database_id,
+                None,
+            )
+            .await?;
         sqlx::query(&format!(
             "UPDATE data SET value{field_num} = NULL, \
              record_version = record_version + 1 \

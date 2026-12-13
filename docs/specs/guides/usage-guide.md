@@ -102,6 +102,10 @@
   - params: `org`, `repo`, `data_id`
 - `GET /v1beta/repos/{org}/{repo}/data/{data_id}/md`
   - response: `text/markdown`
+- `GET /v1beta/repos/{org}/{repo}/data/{data_id}/relations` で閲覧できる参照元と参照先を一覧にする。
+- `GET /v1beta/repos/{org}/{repo}/data/{data_id}/versions` で現在の版と過去の版を取得する。
+- `GET /v1beta/repos/{org}/{repo}/data/{data_id}/versions/{version}` で現在との差分を取得する。
+- `POST /v1beta/repos/{org}/{repo}/data/{data_id}/versions/{version}/restore` に比較時の `expectedRecordVersion` を指定し、新しい版として復元する。
 - `GET /v1beta/repos/{org}/{repo}/data-list`
   - query: `offset`, `limit`（`value_object::Queries`）
   - response: `DataListResponse`
@@ -111,13 +115,13 @@
 - `POST /v1beta/repos/{org}/{repo}/data`
   - body: `AddDataRequest`
   - response: `DataResponse`
-  - statuses: `201`, `400`, `404`
+  - 作成に成功すると初版の `recordVersion` は文字列の `"1"` になる。現行サーバーの成功応答は200。
 - `PUT /v1beta/repos/{org}/{repo}/data/{data_id}`
   - body: `UpdateDataRequest`
   - response: `DataResponse`
-  - statuses: `200`, `400`, `404`
+  - `expected_record_version` に読み込んだ版を指定すると、ほかの人の更新が先に保存された場合に409を返す。
 - `DELETE /v1beta/repos/{org}/{repo}/data/{data_id}`
-  - response: `204`
+  - 成功時は204。ほかのレコードの通常の Relation 列から参照されている場合は409。
 - `GET /v1beta/repos/{org}/{repo}/data/parquet`
   - response: `ParquetResponse{presigned_url}`
   - statuses: `200`, `404`
@@ -130,7 +134,7 @@
 - `POST /v1beta/repos/{org}/{repo}/properties`
   - body: `AddPropertyRequest`
   - response: `PropertyResponse`
-  - statuses: `201`, `400`, `404`
+  - `property_type` が `relation` のときは `database_id` に参照先 Repo の `databases[0]` を指定する。[列の追加と値の書き方](../apis/rest-api.md#45-property--source)を参照。
   - notes: `html` は廃止警告を付与
 - `GET /v1beta/repos/{org}/{repo}/properties/{property_id}`
   - response: `PropertyResponse`
@@ -305,7 +309,7 @@
 - `complete_github_install(installation_id, integration_id)`
 - `trigger_sync(input)`
 
-## 6. エンドユーザー向け（公開データ利用）
+## 6. 公開データの閲覧とレコードの編集
 
 - 公開データの閲覧はトークン不要。`is_public=true` になっているリポジトリのみに適用。
 - private repo の `/docs` 閲覧は通常の repo/data 権限を持つ認証済みユーザーまたは service account のみ許可される。
@@ -318,6 +322,41 @@
 - `md` エンドポイントは YAML frontmatter と本文を返す。frontmatter には `id` / `title` と本文以外のプロパティが含まれる。
 - URL の canonical key は `data_id`。`slug` は property として frontmatter や一覧検証に使えるが、routing key にはしない。
 - 非公開参照は 403 もしくはポリシー由来の拒否で見えなくなるので、表示確認時は該当 repo の公開フラグと tenant ポリシーを最初に確認する。
+
+### 6.1 記事と確認者を結び付ける
+
+Library で、同じ組織の Database リポジトリ「記事」と「人物」を使う。人物ごとにレコードを1件作り、連絡先や所属はそこにまとめる。担当者が異動したとき、人物の所属を1か所で更新できる。
+
+1. 「記事」の表で「プロパティを追加」を開く。キーを `reviewer`、表示名を「確認者」、型を「リレーション」にする。
+2. 「関連先リポジトリ」で「人物」を選んで列を追加する。記事の「確認者」セルで対象の人物を選ぶ。執筆者も必要なときは、同じ「人物」に向けて別の列を追加する。
+3. 記事の「関連レコード」を開き、「参照先」から確認者の人物レコードへ移動する。人物側の「関連レコード」には「参照元」として担当記事が並ぶ。権限のあるレコードだけが表示される。
+
+担当者を決めるだけなら、この2つのリポジトリで足りる。複数の人が何度も確認する場合は「確認」を追加し、1回の確認につき1件のレコードを作る。
+
+| リポジトリ | 1件の単位 | 保存する情報 |
+| --- | --- | --- |
+| 人物 | 1人 | 氏名、所属、連絡先 |
+| 記事 | 1本 | タイトル、本文、公開日、現在の担当者から「人物」へのリンク |
+| 確認 | 1回の確認 | 「記事」と「人物」へのリンク、確認日時、判定、コメント |
+
+たとえば同じ人が原稿と修正版を確認したら、「人物」は1件、「確認」は2件になる。どの原稿に対する判定かを残したいときは「確認」に対象記事の版番号も記録する。記事へのリンクは、開いた時点の最新版を表示する。
+
+### 6.2 編集前の状態を確認して戻す
+
+公開記事でも、変更履歴を見られるのは編集権限のある人だけ。記事の「変更履歴」で過去の版を選び、現在のタイトル、本文、確認者との違いを確認する。保存と同期が完了していれば「新しい版として復元」を選べる。第7版から第3版の内容に戻すと、第7版を残したまま第8版が作られる。
+
+復元で戻るのは記事に保存した値とリンク。確認者の所属や名前は人物側の現在の情報が使われる。確認者が削除済みの場合など、安全に復元できない版は閲覧のみとなる。記事自体を削除するとその履歴も消える。詳しくは[レコードの関連と変更履歴](../operations/record-history-and-links.md)を参照。
+
+### 6.3 複数の変更を一緒にレビューする
+
+たとえば冬の新メニューを準備するときは、レシピと新しい原材料を1つの提案にまとめられる。
+
+1. レシピで「ブランチ」を開き、`menu/winter` を作る。提供期間や原価を編集して「ブランチに保存」を押す。
+2. 「レコードを追加」で原材料のリポジトリを選び、シナモンを「ブランチ内に作成」する。レシピのリレーションにもシナモンを追加する。
+3. 提案のタイトルと変更理由を書き「レビューを依頼」を押す。リンクをコピーして、両方のリポジトリを編集できる別の人に共有する。
+4. レビュー担当者は「修正を依頼」または「提案を承認」を選べる。承認後に「本流にマージ」を確定すると、レシピと原材料がまとめて反映される。
+
+同じ原価が本流でも変更されたら、作成者が分岐時の金額と見比べて「本流を使う」か「提案を使う」を選び、競合を解消する。その後、もう一度レビューを依頼する。詳しくは[ブランチと変更提案](../operations/record-branches.md)を参照。
 
 ## 7. 実装差分・運用上の注意
 

@@ -62,6 +62,27 @@ pub trait ViewDataInputPort: Debug + Send + Sync {
         &self,
         input: &ViewDataInputData<'a>,
     ) -> errors::Result<(domain::Data, Vec<domain::Property>)>;
+
+    async fn relations(
+        &self,
+        input: &ViewDataInputData<'_>,
+        caller_auth: Option<&dyn AuthApp>,
+        cursor: Option<&str>,
+    ) -> errors::Result<super::record_context::Relations>;
+
+    async fn versions(
+        &self,
+        input: &ViewDataInputData<'_>,
+        caller_auth: &dyn AuthApp,
+        before: Option<database_manager::domain::RecordVersion>,
+    ) -> errors::Result<super::record_context::VersionPage>;
+
+    async fn compare_version(
+        &self,
+        input: &ViewDataInputData<'_>,
+        caller_auth: &dyn AuthApp,
+        version: database_manager::domain::RecordVersion,
+    ) -> errors::Result<super::record_context::VersionComparison>;
 }
 
 /// TODO: add English documentation
@@ -78,17 +99,6 @@ pub trait SearchDataInputPort: Debug + Send + Sync {
         Vec<domain::Property>,
         OffsetPaginator,
     )>;
-}
-
-/// TODO: add English documentation
-#[async_trait::async_trait]
-pub trait CreatePullRequestInputPort: Debug + Send + Sync {
-    /// TODO: add English documentation
-    #[allow(dead_code)]
-    async fn execute(
-        &self,
-        input: CreatePullRequestInputData,
-    ) -> errors::Result<()>;
 }
 
 /// TODO: add English documentation
@@ -367,15 +377,6 @@ pub struct SearchDataInputData<'a> {
 
 /// TODO: add English documentation
 #[derive(Debug, Clone)]
-pub struct CreatePullRequestInputData {
-    #[allow(dead_code)]
-    pub organization_id: String,
-    #[allow(dead_code)]
-    pub repo_id: String,
-}
-
-/// TODO: add English documentation
-#[derive(Debug, Clone)]
 pub struct CreateRepoInputData<'a> {
     /// Request-scoped Auth client carrying the caller's credential.
     pub auth: Arc<dyn AuthApp>,
@@ -434,8 +435,20 @@ pub struct UpdateDataInputData<'a> {
     pub org_username: &'a str,
     pub repo_username: &'a str,
     pub data_id: &'a str,
-    pub data_name: &'a str,
-    pub property_data: Vec<PropertyDataInputData>,
+    pub edit: DataEdit<'a>,
+}
+
+#[derive(Debug, Clone)]
+pub enum DataEdit<'a> {
+    Patch {
+        name: &'a str,
+        property_data: Vec<PropertyDataInputData>,
+        expected_version: Option<database_manager::domain::RecordVersion>,
+    },
+    Restore {
+        comparison: &'a super::record_context::VersionComparison,
+        expected_version: database_manager::domain::RecordVersion,
+    },
 }
 
 #[derive(Debug, Clone)]

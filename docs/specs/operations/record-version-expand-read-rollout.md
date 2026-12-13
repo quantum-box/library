@@ -10,10 +10,10 @@ Issue #134 の最初の slice として、Library の Record に永続化 revisi
   `RecordVersion` とは相互変換しない。
 - API は `BIGINT UNSIGNED` の精度を JavaScript で失わないよう、REST と
   GraphQL の `recordVersion` を10進文字列で返す。
-- この slice の write path は version を比較・更新しない。既存の更新処理も
-  現在値を維持する。（後続 slice で変更済み: 既存の更新処理も比較はしないが、
-  書き込みごとに version を1増やす。[Record patch decision UoW](record-patch-decision-uow.md)
-  を参照。）
+- この初期段階の仕様は後続の変更で拡張された。現在の更新処理は書き込みごとに
+  版番号を1増やし、指定された期待版を照合する。履歴を復元する場合は照合が必須。
+  [Record patch decision UoW](record-patch-decision-uow.md) と
+  [レコードの関連と変更履歴](record-history-and-links.md) を参照。
 
 ## Expand
 
@@ -58,8 +58,8 @@ read-capable app は安全に旧 app へ戻せる。旧 app は追加 column を
 により新規 row も version 1 で作成する。CAS consumer が導入される前でも column
 は drop しない。rollback は app のみとし、schema は expand 状態を保持する。
 
-## Next slice gate
+## 後続の書き込み処理
 
-CAS write を有効化する前に、全 read surface の version parity と API consumer の
-文字列取り扱いを確認する。次 slice で `expectedRecordVersion`、atomic
-`record_version = record_version + 1`、conflict response、operation idempotency を追加する。
+現在の書き込み側を展開する際は、[履歴テーブルの追加と切り戻し](record-history-and-links.md#展開と切り戻し)
+の順序を守る。通常の編集では期待版は任意で、復元には必須となる。
+操作 ID を使った再送は [Record patch decision UoW](record-patch-decision-uow.md) の対象となる。

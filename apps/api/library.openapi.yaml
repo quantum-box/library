@@ -23,6 +23,11 @@ components:
           - 'null'
         config:
           description: Versioned kernel configuration for numeric and computed property types.
+        database_id:
+          description: Required for relation. Use the target Repo's first Database ID.
+          type:
+          - string
+          - 'null'
         date_format:
           description: Date display format for a Date property.
           type:
@@ -51,6 +56,293 @@ components:
       required:
       - name
       - property_type
+      type: object
+    BranchActionRequest:
+      additionalProperties: false
+      properties:
+        action:
+          $ref: '#/components/schemas/ProposalAction'
+        description:
+          type:
+          - string
+          - 'null'
+        expectedRevision:
+          type: string
+        message:
+          type:
+          - string
+          - 'null'
+        title:
+          type:
+          - string
+          - 'null'
+      required:
+      - expectedRevision
+      - action
+      type: object
+    BranchDetail:
+      properties:
+        branch:
+          $ref: '#/components/schemas/BranchSummary'
+        hasChanges:
+          type: boolean
+        hasConflicts:
+          type: boolean
+        records:
+          items:
+            $ref: '#/components/schemas/BranchRecordDetail'
+          type: array
+        relationNames:
+          additionalProperties:
+            additionalProperties:
+              type: string
+            propertyNames:
+              type: string
+            type: object
+          description: Only names visible to this viewer, grouped by target database ID.
+          propertyNames:
+            type: string
+          type: object
+        reviews:
+          items:
+            $ref: '#/components/schemas/BranchReviewItem'
+          type: array
+      required:
+      - branch
+      - records
+      - reviews
+      - hasChanges
+      - hasConflicts
+      - relationNames
+      type: object
+    BranchEdit:
+      enum:
+      - edit
+      - remove
+      - resolve
+      type: string
+    BranchField:
+      properties:
+        base: {}
+        changed:
+          type: boolean
+        conflict:
+          type: boolean
+        editable:
+          type: boolean
+        key:
+          type: string
+        label:
+          type: string
+        main: {}
+        propertyId:
+          type: string
+        proposed: {}
+        relationDatabaseId:
+          type:
+          - string
+          - 'null'
+        typeKey:
+          type: string
+      required:
+      - propertyId
+      - key
+      - label
+      - typeKey
+      - changed
+      - conflict
+      - editable
+      type: object
+    BranchFieldInput:
+      additionalProperties: false
+      properties:
+        propertyId:
+          type: string
+        value:
+          description: Canonical property value. Explicit null clears the field.
+      required:
+      - propertyId
+      - value
+      type: object
+    BranchPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/BranchSummary'
+          type: array
+        nextPage:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - items
+      type: object
+    BranchRecordDetail:
+      properties:
+        baseName:
+          type:
+          - string
+          - 'null'
+        baseVersion:
+          type:
+          - string
+          - 'null'
+        dataId:
+          type: string
+        databaseId:
+          type: string
+        fields:
+          items:
+            $ref: '#/components/schemas/BranchField'
+          type: array
+        issue:
+          type:
+          - string
+          - 'null'
+        mainName:
+          type:
+          - string
+          - 'null'
+        mainVersion:
+          type:
+          - string
+          - 'null'
+        mergedVersion:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        nameChanged:
+          type: boolean
+        nameConflict:
+          type: boolean
+        repo:
+          type: string
+        repoId:
+          type: string
+        repoName:
+          type: string
+      required:
+      - repo
+      - repoId
+      - repoName
+      - databaseId
+      - dataId
+      - name
+      - nameChanged
+      - nameConflict
+      - fields
+      type: object
+    BranchRecordRequest:
+      additionalProperties: false
+      properties:
+        baseVersion:
+          type:
+          - string
+          - 'null'
+        choices:
+          additionalProperties:
+            $ref: '#/components/schemas/ConflictChoice'
+          propertyNames:
+            type: string
+          type: object
+        dataId:
+          description: Omit on edit to reserve a new record in the branch.
+          type:
+          - string
+          - 'null'
+        expectedMainVersion:
+          description: Resolving pins the main version the editor actually compared.
+          type:
+          - string
+          - 'null'
+        expectedRevision:
+          type: string
+        name:
+          type:
+          - string
+          - 'null'
+        nameChoice:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ConflictChoice'
+        operation:
+          $ref: '#/components/schemas/BranchEdit'
+        repo:
+          description: A sibling database repository in this organization. Defaults to the root.
+          type:
+          - string
+          - 'null'
+        values:
+          items:
+            $ref: '#/components/schemas/BranchFieldInput'
+          type: array
+      required:
+      - expectedRevision
+      - operation
+      type: object
+    BranchReviewItem:
+      properties:
+        action:
+          type: string
+        actorId:
+          type: string
+        createdAt:
+          type: string
+        message:
+          type:
+          - string
+          - 'null'
+        revision:
+          type: string
+      required:
+      - revision
+      - actorId
+      - action
+      - createdAt
+      type: object
+    BranchSummary:
+      properties:
+        authorId:
+          type: string
+        createdAt:
+          type: string
+        description:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        isAuthor:
+          type: boolean
+        name:
+          type: string
+        recordCount:
+          minimum: 0
+          type: integer
+        revision:
+          type: string
+        status:
+          type: string
+        title:
+          type:
+          - string
+          - 'null'
+        updatedAt:
+          type: string
+      required:
+      - id
+      - name
+      - authorId
+      - isAuthor
+      - revision
+      - status
+      - recordCount
+      - createdAt
+      - updatedAt
       type: object
     ChangeRepoUsernameRequest:
       properties:
@@ -116,6 +408,29 @@ components:
         - code
         - status
         type: object
+    ConflictChoice:
+      enum:
+      - main
+      - branch
+      type: string
+    CreateBranchRequest:
+      additionalProperties: false
+      properties:
+        baseVersion:
+          description: Defaults to the current version. Historical versions must be readable.
+          type:
+          - string
+          - 'null'
+        dataId:
+          description: Optionally start from a record in the repository owning the branch.
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+      required:
+      - name
+      type: object
     CreateIngredientCatalogRequest:
       properties:
         catalog_key:
@@ -1279,6 +1594,28 @@ components:
       - key
       - name
       type: object
+    ProposalAction:
+      enum:
+      - submit
+      - comment
+      - approve
+      - request_changes
+      - merge
+      - close
+      type: string
+    ProposalLink:
+      properties:
+        branchId:
+          type: string
+        repo:
+          type: string
+        title:
+          type: string
+      required:
+      - repo
+      - branchId
+      - title
+      type: object
     PublishIngredientReleaseRequest:
       properties:
         notes:
@@ -1340,6 +1677,119 @@ components:
       - value
       - unit
       type: object
+    RecordLink:
+      properties:
+        dataId:
+          type: string
+        databaseId:
+          type: string
+        incoming:
+          type: boolean
+        name:
+          description: Unresolved outgoing links retain their stable ID, never a stale name.
+          type:
+          - string
+          - 'null'
+        propertyId:
+          type: string
+        propertyLabel:
+          type: string
+        recordVersion:
+          type:
+          - string
+          - 'null'
+        repo:
+          type: string
+        repoName:
+          type: string
+      required:
+      - incoming
+      - propertyId
+      - propertyLabel
+      - databaseId
+      - repo
+      - repoName
+      - dataId
+      type: object
+    RecordVersionDetail:
+      properties:
+        compatible:
+          type: boolean
+        current:
+          $ref: '#/components/schemas/RecordVersionHeader'
+        properties:
+          items:
+            $ref: '#/components/schemas/VersionProperty'
+          type: array
+        relationNames:
+          additionalProperties:
+            additionalProperties:
+              type: string
+            propertyNames:
+              type: string
+            type: object
+          description: Current readable target names by database ID and record ID.
+          propertyNames:
+            type: string
+          type: object
+        version:
+          $ref: '#/components/schemas/RecordVersionHeader'
+      required:
+      - version
+      - current
+      - properties
+      - relationNames
+      - compatible
+      type: object
+    RecordVersionHeader:
+      properties:
+        name:
+          type: string
+        proposal:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ProposalLink'
+        recordVersion:
+          type: string
+        updatedAt:
+          type: string
+      required:
+      - recordVersion
+      - name
+      - updatedAt
+      type: object
+    RecordVersions:
+      properties:
+        current:
+          $ref: '#/components/schemas/RecordVersionHeader'
+        items:
+          items:
+            $ref: '#/components/schemas/RecordVersionHeader'
+          type: array
+        nextBefore:
+          type:
+          - string
+          - 'null'
+      required:
+      - current
+      - items
+      type: object
+    Relations:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RecordLink'
+          type: array
+        nextCursor:
+          type:
+          - string
+          - 'null'
+        recordVersion:
+          type: string
+      required:
+      - recordVersion
+      - items
+      type: object
     RepoBackend:
       description: Library owns the Repo identity. The selected backend owns its content.
       oneOf:
@@ -1383,6 +1833,11 @@ components:
       properties:
         backend_kind:
           $ref: '#/components/schemas/RepoBackendKind'
+        databases:
+          description: Stable Database IDs, in the same order as GraphQL Repo.databases.
+          items:
+            type: string
+          type: array
         description:
           type:
           - string
@@ -1410,6 +1865,14 @@ components:
       - is_public
       - organization_id
       - org_username
+      type: object
+    RestoreVersionRequest:
+      additionalProperties: false
+      properties:
+        expectedRecordVersion:
+          type: string
+      required:
+      - expectedRecordVersion
       type: object
     RunTranslationsResponse:
       description: Result of a schema translation run.
@@ -1742,6 +2205,11 @@ components:
       type: object
     UpdateDataRequest:
       properties:
+        expected_record_version:
+          description: Only commit if the record is still at this decimal revision.
+          type:
+          - string
+          - 'null'
         name:
           type: string
         property_data:
@@ -1868,6 +2336,27 @@ components:
       - username
       - role
       - tenants
+      type: object
+    VersionProperty:
+      properties:
+        changed:
+          type: boolean
+        currentValue: {}
+        key:
+          type: string
+        label:
+          type: string
+        propertyId:
+          type: string
+        typeKey:
+          type: string
+        value: {}
+      required:
+      - propertyId
+      - key
+      - label
+      - typeKey
+      - changed
       type: object
 info:
   description: ''
@@ -2711,6 +3200,172 @@ paths:
         '404':
           description: Repository not found
       tags: []
+  /v1beta/repos/{org}/{repo}/branches:
+    get:
+      operationId: list_record_branches
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: One-based page
+        in: query
+        name: page
+        required: false
+        schema:
+          format: int32
+          minimum: 0
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BranchPage'
+          description: Editor-visible branches and proposals
+        '403':
+          description: Editing rights required in every repository
+      tags: []
+    post:
+      operationId: create_record_branch
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBranchRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BranchDetail'
+          description: Create a private branch
+        '403':
+          description: Editing rights required in every repository
+        '409':
+          description: Stale revision, conflict or invalid transition
+      tags: []
+  /v1beta/repos/{org}/{repo}/branches/{branch_id}:
+    get:
+      operationId: get_record_branch
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: branch_id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BranchDetail'
+          description: Three-way comparison and review thread
+        '403':
+          description: Editing rights required in every repository
+      tags: []
+  /v1beta/repos/{org}/{repo}/branches/{branch_id}/actions:
+    post:
+      operationId: review_record_branch
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: branch_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BranchActionRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BranchDetail'
+          description: Submit, comment, request changes, approve, merge or close
+        '403':
+          description: Editing rights required in every repository
+        '409':
+          description: Stale revision, conflict or invalid transition
+      tags: []
+  /v1beta/repos/{org}/{repo}/branches/{branch_id}/records:
+    post:
+      operationId: edit_record_branch
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: branch_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BranchRecordRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BranchDetail'
+          description: Edit, remove or resolve a draft record
+        '403':
+          description: Editing rights required in every repository
+        '409':
+          description: Stale revision, conflict or invalid transition
+      tags: []
   /v1beta/repos/{org}/{repo}/change-username:
     put:
       operationId: change_repo_username
@@ -3143,6 +3798,8 @@ paths:
           description: Data deleted
         '404':
           description: Data not found
+        '409':
+          description: Other records still reference this record
       tags: []
     get:
       operationId: view_data
@@ -3205,6 +3862,8 @@ paths:
           description: Invalid request
         '404':
           description: Data not found
+        '409':
+          description: The expected record version is stale
       tags: []
   /v1beta/repos/{org}/{repo}/data/{data_id}/live/authorize:
     post:
@@ -3340,6 +3999,39 @@ paths:
         frontmatter carries `url`, the address of this document in the
         Library client, alongside `id` and `title`.
       tags: []
+  /v1beta/repos/{org}/{repo}/data/{data_id}/relations:
+    get:
+      operationId: list_record_relations
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: data_id
+        required: true
+        schema:
+          type: string
+      - description: nextCursor from the previous page
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Relations'
+          description: Readable incoming and outgoing links
+      tags: []
   /v1beta/repos/{org}/{repo}/data/{data_id}/share-links:
     get:
       operationId: list_share_links
@@ -3471,6 +4163,119 @@ paths:
       summary: |-
         Create the record at `data_id`, or apply the payload to the one already
         there.
+      tags: []
+  /v1beta/repos/{org}/{repo}/data/{data_id}/versions:
+    get:
+      operationId: list_record_versions
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: data_id
+        required: true
+        schema:
+          type: string
+      - description: Exclusive decimal version cursor
+        in: query
+        name: before
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordVersions'
+          description: Current revision and up to 25 previous revisions
+        '403':
+          description: Requires repository edit access
+      tags: []
+  /v1beta/repos/{org}/{repo}/data/{data_id}/versions/{version}:
+    get:
+      operationId: view_record_version
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: data_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: version
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordVersionDetail'
+          description: Archived inputs and their current values
+        '403':
+          description: Requires repository edit access
+        '404':
+          description: Version unavailable
+      tags: []
+  /v1beta/repos/{org}/{repo}/data/{data_id}/versions/{version}/restore:
+    post:
+      operationId: restore_record_version
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: data_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: version
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreVersionRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordVersionHeader'
+          description: Restored as a new revision
+        '403':
+          description: Requires repository edit access
+        '409':
+          description: Stale revision or incompatible schema
       tags: []
   /v1beta/repos/{org}/{repo}/dataset:
     get:
@@ -3606,6 +4411,15 @@ paths:
       - description: Original file name, used only to keep a recognisable extension.
         in: query
         name: filename
+        required: false
+        schema:
+          type: string
+      - description: |-
+          For WebVTT captions: the id of the video they belong to. The captions
+          are stored next to it under the same name with `.vtt`, so a player
+          finds them by swapping the extension of the video URL.
+        in: query
+        name: captions_for
         required: false
         schema:
           type: string
