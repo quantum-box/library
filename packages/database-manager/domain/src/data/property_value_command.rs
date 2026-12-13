@@ -118,9 +118,21 @@ impl PropertyValueCommand {
             (PropertyType::Markdown, Self::Markdown(value)) => {
                 PropertyDataValue::Markdown(value)
             }
-            (PropertyType::Relation(config), Self::Relation(data_ids)) => {
+            (
+                PropertyType::Relation(config),
+                Self::Relation(mut data_ids),
+            ) => {
                 if config.parent && data_ids.is_empty() {
                     return Ok(None);
+                }
+                // A Relation is a set. Keep both writers and the canonical
+                // value in the same order. Stored legacy values are decoded
+                // separately and must never be silently repaired on read.
+                data_ids.sort_unstable();
+                if data_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(errors::Error::invalid(
+                        "duplicate Relation target",
+                    ));
                 }
                 PropertyDataValue::Relation(
                     config.database_id.clone(),

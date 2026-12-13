@@ -44,21 +44,8 @@ pub async fn view_organization(
     let output = library_app.view_org.execute(&input).await?;
     let repos = output
         .repos
-        .into_iter()
-        .map(|repo| crate::handler::types::RepoResponse {
-            backend_kind: repo.backend().kind(),
-            id: repo.id().to_string(),
-            name: repo.name().to_string(),
-            username: repo.username().to_string(),
-            description: repo.description().as_ref().map(|d| d.to_string()),
-            is_public: *repo.is_public(),
-            organization_id: repo.organization_id().to_string(),
-            org_username: repo.org_username().to_string(),
-            public_docs_navigation_property_id: repo
-                .public_docs_navigation_property_id()
-                .as_ref()
-                .map(ToString::to_string),
-        })
+        .iter()
+        .map(crate::handler::types::RepoResponse::from)
         .collect();
 
     let response = OrganizationResponse {

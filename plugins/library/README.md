@@ -55,7 +55,13 @@ private repo のページをテナント外に渡すときは `create_share_link
 
 接続先は `https://library-api.txcloud.app/mcp`（HTTP）です。公開データは匿名で読めます。更新操作には Library アカウントの認証と対象への権限が必要です。Claude Code では `/mcp` から Library を選んで認証し、Codex ではプラグインの認証導線に従ってください。認証後に接続・ツール一覧を再読み込みします。パスワードやトークンをチャットやこのリポジトリに貼り付ける必要はありません。
 
-`0.2.0` 以降は `get_me` / `list_orgs` / `list_repos` / `rename_repo` / `upsert_data` に対応したサーバーで使用します。`0.3.0` は HTML アーティファクトの保存手順を追加したスキルの更新で、サーバー側の要件は `0.2.0` と同じです。`0.4.0` は共有リンク（`create_share_link` / `list_share_links` / `revoke_share_link`）に対応したサーバーを要求します。`0.5.0` はアーティファクト作成手順を `library-artifact` スキルに切り出したスキルの更新で、サーバー側の要件は `0.4.0` と同じです。`0.6.0` は frontmatter 付き Markdown での書き込み手順を足したスキルの更新で、`create_data` / `update_data` / `upsert_data` が `markdown` 引数を受け取るサーバー（2026-09-18 以降）を要求します。`0.7.0` は本文画像の手順を足したスキルの更新で、`upload_image` に対応したサーバーを要求します。認証済みのData読み取りには実際のorg IDと利用者の認証情報を渡し、既存のread権限を評価します。`get_data` はMarkdownに加えて、編集に使える型付き `property_data`、正規URL、`record_version` を返します。`upsert_data` は指定したData IDを再利用するため、再試行で別のレコードを作りません。ただし再書き込みや同時更新の競合は防ぎません。`record_version`はMCP CRUDを含むレコードへの書き込みごとに増加するため、読み取り時からの変更検知に使えます。ただしMCPのwriteは期待versionを受け取らない（last-writer-wins）ため、同時更新による上書きは防ぎません。
+`0.2.0` 以降は `get_me` / `list_orgs` / `list_repos` / `rename_repo` / `upsert_data` に対応したサーバーで使用します。`0.3.0` は HTML アーティファクトの保存手順を追加したスキルの更新で、サーバー側の要件は `0.2.0` と同じです。`0.4.0` は共有リンク（`create_share_link` / `list_share_links` / `revoke_share_link`）に対応したサーバーを要求します。`0.5.0` はアーティファクト作成手順を `library-artifact` スキルに切り出したスキルの更新で、サーバー側の要件は `0.4.0` と同じです。`0.6.0` は frontmatter 付き Markdown での書き込み手順を足したスキルの更新で、`create_data` / `update_data` / `upsert_data` が `markdown` 引数を受け取るサーバー（2026-09-18 以降）を要求します。`0.7.0` は本文画像の手順を足したスキルの更新で、`upload_image` に対応したサーバーを要求します。認証済みのData読み取りには実際のorg IDと利用者の認証情報を渡し、既存のread権限を評価します。`get_data` はMarkdownに加えて、編集に使える型付き `property_data`、正規URL、`record_version` を返します。`upsert_data` は指定したData IDを再利用するため、再試行で別のレコードを作りません。ただし再書き込みや同時更新の競合は防ぎません。
+
+`0.8.0` では、対応するサーバーで関連、版管理、ブランチを利用できます。使える引数と操作は接続先のツール一覧で確認してください。
+
+- `get_data` の `include_relations` で参照元と参照先をたどれます。編集者は `include_versions` で履歴と版の作成元の提案を、`compare_version` で過去の版との差分を確認できます。
+- `update_data` の `expected_record_version` に読み取った版番号を文字列で渡すと、同時更新による上書きを防げます。復元する場合は、比較した版の `restore_version` を一緒に渡します。
+- 本流に反映する前にレビューを受けるには、`list_record_branches` と `get_record_branch` で提案を確認し、`create_record_branch` と `edit_record_branch` で下書きを作ります。`review_record_branch` でレビューを依頼し、別の編集者が承認した後にマージします。[操作例](https://github.com/quantum-box/library/blob/main/docs/specs/operations/record-branches.md)に複数のリポジトリをまたぐ例があります。
 
 ツールが見つからない場合は、接続先APIのデプロイとツール一覧の再読み込みを確認してください。プラグインの更新だけではAPI側のツールは増えません。詳しい対応範囲は [MCP機能監査](https://github.com/quantum-box/library/blob/main/docs/specs/integrations/mcp-coverage.md) にあります。
 

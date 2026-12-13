@@ -115,6 +115,12 @@ async fn main() -> anyhow::Result<()> {
     )
     .await?;
     let pool = db.pool();
+    let database_id = options.database_id.parse()?;
+    let records = database_manager::interface_adapter::gateway::DataRepositoryImpl::new_with_storage_modes(
+        db.clone(),
+        env::var("PROPERTY_VALUE_STORAGE_MODE").unwrap_or_else(|_| "legacy_only".into()).parse()?,
+        env::var("PROPERTY_DEFINITION_STORAGE_MODE").unwrap_or_else(|_| "dual_write_legacy_read".into()).parse()?,
+    );
 
     let fields: Vec<FieldRow> = sqlx::query_as(
         "SELECT id, field_num, type_key FROM fields \
@@ -144,6 +150,26 @@ async fn main() -> anyhow::Result<()> {
         }
         let value_column = format!("value{}", field.field_num);
 
+        let mut transaction = pool.begin().await?;
+        if !options.dry_run {
+            sqlx::query_scalar::<_, String>(
+                "SELECT id FROM objects WHERE tenant_id = ? AND id = ? FOR UPDATE",
+            )
+            .bind(options.tenant_id.as_str())
+            .bind(&options.database_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+            sqlx::query_scalar::<_, String>(
+                "SELECT id FROM fields WHERE tenant_id = ? AND object_id = ? AND id = ?
+                 AND field_num = ? AND datatype = 'MARKDOWN' FOR UPDATE",
+            )
+            .bind(options.tenant_id.as_str())
+            .bind(&options.database_id)
+            .bind(&field.id)
+            .bind(field.field_num)
+            .fetch_one(&mut *transaction)
+            .await?;
+        }
         let rows: Vec<ValueRow> = sqlx::query_as(&format!(
             "SELECT id, {value_column} AS value FROM data \
              WHERE tenant_id = ? AND object_id = ? \
@@ -152,7 +178,7 @@ async fn main() -> anyhow::Result<()> {
         ))
         .bind(options.tenant_id.to_string())
         .bind(&options.database_id)
-        .fetch_all(pool.as_ref())
+        .fetch_all(&mut *transaction)
         .await?;
 
         // Every record holding a value changes what readers see: its
@@ -184,7 +210,32 @@ async fn main() -> anyhow::Result<()> {
             continue;
         }
 
-        let mut transaction = pool.begin().await?;
+        // Canonical rows exist once dual-write is on. A Markdown envelope
+        // holds a JSON *string*; the document rides as real JSON.
+        let canonical: Vec<ValueRow> = sqlx::query_as(
+            "SELECT data_id AS id, value FROM property_values \
+             WHERE tenant_id = ? AND database_id = ? AND property_id = ? \
+               AND type_key = 'markdown'",
+        )
+        .bind(options.tenant_id.to_string())
+        .bind(&options.database_id)
+        .bind(&field.id)
+        .fetch_all(&mut *transaction)
+        .await?;
+        changed_records.extend(
+            canonical
+                .iter()
+                .filter(|row| row.value.is_some())
+                .map(|row| row.id.clone()),
+        );
+        records
+            .archive_before_schema_change(
+                &mut transaction,
+                &options.tenant_id,
+                &database_id,
+                Some(&changed_records),
+            )
+            .await?;
 
         for (data_id, document) in &pending {
             sqlx::query(&format!(
@@ -199,21 +250,8 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         }
 
-        // Canonical rows exist once dual-write is on. A Markdown envelope
-        // holds a JSON *string*; the document rides as real JSON.
-        let canonical: Vec<ValueRow> = sqlx::query_as(
-            "SELECT data_id AS id, value FROM property_values \
-             WHERE tenant_id = ? AND database_id = ? AND property_id = ? \
-               AND type_key = 'markdown'",
-        )
-        .bind(options.tenant_id.to_string())
-        .bind(&options.database_id)
-        .bind(&field.id)
-        .fetch_all(&mut *transaction)
-        .await?;
         for row in canonical {
             let Some(raw) = row.value else { continue };
-            changed_records.insert(row.id.clone());
             let markdown: String =
                 serde_json::from_str(&raw).unwrap_or_else(|_| raw.clone());
             let document = if is_document(&markdown) {

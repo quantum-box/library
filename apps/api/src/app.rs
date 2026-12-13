@@ -56,6 +56,7 @@ pub struct LibraryApp {
     pub add_data: Arc<dyn usecase::AddDataInputPort>,
     pub save_data: Arc<dyn usecase::AddDataInputPort>,
     pub view_data: Arc<dyn usecase::ViewDataInputPort>,
+    pub branches: Arc<usecase::branches::Branches>,
     pub update_data: Arc<dyn usecase::UpdateDataInputPort>,
     pub upsert_data: Arc<dyn usecase::UpsertDataInputPort>,
     pub delete_data: Arc<dyn usecase::DeleteDataInputPort>,
@@ -376,11 +377,18 @@ impl LibraryApp {
             share_link_repo.clone(),
             database_app.clone(),
         );
+        let branches = Arc::new(usecase::branches::Branches::new(
+            get_organization_by_username.clone(),
+            get_repo_by_username.clone(),
+            database_app.clone(),
+            external_sync_engine_enabled,
+        ));
         let view_data = usecase::ViewData::new(
             auth_app.clone(),
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             database_app.clone(),
+            external_sync_engine_enabled,
         );
         let update_data_inner = if external_sync_engine_enabled {
             usecase::UpdateData::new_with_versioned_record_mutation(
@@ -723,6 +731,7 @@ impl LibraryApp {
             share_links: share_links.clone(),
             view_shared_data: share_links,
             view_data,
+            branches,
             update_data,
             upsert_data,
             delete_data,

@@ -87,6 +87,8 @@ pub struct App {
     /// Whole-Database reads for callers that keep a derived copy of the
     /// records, such as the Library search index.
     data_snapshot: Arc<dyn DataSnapshotInputPort>,
+    record_context: Arc<dyn usecase::RecordContextQuery>,
+    branches: Arc<dyn usecase::branches::BranchStore>,
 }
 
 impl Debug for App {
@@ -117,6 +119,8 @@ impl App {
         find_all_properties: Arc<dyn FindAllPropertiesInputPort>,
         update_property: Arc<dyn UpdatePropertyInputPort>,
         data_snapshot: Arc<dyn DataSnapshotInputPort>,
+        record_context: Arc<dyn usecase::RecordContextQuery>,
+        branches: Arc<dyn usecase::branches::BranchStore>,
     ) -> Self {
         Self {
             create_database: create_database_usecase,
@@ -136,6 +140,8 @@ impl App {
             find_all_properties,
             update_property,
             data_snapshot,
+            record_context,
+            branches,
         }
     }
 }
@@ -191,8 +197,9 @@ pub fn factory_client_with_db(
     //     .await?;
 
     let database_repo = DatabaseRepositoryImpl::new(db.clone());
-    let property_repo = PropertyRepositoryImpl::new_with_definition_mode(
+    let property_repo = PropertyRepositoryImpl::new_with_storage_modes(
         db.clone(),
+        property_value_mode,
         property_definition_mode,
     );
     let data_repo = DataRepositoryImpl::new_with_storage_modes(
@@ -296,6 +303,8 @@ pub fn factory_client_with_db(
         find_all_properties,
         update_property,
         data_snapshot,
+        data_repo.clone(),
+        data_repo,
     ))
 }
 

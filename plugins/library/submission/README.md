@@ -36,11 +36,11 @@ portalが発行したドメイン検証トークンを `OPENAI_APPS_CHALLENGE_TO
 
 ### Tool annotation justifications
 
-- `readOnlyHint`: `get_*`、`list_*`、`search_*` は状態を変更しないため `true`。create/update/delete/rename/upsert/revokeは `false`。`list_share_links`も一覧取得だけなので `true`。
-- `destructiveHint`: create系と`create_share_link`は既存データを削除・上書きしないため `false`。rename、upsert、update、delete、revokeは既存状態を上書きまたは無効化するため `true`。
+- `readOnlyHint` は `get_*`、`list_*`、`search_*` で `true`。ブランチの一覧・詳細も含む。作成、編集、レビュー、削除などの書き込みは `false`。
+- `destructiveHint` は新規作成で `false`。rename、upsert、update、delete、revoke は既存状態を上書きまたは無効化するため `true`。`edit_record_branch` は下書きの除外や編集、`review_record_branch` はマージや取り下げを含むため `true`。
 - `openWorldHint`: `get_me`、`list_orgs`、認証済みorganization内だけの`search_repos`はbounded account/workspaceなので `false`。それ以外は公開repository/Data/Sourceを読み書きできるか、公開設定・共有リンクを通じて外部閲覧へ影響できるため `true`。
 
-全32ツールは成功時のJSON形を`outputSchema`で広告し、同じ値を`structuredContent`と後方互換用のtext contentで返す。修正版デプロイ後のScan Toolsでschema認識を再確認する。
+書き込み可能な接続向けの全38ツールは、成功時の JSON 形式を `outputSchema` で示し、同じ値を `structuredContent` と後方互換用のテキストで返す。デプロイ後の Scan Tools でスキーマの認識を再確認する。
 
 ## Starter prompts
 
@@ -121,7 +121,7 @@ Initial public submission of Library for ChatGPT and Codex. The plugin connects 
 - [ ] annotation修正とchallenge endpointを本番デプロイ済み
 - [ ] portal tokenを設定しdomain verification成功
 - [x] OAuth authorizationとScan Toolsで本番の32 toolを取得（本番annotationは修正版デプロイ後に再scanする）
-- [ ] 修正版デプロイ後の32 tool、skills、`outputSchema`、annotationsを目視確認
+- [ ] 修正版デプロイ後の38ツール、skills、`outputSchema`、annotations を目視確認
 - [ ] release notesとpolicy attestationsを確認してSubmit for Review
 
 ### OpenAI Platform draft

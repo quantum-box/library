@@ -76,7 +76,7 @@
 12. `change_repo_username(org_username: String, repo_username: String, new_repo_username: String): Repo`
 13. `create_data(input: CreateDataInput): Data`
 14. `add_data(input: AddDataInput): Data`
-15. `update_data(input: UpdateDataInput): Data`
+15. `updateData(input: UpdateDataInputData!): Data!`
 16. `add_property(input: AddPropertyInput): Property`
 17. `update_property(input: UpdatePropertyInput): Property`
 18. `delete_property(org_username: String, repo_username: String, property_id: String): Boolean`
@@ -140,6 +140,11 @@
 3. Query では `User.organizations`、`Repo.data_list`、`Repo.properties`、`Repo.sources`、`Repo.policies`、`Repo.members` がネストして利用される。
 4. `Data.recordVersion: String!` は Database BC の 1-origin record revision。
    JavaScript の整数精度を避けるため10進文字列であり、Photon Engine clock ではない。
+5. `updateData` の `input.expectedRecordVersion` に読み込んだ `recordVersion` を
+   そのまま指定できる。現在の版と異なる場合は更新せず、`errors[].extensions.code`
+   に `CONFLICT` を返す。再取得して差分を確認する。省略時は従来の編集動作を維持する。
+   参照元の一覧、過去の版との比較と復元には [REST API](rest-api.md#44-data)
+   または [MCP](../integrations/mcp-coverage.md) を利用する。
 
 ## 10. 開発者向け運用メモ
 
