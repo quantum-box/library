@@ -1,6 +1,32 @@
 import { expect, test } from './test-fixtures'
 
 test.describe('Library mobile shell', () => {
+  test('long-presses to reorder sidebar pages without following the link, then taps to open', async ({ page }) => {
+    await page.goto('/home')
+    await page.getByTestId('open-mobile-nav').tap()
+    const drawer = page.getByTestId('mobile-nav')
+    await drawer.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).tap()
+    const first = drawer.getByRole('link', { name: 'Prepare release notes' })
+    const second = drawer.getByRole('link', { name: 'Review content schema' })
+    const from = await second.boundingBox()
+    const to = await first.boundingBox()
+    if (!from || !to) throw new Error('Expected two visible pages')
+    const start = { identifier: 1, clientX: from.x + 20, clientY: from.y + from.height / 2 }
+    const end = { identifier: 1, clientX: to.x + 20, clientY: to.y + 3 }
+    await second.dispatchEvent('touchstart', { touches: [start], changedTouches: [start] })
+    await expect(drawer.getByText('Picked up Review content schema.')).toBeAttached()
+    await second.dispatchEvent('touchmove', { touches: [end], changedTouches: [end] })
+    await expect(drawer.locator('[data-drop-position="before"]')).toHaveCount(1)
+    await expect(drawer.getByText('Drop to place before Prepare release notes.')).toBeAttached()
+    await second.dispatchEvent('touchend', { touches: [], changedTouches: [end] })
+    await expect(drawer.getByText('Reordered Review content schema.')).toBeAttached()
+    await expect(drawer.getByRole('list').getByRole('link')).toHaveText(['Review content schema', 'Prepare release notes'])
+    await expect(page).toHaveURL('/home')
+    await second.tap()
+    await expect(drawer).toHaveCount(0)
+    await expect(page).toHaveURL('/quantum-box/photon-core/data/seed-data-202')
+  })
+
   test('opens a narrow timeline bar by tapping its label and keeps the chosen zoom', async ({ page }) => {
     await page.goto('/quantum-box/photon-core/data?view=timeline')
     const bar = page.getByTestId('timeline-bar-seed-data-201')
@@ -47,7 +73,7 @@ test.describe('Library mobile shell', () => {
     await page.getByTestId('open-mobile-nav').click()
     await expect(page.getByTestId('mobile-nav')).toBeVisible()
     await expect(
-      page.getByTestId('mobile-nav').getByText('quantum-box/photon-core')
+      page.getByTestId('mobile-nav').getByText('photon-core', { exact: true })
     ).toBeVisible()
     await page.getByTestId('close-mobile-nav').click()
     await expect(page.getByTestId('mobile-nav')).toHaveCount(0)

@@ -605,6 +605,18 @@ function graphqlResponse(query, variables) {
     }
   }
 
+  if (query.includes('LibraryClientSidebarPageOrder')) {
+    const { repository } = readableRepository(variables.org, variables.repo) ?? {}
+    return { repo: repository ? { sidebarPageOrder: repository.sidebarPageOrder ?? '{}' } : null }
+  }
+
+  if (query.includes('LibraryClientUpdateSidebarPageOrder')) {
+    const { repository } = readableRepository(variables.org, variables.repo) ?? {}
+    if (!repository) return { updateRepoSidebarPageOrder: null }
+    repository.sidebarPageOrder = variables.orderJson
+    return { updateRepoSidebarPageOrder: { id: repository.id, sidebarPageOrder: repository.sidebarPageOrder } }
+  }
+
   if (query.includes('LibraryClientRepositorySettings')) {
     const exists = repositoryExists(variables.orgUsername, variables.repoUsername)
     return {

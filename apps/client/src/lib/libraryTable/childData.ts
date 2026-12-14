@@ -108,7 +108,7 @@ export function selectLibraryDataParent(item: LibraryDataItem, properties: Libra
 export async function moveLibraryDataToParent(
   target: LibraryRepoTarget & ReadCacheRepository,
   dataId: string,
-  parentId: string,
+  parentId: string | null,
 ): Promise<Pick<LibraryDataItem, 'id' | 'name'>> {
   if (dataId === parentId) throw new Error(t('workflow.cycleRejected'))
   const properties = await fetchLibraryRepoProperties(target)
@@ -116,7 +116,7 @@ export async function moveLibraryDataToParent(
   // The server validates the edited Parent property under a lock. In a
   // repository with several Parent properties, the tree can follow a
   // different property at each step, so also check that effective path.
-  if (properties.filter((property) => property.typ === 'Parent').length > 1) {
+  if (parentId !== null && properties.filter((property) => property.typ === 'Parent').length > 1) {
     const visited = new Set([dataId])
     let ancestorId: string | undefined = parentId
     while (ancestorId !== undefined) {
@@ -128,15 +128,23 @@ export async function moveLibraryDataToParent(
     }
   }
 
-  const { parentProperty, properties: currentProperties } = await ensureParentProperty(target, properties)
   const item = await fetchLibraryDataRelations(dataId, target)
   if (!item) throw new Error(t('errors.dataNotFound'))
-  if (selectLibraryDataParent(item, currentProperties)?.id === parentId) return item
+  const current = selectLibraryDataParent(item, properties)
+  if ((current?.id ?? null) === parentId) return item
+
+  // Use the relation the tree actually follows. Clearing it must not erase
+  // another populated Parent field or silently promote that field instead.
+  if (parentId === null && properties.some((property) =>
+    property.typ === 'Parent' && property.id !== current?.propertyId && parentDataId(item, property.id),
+  )) throw new Error(t('editor.childPageParentUnavailable'))
+  const parentProperty = properties.find((property) => property.id === current?.propertyId)
+    ?? (await ensureParentProperty(target, properties)).parentProperty
 
   // Send only the Parent value. The update API also requires the current name.
   const moved = await updateLibraryData(target, [parentProperty], {
     ...item,
-    propertyData: [{ propertyId: parentProperty.id, value: { dataIds: [parentId] } }],
+    propertyData: [{ propertyId: parentProperty.id, value: { dataIds: parentId === null ? [] : [parentId] } }],
   })
   await forgetDataPages(target, dataId)
   return moved

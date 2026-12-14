@@ -77,29 +77,16 @@ function parseTreeExpansion(value: string | null): TreeExpansion {
   }
 }
 
-function parseTreeOrders(value: string | null): Record<string, string[]> {
-  try {
-    const stored = JSON.parse(value ?? 'null') as Record<string, unknown> | null
-    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
-    const orders: Record<string, string[]> = {}
-    for (const [key, ids] of Object.entries(stored)) {
-      if (Array.isArray(ids)) orders[key] = ids.filter((id): id is string => typeof id === 'string')
-    }
-    return orders
-  } catch {
-    return {}
-  }
-}
-
-const treeOrderKey = (parentId: string | null | undefined) => JSON.stringify(parentId ?? null)
+// The API accepts a plain DataId for each branch and the literal "null" for roots.
+const treeOrderKey = (parentId: string | null | undefined) => parentId ?? 'null'
 
 export function useSidebarTreeOrder({ operatorId, org, repo }: {
   operatorId?: string
   org: string
   repo: string
-}) {
+}, active: boolean) {
   const target = useMemo(() => ({ org, repo, operatorId }), [operatorId, org, repo])
-  const [value, setValue] = useState<string | null>(null)
+  const [orders, setOrders] = useState<LibrarySidebarPageOrder>({})
   const orderRef = useRef<LibrarySidebarPageOrder>({})
   const persistedRef = useRef<LibrarySidebarPageOrder>({})
   const loadedRef = useRef(false)
@@ -115,11 +102,11 @@ export function useSidebarTreeOrder({ operatorId, org, repo }: {
     if (!promise) {
       const revision = orderRevisionRef.current
       promise = fetchLibrarySidebarPageOrder(target, signal).then((order) => {
-        if (orderRevisionRef.current !== revision) return
+        if (signal?.aborted || orderRevisionRef.current !== revision) return
         orderRef.current = order
         persistedRef.current = order
         loadedRef.current = true
-        setValue(JSON.stringify(order))
+        setOrders(order)
       })
       loadPromiseRef.current = { key: targetKey, promise }
     }
@@ -131,13 +118,11 @@ export function useSidebarTreeOrder({ operatorId, org, repo }: {
   }, [target, targetKey])
 
   useEffect(() => {
-    const controller = new AbortController()
     orderRef.current = {}
-    persistedRef.current = {}
+    persistedRef.current = orderRef.current
     loadedRef.current = false
     orderRevisionRef.current += 1
-    setValue(null)
-    void loadOrder(controller.signal).catch(() => {})
+    setOrders({})
     const onOrderChanged = (event: Event) => {
       const { detail } = event as CustomEvent<{
         org: string
@@ -145,20 +130,31 @@ export function useSidebarTreeOrder({ operatorId, org, repo }: {
         order: LibrarySidebarPageOrder
       }>
       if (detail.org !== org || detail.repo !== repo) return
+      // An earlier save also broadcasts its order. Keep newer local drags in
+      // place until the queue has caught up.
+      if (orderRef.current !== persistedRef.current) return
       orderRevisionRef.current += 1
       orderRef.current = detail.order
       persistedRef.current = detail.order
       loadedRef.current = true
-      setValue(JSON.stringify(detail.order))
+      setOrders(detail.order)
     }
     window.addEventListener(SIDEBAR_PAGE_ORDER_CHANGED_EVENT, onOrderChanged)
     return () => {
-      controller.abort()
       window.removeEventListener(SIDEBAR_PAGE_ORDER_CHANGED_EVENT, onOrderChanged)
     }
-  }, [loadOrder, org, repo])
+  }, [targetKey, org, repo])
 
-  const orders = useMemo(() => parseTreeOrders(value), [value])
+  useEffect(() => {
+    if (!active || loadedRef.current) return
+    const controller = new AbortController()
+    void loadOrder(controller.signal).catch(() => {})
+    return () => {
+      controller.abort()
+      // A fast reopen (including Strict Mode's remount) needs a fresh request.
+      loadPromiseRef.current = null
+    }
+  }, [active, loadOrder])
 
   const sortPages = useCallback(<T extends SidebarOrderPage>(parentId: string | null | undefined, items: T[]) => {
     const positions = new Map((orders[treeOrderKey(parentId)] ?? []).map((id, index) => [id, index]))
@@ -201,7 +197,12 @@ export function useSidebarTreeOrder({ operatorId, org, repo }: {
     const currentOrders = orderRef.current
     const key = treeOrderKey(parentId)
     const knownIds = currentOrders[key] ?? []
-    const ids = [...new Set([...knownIds, ...siblingIds])]
+    // Preserve pages that aren't loaded yet, without moving older pages
+    // displayed before the manually sorted group to the very end.
+    const known = new Set(knownIds)
+    const firstKnown = siblingIds.findIndex((id) => known.has(id))
+    const prefix = firstKnown > 0 ? siblingIds.slice(0, firstKnown) : []
+    const ids = [...new Set([...prefix, ...knownIds, ...siblingIds])]
     const next = ids.filter((id) => id !== sourceId)
     const targetIndex = next.indexOf(targetId)
     if (targetIndex < 0 || sourceId === targetId) return
@@ -209,7 +210,7 @@ export function useSidebarTreeOrder({ operatorId, org, repo }: {
     const nextOrders = { ...currentOrders, [key]: next }
     orderRef.current = nextOrders
     orderRevisionRef.current += 1
-    setValue(JSON.stringify(nextOrders))
+    setOrders(nextOrders)
     const revision = ++revisionRef.current
     const save = saveQueueRef.current
       .catch(() => {})
@@ -222,7 +223,7 @@ export function useSidebarTreeOrder({ operatorId, org, repo }: {
       if (revisionRef.current === revision) {
         orderRef.current = persistedRef.current
         orderRevisionRef.current += 1
-        setValue(JSON.stringify(persistedRef.current))
+        setOrders(persistedRef.current)
       }
       throw error
     }
@@ -251,12 +252,16 @@ export function useSidebarTreeExpansion({ viewerId, operatorId, databaseId, org,
       const expansion = parseTreeExpansion(current)
       return JSON.stringify({ ...expansion, open: !expansion.open })
     }),
-    updatePage: (id: string, action: 'toggle' | 'open') => update((current) => {
+    togglePage: (id: string) => update((current) => {
       const expansion = parseTreeExpansion(current)
       const openedPageIds = new Set(expansion.openedPageIds)
-      if (action === 'toggle' && openedPageIds.has(id)) openedPageIds.delete(id)
+      if (openedPageIds.has(id)) openedPageIds.delete(id)
       else openedPageIds.add(id)
       return JSON.stringify({ ...expansion, openedPageIds: [...openedPageIds] })
+    }),
+    openPages: (ids: readonly string[]) => update((current) => {
+      const expansion = parseTreeExpansion(current)
+      return JSON.stringify({ ...expansion, openedPageIds: [...new Set([...expansion.openedPageIds, ...ids])] })
     }),
   }
 }
