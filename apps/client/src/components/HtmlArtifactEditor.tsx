@@ -17,11 +17,13 @@ import { useI18n } from '../i18n'
 export function HtmlArtifactEditor({
   value,
   onCommit,
+  onPendingChange,
   editable = true,
   surface = 'panel',
 }: {
   value: string
   onCommit: (value: string) => void
+  onPendingChange?: (pending: boolean) => void
   editable?: boolean
   /**
    * `fill` gives the artifact the whole region its page hands it, with no
@@ -42,6 +44,7 @@ export function HtmlArtifactEditor({
   const commitTimer = useRef<number | null>(null)
   const pendingValue = useRef<string | null>(null)
   const onCommitRef = useRef(onCommit)
+  const onPendingChangeRef = useRef(onPendingChange)
   // The artifact is a whole page squeezed into an article column. Native
   // fullscreen is what gives it the viewport, and it is the browser's own
   // affordance, so Esc and the platform's exit gesture keep working.
@@ -54,7 +57,8 @@ export function HtmlArtifactEditor({
 
   useEffect(() => {
     onCommitRef.current = onCommit
-  }, [onCommit])
+    onPendingChangeRef.current = onPendingChange
+  }, [onCommit, onPendingChange])
 
   const commitPendingValue = useCallback(() => {
     if (commitTimer.current !== null) {
@@ -63,6 +67,7 @@ export function HtmlArtifactEditor({
     }
     const next = pendingValue.current
     pendingValue.current = null
+    onPendingChangeRef.current?.(false)
     if (next === null || next === lastCommitted.current) return
     lastCommitted.current = next
     onCommitRef.current(next)
@@ -116,6 +121,7 @@ export function HtmlArtifactEditor({
   const handleChange = (next: string) => {
     setSource(next)
     pendingValue.current = next
+    onPendingChangeRef.current?.(true)
     if (commitTimer.current !== null) window.clearTimeout(commitTimer.current)
     commitTimer.current = window.setTimeout(commitPendingValue, 500)
   }

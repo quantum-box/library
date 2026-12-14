@@ -21,7 +21,7 @@ export function PageProperties({
   attachments: FileAttachment[]
   confirmed: boolean
   compact: boolean
-  onSave: (item: LibraryDataItem, property: LibraryProperty) => void
+  onSave: (item: LibraryDataItem, property: LibraryProperty, baseVersion?: string) => void
   onAttach: (files: FileList) => void
   onPreview: (file: FileAttachment) => void
 }) {
@@ -46,7 +46,7 @@ export function PageProperties({
     : t('home.time.recently')
   const cell = (property: LibraryProperty) => (
     <LibraryPropertyEditableCell item={item} property={property} disabled={!confirmed}
-      activation="single" relationLoader={relationLoader} onCommit={(next) => onSave(next, property)} />
+      activation="single" relationLoader={relationLoader} onCommit={(next, baseVersion) => onSave(next, property, baseVersion)} />
   )
   const attach = (
     <button type="button" className={action + ' disabled:opacity-50'} title={t('dataEditor.attachFile')}

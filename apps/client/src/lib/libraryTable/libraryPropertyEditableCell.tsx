@@ -125,8 +125,9 @@ export function LibraryPropertyEditableCell({
   activation?: 'single' | 'double'
   relationLoader?: LibraryRelationRecordLoader
   onSaveOption?: SavePropertyOption
-  onCommit: (item: LibraryDataItem) => void
+  onCommit: (item: LibraryDataItem, baseVersion?: string) => void
 }) {
+  const [baseVersion, setBaseVersion] = useState<string>()
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
   const wasOpen = useRef(false)
   const restoreFocus = useRef(false)
@@ -142,6 +143,7 @@ export function LibraryPropertyEditableCell({
       <LibraryRelationEditor
         propertyName={property.displayName ?? property.name}
         propertyId={property.id}
+        recordVersion={item.recordVersion}
         databaseId={databaseId}
         value={currentValue?.dataIds ?? []}
         childPageId={property.typ === 'Parent' ? item.id : undefined}
@@ -203,7 +205,7 @@ export function LibraryPropertyEditableCell({
     // updateData patches individual fields. Only an intentionally empty input
     // can clear a value. A failed parse must never erase the previous one.
     const parsed = raw === '' ? clearedPropertyValue(property) : parseEditablePropertyValue(property, raw)
-    if (parsed) onCommit(mergeLibraryDataProperty(item, property.id, parsed))
+    if (parsed) onCommit(mergeLibraryDataProperty(item, property.id, parsed), baseVersion)
   }
 
   let editor: ReactNode
@@ -216,7 +218,7 @@ export function LibraryPropertyEditableCell({
         <OptionCellEditor {...popover} property={property} value={ids} onSaveOption={onSaveOption} onCommit={(next) => {
           setAnchor(null)
           onCommit(mergeLibraryDataProperty(item, property.id,
-            multiple ? { optionIds: next } : { optionId: next[0] ?? '' }))
+            multiple ? { optionIds: next } : { optionId: next[0] ?? '' }), baseVersion)
         }} />
       )
     } else {
@@ -245,7 +247,9 @@ export function LibraryPropertyEditableCell({
 
   const beginEditing = (event: { currentTarget: HTMLDivElement; stopPropagation: () => void }) => {
     event.stopPropagation()
-    if (!disabled) setAnchor(event.currentTarget)
+    if (disabled || active) return
+    setBaseVersion(item.recordVersion)
+    setAnchor(event.currentTarget)
   }
 
   return (
@@ -309,9 +313,9 @@ export function LibraryNameEditableCell({
   showActions: boolean
   item: LibraryDataItem
   disabled?: boolean
-  onCommit: (name: string) => void
+  onCommit: (name: string, baseVersion?: string) => void
 }) {
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<{ version?: string }>()
 
   if (editing) {
     return (
@@ -319,10 +323,10 @@ export function LibraryNameEditableCell({
         value={item.name}
         label={t('common.editNamed', { name: item.name })}
         onCommit={(next) => {
-          setEditing(false)
-          onCommit(next.trim() || item.name)
+          setEditing(undefined)
+          onCommit(next.trim() || item.name, editing.version)
         }}
-        onCancel={() => setEditing(false)}
+        onCancel={() => setEditing(undefined)}
       />
     )
   }
@@ -340,7 +344,7 @@ export function LibraryNameEditableCell({
           aria-label={t('common.editNamed', { name: item.name })}
           onClick={(event) => {
             event.stopPropagation()
-            setEditing(true)
+            setEditing({ version: item.recordVersion })
           }}>
           <Pencil className="size-3.5" aria-hidden />
         </button>}

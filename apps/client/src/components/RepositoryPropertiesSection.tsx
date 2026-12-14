@@ -1,5 +1,5 @@
 import { NumericPropertyOptions } from './NumericPropertyOptions'
-import { getRepositoryDatabaseId } from '../lib/libraryTable/repositoryDatabaseId'
+import { useRelationRepositories } from '../lib/libraryTable/useRelationRepositories'
 import {
   Badge,
   Button,
@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from '@tachyon-sdk/native-ui'
 import { FileKey2, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { type FormEvent, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useMemo, useState } from 'react'
 import {
   createRepositoryProperty,
   deleteRepositoryProperty,
@@ -46,7 +46,6 @@ import {
   type PropertyOptionDraft,
 } from '../lib/propertyOptionDrafts'
 import { useI18n, t as translate } from '../i18n'
-import { fetchLibraryRepositories, type LibraryRepository } from '../lib/recordsApi'
 import {
   DEFAULT_DATE_PROPERTY_OPTIONS,
   normalizeDatePropertyOptions,
@@ -141,53 +140,15 @@ function PropertyEditorDialog({
     () => optionDraftsFromProperty(property),
   )
   const [relationDatabaseId, setRelationDatabaseId] = useState(property?.meta?.databaseId ?? '')
-  const [relationRepositories, setRelationRepositories] = useState<LibraryRepository[]>([])
-  const [relationRepositoriesLoading, setRelationRepositoriesLoading] = useState(false)
-  const [relationRepositoriesError, setRelationRepositoriesError] = useState<string | null>(null)
+  const repositories = useRelationRepositories(target, type === 'RELATION')
   const [autoGenerateId, setAutoGenerateId] = useState(property?.meta?.autoGenerate ?? true)
   const [dateOptions, setDateOptions] = useState<DatePropertyOptions>(() =>
     normalizeDatePropertyOptions(property?.meta ?? DEFAULT_DATE_PROPERTY_OPTIONS),
   )
   const [validationError, setValidationError] = useState<string | null>(null)
 
-  const loadRelationRepositories = async () => {
-    setRelationRepositoriesLoading(true)
-    setRelationRepositoriesError(null)
-    try {
-      setRelationRepositories(await fetchLibraryRepositories())
-    } catch (loadError) {
-      setRelationRepositoriesError(
-        loadError instanceof Error ? loadError.message : t('repoSettings.relationLoadFailed'),
-      )
-    } finally {
-      setRelationRepositoriesLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (type === 'RELATION' && relationRepositories.length === 0 && !relationRepositoriesLoading) {
-      void loadRelationRepositories()
-    }
-    // Loading is intentionally triggered only by switching into Relation.
-    // A failed request waits for the explicit retry button instead of looping.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type])
-
   const relationRepositoryOptions = useMemo(() => {
-    const options = relationRepositories
-      .filter((repository) => {
-        if (!getRepositoryDatabaseId(repository) || !repository.orgUsername) return false
-        if (target.operatorId && repository.operatorId) {
-          return target.operatorId === repository.operatorId
-        }
-        return repository.orgUsername.toLocaleLowerCase()
-          === target.orgUsername.toLocaleLowerCase()
-      })
-      .map((repository) => ({
-        value: getRepositoryDatabaseId(repository)!,
-        label: `${repository.orgUsername} / ${repository.name || repository.username}`,
-        description: getRepositoryDatabaseId(repository)!,
-      }))
+    const options = [...repositories.options]
     if (relationDatabaseId && !options.some((option) => option.value === relationDatabaseId)) {
       options.unshift({
         value: relationDatabaseId,
@@ -196,7 +157,7 @@ function PropertyEditorDialog({
       })
     }
     return options
-  }, [relationDatabaseId, relationRepositories, t, target.operatorId, target.orgUsername])
+  }, [relationDatabaseId, repositories.options, t])
   const selectedRelationRepository = relationRepositoryOptions.find(
     (option) => option.value === relationDatabaseId,
   )
@@ -358,7 +319,7 @@ function PropertyEditorDialog({
           {type === 'RELATION' ? (
             <div className="space-y-1.5">
               <Label htmlFor="repository-property-relation">{t('repoSettings.relationLabel')}</Label>
-              {relationRepositoriesLoading && relationRepositoryOptions.length === 0 ? (
+              {repositories.loading && relationRepositoryOptions.length === 0 ? (
                 <div className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
                   {t('common.loading')}
                 </div>
@@ -387,10 +348,10 @@ function PropertyEditorDialog({
                   )}
                 />
               )}
-              {relationRepositoriesError ? (
+              {repositories.failed ? (
                 <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
-                  <span>{relationRepositoriesError}</span>
-                  <Button type="button" size="sm" onClick={() => void loadRelationRepositories()}>
+                  <span>{t('repoSettings.relationLoadFailed')}</span>
+                  <Button type="button" size="sm" onClick={repositories.retry}>
                     {t('common.retry')}
                   </Button>
                 </div>

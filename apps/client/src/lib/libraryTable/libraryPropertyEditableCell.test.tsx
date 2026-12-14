@@ -343,6 +343,50 @@ describe('LibraryPropertyEditableCell', () => {
     ])
   })
 
+  it('can explicitly unlink records after access to the target was lost', async () => {
+    const onCommit = vi.fn()
+    render(<LibraryPropertyEditableCell
+      item={{ ...item, propertyData: [{ propertyId: 'owner', value: { dataIds: ['private-1'] } }] }}
+      property={{ id: 'owner', name: 'Owner', typ: 'Relation', meta: { databaseId: 'people' } }}
+      activation="single"
+      relationLoader={{
+        loadPage: vi.fn().mockRejectedValue(new Error('Target unavailable')),
+        loadSelected: vi.fn().mockRejectedValue(new Error('Target unavailable')),
+      }}
+      onCommit={onCommit}
+    />)
+    fireEvent.click(screen.getByTestId('library-relation-cell-owner'))
+    await screen.findByRole('alert')
+    expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear links' }))
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save 0 links' }))
+    expect(onCommit.mock.calls[0][0].propertyData).toEqual([{ propertyId: 'owner', value: { dataIds: [] } }])
+  })
+
+  it('will not apply a pending selection to a new revision that arrived while editing', async () => {
+    const onCommit = vi.fn()
+    const loader = {
+      loadSelected: vi.fn().mockResolvedValue([]),
+      loadPage: vi.fn().mockResolvedValue({ items: [{ id: 'person', name: 'Aoi' }], repositoryLabel: 'People' }),
+    }
+    const editor = (recordVersion: string) => <LibraryPropertyEditableCell
+      item={{ ...item, propertyData: [], recordVersion }}
+      property={{ id: 'owner', name: 'Owner', typ: 'Relation', meta: { databaseId: 'people' } }}
+      activation="single"
+      relationLoader={loader}
+      onCommit={onCommit}
+    />
+    const { rerender } = render(editor('9007199254740992'))
+    fireEvent.click(screen.getByTestId('library-relation-cell-owner'))
+    fireEvent.click(await screen.findByRole('button', { name: /Aoi/ }))
+    rerender(editor('9007199254740993'))
+    expect(screen.getByRole('alert')).toHaveTextContent('The record changed')
+    expect(screen.getByRole('button', { name: /Aoi/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeDisabled()
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
   it('replaces the parent when choosing another page and excludes the page itself', async () => {
     const property: LibraryProperty = {
       id: 'parent',

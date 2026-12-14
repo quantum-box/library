@@ -89,8 +89,8 @@ describe('propertyDrafts', () => {
     expect(propertyRenameDraft(property, 'key')).toBeNull()
   })
 
-  it('leaves Relation out of the header picker, which cannot ask for a target', () => {
-    const choices = [{ value: 'STRING' as const }, { value: 'RELATION' as const }]
-    expect(tablePropertyTypeChoices(choices)).toEqual([{ value: 'STRING' }])
+  it('offers Relation in the header but leaves expressions to the settings editor', () => {
+    const choices = [{ value: 'STRING' as const }, { value: 'RELATION' as const }, { value: 'ROLLUP' as const }]
+    expect(tablePropertyTypeChoices(choices)).toEqual([{ value: 'STRING' }, { value: 'RELATION' }])
   })
 })

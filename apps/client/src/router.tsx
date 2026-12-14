@@ -22,6 +22,7 @@ import { SharedDataView } from './components/public/SharedDataView'
 import { TableView } from './components/TableView'
 import { RepositorySessions, recordRevision } from './lib/libraryTable/repositorySession'
 import { LibraryTableView } from './components/LibraryTableView'
+import { BranchDialog } from './components/branches/BranchDialog'
 import { KanbanView } from './components/KanbanView'
 import { WorkflowView } from './components/WorkflowView'
 import { TimelineView } from './components/TimelineView'
@@ -203,8 +204,9 @@ function validateRecordSearch(search: Record<string, unknown>): RecordSearchPara
 
 function validateRepoDataSearch(
   search: Record<string, unknown>
-): Omit<RecordSearchParams, 'database'> {
+): Omit<RecordSearchParams, 'database'> & { branch?: string } {
   return {
+    branch: typeof search.branch === 'string' ? search.branch : undefined,
     view: typeof search.view === 'string' ? search.view : undefined,
     status: parseRecordStatus(search.status),
     sort: typeof search.sort === 'string' ? search.sort : undefined,
@@ -1969,20 +1971,36 @@ const repoDataRoute = createRoute({
 function RepoDataLayout() {
   const { organization, repository } = repoDataRoute.useParams()
   const search = repoDataRoute.useSearch()
+  const navigate = useNavigate()
+  const { databases } = useWorkspaceDatabases()
+  const workspace = databases.find((item) => item.orgUsername === organization && item.repoUsername === repository)
+  const [merged, setMerged] = useState(0)
   const detailMatch = useMatch({
     from: repoDataRecordRoute.id,
     shouldThrow: false,
   })
   const recordId = (detailMatch?.params as { recordId?: string })?.recordId
   return (
-    <DataWorkspace
-      database={`${organization}/${repository}`}
-      viewParam={search.view}
-      status={search.status}
-      sort={search.sort}
-      desc={search.desc}
-      recordId={recordId}
-    />
+    <>
+      <DataWorkspace
+        key={merged}
+        database={`${organization}/${repository}`}
+        viewParam={search.view}
+        status={search.status}
+        sort={search.sort}
+        desc={search.desc}
+        recordId={recordId}
+      />
+      {search.branch && !recordId && (
+        <BranchDialog key={`${organization}/${repository}/${search.branch}`} initialId={search.branch}
+          target={{ org: organization, repo: repository, operatorId: workspace?.operatorId, repoName: workspace?.label }}
+          onMerged={() => setMerged((value) => value + 1)}
+          onClose={() => void navigate({
+            to: '/$organization/$repository/data', params: { organization, repository },
+            search: { ...search, branch: undefined }, replace: true,
+          })} />
+      )}
+    </>
   )
 }
 

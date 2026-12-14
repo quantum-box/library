@@ -284,6 +284,7 @@ export interface LibraryRepository {
 interface LibraryRestRepository {
   backend_kind?: 'database' | 'cloudflare_artifacts' | 'data_platform'
   id: string
+  databases?: string[]
   username: string
   name: string
   description?: string | null
@@ -550,6 +551,7 @@ const RICH_TEXT_PREVIEW_LIMIT = 200
 const libraryListingItemFields = `
   id
   name
+  recordVersion
   createdAt
   updatedAt
   propertyData {
@@ -875,6 +877,7 @@ const libraryDataRelationsQuery = `
     data(orgUsername: $org, repoUsername: $repo, dataId: $dataId) {
       id
       name
+      recordVersion
       propertyData {
         propertyId
         value {
@@ -2100,6 +2103,7 @@ function restRepoToLibraryRepository(
     name: repo.name,
     description: repo.description,
     ...(repo.backend_kind ? { backendKind: repo.backend_kind.toUpperCase() as LibraryRepoBackendKind } : {}),
+    ...(repo.databases?.length ? { databases: repo.databases } : {}),
     orgUsername: restRepoOrgUsername(repo) ?? organization.operatorName,
     operatorId: organization.id,
     platformTenantId: organization.platformTenantId,
@@ -3691,7 +3695,7 @@ export interface RepositoryDatasetPreview {
   truncated: boolean
 }
 
-async function requestRepoBackend<T>(
+export async function requestRepoBackend<T>(
   target: LibraryRepoTarget,
   subpath: string,
   init?: RequestInit,
@@ -3710,6 +3714,87 @@ async function requestRepoBackend<T>(
     )
   }
   return await response.json() as T
+}
+
+export interface RecordLink {
+  incoming: boolean
+  propertyId: string
+  propertyLabel: string
+  databaseId: string
+  repo: string
+  repoName: string
+  dataId: string
+  name: string | null
+  recordVersion: string | null
+}
+
+export interface RecordLinks {
+  recordVersion: string
+  items: RecordLink[]
+  nextCursor: string | null
+}
+
+/** Record versions are opaque decimal strings, including beyond MAX_SAFE_INTEGER. */
+export interface RecordVersionHeader {
+  recordVersion: string
+  name: string
+  updatedAt: string
+  proposal?: { repo: string; branchId: string; title: string }
+}
+
+export interface RecordVersions {
+  current: RecordVersionHeader
+  items: RecordVersionHeader[]
+  nextBefore: string | null
+}
+
+export interface RecordVersionDetail {
+  version: RecordVersionHeader
+  current: RecordVersionHeader
+  relationNames: Record<string, Record<string, string>>
+  properties: Array<{
+    propertyId: string
+    key: string
+    label: string
+    typeKey: string
+    value: unknown
+    currentValue: unknown
+    changed: boolean
+  }>
+  compatible: boolean
+}
+
+export function fetchRecordLinks(
+  target: LibraryRepoTarget, dataId: string, cursor?: string, signal?: AbortSignal,
+) {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  return requestRepoBackend<RecordLinks>(target, `data/${encodeURIComponent(dataId)}/relations${query}`, { signal })
+}
+
+export function fetchRecordVersions(
+  target: LibraryRepoTarget, dataId: string, before?: string, signal?: AbortSignal,
+) {
+  const query = before ? `?before=${encodeURIComponent(before)}` : ''
+  return requestRepoBackend<RecordVersions>(target, `data/${encodeURIComponent(dataId)}/versions${query}`, { signal })
+}
+
+export function fetchRecordVersion(
+  target: LibraryRepoTarget, dataId: string, version: string, signal?: AbortSignal,
+) {
+  return requestRepoBackend<RecordVersionDetail>(
+    target, `data/${encodeURIComponent(dataId)}/versions/${encodeURIComponent(version)}`, { signal },
+  )
+}
+
+export async function restoreRecordVersion(
+  target: LibraryRepoTarget, dataId: string, version: string, expectedRecordVersion: string,
+) {
+  const result = await requestRepoBackend<RecordVersionHeader>(
+    target, `data/${encodeURIComponent(dataId)}/versions/${encodeURIComponent(version)}/restore`,
+    { method: 'POST', body: JSON.stringify({ expectedRecordVersion }) },
+  )
+  notifyDataTreeChanged(target)
+  return result
 }
 
 export function listRepositoryMarkdown(target: LibraryRepoTarget, signal?: AbortSignal) {

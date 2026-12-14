@@ -173,6 +173,9 @@ export interface RecordBodyEditorProps {
    * the editor does not, so a blip cannot shift the article.
    */
   onLiveOfflineChange?: (offline: boolean) => void
+  /** Unsent editor input and unacknowledged room writes both block restore. */
+  onPendingChange?: (pending: boolean) => void
+  onLivePendingChange?: (pending: boolean) => void
 }
 
 export function RecordBodyEditor(props: RecordBodyEditorProps) {
@@ -186,6 +189,7 @@ export function RecordBodyEditor(props: RecordBodyEditorProps) {
       <HtmlArtifactEditor
         value={props.value}
         onCommit={props.onCommit}
+        onPendingChange={props.onPendingChange}
         editable={props.editable}
         surface={props.surface}
       />
@@ -241,6 +245,13 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   const [view, setView] = useState<LiveBodyView>(() => session.getView())
   const onLiveOfflineChange = props.onLiveOfflineChange
   const liveOffline = isLiveOffline(liveStatusState(view))
+  const onLivePendingChange = props.onLivePendingChange
+  const livePending = view.holding || view.mode === 'conflict' ||
+    Boolean(view.provider?.hasUnackedChanges) ||
+    view.provider?.saveStatus === 'saving' || view.provider?.saveStatus === 'error'
+  useEffect(() => {
+    onLivePendingChange?.(livePending)
+  }, [livePending, onLivePendingChange])
 
   useEffect(() => {
     onLiveOfflineChange?.(liveOffline)
@@ -446,6 +457,7 @@ function BlockRecordBodyEditor({
   format = 'markdown',
   onCommit,
   onDraftChange,
+  onPendingChange,
   editable = true,
   surface = 'panel',
   theme,
@@ -476,6 +488,7 @@ function BlockRecordBodyEditor({
   const pendingValue = useRef<string | null>(null)
   const onCommitRef = useRef(onCommit)
   const onDraftChangeRef = useRef(onDraftChange)
+  const onPendingChangeRef = useRef(onPendingChange)
   const [uploadFailed, setUploadFailed] = useState(false)
   const [imagePreview, setImagePreview] = useState<{ src: string; alt: string } | null>(null)
   const [imagePreviewZoom, setImagePreviewZoom] = useState(1)
@@ -672,6 +685,10 @@ function BlockRecordBodyEditor({
   }, [onDraftChange])
 
   useEffect(() => {
+    onPendingChangeRef.current = onPendingChange
+  }, [onPendingChange])
+
+  useEffect(() => {
     if (!live) return
     const port: LiveBodyEditorPort = {
       serializeFragment: (fragment) =>
@@ -724,6 +741,7 @@ function BlockRecordBodyEditor({
 
     const next = pendingValue.current
     pendingValue.current = null
+    onPendingChangeRef.current?.(false)
     // A Yjs transaction can advance the room without changing the serialized
     // text. Live still needs this fresh generation after a stale checkpoint.
     if (next === null || (!confirmChange && !live && next === lastCommitted.current)) return
@@ -963,6 +981,7 @@ function BlockRecordBodyEditor({
       live?.compositionEnded()
     }
     onDraftChangeRef.current?.(pendingValue.current)
+    onPendingChangeRef.current?.(true)
     schedulePendingCommit()
   }, editor)
 
@@ -989,6 +1008,7 @@ function BlockRecordBodyEditor({
         valueBeforeComposition.current = null
         if (pendingValue.current !== null) {
           onDraftChangeRef.current?.(pendingValue.current)
+          onPendingChangeRef.current?.(true)
           schedulePendingCommit()
         }
         live?.compositionEnded()

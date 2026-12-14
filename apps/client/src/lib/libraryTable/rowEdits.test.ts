@@ -54,7 +54,7 @@ describe('optimistic repository edits', () => {
     await first.promise
     expect(edits.snapshot().get('1')?.draft).toEqual({ ...two, recordVersion: '2' })
     expect(write).toHaveBeenLastCalledWith({
-      id: '1', name: 'Revised', propertyData: [{ propertyId: 'tags', value: { string: 'two' } }],
+      id: '1', name: 'Revised', recordVersion: '2', propertyData: [{ propertyId: 'tags', value: { string: 'two' } }],
     }, false)
     await Promise.resolve()
     expect(edits.snapshot().size).toBe(0)
@@ -106,7 +106,7 @@ describe('optimistic repository edits', () => {
     expect(edits.snapshot().get(row.id)?.draft).toEqual(changed)
     finish({ ...next, recordVersion: '2' }, new Map())
     expect(write).toHaveBeenCalledWith({
-      id: row.id, name: next.name, propertyData: [{ propertyId: 'tags', value: { string: 'added' } }],
+      id: row.id, name: next.name, recordVersion: '2', propertyData: [{ propertyId: 'tags', value: { string: 'added' } }],
     }, false)
     await done
     expect(edits.snapshot().size).toBe(0)

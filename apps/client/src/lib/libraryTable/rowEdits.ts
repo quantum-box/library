@@ -1,4 +1,4 @@
-import type { LibraryDataItem } from '../recordsApi'
+import { RecordApiError, type LibraryDataItem } from '../recordsApi'
 
 type Item = LibraryDataItem
 type Patch = Pick<Item, 'propertyData'> & { name?: string }
@@ -8,6 +8,7 @@ type Entry = {
   draft: Item
   queued: Patch
   error?: Error
+  conflicted?: boolean
   pageWrite?: symbol
   write?: Write
 }
@@ -96,6 +97,7 @@ export class RowEdits {
     const patch = changes(previous, next)
     if (patch.name === undefined && !patch.propertyData.length) return
     const current = this.rows.get(next.id)
+    if (current?.conflicted) return
     this.publish(next.id, {
       confirmed: current?.confirmed ?? previous,
       draft: apply(current?.draft ?? previous, patch),
@@ -119,7 +121,7 @@ export class RowEdits {
       pageWrite,
       queued: { propertyData: [] },
     })
-    return (confirmed: Item, failures: FailedFields) => {
+    return (confirmed: Item, failures: FailedFields, conflicted = false) => {
       const entry = this.rows.get(id)
       if (entry?.pageWrite !== pageWrite) return
       if (!failures.size) {
@@ -131,7 +133,7 @@ export class RowEdits {
       const queued = combine(rejectedFields(draft, failures), entry.queued)
       for (const listener of this.commits) listener(confirmed, entry.confirmed)
       this.publish(id, {
-        confirmed, queued, draft: apply(confirmed, queued),
+        confirmed, queued, draft: apply(confirmed, queued), conflicted,
         error: new Error(failures.values().next().value),
       })
     }
@@ -179,7 +181,8 @@ export class RowEdits {
   }
 
   retry(id: string, write: Write) {
-    if (this.rows.get(id)?.error) void this.flush(id, write)
+    const entry = this.rows.get(id)
+    if (entry?.error && !entry.conflicted) void this.flush(id, write)
   }
 
   discard(id: string) {
@@ -192,12 +195,16 @@ export class RowEdits {
     this.publish(id, { ...entry, error: undefined, queued: { propertyData: [] } })
     let result: Item
     try {
-      result = await write({ id, name: entry.draft.name, propertyData: sent.propertyData }, sent.name !== undefined)
+      // Only advance the base once the preceding write has been confirmed.
+      result = await write({
+        id, name: entry.draft.name, propertyData: sent.propertyData, recordVersion: entry.confirmed.recordVersion,
+      }, sent.name !== undefined)
     } catch (error) {
       const current = this.rows.get(id)!
       this.publish(id, {
         ...current,
         queued: combine(sent, current.queued),
+        conflicted: error instanceof RecordApiError && error.status === 409,
         error: error instanceof Error ? error : new Error(String(error)),
       })
       return
