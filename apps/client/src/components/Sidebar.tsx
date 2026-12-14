@@ -904,7 +904,7 @@ export function Sidebar() {
       )}
 
       <div
-        className={`relative hidden shrink-0 md:block ${pinned ? 'w-60' : 'w-0 md:[&+*>header]:pl-12'}`}
+        className={`relative hidden shrink-0 md:block ${pinned ? 'w-60' : 'w-0 md:[&+*>header]:pl-12 md:[&+*>*:first-child>header]:pl-12'}`}
         onPointerEnter={() => setSidebarHovered(true)}
         onPointerLeave={() => setSidebarHovered(false)}
         onFocusCapture={() => setSidebarFocused(true)}
