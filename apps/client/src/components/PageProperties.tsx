@@ -71,7 +71,7 @@ export function PageProperties({
             <div key={property.id} className="flex min-h-8 min-w-0 max-w-[46%] items-center gap-1.5 rounded px-1.5 hover:bg-muted sm:max-w-52"
               title={property.displayName || property.name}>
               {property === owner && <UserRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
-              <div className="min-w-0 has-[input]:w-36 has-[select]:w-36">{cell(property)}</div>
+              <div className="min-w-0 has-[input]:w-36">{cell(property)}</div>
             </div>
           ))}
           {pinned.length > 0 && <span className="mx-1 hidden h-4 border-l border-border sm:block" aria-hidden />}

@@ -8,6 +8,217 @@ function deferredWrite() {
   return { respond, release }
 }
 
+test('searches and edits properties in place, then moves straight to the next cell', async ({ page }) => {
+  await page.goto(data)
+  const row = page.getByTestId(`library-table-row-${id}`)
+  const status = row.getByRole('button', { name: 'Edit Status' })
+  await status.click()
+  const search = page.getByRole('combobox', { name: 'Edit Status' })
+  await expect(search).toBeFocused()
+  await expect(page.getByRole('option', { name: 'Todo' })).toHaveAttribute('aria-checked', 'true')
+  await search.fill('review')
+  await search.press('Enter')
+  await expect(status).toHaveText('In Review')
+  await expect(status).toBeFocused()
+  await status.click()
+  await status.click()
+  await expect(search).toHaveCount(0)
+  await status.press('Enter')
+  await row.getByRole('button', { name: 'Edit Priority' }).click()
+  await expect(page.getByRole('combobox', { name: 'Edit Priority' })).toBeFocused()
+  await row.getByRole('button', { name: 'Edit Assignee' }).click()
+  const input = row.getByRole('textbox', { name: 'Edit Assignee' })
+  await input.fill('In progress')
+  await expect(input).toBeFocused()
+  await input.press('Escape')
+  await expect(row.getByRole('button', { name: 'Edit Assignee' })).toHaveText('Empty')
+  await expect(row.getByRole('button', { name: 'Edit Assignee' })).toBeFocused()
+  await expect(row).not.toHaveAttribute('aria-busy', 'true')
+  await page.reload()
+  await expect(status).toHaveText('In Review')
+})
+
+test('applies tags on outside click and selects a date without opening the record', async ({ page }) => {
+  const add = async (propertyName: string, propertyType: string, meta?: object) => {
+    const response = await page.request.post(api, { data: {
+      query: 'mutation LibraryClientAddRepositoryProperty { addProperty { id } }',
+      variables: { input: { orgUsername: 'quantum-box', repoUsername: 'photon-core', propertyName, propertyType, meta } },
+    } })
+    expect((await response.json()).data.addProperty.id).toBeTruthy()
+  }
+  await add('Labels', 'MULTI_SELECT', { multiSelect: [
+    { identifier: 'web', label: 'Web' }, { identifier: 'design', label: 'Design' },
+  ] })
+  await add('Date', 'DATE')
+  await page.goto(data)
+  const row = page.getByTestId(`library-table-row-${id}`)
+  const labels = row.getByRole('button', { name: 'Edit Labels' })
+  const date = row.getByRole('button', { name: 'Edit Date' })
+  await labels.click()
+  await page.getByRole('option', { name: 'Web' }).click()
+  await page.getByRole('option', { name: 'Design' }).click()
+  await date.click()
+  await expect(labels).toHaveText('Web+1')
+  await page.getByRole('textbox', { name: 'Edit Date' }).fill('2027-01-02')
+  await page.getByRole('button', { name: /January 6.*2027/ }).click()
+  await expect(date).toContainText('Jan 6, 2027')
+  await expect(row).not.toHaveAttribute('aria-busy', 'true')
+  await page.reload()
+  await expect(date).toContainText('Jan 6, 2027')
+  await labels.click()
+  for (const name of ['Web', 'Design']) {
+    await expect(page.getByRole('option', { name })).toHaveAttribute('aria-checked', 'true')
+  }
+})
+
+test('adds the first tag and renames it without losing staged selections', async ({ page }) => {
+  const response = await page.request.post(api, { data: {
+    query: 'mutation LibraryClientAddRepositoryProperty { addProperty { id } }',
+    variables: { input: { orgUsername: 'quantum-box', repoUsername: 'photon-core',
+      propertyName: 'Labels', propertyType: 'MULTI_SELECT', meta: { multiSelect: [] } } },
+  } })
+  expect((await response.json()).data.addProperty.id).toBeTruthy()
+  await page.goto(data)
+  const row = page.getByTestId(`library-table-row-${id}`)
+  const labels = row.getByRole('button', { name: 'Edit Labels' })
+  await labels.click()
+  await page.getByRole('option', { name: 'Add option' }).click()
+  const label = page.getByRole('textbox', { name: 'Add option' })
+  await label.fill('Web')
+  await label.press('Enter')
+  const search = page.getByRole('combobox', { name: 'Edit Labels' })
+  await expect(search).toBeFocused()
+  await expect(page.getByRole('option', { name: 'Web' })).toHaveAttribute('aria-checked', 'true')
+  await search.fill('Design')
+  await page.getByRole('option', { name: 'Add “Design”' }).click()
+  await page.getByRole('button', { name: 'Edit Web' }).click()
+  const rename = page.getByRole('textbox', { name: 'Rename' })
+  await rename.fill(' design ')
+  await expect(page.getByRole('alert')).toContainText('already exists')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await rename.fill('Platform')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(search).toBeFocused()
+  await expect(labels).toHaveText('Empty')
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(labels).toHaveText('Platform+1')
+  await expect(row).not.toHaveAttribute('aria-busy', 'true')
+  await page.reload()
+  await labels.click()
+  for (const name of ['Platform', 'Design']) {
+    await expect(page.getByRole('option', { name })).toHaveAttribute('aria-checked', 'true')
+  }
+})
+
+test('keeps value editing available after an option change is denied', async ({ page }) => {
+  await page.route('**/v1/graphql', async (route) => {
+    if (!route.request().postDataJSON()?.query?.includes('LibraryClientUpdateRepositoryProperty')) return route.continue()
+    return route.fulfill({ status: 403, json: { errors: [{ message: 'Forbidden' }] } })
+  })
+  await page.goto(data)
+  const status = page.getByTestId(`library-table-row-${id}`).getByRole('button', { name: 'Edit Status' })
+  await status.click()
+  await page.getByRole('button', { name: 'Edit Todo' }).click()
+  const rename = page.getByRole('textbox', { name: 'Rename' })
+  await rename.fill('Queued')
+  await rename.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('Permission required')
+  await expect(status).toHaveText('Todo')
+  await rename.press('Escape')
+  await expect(page.getByRole('option', { name: 'Add option' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Edit Todo' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Done' }).click()
+  await expect(status).toHaveText('Done')
+})
+
+test('keeps the next cell focused when an option is still saving', async ({ page }) => {
+  const { respond, release } = deferredWrite()
+  await page.route('**/v1/graphql', async (route) => {
+    if (route.request().postDataJSON()?.query?.includes('LibraryClientUpdateRepositoryProperty')) await respond
+    return route.continue()
+  })
+  await page.goto(data)
+  const row = page.getByTestId(`library-table-row-${id}`)
+  const status = row.getByRole('button', { name: 'Edit Status' })
+  const input = row.getByRole('textbox', { name: 'Edit Assignee' })
+  try {
+    await status.click()
+    await page.getByRole('button', { name: 'Edit Todo' }).click()
+    const rename = page.getByRole('textbox', { name: 'Rename' })
+    await rename.fill('Planned')
+    await rename.press('Enter')
+    await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await row.getByRole('button', { name: 'Edit Assignee' }).click()
+    await input.fill('Ren')
+  } finally {
+    release()
+  }
+  await expect(status).toHaveText('Planned')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('Ren')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test.describe('Japanese inline editing', () => {
+  test.use({ locale: 'ja-JP', viewport: { width: 1330, height: 720 } })
+
+  test('keeps the option picker open during IME confirmation', async ({ page }, testInfo) => {
+    await page.goto(data)
+    await page.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    await page.getByRole('menuitemradio', { name: 'ダーク' }).click()
+    const row = page.getByTestId(`library-table-row-${id}`)
+    const status = row.getByRole('button', { name: 'Status を編集' })
+    await status.click()
+    const search = page.getByRole('combobox', { name: 'Status を編集' })
+    await expect(search).toBeFocused()
+    await expect(page.getByRole('option', { name: 'Todo' })).toHaveAttribute('aria-checked', 'true')
+    await page.screenshot({ path: testInfo.outputPath('inline-options.png'), animations: 'disabled',
+      clip: { x: 250, y: 88, width: 1060, height: 460 } })
+    await search.fill('review')
+    await search.dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true })
+    await expect(search).toBeFocused()
+    await search.press('Escape')
+    await expect(status).toHaveText('Todo')
+  })
+
+  test('adds and renames a Japanese option across rows without changing the selected IDs', async ({ page }, testInfo) => {
+    await page.goto(data)
+    await page.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    await page.getByRole('menuitemradio', { name: 'ダーク' }).click()
+    const row = page.getByTestId(`library-table-row-${id}`)
+    const status = row.getByRole('button', { name: 'Status を編集' })
+    const other = page.getByTestId('library-table-row-seed-data-202').getByRole('button', { name: 'Status を編集' })
+    await status.click()
+    const search = page.getByRole('combobox', { name: 'Status を編集' })
+    await search.fill('確認待ち')
+    await search.dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true })
+    await expect(page.getByRole('option', { name: '「確認待ち」を追加' })).toBeVisible()
+    await search.press('Enter')
+    await expect(status).toHaveText('確認待ち')
+    await expect(row).not.toHaveAttribute('aria-busy', 'true')
+    await other.click()
+    await expect(page.getByRole('option', { name: 'In Progress' })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('button', { name: '確認待ち を編集' }).click()
+    const rename = page.getByRole('textbox', { name: '名前を変更' })
+    await expect(rename).toBeFocused()
+    await rename.fill('承認待ち')
+    await rename.dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true })
+    await expect(rename).toBeFocused()
+    await page.screenshot({ path: testInfo.outputPath('inline-rename.png'), animations: 'disabled',
+      clip: { x: 250, y: 88, width: 1060, height: 365 } })
+    await rename.press('Enter')
+    await expect(status).toHaveText('承認待ち')
+    await expect(other).toHaveText('In Progress')
+    await expect(search).toBeFocused()
+    await search.fill('承認待ち')
+    await expect(page.getByRole('option')).toHaveCount(1)
+    await search.press('Escape')
+    await page.reload()
+    await expect(status).toHaveText('承認待ち')
+    await expect(other).toHaveText('In Progress')
+  })
+})
+
 test('creates date columns explicitly and assigns the first schedule without leaving the view', async ({ page }) => {
   await page.goto(data)
   await addView(page, 'timeline')
@@ -440,7 +651,8 @@ test('persists a property filter in the chosen view and keeps other views unfilt
   await addView(page, 'list')
   await page.getByTestId('repository-filter').click()
   const filter = page.getByRole('dialog')
-  await filter.getByLabel('Status').selectOption('status-todo')
+  await filter.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Todo' }).click()
   await page.keyboard.press('Escape')
   await page.getByTestId('save-view').click()
   const list = page.getByTestId('repository-contents')

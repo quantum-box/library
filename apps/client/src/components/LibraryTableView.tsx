@@ -49,6 +49,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   canDeleteLibraryData,
+  fetchLibraryRepoProperties,
   fetchLibraryRepoTableData,
   libraryPageSize,
   libraryDataToRecord,
@@ -94,7 +95,9 @@ import {
 import {
   canRenameProperty,
   newPropertyDraft,
+  propertyOptionDraft,
   propertyRenameDraft,
+  type SavePropertyOption,
 } from '../lib/libraryTable/propertyDrafts'
 import {
   orderedProperties,
@@ -113,6 +116,7 @@ import { useRepositoryMove } from '../lib/libraryTable/useRepositoryMove'
 import { appendLibraryChildPageBlock, createLibraryChildData, newLibraryChildDataId } from '../lib/libraryTable/childData'
 import { RepositoryContents } from './libraryTable/RepositoryContents'
 import { RepositorySidePage, type RenderSidePage } from './libraryTable/RepositorySidePage'
+import { TableSelect } from './libraryTable/TableSelect'
 import { RepositoryFilters } from './libraryTable/RepositoryFilters'
 import { QuickRow } from './libraryTable/QuickRow'
 import { RepositoryBoard } from './libraryTable/RepositoryBoard'
@@ -1142,6 +1146,36 @@ function RepositoryTable({
     [propertyTarget]
   )
 
+  const handleSaveOption = useCallback<SavePropertyOption>(
+    async (property, label, original) => {
+      setPropertyBusy(true)
+      try {
+        // An update replaces the entire column. Re-read it so another editor's
+        // new choices and unrelated label changes travel back with this one.
+        const latest = (await fetchLibraryRepoProperties(repoTarget)).find((entry) => entry.id === property.id)
+        if (!latest || latest.typ !== property.typ) throw new Error(t('libraryTable.optionsChanged'))
+        const { draft, identifier } = propertyOptionDraft(latest, label, original)
+        const saved = await updateRepositoryProperty(propertyTarget, property.id, draft)
+        const options = saved.meta?.options?.flatMap(({ id, key, name }) => id ? [{ id, key, name }] : [])
+        const option = options?.find((entry) => entry.key === identifier)
+        if (!option || (original && option.id !== original.id)) throw new Error(t('libraryTable.optionsChanged'))
+        setProperties((current) => current.map((entry) => entry.id === property.id
+          ? { ...latest, meta: { ...latest.meta, options } }
+          : entry))
+        return option.id
+      } catch (error) {
+        if (isRepositoryPermissionError(error)) {
+          setPropertyWritesDenied(true)
+          throw new Error(t('repoSettings.permissionRequired'))
+        }
+        throw error
+      } finally {
+        setPropertyBusy(false)
+      }
+    },
+    [propertyTarget, repoTarget, t],
+  )
+
   const handleRenameProperty = useCallback(
     async (property: LibraryProperty, name: string) => {
       const displayName = name.trim()
@@ -1388,6 +1422,7 @@ function RepositoryTable({
                 // the two no longer compete for the same click.
                 activation="single"
                 relationLoader={relationLoader}
+                onSaveOption={propertyWritesOpen && !propertyBusy ? handleSaveOption : undefined}
                 onCommit={(next) => handlePropertyCommit(row.original, next)}
               />
             ),
@@ -1431,9 +1466,12 @@ function RepositoryTable({
       formatDate,
       handleNameCommit,
       handlePropertyCommit,
+      handleSaveOption,
       locale,
       onSelectData,
       pending,
+      propertyBusy,
+      propertyWritesOpen,
       renderSidePage,
       resultIdentifier,
       sideId,
@@ -1454,7 +1492,9 @@ function RepositoryTable({
       return { ...row, ...draft, children: row.children?.map(overlay), hasChildren: row.hasChildren }
     }
     const source = treeEnabled ? treeRows : items
-    const visible = pending.size ? source.map(overlay) : source
+    // TanStack caches accessor values by data reference. A label change
+    // affects sorting and search even though the option IDs did not change.
+    const visible = pending.size ? source.map(overlay) : source.slice()
     const active = Object.entries(optionFilters ?? {})
     const matches = active.length ? visible.filter((item) => active.every(([id, value]) =>
       getLibraryDataPropertyValue(item, id)?.optionId === value)) : visible
@@ -1916,12 +1956,12 @@ function RepositoryTable({
                                 : undefined
                             }
                             onRename={
-                              property && propertyWritesOpen && canRenameProperty(property)
+                              property && propertyWritesOpen && !propertyBusy && canRenameProperty(property)
                                 ? (name) => void handleRenameProperty(property, name)
                                 : undefined
                             }
                             onDelete={
-                              property && propertyWritesOpen
+                              property && propertyWritesOpen && !propertyBusy
                                 ? () => void handleDeleteProperty(property)
                                 : undefined
                             }
@@ -2046,17 +2086,16 @@ function RepositoryTable({
           ) : richTextTemplates.length > 0 ? (
             <div className="space-y-1.5">
               <Label htmlFor="new-record-rich-text-template">{t('richTextTemplates.select')}</Label>
-              <select
+              <TableSelect
                 id="new-record-rich-text-template"
+                label={t('richTextTemplates.select')}
                 value={createTemplateId}
-                onChange={(event) => setCreateTemplateId(event.target.value)}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              >
-                <option value="">{t('richTextTemplates.selectNone')}</option>
-                {richTextTemplates.map((template) => (
-                  <option key={template.id} value={template.id}>{template.name}</option>
-                ))}
-              </select>
+                onChange={setCreateTemplateId}
+                options={[
+                  { value: '', label: t('richTextTemplates.selectNone') },
+                  ...richTextTemplates.map((template) => ({ value: template.id, label: template.name })),
+                ]}
+              />
             </div>
           ) : (
             <p className="py-3 text-sm text-muted-foreground">{t('richTextTemplates.empty')}</p>

@@ -101,7 +101,7 @@ export function LibraryTableColumnHeader({
       ref={property ? sortable.setNodeRef : undefined}
       data-testid={`library-table-header-${columnId}`}
       data-dragging={property && sortable.isDragging ? 'true' : undefined}
-      className={`group/th relative border-b border-border bg-background px-3 py-2 text-left text-2xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground select-none ${
+      className={`group/th relative border-b border-border bg-background px-3 py-2 text-left text-xs font-medium text-muted-foreground select-none ${
         property && sortable.isDragging ? 'z-20 opacity-60' : ''
       }`}
       style={{
@@ -128,7 +128,7 @@ export function LibraryTableColumnHeader({
           <button
             type="button"
             data-testid={`library-table-drag-${columnId}`}
-            className="-ml-1.5 flex size-4 shrink-0 cursor-grab items-center justify-center rounded text-subtle-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/th:opacity-100"
+            className="absolute left-1.5 z-1 flex size-6 cursor-grab items-center justify-center rounded bg-background text-subtle-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/th:opacity-100"
             aria-label={t('libraryTable.reorderColumn', { name: label })}
             {...sortable.attributes}
             {...sortable.listeners}
@@ -140,7 +140,7 @@ export function LibraryTableColumnHeader({
         <button
           type="button"
           data-testid={`library-table-sort-${columnId}`}
-          className={`flex min-w-0 flex-1 items-center gap-1.5 text-left uppercase tracking-[0.06em] ${
+          className={`flex min-w-0 flex-1 items-center gap-1.5 text-left ${
             canSort ? 'cursor-pointer transition-colors hover:text-foreground' : 'cursor-default'
           }`}
           disabled={!canSort}
@@ -150,7 +150,7 @@ export function LibraryTableColumnHeader({
           }}
         >
           {property && <PropertyTypeIcon typ={property.typ} className="size-3.5 shrink-0 opacity-70" />}
-          <span className="truncate">{label}</span>
+          <span className="truncate" title={label}>{label}</span>
           {canSort &&
             (sorted === 'asc' ? (
               <ChevronUp className="size-3 shrink-0 text-foreground" aria-hidden="true" />
@@ -158,7 +158,7 @@ export function LibraryTableColumnHeader({
               <ChevronDown className="size-3 shrink-0 text-foreground" aria-hidden="true" />
             ) : (
               <ChevronsUpDown
-                className="size-3 shrink-0 opacity-0 transition-opacity group-hover/th:opacity-50"
+                className="hidden size-3 shrink-0 opacity-50 group-hover/th:block"
                 aria-hidden="true"
               />
             ))}

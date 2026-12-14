@@ -1286,6 +1286,16 @@ export const zhHans: LocaleMessages = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': '编辑 {name}',
+  'libraryTable.searchOptions': '搜索选项…',
+  'libraryTable.addNamedOption': '添加“{name}”',
+  'libraryTable.renameOptionHint': '所有使用此选项的行都会显示新名称。',
+  'libraryTable.optionExists': '已存在同名选项。',
+  'libraryTable.optionsChanged': '选项已更改。请刷新表格后重试。',
+  'libraryTable.clearSelection': '清除选择',
+  'libraryTable.clearValue': '清除值',
+  'libraryTable.time': '时间',
+  'libraryTable.invalidDate': '请输入有效的日期和时间。',
+  'libraryTable.invalidNumber': '请输入有效数字。',
   'libraryTable.emptyValue': '空',
   'repoProperties.loadFailed': '无法加载仓库属性。',
   'repoProperties.loading': '正在加载 {path} 的属性…',

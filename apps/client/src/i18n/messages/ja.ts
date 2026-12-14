@@ -1293,6 +1293,16 @@ export const ja: LocaleMessages = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': '{name} を編集',
+  'libraryTable.searchOptions': '選択肢を検索…',
+  'libraryTable.addNamedOption': '「{name}」を追加',
+  'libraryTable.renameOptionHint': 'この選択肢を使うすべての行に反映されます。',
+  'libraryTable.optionExists': '同じ名前の選択肢がすでにあります。',
+  'libraryTable.optionsChanged': '選択肢が更新されました。表を再読み込みしてからもう一度お試しください。',
+  'libraryTable.clearSelection': '選択を解除',
+  'libraryTable.clearValue': '値をクリア',
+  'libraryTable.time': '時刻',
+  'libraryTable.invalidDate': '正しい日付・時刻を入力してください。',
+  'libraryTable.invalidNumber': '正しい数値を入力してください。',
   'libraryTable.emptyValue': '未入力',
   'repoProperties.loadFailed': 'リポジトリのプロパティを読み込めませんでした。',
   'repoProperties.loading': '{path} のプロパティを読み込み中…',

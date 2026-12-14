@@ -1,8 +1,6 @@
 import { useI18n } from '../../i18n'
 import type { DatePropertyOptions } from '../../lib/propertyDateFormat'
-
-const selectClassName =
-  'h-8 w-full rounded-md border border-border-strong bg-background px-2 text-xs text-foreground outline-none focus-visible:border-primary disabled:opacity-60'
+import { TableSelect } from './TableSelect'
 
 export function DatePropertyOptionsFields({
   options,
@@ -23,19 +21,18 @@ export function DatePropertyOptionsFields({
         <span className="block text-xs font-medium text-foreground">
           {t('repoSettings.dateMode')}
         </span>
-        <select
-          data-testid="date-property-mode"
+        <TableSelect
+          testId="date-property-mode"
+          label={t('repoSettings.dateMode')}
           value={options.includeTime ? 'date_time' : 'date_only'}
           disabled={disabled || modeDisabled}
-          className={selectClassName}
-          onChange={(event) => onChange({
-            ...options,
-            includeTime: event.target.value === 'date_time',
-          })}
-        >
-          <option value="date_only">{t('repoSettings.dateOnly')}</option>
-          <option value="date_time">{t('repoSettings.dateTime')}</option>
-        </select>
+          className="text-xs"
+          onChange={(mode) => onChange({ ...options, includeTime: mode === 'date_time' })}
+          options={[
+            { value: 'date_only', label: t('repoSettings.dateOnly') },
+            { value: 'date_time', label: t('repoSettings.dateTime') },
+          ]}
+        />
       </label>
       {modeDisabled ? (
         <p className="text-2xs text-muted-foreground">
@@ -47,21 +44,20 @@ export function DatePropertyOptionsFields({
         <span className="block text-xs font-medium text-foreground">
           {t('repoSettings.dateFormat')}
         </span>
-        <select
-          data-testid="date-property-format"
+        <TableSelect<DatePropertyOptions['dateFormat']>
+          testId="date-property-format"
+          label={t('repoSettings.dateFormat')}
           value={options.dateFormat}
           disabled={disabled}
-          className={selectClassName}
-          onChange={(event) => onChange({
-            ...options,
-            dateFormat: event.target.value as DatePropertyOptions['dateFormat'],
-          })}
-        >
-          <option value="locale">{t('repoSettings.dateFormatLocale')}</option>
-          <option value="month_day_year">MM/DD/YYYY</option>
-          <option value="day_month_year">DD/MM/YYYY</option>
-          <option value="year_month_day">YYYY-MM-DD</option>
-        </select>
+          className="text-xs"
+          onChange={(dateFormat) => onChange({ ...options, dateFormat })}
+          options={[
+            { value: 'locale', label: t('repoSettings.dateFormatLocale') },
+            { value: 'month_day_year', label: 'MM/DD/YYYY' },
+            { value: 'day_month_year', label: 'DD/MM/YYYY' },
+            { value: 'year_month_day', label: 'YYYY-MM-DD' },
+          ]}
+        />
       </label>
 
       {options.includeTime ? (
@@ -69,19 +65,18 @@ export function DatePropertyOptionsFields({
           <span className="block text-xs font-medium text-foreground">
             {t('repoSettings.timeFormat')}
           </span>
-          <select
-            data-testid="date-property-time-format"
+          <TableSelect<DatePropertyOptions['timeFormat']>
+            testId="date-property-time-format"
+            label={t('repoSettings.timeFormat')}
             value={options.timeFormat}
             disabled={disabled}
-            className={selectClassName}
-            onChange={(event) => onChange({
-              ...options,
-              timeFormat: event.target.value as DatePropertyOptions['timeFormat'],
-            })}
-          >
-            <option value="twelve_hour">{t('repoSettings.timeFormat12Hour')}</option>
-            <option value="twenty_four_hour">{t('repoSettings.timeFormat24Hour')}</option>
-          </select>
+            className="text-xs"
+            onChange={(timeFormat) => onChange({ ...options, timeFormat })}
+            options={[
+              { value: 'twelve_hour', label: t('repoSettings.timeFormat12Hour') },
+              { value: 'twenty_four_hour', label: t('repoSettings.timeFormat24Hour') },
+            ]}
+          />
         </label>
       ) : null}
     </div>

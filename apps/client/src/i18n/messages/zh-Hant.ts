@@ -1286,6 +1286,16 @@ export const zhHant: LocaleMessages = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': '編輯 {name}',
+  'libraryTable.searchOptions': '搜尋選項…',
+  'libraryTable.addNamedOption': '新增「{name}」',
+  'libraryTable.renameOptionHint': '所有使用此選項的列都會顯示新名稱。',
+  'libraryTable.optionExists': '已有同名選項。',
+  'libraryTable.optionsChanged': '選項已變更，請重新整理表格後再試一次。',
+  'libraryTable.clearSelection': '清除選取',
+  'libraryTable.clearValue': '清除值',
+  'libraryTable.time': '時間',
+  'libraryTable.invalidDate': '請輸入有效的日期和時間。',
+  'libraryTable.invalidNumber': '請輸入有效的數字。',
   'libraryTable.emptyValue': '空白',
   'repoProperties.loadFailed': '無法載入儲存庫屬性。',
   'repoProperties.loading': '載入 {path} 的屬性中…',

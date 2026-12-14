@@ -1286,6 +1286,16 @@ export const ko: LocaleMessages = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': '{name} 편집',
+  'libraryTable.searchOptions': '옵션 검색…',
+  'libraryTable.addNamedOption': '“{name}” 추가',
+  'libraryTable.renameOptionHint': '이 선택지를 사용하는 모든 행에서 이름이 변경됩니다.',
+  'libraryTable.optionExists': '같은 이름의 선택지가 이미 있습니다.',
+  'libraryTable.optionsChanged': '선택지가 변경되었습니다. 표를 새로고침한 후 다시 시도하세요.',
+  'libraryTable.clearSelection': '선택 해제',
+  'libraryTable.clearValue': '값 지우기',
+  'libraryTable.time': '시간',
+  'libraryTable.invalidDate': '올바른 날짜와 시간을 입력하세요.',
+  'libraryTable.invalidNumber': '올바른 숫자를 입력하세요.',
   'libraryTable.emptyValue': '비어 있음',
   'repoProperties.loadFailed': '리포지터리 속성을 불러오지 못했습니다.',
   'repoProperties.loading': '{path} 속성을 불러오는 중…',
