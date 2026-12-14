@@ -44,6 +44,14 @@ def mutation_workers(cpu_max=Path("/sys/fs/cgroup/cpu.max")):
 # directories whose Rust feeds or calls it (hashed as evidence), the module
 # that yields its mutations, and where `--all` records its evidence.
 KERNELS = {
+    "packages/verified_scenario/src/lib.rs": {
+        "edition": "2021", "mutations": "scenario_mutations", "output": "scenario.json",
+        "inputs": ["packages/verified_scenario/src", "apps/api/src/scenarios",
+                   "apps/api/src/handler/scenarios.rs", "apps/api/src/handler/mcp.rs",
+                   "apps/api/src/handler/mcp/scenarios.rs",
+                   "apps/api/migrations/20261213010000_repository_scenarios.up.sql",
+                   "packages/database-manager/domain/src/property/numeric.rs"],
+    },
     "packages/verified_org_scope/src/lib.rs": {
         "edition": "2021", "mutations": "org_scope_mutations", "output": "org-scope.json",
         "inputs": ["packages/verified_org_scope/src", "apps/api/src/usecase/library_org.rs",
@@ -122,7 +130,7 @@ def verify_kernel(binary, lock, solver, commit, name, output, self_test, mutatio
         "inputs": {
             str(path.relative_to(ROOT)): sha256(path)
             for directory in kernel["inputs"]
-            for path in ([ROOT / directory] if directory.endswith(".rs") else sorted((ROOT / directory).rglob("*.rs")))
+            for path in ([ROOT / directory] if (ROOT / directory).is_file() else sorted((ROOT / directory).rglob("*.rs")))
             if path.exists()
         },
         "toolchain_sha256": sha256(LOCK),

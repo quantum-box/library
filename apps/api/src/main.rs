@@ -13,6 +13,7 @@ mod interface_adapter;
 mod oauth_bootstrap;
 mod repo_backend;
 mod router;
+mod scenarios;
 pub mod sdk_auth;
 mod sentry_context;
 mod ttl_cache;

@@ -1,144 +1,152 @@
-import type { LpLanguage } from '@/app/lp'
-import { Check, X } from 'lucide-react'
-import { SectionHeader } from './SectionHeader'
+import { ArrowRight, ArrowUpRight, Check, GitBranch, Minus } from 'lucide-react'
+import { useState } from 'react'
+import { checkPlans, currentIndex, district } from './district'
+import { LIBRARY_MCP_GUIDE_URL } from './links'
+import { type LpLanguage, pagePath } from './seo'
 
-const copy: Record<
-	LpLanguage,
-	{
-		eyebrow: string
-		title: string
-		subtitle: string
-		painTitle: string
-		painPoints: string[]
-		painNoteTitle: string
-		painNote: string
-		solutionTitle: string
-		solutions: string[]
-		alignmentLabel: string
-		alignment: string
-		alignmentDetail: string
-	}
-> = {
-	en: {
-		eyebrow: 'Challenges & answers',
-		title: 'Modern teams drown in content yet struggle to trust it',
-		subtitle:
-			'Library reconnects fractured knowledge ecosystems so product updates, compliance, and go-to-market teams operate from the same truth.',
-		painTitle: 'Where organizations struggle',
-		painPoints: [
-			'Knowledge is duplicated across tools with no single source of truth.',
-			'Compliance cannot trace who approved what and when.',
-			'API consumers break whenever content structures evolve.',
-		],
-		painNoteTitle: 'Without Library',
-		painNote:
-			'Static pages and scattered docs keep teams in constant catch-up mode with no shared visibility into change.',
-		solutionTitle: 'How Library responds',
-		solutions: [
-			'Every fact links back to its evidence, keeping narratives trustworthy.',
-			'Releases run through review states with immutable audit trails.',
-			'Developers rely on versioned schemas and change notifications.',
-		],
-		alignmentLabel: 'Time to alignment',
-		alignment: 'Hours → Minutes',
-		alignmentDetail:
-			'Automatic updates broadcast to every channel as changes land.',
-	},
+const copy = {
 	ja: {
-		eyebrow: '課題と解決',
-		title: '情報はあふれているのに、信頼できる形で使いこなせない',
-		subtitle:
-			'Library は分断されたナレッジエコシステムをつなぎ直し、プロダクト更新・コンプライアンス・Go-to-market が同じ「事実」を基に動けるようにします。',
-		painTitle: '組織が抱える課題',
-		painPoints: [
-			'ツールを跨いで情報が複製され、信頼できる唯一の情報源が存在しない。',
-			'誰がいつ承認したのかを追跡できず、監査に耐えられない。',
-			'コンテンツ構造が変わるたびに API 利用側が破綻してしまう。',
+		title: 'AIが提案し、人が決める。',
+		intro:
+			'Libraryに接続したAIは、保存した版をもとに計画を提案できます。Libraryが各案を同じ式で検証し、人が理由を添えて承認します。',
+		label: '2030年の緑地率の目標',
+		unit: '以上',
+		base: '2025年の記録',
+		output: '目標を満たす案',
+		pass: '目標達成',
+
+		plans: [
+			'両案とも目標に届きません。',
+			'B案だけが目標を満たします。',
+			'どちらの案も目標を満たします。',
 		],
-		painNoteTitle: 'Library がない場合',
-		painNote:
-			'静的ページと散在したドキュメントでは変更を共有できず、チームは常に後追いになります。',
-		solutionTitle: 'Library が解決すること',
-		solutions: [
-			'すべての記述に根拠を紐づけ、ストーリーの信頼性を維持します。',
-			'リリースはレビュー状態を経て、改ざんできない証跡とともに記録されます。',
-			'開発者はバージョン付きスキーマと変更通知により安全に連携できます。',
+		more: '次は星見島で試す',
+		limit:
+			'目標を動かして、条件を満たす案がどう変わるか試してみてください。ここでは用意した2案を使います。',
+	},
+	en: {
+		title: 'AI proposes. People decide.',
+		intro:
+			'Connect an AI assistant to Library to propose plans from a saved revision. Library checks each one with the same formula. A person approves a plan and records why.',
+		label: 'Minimum green space in 2030',
+		unit: '',
+		base: '2025 record',
+		output: 'Eligible plans',
+		pass: 'Meets goal',
+
+		plans: [
+			'Neither plan meets the goal.',
+			'Only plan B meets the goal.',
+			'Both plans meet the goal.',
 		],
-		alignmentLabel: 'アラインメントまでの時間',
-		alignment: '数時間 → 数分',
-		alignmentDetail: '変更が入るたびにすべてのチャネルへ自動で通知されます。',
+		more: 'Explore Hoshimi Island',
+		limit:
+			'This demo uses two preset proposals. Change the target to check both again.',
 	},
 }
 
 export function Challenges({ lang }: { lang: LpLanguage }) {
 	const t = copy[lang]
-
+	const ja = lang === 'ja'
+	const [goal, setGoal] = useState(40)
+	const results = checkPlans(goal)
+	const count = results.filter(p => p.passes).length
 	return (
-		<section
-			id='challenges'
-			className='scroll-mt-24 border-t border-slate-200 py-16 sm:py-20'
-		>
-			<SectionHeader
-				chapter='03'
-				eyebrow={t.eyebrow}
-				title={t.title}
-				lead={t.subtitle}
-			/>
-
-			<div className='mt-12 grid gap-6 lg:grid-cols-2'>
-				<div className='rounded-lg border border-slate-200 bg-slate-50 p-6 sm:p-8'>
-					<p className='font-mono text-xs uppercase tracking-[0.2em] text-slate-500'>
-						{t.painTitle}
-					</p>
-					<ul className='mt-6 space-y-4'>
-						{t.painPoints.map(point => (
-							<li
-								key={point}
-								className='flex items-start gap-3 text-sm leading-relaxed text-slate-700 sm:text-base'
-							>
-								<X className='mt-1 h-4 w-4 shrink-0 text-rose-500' />
-								{point}
-							</li>
-						))}
-					</ul>
-					<div className='mt-8 border-t border-slate-200 pt-4'>
-						<p className='text-sm font-semibold text-slate-700'>
-							{t.painNoteTitle}
-						</p>
-						<p className='mt-1.5 text-sm leading-relaxed text-slate-500'>
-							{t.painNote}
-						</p>
+		<section className='lp-checks' id='challenges'>
+			<div className='lp-wrap'>
+				<div className='lp-section-head'>
+					<h2>{t.title}</h2>
+					<p>{t.intro}</p>
+				</div>
+				<div className='lp-review'>
+					<div className='lp-goal'>
+						<label htmlFor='lp-target'>{t.label}</label>
+						<div>
+							<strong>{goal}%</strong> {t.unit}
+						</div>
+						<input
+							id='lp-target'
+							type='range'
+							min={32}
+							max={44}
+							step={1}
+							aria-valuetext={`${goal}%${t.unit}`}
+							value={goal}
+							onChange={event => setGoal(Number(event.target.value))}
+						/>
+						<div className='lp-scale'>
+							<span>32%</span>
+							<span>44%</span>
+						</div>
+						<p>{t.limit}</p>
+					</div>
+					<div className='lp-branches'>
+						<div className='lp-base'>
+							<GitBranch size={20} aria-hidden />
+							<span>{t.base}</span>
+							<strong>{district(currentIndex).share}%</strong>
+						</div>
+						<svg
+							className='lp-fork'
+							viewBox='0 0 500 54'
+							preserveAspectRatio='none'
+							fill='none'
+							aria-hidden='true'
+						>
+							<path
+								d='M250 0V10Q250 27 232 27H142Q125 27 125 44V54M250 10Q250 27 268 27H358Q375 27 375 44V54'
+								stroke='currentColor'
+								strokeWidth='1.6'
+							/>
+						</svg>
+						<div className='lp-plans'>
+							{results.map(plan => (
+								<div
+									className='lp-option'
+									key={plan.id}
+									data-pass={plan.passes}
+								>
+									<span>
+										{ja ? `${plan.id}案` : `Plan ${plan.id}`}　+
+										{plan.plots.length} ha
+									</span>
+									<strong>{plan.share}%</strong>
+									<span>
+										{plan.passes ? (
+											<>
+												<Check size={17} aria-hidden />
+												{t.pass}
+											</>
+										) : (
+											<>
+												<Minus size={17} aria-hidden />
+												{ja
+													? `${goal - plan.share}ポイント不足`
+													: `${goal - plan.share} points short`}
+											</>
+										)}
+									</span>
+								</div>
+							))}
+						</div>
+						<output
+							htmlFor='lp-target'
+							aria-label={t.output}
+							aria-live='polite'
+						>
+							{t.plans[count]}
+						</output>
 					</div>
 				</div>
-
-				<div className='rounded-lg border border-slate-200 bg-white p-6 sm:p-8'>
-					<p className='font-mono text-xs uppercase tracking-[0.2em] text-emerald-700'>
-						{t.solutionTitle}
-					</p>
-					<ul className='mt-6 space-y-4'>
-						{t.solutions.map(solution => (
-							<li
-								key={solution}
-								className='flex items-start gap-3 text-sm leading-relaxed text-slate-700 sm:text-base'
-							>
-								<Check className='mt-1 h-4 w-4 shrink-0 text-emerald-600' />
-								{solution}
-							</li>
-						))}
-					</ul>
-					<div className='mt-8 flex flex-col gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:items-end sm:justify-between'>
-						<div>
-							<p className='font-mono text-xs uppercase tracking-wide text-slate-400'>
-								{t.alignmentLabel}
-							</p>
-							<p className='mt-1 font-display text-2xl text-slate-900'>
-								{t.alignment}
-							</p>
-						</div>
-						<p className='max-w-[16rem] text-xs leading-relaxed text-slate-500 sm:text-right'>
-							{t.alignmentDetail}
-						</p>
-					</div>
+				<div className='lp-check-links'>
+					<a className='lp-link' href={`${pagePath(lang)}#tour`}>
+						{t.more}
+						<ArrowRight size={18} aria-hidden />
+					</a>
+					<a className='lp-link' href={LIBRARY_MCP_GUIDE_URL}>
+						{ja ? 'AIとつなぐ手順（MCP）' : 'Connect via MCP (JA)'}
+						<ArrowUpRight size={18} aria-hidden />
+					</a>
 				</div>
 			</div>
 		</section>

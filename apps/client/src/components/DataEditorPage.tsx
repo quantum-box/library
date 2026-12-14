@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Database,
   FileText,
+  GitBranch,
   Link2,
   RefreshCw,
   Trash2,
@@ -754,6 +755,18 @@ function RecordPage({
                   ? t('common.saved')
                   : null}
           </span>
+          {confirmed && (
+            <Link
+              to="/$organization/$repository/scenarios"
+              params={{ organization: org, repository: repo }}
+              search={{ dataId: item.id }}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={t('scenario.usedBy')}
+              title={t('scenario.usedBy')}
+            >
+              <GitBranch className="size-3.5" aria-hidden="true" />
+            </Link>
+          )}
           <Button
             data-testid="data-editor-share"
             variant="ghost"

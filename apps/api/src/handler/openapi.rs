@@ -15,7 +15,7 @@ use crate::handler::{
     auth::*, branches::*, data::*, data_search::*, docs::*,
     global_id_mapping::*, image::*, ingredient_catalog::*, live::*,
     organization::*, property::*, record_context::*, repo_backend::*,
-    repository::*, share_link::*, source::*, translation::*,
+    repository::*, scenarios::*, share_link::*, source::*, translation::*,
 };
 
 // TODO: add English comment
@@ -39,6 +39,11 @@ use crate::handler::{
         save_markdown,
         describe_dataset,
         preview_dataset,
+        list_scenarios,
+        get_scenario,
+        simulate_scenario,
+        propose_scenario,
+        review_scenario,
         view_data,
         list_record_branches,
         create_record_branch,
@@ -208,6 +213,11 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         )
         .routes(routes!(describe_dataset))
         .routes(routes!(preview_dataset))
+        .routes(routes!(list_scenarios))
+        .routes(routes!(get_scenario))
+        .routes(routes!(simulate_scenario))
+        .routes(routes!(propose_scenario))
+        .routes(routes!(review_scenario))
         .routes(routes!(view_data))
         .routes(routes!(list_record_branches, create_record_branch))
         .routes(routes!(get_record_branch))

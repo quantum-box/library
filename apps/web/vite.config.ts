@@ -3,6 +3,7 @@ import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import { defineConfig } from 'vite'
+import { landingLocation } from './src/components/lp/seo'
 
 const gitCommitHash = (() => {
   try {
@@ -25,7 +26,7 @@ export default defineConfig({
       configureServer(server) {
         server.middlewares.use((request, _response, next) => {
           const path = request.url?.split('?')[0]
-          if (path === '/en/' || path === '/en') request.url = '/landing.html'
+          if (path && landingLocation(path)) request.url = '/landing.html'
           next()
         })
       },

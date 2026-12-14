@@ -5,6 +5,7 @@ describe('tabTitleForPath', () => {
   it('names the workspace-level routes', () => {
     expect(tabTitleForPath('/')).toBe('Library')
     expect(tabTitleForPath('/home')).toBe('Home')
+    expect(tabTitleForPath('/scenarios')).toBe('Scenarios')
     expect(tabTitleForPath('/repositories')).toBe('Repositories')
     expect(tabTitleForPath('/databases')).toBe('Data')
     expect(tabTitleForPath('/chat')).toBe('Ask Library')
@@ -19,6 +20,7 @@ describe('tabTitleForPath', () => {
   it('scopes repository routes to organization/repository', () => {
     expect(tabTitleForPath('/acme/handbook')).toBe('acme/handbook')
     expect(tabTitleForPath('/acme/handbook/data')).toBe('acme/handbook · Data')
+    expect(tabTitleForPath('/acme/handbook/scenarios')).toBe('acme/handbook · Scenarios')
     expect(tabTitleForPath('/acme/handbook/settings')).toBe('acme/handbook · Settings')
     expect(tabTitleForPath('/acme/handbook/api')).toBe('acme/handbook · API keys')
   })

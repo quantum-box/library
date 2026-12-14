@@ -57,6 +57,12 @@ components:
       - name
       - property_type
       type: object
+    BTreeMap:
+      additionalProperties:
+        type: string
+      propertyNames:
+        type: string
+      type: object
     BranchActionRequest:
       additionalProperties: false
       properties:
@@ -344,6 +350,38 @@ components:
       - createdAt
       - updatedAt
       type: object
+    Calculation:
+      additionalProperties: false
+      properties:
+        expression:
+          description: Library formula AST. Property nodes address a key in this model.
+          type: object
+        key:
+          type: string
+        label:
+          type: string
+        unit:
+          type: string
+      required:
+      - key
+      - label
+      - expression
+      type: object
+    CapturedProperty:
+      description: |-
+        Retain the original typed cells as well as their readable Markdown
+        projection. In particular, a record can have more than one body.
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        value: {}
+      required:
+      - id
+      - name
+      - value
+      type: object
     ChangeRepoUsernameRequest:
       properties:
         new_username:
@@ -413,6 +451,23 @@ components:
       - main
       - branch
       type: string
+    Constraint:
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+        limit:
+          type: string
+        metric:
+          type: string
+        operator:
+          $ref: '#/components/schemas/Operator'
+      required:
+      - label
+      - metric
+      - operator
+      - limit
+      type: object
     CreateBranchRequest:
       additionalProperties: false
       properties:
@@ -810,6 +865,111 @@ components:
       - name
       - updated_at
       type: object
+    Edge:
+      description: |-
+        A relation is a historical edge. Only explicitly selected records are
+        expanded, and only in the same repository.
+      properties:
+        databaseId:
+          type: string
+        property:
+          type: string
+        targets:
+          items:
+            type: string
+          type: array
+      required:
+      - property
+      - databaseId
+      - targets
+      type: object
+    Evaluation:
+      properties:
+        dependencies:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+            uniqueItems: true
+          propertyNames:
+            type: string
+          type: object
+        errors:
+          $ref: '#/components/schemas/BTreeMap'
+        findings:
+          items:
+            $ref: '#/components/schemas/Finding'
+          type: array
+        passed:
+          type: boolean
+        values:
+          $ref: '#/components/schemas/BTreeMap'
+      required:
+      - values
+      - dependencies
+      - errors
+      - findings
+      - passed
+      type: object
+    Evidence:
+      properties:
+        databaseId:
+          type: string
+        fields:
+          items:
+            $ref: '#/components/schemas/CapturedProperty'
+          type: array
+        id:
+          type: string
+        labels:
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+          type: object
+        markdown:
+          type: string
+        numbers:
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+          type: object
+        recordVersion:
+          type: string
+        relations:
+          items:
+            $ref: '#/components/schemas/Edge'
+          type: array
+        title:
+          type: string
+        units:
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+          type: object
+      required:
+      - id
+      - databaseId
+      - title
+      - recordVersion
+      - markdown
+      - relations
+      - numbers
+      - labels
+      type: object
+    Finding:
+      properties:
+        actual:
+          type:
+          - string
+          - 'null'
+        passed:
+          type: boolean
+      required:
+      - passed
+      type: object
     GlobalIdMappingResponse:
       properties:
         created_at:
@@ -1087,6 +1247,12 @@ components:
       - page_size
       - total_items
       type: object
+    InputKind:
+      enum:
+      - variable
+      - constant
+      - source
+      type: string
     LiveAuthorizationResponse:
       description: |-
         Canonical scope and current body returned to the Photon Live worker.
@@ -1328,6 +1494,12 @@ components:
       - total_items
       - total_pages
       type: object
+    Operator:
+      enum:
+      - lte
+      - gte
+      - eq
+      type: string
     OrganizationResponse:
       properties:
         description:
@@ -1593,6 +1765,37 @@ components:
       - id
       - key
       - name
+      type: object
+    Proposal:
+      additionalProperties: false
+      properties:
+        base:
+          format: int64
+          minimum: 0
+          type: integer
+        effectiveOn:
+          format: date
+          type: string
+        model:
+          type: string
+        policy:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ScenarioPolicy'
+            description: Omit for a plan. Only a user may submit a new or amended policy.
+        reason:
+          type: string
+        title:
+          type: string
+        values:
+          $ref: '#/components/schemas/BTreeMap'
+      required:
+      - model
+      - base
+      - title
+      - reason
+      - effectiveOn
+      - values
       type: object
     ProposalAction:
       enum:
@@ -1874,6 +2077,20 @@ components:
       required:
       - expectedRecordVersion
       type: object
+    Review:
+      additionalProperties: false
+      properties:
+        approve:
+          type: boolean
+        id:
+          type: string
+        note:
+          type: string
+      required:
+      - id
+      - approve
+      - note
+      type: object
     RunTranslationsResponse:
       description: Result of a schema translation run.
       properties:
@@ -1910,6 +2127,151 @@ components:
       required:
       - path
       - markdown
+      type: object
+    Scenario:
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        summary:
+          $ref: '#/components/schemas/ScenarioSummary'
+      required:
+      - summary
+      - snapshot
+      type: object
+    ScenarioHistory:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ScenarioSummary'
+          type: array
+        next:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - items
+      type: object
+    ScenarioInput:
+      additionalProperties: false
+      properties:
+        integer:
+          type: boolean
+        key:
+          type: string
+        kind:
+          $ref: '#/components/schemas/InputKind'
+        label:
+          type: string
+        maximum:
+          type:
+          - string
+          - 'null'
+        minimum:
+          type:
+          - string
+          - 'null'
+        source:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Source'
+        unit:
+          type: string
+      required:
+      - key
+      - label
+      - kind
+      type: object
+    ScenarioPolicy:
+      additionalProperties: false
+      properties:
+        constraints:
+          items:
+            $ref: '#/components/schemas/Constraint'
+          type: array
+        formulas:
+          items:
+            $ref: '#/components/schemas/Calculation'
+          type: array
+        inputs:
+          items:
+            $ref: '#/components/schemas/ScenarioInput'
+          type: array
+        name:
+          type: string
+        recordIds:
+          description: Additional repository records to pin as evidence in every plan.
+          items:
+            type: string
+          type: array
+      required:
+      - name
+      - inputs
+      - formulas
+      - constraints
+      type: object
+    ScenarioSummary:
+      properties:
+        base:
+          format: int64
+          minimum: 0
+          type: integer
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        effectiveOn:
+          format: date
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        model:
+          type: string
+        passed:
+          type: boolean
+        reason:
+          type: string
+        reviewNote:
+          type:
+          - string
+          - 'null'
+        reviewedAt:
+          format: date-time
+          type:
+          - string
+          - 'null'
+        reviewedBy:
+          type:
+          - string
+          - 'null'
+        sequenceId:
+          format: int64
+          minimum: 0
+          type: integer
+        title:
+          type: string
+        version:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - sequenceId
+      - id
+      - model
+      - base
+      - kind
+      - title
+      - reason
+      - effectiveOn
+      - createdBy
+      - createdAt
+      - passed
       type: object
     Schema:
       properties:
@@ -2085,6 +2447,22 @@ components:
       required:
       - user
       type: object
+    Simulation:
+      additionalProperties: false
+      properties:
+        base:
+          format: int64
+          minimum: 0
+          type: integer
+        model:
+          type: string
+        values:
+          $ref: '#/components/schemas/BTreeMap'
+      required:
+      - model
+      - base
+      - values
+      type: object
     SlackUnfurlNoUnfurlReason:
       enum:
       - unsupported_or_not_found
@@ -2146,6 +2524,36 @@ components:
         - reason
         - result
         type: object
+    Snapshot:
+      additionalProperties: false
+      properties:
+        inputs:
+          $ref: '#/components/schemas/BTreeMap'
+        policy:
+          $ref: '#/components/schemas/ScenarioPolicy'
+        records:
+          items:
+            $ref: '#/components/schemas/Evidence'
+          type: array
+        result:
+          $ref: '#/components/schemas/Evaluation'
+      required:
+      - policy
+      - inputs
+      - records
+      - result
+      type: object
+    Source:
+      additionalProperties: false
+      properties:
+        dataId:
+          type: string
+        propertyId:
+          type: string
+      required:
+      - dataId
+      - propertyId
+      type: object
     SourceResponse:
       properties:
         id:
@@ -4786,6 +5194,185 @@ paths:
           description: Invalid request
         '404':
           description: Property not found
+      tags: []
+  /v1beta/repos/{org}/{repo}/scenarios:
+    get:
+      operationId: list_scenarios
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: model
+        required: false
+        schema:
+          type: string
+      - description: Find proposals that pin this record. Used only for paged history.
+        in: query
+        name: dataId
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: before
+        required: false
+        schema:
+          format: int64
+          minimum: 0
+          type: integer
+      - in: query
+        name: version
+        required: false
+        schema:
+          format: int64
+          minimum: 0
+          type: integer
+      - in: query
+        name: asOf
+        required: false
+        schema:
+          format: date
+          type: string
+      - in: query
+        name: knownAt
+        required: false
+        schema:
+          format: date-time
+          type: string
+      - in: query
+        name: latest
+        required: false
+        schema:
+          type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioHistory'
+          description: ''
+      tags: []
+  /v1beta/repos/{org}/{repo}/scenarios/propose:
+    post:
+      operationId: propose_scenario
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Proposal'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+          description: ''
+        '409':
+          description: Base changed
+      tags: []
+  /v1beta/repos/{org}/{repo}/scenarios/review:
+    post:
+      operationId: review_scenario
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Review'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+          description: ''
+        '409':
+          description: Stale, already decided or infeasible
+      tags: []
+  /v1beta/repos/{org}/{repo}/scenarios/simulate:
+    post:
+      operationId: simulate_scenario
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Simulation'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evaluation'
+          description: ''
+      tags: []
+  /v1beta/repos/{org}/{repo}/scenarios/{id}:
+    get:
+      operationId: get_scenario
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+          description: ''
       tags: []
   /v1beta/repos/{org}/{repo}/share-links/{share_link_id}:
     delete:

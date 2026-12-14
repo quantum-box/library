@@ -5,6 +5,7 @@
 ## ファイル
 
 - [概要 / 全体像](overview.md)
+- [シナリオで根拠をたどり、計画を比較する](guides/scenarios.md)
 - [Library GA scope](ga-scope.md)
 - [認証・認可・API Key セキュリティ監査](auth-security-audit.md)
 - [REST API 仕様](apis/rest-api.md)
@@ -45,6 +46,7 @@
 - [ADR-0007: primary client を `apps/client` とし、Photon を published package から使う](decisions/ADR-0007-primary-client-apps-client.md)
 - [ADR-0008: Library migration は candidate Lambda を production 昇格前に実行する](decisions/ADR-0008-library-candidate-migration-gate.md)
 - [ADR-0010: Select PropertyによるDocs分類とDataリンク](decisions/ADR-0010-public-docs-information-architecture.md)
+- [ADR-0012 シナリオの版と承認の検証範囲](decisions/ADR-0012-scenarios.md)
 - [テスト戦略](testing/test-strategy.md)
 - [新規登録 / 認証フローのテストカバレッジ](testing/auth-registration-tests.md)
 

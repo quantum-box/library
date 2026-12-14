@@ -14,6 +14,7 @@ pub mod migrations;
 pub mod oauth_bootstrap;
 mod repo_backend;
 mod router;
+pub(crate) mod scenarios;
 pub mod sdk_auth;
 mod sentry_context;
 pub mod ttl_cache;

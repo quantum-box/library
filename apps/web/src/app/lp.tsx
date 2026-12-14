@@ -1,31 +1,79 @@
-import { Capabilities } from '@/components/lp/Capabilities'
 import { Challenges } from '@/components/lp/Challenges'
 import { Features } from '@/components/lp/Features'
 import { Footer } from '@/components/lp/Footer'
 import { Header } from '@/components/lp/Header'
 import { Hero } from '@/components/lp/Hero'
+import type { View } from '@/components/lp/KnowledgeGlobe'
 import { Pricing } from '@/components/lp/Pricing'
-import { Roadmap } from '@/components/lp/Roadmap'
-
+import { ProductShowcase } from '@/components/lp/ProductShowcase'
 import { UseCases } from '@/components/lp/UseCases'
-import type { LpLanguage } from '@/components/lp/seo'
+import type { LpLanguage, PageName } from '@/components/lp/seo'
+import { Connections } from '@/components/lp/tour/Connections'
+import { Explore } from '@/components/lp/tour/Explore'
+import { History } from '@/components/lp/tour/History'
+import { Review } from '@/components/lp/tour/Review'
+import { Scenarios } from '@/components/lp/tour/Scenarios'
+import { type Plan, planSearch, readPlan } from '@/components/lp/tour/model'
+import { useEffect, useState } from 'react'
+import '@/components/lp/landing.css'
+import '@/components/lp/details.css'
+import '@/components/lp/product.css'
+import '@/components/lp/tour/tour.css'
 
 export type { LpLanguage } from '@/components/lp/seo'
 
-export default function LP({ lang }: { lang: LpLanguage }) {
+function Home({ lang }: { lang: LpLanguage }) {
+	const [view, choose] = useState<View>('connections')
 	return (
-		<div className='min-h-screen bg-white text-slate-900 antialiased'>
-			<Header lang={lang} />
-			<main className='mx-auto max-w-6xl px-4 sm:px-6 lg:px-8'>
-				<Hero lang={lang} />
-				<Features lang={lang} />
-				<UseCases lang={lang} />
-				<Capabilities lang={lang} />
-				<Challenges lang={lang} />
-				<Pricing lang={lang} />
-				<Roadmap lang={lang} />
+		<>
+			<Hero
+				lang={lang}
+				onChoose={key => {
+					choose(key)
+					document
+						.getElementById(`model-${key}`)
+						?.focus({ preventScroll: true })
+					document.getElementById('features')?.scrollIntoView()
+				}}
+			/>
+			<ProductShowcase lang={lang} />
+			<Features lang={lang} view={view} onChoose={choose} />
+			<Challenges lang={lang} />
+			<Explore lang={lang} />
+		</>
+	)
+}
+
+const pages = {
+	home: Home,
+	'use-cases': UseCases,
+	pricing: Pricing,
+	connections: Connections,
+	history: History,
+	scenarios: Scenarios,
+	ai: Review,
+}
+
+export default function LP({
+	lang,
+	page = 'home',
+}: { lang: LpLanguage; page?: PageName }) {
+	const Content = pages[page]
+	// Both sides of the comparison and the language link use the same inputs.
+	// Read a shared plan after hydration so that page HTML stays independent of the query.
+	const [personal, setPersonal] = useState<Plan | null>(null)
+	useEffect(() => {
+		if (page === 'ai' || page === 'scenarios')
+			setPersonal(readPlan(window.location.search))
+	}, [page])
+	const localeSuffix = personal ? `${planSearch(personal)}#experience` : ''
+	return (
+		<div className='lp' lang={lang}>
+			<Header lang={lang} page={page} localeSuffix={localeSuffix} />
+			<main id='top'>
+				<Content lang={lang} personal={personal} onPlanChange={setPersonal} />
 			</main>
-			<Footer lang={lang} />
+			<Footer lang={lang} page={page} />
 		</div>
 	)
 }
