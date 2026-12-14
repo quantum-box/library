@@ -282,6 +282,7 @@ function resetState() {
     relationData: seedRelationData(),
     nextDataNumber: 103,
     nextPropertyNumber: 1,
+    nextOptionNumber: 1,
     liveCheckpoints: [],
     dataWrites: [],
     adoptedOrganizationEnabled: false,
@@ -509,23 +510,16 @@ function repositorySettingsProperties() {
   return wireProperties()
 }
 
-function propertyMetaFromInput(input) {
+function propertyMetaFromInput(input, current = []) {
   if (input.propertyType && wirePropertyType(input.propertyType) === 'PARENT') {
     return { databaseId: state.repository.databases[0] }
   }
-  if (input.meta?.select) {
+  const options = input.meta?.select ?? input.meta?.multiSelect
+  if (options) {
     return {
-      options: input.meta.select.map((entry, index) => ({
-        id: `option-${state.nextPropertyNumber}-${index + 1}`,
-        key: entry.identifier,
-        name: entry.label,
-      })),
-    }
-  }
-  if (input.meta?.multiSelect) {
-    return {
-      options: input.meta.multiSelect.map((entry, index) => ({
-        id: `option-${state.nextPropertyNumber}-${index + 1}`,
+      options: options.map((entry) => ({
+        id: entry.id ?? current.find((option) => option.key === entry.identifier)?.id
+          ?? `option-${state.nextOptionNumber++}`,
         key: entry.identifier,
         name: entry.label,
       })),
@@ -556,7 +550,7 @@ function updateProperty(id, input = {}) {
   property.name = input.propertyName
   property.displayName = input.displayName ?? input.propertyName
   property.typ = input.propertyType
-  property.meta = propertyMetaFromInput(input)
+  property.meta = propertyMetaFromInput(input, property.meta?.options)
   return clone(property)
 }
 
@@ -652,6 +646,18 @@ function graphqlResponse(query, variables) {
           }
         : null,
     }
+  }
+
+  if (query.includes('LibraryClientSidebarPageOrder')) {
+    const { repository } = readableRepository(variables.org, variables.repo) ?? {}
+    return { repo: repository ? { sidebarPageOrder: repository.sidebarPageOrder ?? '{}' } : null }
+  }
+
+  if (query.includes('LibraryClientUpdateSidebarPageOrder')) {
+    const { repository } = readableRepository(variables.org, variables.repo) ?? {}
+    if (!repository) return { updateRepoSidebarPageOrder: null }
+    repository.sidebarPageOrder = variables.orderJson
+    return { updateRepoSidebarPageOrder: { id: repository.id, sidebarPageOrder: repository.sidebarPageOrder } }
   }
 
   if (query.includes('LibraryClientRepositorySettings')) {

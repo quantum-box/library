@@ -1,6 +1,6 @@
-import { Check, Circle } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { optionTone, tint } from '../databaseViews/presentation'
-import type { LibraryDataItem, LibraryProperty, LibraryPropertyDataValue } from '../recordsApi'
+import type { LibraryDataItem, LibraryProperty, LibraryPropertyDataValue, LibrarySelectOption } from '../recordsApi'
 import {
   getLibraryDataPropertyValue,
   propertyCellText,
@@ -8,7 +8,7 @@ import {
 } from './libraryPropertyFormat'
 import { isEmptyPropertyValue } from './libraryPropertyInput'
 import { handleExternalLinkClick } from '../desktop/openExternalUrl'
-import { t, tPlural } from '../../i18n'
+import { t, tPlural, useI18n } from '../../i18n'
 import { formatPropertyDate } from '../propertyDateFormat'
 
 /**
@@ -21,10 +21,34 @@ import { formatPropertyDate } from '../propertyDateFormat'
 export const checkboxClassName =
   'peer size-4 shrink-0 appearance-none rounded-[4px] border border-border-strong bg-transparent transition-colors checked:border-primary checked:bg-primary'
 
-function optionLabel(property: LibraryProperty, optionId: string | undefined) {
-  if (!optionId) return undefined
-  const option = property.meta?.options?.find((item) => item.id === optionId)
-  return option?.name ?? option?.key ?? optionId
+export function OptionBadge({ property, option }: { property: LibraryProperty; option: LibrarySelectOption }) {
+  const label = option.name || option.key || option.id
+  const color = optionTone(property, option)
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-foreground"
+      style={{ backgroundColor: tint(color, 14) }} title={label}>
+      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />
+      <span className="truncate">{label}</span>
+    </span>
+  )
+}
+
+function OptionValues({ property, ids, compact }: { property: LibraryProperty; ids: string[]; compact: boolean }) {
+  const { formatCount } = useI18n()
+  const options = ids.map((id) => property.meta?.options?.find((option) => option.id === id) ?? { id })
+  const more = compact && options.length > 1
+  return (
+    <div className={`flex items-center gap-1 ${compact ? 'overflow-hidden' : 'flex-wrap'}`}>
+      {(more ? options.slice(0, 1) : options).map((option) =>
+        <OptionBadge key={option.id} property={property} option={option} />)}
+      {more && (
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground"
+          title={options.slice(1).map((option) => option.name || option.key || option.id).join(', ')}>
+          +{formatCount(options.length - 1)}
+        </span>
+      )}
+    </div>
+  )
 }
 
 function PlainTextCell({ text }: { text: string }) {
@@ -60,24 +84,6 @@ function bodyCell(
   return <BodyTextCell text={cell.text} truncated={cell.truncated} />
 }
 
-function BadgeCell({ labels }: { labels: string[] }) {
-  if (labels.length === 0) {
-    return <span className="text-xs text-subtle-foreground">—</span>
-  }
-  return (
-    <div className="flex flex-wrap gap-1">
-      {labels.map((label) => (
-        <span
-          key={label}
-          className="inline-flex max-w-full items-center truncate rounded-full border border-border bg-surface px-2 py-0.5 text-2xs font-medium text-muted-foreground"
-        >
-          {label}
-        </span>
-      ))}
-    </div>
-  )
-}
-
 /**
  * A Boolean reads as a checkbox even when nobody has set it: an unchecked box
  * is the honest rendering of "not true", and a dash would make the column
@@ -104,7 +110,8 @@ export function BooleanCell({ checked }: { checked: boolean }) {
 
 function renderByTyp(
   property: LibraryProperty,
-  value: LibraryPropertyDataValue | undefined
+  value: LibraryPropertyDataValue | undefined,
+  compact: boolean,
 ) {
   const typ = property.typ
   if (typ === 'Boolean') {
@@ -114,25 +121,10 @@ function renderByTyp(
     return <span className="text-xs text-subtle-foreground">—</span>
   }
 
-  if (typ === 'Select') {
-    const label = optionLabel(property, value.optionId) ?? value.optionId ?? '—'
-    const option = property.meta?.options?.find((candidate) => candidate.id === value.optionId)
-    if (!option) return <BadgeCell labels={[label]} />
-    const color = optionTone(property, option)
-    return (
-      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-foreground"
-        style={{ backgroundColor: tint(color, 12) }}>
-        <Circle className="size-2 shrink-0" color={color} fill={color} aria-hidden />
-        <span className="truncate">{label}</span>
-      </span>
-    )
-  }
-
-  if (typ === 'MultiSelect') {
-    const labels = (value.optionIds ?? [])
-      .map((optionId) => optionLabel(property, optionId))
-      .filter((label): label is string => Boolean(label))
-    return <BadgeCell labels={labels} />
+  if (typ === 'Select' || typ === 'MultiSelect') {
+    const ids = typ === 'MultiSelect' ? value.optionIds : value.optionId ? [value.optionId] : []
+    if (!ids?.length) return <span className="text-xs text-subtle-foreground">—</span>
+    return <OptionValues property={property} ids={ids} compact={compact} />
   }
 
   if (typ === 'Date' && value.date) {
@@ -193,14 +185,16 @@ function renderByTyp(
 export function LibraryPropertyCell({
   item,
   property,
+  compact = false,
 }: {
   item: LibraryDataItem
   property: LibraryProperty
+  compact?: boolean
 }) {
   const value = getLibraryDataPropertyValue(item, property.id)
   return (
     <div data-testid={`library-cell-${property.id}`} className="min-w-0">
-      {renderByTyp(property, value)}
+      {renderByTyp(property, value, compact)}
     </div>
   )
 }

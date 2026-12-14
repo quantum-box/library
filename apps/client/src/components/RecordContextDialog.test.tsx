@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { RecordContextDialog } from './RecordContextDialog'
+import { RecordContextDialog, StoredValue } from './RecordContextDialog'
 import type { RecordLink, RecordVersionDetail } from '../lib/recordsApi'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -10,6 +10,17 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 const target = { org: 'acme', repo: 'docs', operatorId: 'tenant' }
+it('localizes stored dates and exact decimal values without losing the original', () => {
+  const instant = '2026-12-12T04:00:00Z'
+  render(<>
+    <StoredValue type="decimal" value="9007199254740993.50" names={{}} />
+    <StoredValue type="quantity" value={{ value: '1234.50', unit: 'g' }} names={{}} />
+    <StoredValue type="date" value={instant} names={{}} />
+  </>)
+  expect(screen.getByTitle('9007199254740993.50')).toHaveTextContent('9,007,199,254,740,993.50')
+  expect(screen.getByTitle('1234.50')).toHaveTextContent('1,234.50 g')
+  expect(screen.getByTitle(instant)).not.toHaveTextContent(instant)
+})
 const current = { recordVersion: '9007199254740993', name: 'Now', updatedAt: '2026-12-12T04:00:00Z' }
 const version = { ...current, name: 'Earlier', recordVersion: '9007199254740992' }
 const oldValue = '<img src="https://example.invalid/tracker">'

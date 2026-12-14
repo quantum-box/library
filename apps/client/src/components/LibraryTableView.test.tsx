@@ -515,6 +515,7 @@ describe('LibraryTableView', () => {
   })
 
   it('creates a Relation from the table with a same-organization Database target', async () => {
+    HTMLElement.prototype.scrollIntoView = vi.fn()
     mocks.fetchLibraryRepositories.mockResolvedValue([
       { id: 'rp_1', orgUsername: 'quantum-box', username: 'people', name: 'People', databases: ['db_people'] },
       { id: 'rp_2', orgUsername: 'other', username: 'hidden', name: 'Other org', databases: ['db_hidden'] },
@@ -530,7 +531,8 @@ describe('LibraryTableView', () => {
     expect(mocks.fetchLibraryRepositories).not.toHaveBeenCalled()
     fireEvent.change(screen.getByTestId('library-table-add-column-name'), { target: { value: 'owner' } })
     fireEvent.change(screen.getByTestId('library-table-add-column-display-name'), { target: { value: 'Owner' } })
-    fireEvent.change(screen.getByTestId('library-table-add-column-type'), { target: { value: 'RELATION' } })
+    fireEvent.keyDown(screen.getByTestId('library-table-add-column-type'), { key: 'Enter' })
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'Relation' }), { key: 'Enter' })
     await screen.findByRole('option', { name: 'quantum-box / People' })
     expect(screen.queryByRole('option', { name: /Other org|Markdown|Missing DB/ })).toBeNull()
     const submit = screen.getByTestId('library-table-add-column-submit')

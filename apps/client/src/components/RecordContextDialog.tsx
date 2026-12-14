@@ -5,6 +5,8 @@ import {
 } from '@tachyon-sdk/native-ui'
 import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, GitBranch, GitMerge, History, Network, RefreshCw } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { numberFormatter } from '../i18n/format'
+import { formatPropertyDate, isDateTimeValue } from '../lib/propertyDateFormat'
 import {
   fetchRecordLinks, fetchRecordVersion, fetchRecordVersions, RecordApiError, restoreRecordVersion,
   type LibraryProperty, type RecordVersionDetail, type RecordVersionHeader,
@@ -404,11 +406,28 @@ function Difference({ label, detail, before, after }: {
 export function StoredValue({ type, value, property, names, compact }: {
   type: string; value: unknown; property?: LibraryProperty; names: RecordVersionDetail['relationNames']; compact?: boolean
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   if (value == null) return <span className="italic text-muted-foreground">{t('libraryTable.emptyValue')}</span>
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no')
+  // Keep decimal strings exact, including trailing zeroes and large integers.
+  const numeric = (input: unknown) => {
+    const text = String(input)
+    if (!/^-?\d+(?:\.\d+)?$/.test(text)) return text
+    const places = text.split('.')[1]?.length ?? 0
+    if (places > 100) return text
+    return numberFormatter(locale, {
+      minimumFractionDigits: places, maximumFractionDigits: places,
+    }).format(text as `${number}`)
+  }
+  if (type === 'date' && typeof value === 'string') {
+    const label = formatPropertyDate(value, { ...property?.meta, includeTime: isDateTimeValue(value) })
+    return <time dateTime={value} title={value}>{label}</time>
+  }
+  if (type === 'integer' || type === 'decimal' || type === 'number') {
+    return <span title={String(value)}>{numeric(value)}</span>
+  }
   if (type === 'quantity' && typeof value === 'object' && 'unit' in value && 'value' in value) {
-    return `${value.value} ${value.unit}`
+    return <span title={String(value.value)}>{numeric(value.value)} {String(value.unit)}</span>
   }
   if (type === 'select' && property && typeof value === 'string') return propertyValueText(property, { optionId: value })
   if (type === 'multi_select' && property && Array.isArray(value) && value.length) {

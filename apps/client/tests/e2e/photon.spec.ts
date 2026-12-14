@@ -705,7 +705,7 @@ test.describe('Library shell', () => {
     const status = page.getByTestId('library-editable-cell-prop-status')
     await expect(status).toHaveText('Todo')
     await status.click()
-    await page.getByTestId('library-editable-input-prop-status').selectOption('')
+    await page.getByRole('button', { name: 'Clear selection' }).click()
     await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 
     await page.reload()

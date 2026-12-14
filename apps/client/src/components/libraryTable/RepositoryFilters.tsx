@@ -1,4 +1,5 @@
 import { Popover, PopoverTrigger, PopoverContent } from '@tachyon-sdk/native-ui'
+import { TableSelect } from './TableSelect'
 import { ArrowDown, ArrowUp, ListFilter } from 'lucide-react'
 import { statusConfig, priorityConfig } from '../../data/mock'
 import { recordFilterCount, RECORD_PROPERTIES } from '../../lib/databaseViews/databaseViews'
@@ -26,7 +27,6 @@ export function RepositoryFilters({
   const savedSort = RECORD_PROPERTIES.find(({ id }) => id === view.sorting?.id)
   const sorted = sort || savedSort
   const fields = properties.filter((property) => property.typ === 'Select' && property.meta?.options?.length)
-  const select = 'min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground'
   function apply(options: Record<string, string>) {
     onChange({ ...view, filters: { ...view.filters, options: Object.keys(options).length ? options : undefined } })
   }
@@ -53,34 +53,39 @@ export function RepositoryFilters({
         </div>
         {legacy.length > 0 && <p className="break-words rounded-md bg-muted p-2 text-xs">{legacy.join(' · ')}</p>}
         {fields.map((field) => (
-          <label key={field.id} className="grid gap-1 text-xs text-muted-foreground">
+          <div key={field.id} className="grid gap-1 text-xs text-muted-foreground">
             {field.displayName || field.name}
-            <select value={filters[field.id] ?? ''} className={select}
-              onChange={(event) => {
+            <TableSelect
+              label={field.displayName || field.name}
+              value={filters[field.id] ?? ''}
+              options={[
+                { value: '', label: t('common.all') },
+                ...(field.meta?.options ?? []).map((option) => ({
+                  value: option.id, label: option.name || option.key || option.id,
+                })),
+              ]}
+              onChange={(value) => {
                 const options = { ...filters }
-                if (event.currentTarget.value) options[field.id] = event.currentTarget.value
+                if (value) options[field.id] = value
                 else delete options[field.id]
                 apply(options)
-              }}>
-              <option value="">{t('common.all')}</option>
-              {field.meta?.options?.map((option) =>
-                <option key={option.id} value={option.id}>{option.name || option.key || option.id}</option>)}
-            </select>
-          </label>
+              }}
+            />
+          </div>
         ))}
         <div className="grid gap-1 text-xs text-muted-foreground">
           {t('viewSettings.sort')}
           <div className="flex items-center gap-1">
-            <select aria-label={t('viewSettings.sort')} className={select} value={sort?.id ?? ''}
-              onChange={(event) => {
-                const id = event.currentTarget.value
-                onSort(id ? { id, desc: id === 'updatedAt' } : undefined)
-              }}>
-              <option value="">{savedSort ? t(savedSort.labelKey) : t('viewSettings.sortDefault')}</option>
-              <option value="name">{t('apiKeys.nameLabel')}</option>
-              <option value="updatedAt">{t('table.column.updated')}</option>
-              {sortable.map((p) => <option key={p.id} value={`property:${p.id}`}>{p.displayName || p.name}</option>)}
-            </select>
+            <TableSelect
+              label={t('viewSettings.sort')} value={sort?.id ?? ''} className="flex-1"
+              onChange={(id) => onSort(id ? { id, desc: id === 'updatedAt' } : undefined)}
+              options={[
+                { value: '', label: savedSort ? t(savedSort.labelKey) : t('viewSettings.sortDefault') },
+                { value: 'name', label: t('apiKeys.nameLabel') },
+                { value: 'updatedAt', label: t('table.column.updated') },
+                ...sortable.map((p) => ({ value: `property:${p.id}`, label: p.displayName || p.name })),
+              ]}
+            />
             {sort && <button type="button" className="rounded-md p-2 hover:bg-muted" onClick={() => onSort({ ...sort, desc: !sort.desc })}
               aria-label={t(sort.desc ? 'libraryTable.sortAscending' : 'libraryTable.sortDescending')}>
               {sort.desc ? <ArrowDown className="size-4" aria-hidden /> : <ArrowUp className="size-4" aria-hidden />}

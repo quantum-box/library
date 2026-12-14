@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Plus } from 'lucide-react'
-import { AnchoredPanel } from './AnchoredPanel'
+import { Popover, PopoverContent, PopoverTrigger } from '@tachyon-sdk/native-ui'
+import { TableSelect } from './TableSelect'
 import {
   availablePropertyTypeChoices,
   propertyTypeLabel,
@@ -42,16 +43,10 @@ export function AddPropertyMenu({
   const [dateOptions, setDateOptions] = useState<DatePropertyOptions>(
     DEFAULT_DATE_PROPERTY_OPTIONS,
   )
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const nameRef = useRef<HTMLInputElement>(null)
   const trimmedName = name.trim()
   const validKey = validPropertyKey(trimmedName)
   const trimmedDisplayName = displayName.trim()
   const validDisplayName = validPropertyLabel(trimmedDisplayName)
-
-  useEffect(() => {
-    if (open) nameRef.current?.focus()
-  }, [open])
 
   const submit = async () => {
     if (!validKey || !validDisplayName || !validTarget || busy) return
@@ -68,33 +63,25 @@ export function AddPropertyMenu({
   }
 
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        data-testid="library-table-add-column"
-        className="flex size-6 items-center justify-center rounded text-subtle-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-        aria-label={t('libraryTable.addColumn')}
-        title={t('libraryTable.addColumn')}
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <Plus className="size-3.5" aria-hidden="true" />
-      </button>
-
-      <AnchoredPanel
-        anchorRef={triggerRef}
-        open={open}
-        onClose={() => setOpen(false)}
-        width={256}
-        testId="library-table-add-column-panel"
-      >
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-testid="library-table-add-column"
+          className="flex size-6 items-center justify-center rounded text-subtle-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+          aria-label={t('libraryTable.addColumn')}
+          title={t('libraryTable.addColumn')}
+        >
+          <Plus className="size-3.5" aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" collisionPadding={8} data-testid="library-table-add-column-panel"
+        aria-label={t('libraryTable.addColumn')} className="max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto p-1">
         <div className="p-1">
           <p className="px-1 pb-1.5 text-2xs font-semibold uppercase tracking-wide text-subtle-foreground">
             {t('libraryTable.newColumnTitle')}
           </p>
           <input
-            ref={nameRef}
             data-testid="library-table-add-column-name"
             value={name}
             aria-label={t('repoSettings.propertyKey')}
@@ -128,19 +115,16 @@ export function AddPropertyMenu({
               {t('repoSettings.propertyDisplayNameInvalid')}
             </p>
           ) : null}
-          <select
-            data-testid="library-table-add-column-type"
+          <TableSelect<RepositoryPropertyType>
+            testId="library-table-add-column-type"
             value={type}
-            aria-label={t('repoSettings.typeLabel')}
-            className="mt-1.5 h-8 w-full rounded-md border border-border-strong bg-background px-2 text-xs font-normal normal-case text-foreground outline-none focus-visible:border-primary"
-            onChange={(event) => setType(event.target.value as RepositoryPropertyType)}
-          >
-            {tablePropertyTypeChoices(availablePropertyTypeChoices(undefined)).map((choice) => (
-              <option key={choice.value} value={choice.value}>
-                {propertyTypeLabel(choice.value)}
-              </option>
-            ))}
-          </select>
+            label={t('repoSettings.typeLabel')}
+            className="mt-1.5 text-xs"
+            onChange={setType}
+            options={tablePropertyTypeChoices(availablePropertyTypeChoices(undefined)).map(({ value }) => ({
+              value, label: propertyTypeLabel(value),
+            }))}
+          />
 
           {type === 'RELATION' && (
             <div className="mt-2 space-y-1 text-xs font-normal normal-case">
@@ -206,7 +190,7 @@ export function AddPropertyMenu({
             </button>
           </div>
         </div>
-      </AnchoredPanel>
-    </>
+      </PopoverContent>
+    </Popover>
   )
 }

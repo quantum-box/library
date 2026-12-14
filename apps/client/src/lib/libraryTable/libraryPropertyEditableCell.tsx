@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Pencil } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, Pencil } from 'lucide-react'
 import type { LibraryDataItem, LibraryProperty } from '../recordsApi'
 import { getLibraryDataPropertyValue, propertyValueEditText } from './libraryPropertyFormat'
 import {
@@ -11,146 +11,98 @@ import {
   parseEditablePropertyValue,
 } from './libraryPropertyInput'
 import { LibraryPropertyCell, checkboxClassName } from './libraryPropertyCells'
+import { CellPopover } from '../../components/libraryTable/CellPopover'
+import { DateCellEditor } from '../../components/libraryTable/DateCellEditor'
+import { OptionCellEditor } from '../../components/libraryTable/OptionCellEditor'
+import type { SavePropertyOption } from './propertyDrafts'
+import { QuantityCellEditor } from '../../components/libraryTable/QuantityCellEditor'
 import { LibraryRelationEditor } from '../../components/libraryTable/LibraryRelationEditor'
 import type { LibraryRelationRecordLoader } from './relationRecords'
 import { t } from '../../i18n'
 import { isDateTimeValue } from '../propertyDateFormat'
 
 const editableFieldClassName =
-  'w-full rounded-md border border-primary bg-background px-1.5 py-1 text-sm text-foreground outline-none ring-2 ring-ring/30'
+  'h-8 w-full min-w-0 rounded-md border border-ring bg-background px-2 text-sm text-foreground shadow-sm outline-none ring-2 ring-ring/20 aria-invalid:border-destructive aria-invalid:ring-destructive/15'
 
 function EditableTextInput({
-  value,
-  inputType = 'text',
-  multiline = false,
-  testId,
-  onCommit,
-  onCancel,
+  value, label, multilineAnchor, decimal, testId, onCommit, onCancel, onReturnFocus,
 }: {
   value: string
-  inputType?: 'text' | 'date' | 'datetime-local'
-  multiline?: boolean
+  label: string
+  multilineAnchor?: HTMLDivElement
+  decimal?: boolean
   testId?: string
   onCommit: (next: string) => void
   onCancel: () => void
+  onReturnFocus?: () => void
 }) {
-  const [editValue, setEditValue] = useState(value)
-  const [dirty, setDirty] = useState(false)
+  const [draft, setEditValue] = useState<string>()
+  const editValue = draft ?? value
   const finished = useRef(false)
   const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null)
+  const invalid = decimal && editValue.trim() !== '' && !/^-?\d+(?:\.\d+)?$/.test(editValue.trim())
 
   useEffect(() => {
     fieldRef.current?.focus()
     fieldRef.current?.select()
   }, [])
 
-  const commit = useCallback(() => {
+  function finish(cancel = false) {
     if (finished.current) return
     finished.current = true
-    if (dirty) onCommit(editValue)
-    else onCancel()
-  }, [dirty, editValue, onCancel, onCommit])
-
-  const cancel = () => {
-    finished.current = true
-    onCancel()
+    if (cancel || invalid || editValue === value) onCancel()
+    else onCommit(editValue)
   }
 
-  if (multiline) {
+  if (multilineAnchor) {
     return (
-      <textarea
-        ref={(element) => {
-          fieldRef.current = element
-        }}
-        data-testid={testId}
-        value={editValue}
-        rows={Math.min(12, Math.max(2, editValue.split('\n').length))}
-        onChange={(event) => {
-          setDirty(true)
-          setEditValue(event.target.value)
-        }}
-        onBlur={commit}
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          // Enter has to insert a newline here, so committing needs a modifier.
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault()
-            commit()
-          }
-          if (event.key === 'Escape') cancel()
-        }}
-        className={`${editableFieldClassName} resize-y`}
-      />
+      <CellPopover anchor={multilineAnchor} label={label} onCancel={() => finish(true)}
+        onDismiss={() => finish()} className="w-[max(22rem,var(--radix-popover-trigger-width))]">
+        <textarea
+          ref={(element) => { fieldRef.current = element }}
+          aria-label={label}
+          data-testid={testId}
+          value={editValue}
+          rows={Math.min(12, Math.max(3, editValue.split('\n').length))}
+          onChange={(event) => setEditValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              finish()
+            }
+          }}
+          className="block w-full resize-y bg-transparent px-3 py-2 text-sm text-foreground outline-none"
+        />
+      </CellPopover>
     )
   }
 
   return (
     <input
-      ref={(element) => {
-        fieldRef.current = element
-      }}
+      ref={(element) => { fieldRef.current = element }}
+      aria-label={label}
       data-testid={testId}
-      type={inputType}
+      inputMode={decimal ? 'decimal' : undefined}
+      aria-invalid={invalid}
+      title={invalid ? t('libraryTable.invalidNumber') : undefined}
       value={editValue}
-      onChange={(event) => {
-        setDirty(true)
-        setEditValue(event.target.value)
-      }}
-      onBlur={commit}
+      onChange={(event) => setEditValue(event.target.value)}
+      onBlur={() => finish()}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return
-        if (event.key === 'Enter') {
+        if (event.key === 'Enter' || event.key === 'Escape') {
           event.preventDefault()
-          commit()
+          event.stopPropagation()
+          if (event.key === 'Escape' || !invalid) {
+            finish(event.key === 'Escape')
+            onReturnFocus?.()
+          }
         }
-        if (event.key === 'Escape') cancel()
       }}
       className={editableFieldClassName}
     />
-  )
-}
-
-function EditableSelect({
-  property,
-  value,
-  testId,
-  onCommit,
-  onCancel,
-}: {
-  property: LibraryProperty
-  value: string
-  testId?: string
-  onCommit: (optionId: string) => void
-  onCancel: () => void
-}) {
-  const selectRef = useRef<HTMLSelectElement>(null)
-
-  useEffect(() => {
-    selectRef.current?.focus()
-  }, [])
-
-  return (
-    <select
-      ref={selectRef}
-      data-testid={testId}
-      defaultValue={value}
-      className="w-full rounded-md border border-primary bg-background px-1.5 py-1 text-sm text-foreground outline-none ring-2 ring-ring/30"
-      onClick={(event) => event.stopPropagation()}
-      onBlur={onCancel}
-      onKeyDown={(event) => { if (event.key === 'Escape') onCancel() }}
-      onChange={(event) => {
-        onCommit(event.target.value)
-      }}
-    >
-      <option value="">—</option>
-      {(property.meta?.options ?? []).map((option) => (
-        <option key={option.id} value={option.id}>
-          {option.name ?? option.key ?? option.id}
-        </option>
-      ))}
-    </select>
   )
 }
 
@@ -160,22 +112,26 @@ export function LibraryPropertyEditableCell({
   disabled,
   activation = 'double',
   relationLoader,
+  onSaveOption,
   onCommit,
 }: {
   item: LibraryDataItem
   property: LibraryProperty
   disabled?: boolean
   /**
-   * How the editor opens. A table row uses `double` so a click can still
-   * select the row; a property list has nothing else to click, so it uses
-   * `single` -- a value nobody can find how to edit reads as read-only.
+   * Both the repository table and page properties use single-click editing.
+   * Keep double-click activation for surfaces that reserve a click for navigation.
    */
   activation?: 'single' | 'double'
   relationLoader?: LibraryRelationRecordLoader
+  onSaveOption?: SavePropertyOption
   onCommit: (item: LibraryDataItem, baseVersion?: string) => void
 }) {
-  // Refreshing a row must not advance the base revision of an open input.
-  const [editing, setEditing] = useState<{ version?: string }>()
+  const [baseVersion, setBaseVersion] = useState<string>()
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
+  const wasOpen = useRef(false)
+  const restoreFocus = useRef(false)
+  if (disabled && anchor) setAnchor(null)
   const currentValue = getLibraryDataPropertyValue(item, property.id)
 
   if (property.typ === 'Parent' || property.typ === 'Relation') {
@@ -233,101 +189,116 @@ export function LibraryPropertyEditableCell({
     )
   }
 
-  if (!isInlineEditableProperty(property)) {
+  if (!isInlineEditableProperty(property) || currentValue?.preview) {
     return <LibraryPropertyCell item={item} property={property} />
   }
 
-  const editText = currentValue ? propertyValueEditText(property, currentValue) ?? '' : ''
-  const useDateTimeInput = property.typ === 'Date'
-    && property.meta?.includeTime === true
-    && (!currentValue?.date || isDateTimeValue(currentValue.date))
-
-  const handleCommitRaw = (raw: string) => {
-    setEditing(undefined)
-    // An emptied field has to keep travelling as an explicit empty value:
-    // updateData patches, so dropping the entry would leave the old value on
-    // the server while the screen showed the field as cleared.
-    const parsed = parseEditablePropertyValue(property, raw) ?? clearedPropertyValue(property)
-    if (!parsed) {
-      onCommit({
-        ...item,
-        propertyData: item.propertyData.filter((entry) => entry.propertyId !== property.id),
-      }, editing?.version)
-      return
-    }
-    onCommit(mergeLibraryDataProperty(item, property.id, parsed), editing?.version)
-  }
-
-  if (editing) {
-    if (property.typ === 'Select') {
-      return (
-        <EditableSelect
-          property={property}
-          value={currentValue?.optionId ?? ''}
-          testId={`library-editable-input-${property.id}`}
-          onCommit={(optionId) => handleCommitRaw(optionId)}
-          onCancel={() => setEditing(undefined)}
-        />
-      )
-    }
-
-    if (property.typ === 'Quantity') {
-      let allowedUnits = ['g', 'kg']
-      try { allowedUnits = JSON.parse(property.meta?.json ?? '{}').allowed_units ?? allowedUnits } catch { /* legacy metadata */ }
-      return <EditableQuantity value={editText} units={allowedUnits} onCommit={handleCommitRaw} onCancel={() => setEditing(undefined)} />
-    }
-    return (
-      <EditableTextInput
-        value={editText}
-        testId={`library-editable-input-${property.id}`}
-        inputType={property.typ === 'Date'
-          ? useDateTimeInput ? 'datetime-local' : 'date'
-          : 'text'}
-        multiline={isMultilineEditableProperty(property, editText)}
-        onCommit={handleCommitRaw}
-        onCancel={() => setEditing(undefined)}
-      />
-    )
-  }
-
   const singleClick = activation === 'single'
-  const beginEditing = (event: { stopPropagation: () => void }) => {
-    if (disabled) return
+  const label = t('common.editNamed', { name: property.displayName ?? property.name })
+  const isOption = property.typ === 'Select' || property.typ === 'MultiSelect'
+  const hasPicker = isOption || property.typ === 'Date' || property.typ === 'Quantity'
+  const active = anchor !== null && !disabled
+  const testId = `library-editable-input-${property.id}`
+  const onCancel = () => setAnchor(null)
+  const handleCommitRaw = (raw: string) => {
+    setAnchor(null)
+    // updateData patches individual fields. Only an intentionally empty input
+    // can clear a value. A failed parse must never erase the previous one.
+    const parsed = raw === '' ? clearedPropertyValue(property) : parseEditablePropertyValue(property, raw)
+    if (parsed) onCommit(mergeLibraryDataProperty(item, property.id, parsed), baseVersion)
+  }
+
+  let editor: ReactNode
+  if (active) {
+    const popover = { anchor, label, onCancel }
+    if (isOption) {
+      const multiple = property.typ === 'MultiSelect'
+      const ids = multiple ? currentValue?.optionIds ?? [] : currentValue?.optionId ? [currentValue.optionId] : []
+      editor = (
+        <OptionCellEditor {...popover} property={property} value={ids} onSaveOption={onSaveOption} onCommit={(next) => {
+          setAnchor(null)
+          onCommit(mergeLibraryDataProperty(item, property.id,
+            multiple ? { optionIds: next } : { optionId: next[0] ?? '' }), baseVersion)
+        }} />
+      )
+    } else {
+      const value = currentValue ? propertyValueEditText(property, currentValue) ?? '' : ''
+      if (property.typ === 'Date') {
+        const includeTime = property.meta?.includeTime === true
+          && (!currentValue?.date || isDateTimeValue(currentValue.date))
+        editor = <DateCellEditor {...popover} value={value} testId={testId} includeTime={includeTime} onCommit={handleCommitRaw} />
+      } else if (property.typ === 'Quantity') {
+        editor = <QuantityCellEditor {...popover} value={value} property={property} onCommit={handleCommitRaw} />
+      } else {
+        const multiline = isMultilineEditableProperty(property, value)
+        editor = (
+          <EditableTextInput
+            value={value} label={label} testId={testId}
+            decimal={property.typ === 'Decimal'}
+            multilineAnchor={multiline ? anchor : undefined}
+            onCommit={handleCommitRaw} onCancel={onCancel}
+            onReturnFocus={() => { restoreFocus.current = true }}
+          />
+        )
+        if (!multiline) return <div className="-mx-2 min-w-0">{editor}</div>
+      }
+    }
+  }
+
+  const beginEditing = (event: { currentTarget: HTMLDivElement; stopPropagation: () => void }) => {
     event.stopPropagation()
-    setEditing({ version: item.recordVersion })
+    if (disabled || active) return
+    setBaseVersion(item.recordVersion)
+    setAnchor(event.currentTarget)
   }
 
   return (
-    <div
-      className={`-mx-1 min-w-0 rounded px-1 ${disabled ? '' : 'cursor-text'} ${singleClick ? 'transition-colors hover:bg-muted/60' : ''}`}
-      data-testid={`library-editable-cell-${property.id}`}
-      title={disabled
-        ? undefined
-        : singleClick
-          ? t('common.clickToEdit')
-          : t('table.doubleClickToEdit')}
-      role={singleClick && !disabled ? 'button' : undefined}
-      tabIndex={singleClick && !disabled ? 0 : undefined}
-      aria-label={singleClick && !disabled
-        ? t('common.editNamed', { name: property.displayName ?? property.name })
-        : undefined}
-      onClick={singleClick ? beginEditing : undefined}
-      onKeyDown={singleClick ? (event) => {
-        if (disabled) return
-        if (event.key !== 'Enter' && event.key !== ' ') return
-        event.preventDefault()
-        beginEditing(event)
-      } : undefined}
-      onDoubleClick={singleClick ? undefined : beginEditing}
-    >
-      {singleClick && (!currentValue || isEmptyPropertyValue(currentValue)) ? (
-        <span className="block text-sm text-subtle-foreground">
-          {t('libraryTable.emptyValue')}
-        </span>
-      ) : (
-        <LibraryPropertyCell item={item} property={property} />
-      )}
-    </div>
+    <>
+      <div
+        ref={(element) => {
+          if (element && restoreFocus.current) {
+            restoreFocus.current = false
+            element.focus({ preventScroll: true })
+          }
+        }}
+        className={`group/cell relative -mx-2 flex min-h-8 min-w-0 items-center rounded-md px-2 text-left
+          transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60
+          aria-expanded:bg-selected/60 aria-expanded:ring-2 aria-expanded:ring-ring/70
+          ${disabled ? 'cursor-default' : 'hover:bg-muted/80'} ${disabled ? '' : hasPicker ? 'cursor-pointer' : 'cursor-text'}`}
+        data-testid={`library-editable-cell-${property.id}`}
+        title={disabled ? undefined : t(singleClick ? 'common.clickToEdit' : 'table.doubleClickToEdit')}
+        role={disabled ? undefined : 'button'}
+        tabIndex={disabled ? undefined : 0}
+        aria-label={disabled ? undefined : label}
+        aria-haspopup={hasPicker && !disabled ? 'dialog' : undefined}
+        aria-expanded={hasPicker && !disabled ? active : active || undefined}
+        // Radix dismisses on pointerdown, before the anchor receives its click.
+        onPointerDown={() => { wasOpen.current = active }}
+        onClick={singleClick ? (event) => {
+          if (event.detail && wasOpen.current) event.stopPropagation()
+          else beginEditing(event)
+        } : undefined}
+        onDoubleClick={singleClick ? undefined : beginEditing}
+        onKeyDown={(event) => {
+          if (disabled || event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key !== 'Enter' && event.key !== ' ' && !(isOption && event.key === 'ArrowDown')) return
+          event.preventDefault()
+          beginEditing(event)
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          {singleClick && (!currentValue || isEmptyPropertyValue(currentValue)) ? (
+            <span className="block text-sm text-subtle-foreground">{t('libraryTable.emptyValue')}</span>
+          ) : (
+            <LibraryPropertyCell item={item} property={property} compact />
+          )}
+        </div>
+        {isOption && !disabled && (
+          <ChevronDown className="ml-1 hidden size-3.5 shrink-0 text-muted-foreground group-hover/cell:block group-focus-visible/cell:block group-aria-expanded/cell:block" aria-hidden />
+        )}
+      </div>
+      {editor}
+    </>
   )
 }
 
@@ -350,6 +321,7 @@ export function LibraryNameEditableCell({
     return (
       <EditableTextInput
         value={item.name}
+        label={t('common.editNamed', { name: item.name })}
         onCommit={(next) => {
           setEditing(undefined)
           onCommit(next.trim() || item.name, editing.version)
@@ -380,15 +352,4 @@ export function LibraryNameEditableCell({
       </div>
     </div>
   )
-}
-
-function EditableQuantity({ value, units, onCommit, onCancel }: { value: string; units: string[]; onCommit: (value: string) => void; onCancel: () => void }) {
-  const parts = value.trim().split(/\s+/)
-  const [amount, setAmount] = useState(parts[0] ?? '')
-  const [unit, setUnit] = useState(parts[1] ?? units[0])
-  return <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
-    <input autoFocus aria-label={t('propertyType.decimal')} inputMode="decimal" className={editableFieldClassName} value={amount} onChange={(event) => setAmount(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') onCommit(`${amount} ${unit}`); if (event.key === 'Escape') onCancel() }} />
-    <select aria-label={t('numeric.unit')} className="rounded border bg-background" value={unit} onChange={(event) => setUnit(event.target.value)}>{units.map((id) => <option key={id}>{id}</option>)}</select>
-    <button type="button" aria-label={t('common.save')} onClick={() => onCommit(`${amount} ${unit}`)}><Check className="size-4" /></button>
-  </div>
 }
