@@ -1386,6 +1386,16 @@ export const en = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': 'Edit {name}',
+  'libraryTable.searchOptions': 'Search options…',
+  'libraryTable.addNamedOption': 'Add “{name}”',
+  'libraryTable.renameOptionHint': 'This changes the name in every row that uses this option.',
+  'libraryTable.optionExists': 'An option with this name already exists.',
+  'libraryTable.optionsChanged': 'The options have changed. Refresh the table and try again.',
+  'libraryTable.clearSelection': 'Clear selection',
+  'libraryTable.clearValue': 'Clear value',
+  'libraryTable.time': 'Time',
+  'libraryTable.invalidDate': 'Enter a valid date and time.',
+  'libraryTable.invalidNumber': 'Enter a valid number.',
   'libraryTable.emptyValue': 'Empty',
   'repoProperties.loadFailed': 'Repository Properties could not be loaded.',
   'repoProperties.loading': 'Loading {path} Properties…',

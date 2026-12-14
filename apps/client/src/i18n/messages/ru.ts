@@ -1307,6 +1307,16 @@ export const ru: LocaleMessages = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': 'Изменить {name}',
+  'libraryTable.searchOptions': 'Поиск вариантов…',
+  'libraryTable.addNamedOption': 'Добавить «{name}»',
+  'libraryTable.renameOptionHint': 'Название изменится во всех строках, где используется этот вариант.',
+  'libraryTable.optionExists': 'Вариант с таким названием уже есть.',
+  'libraryTable.optionsChanged': 'Варианты изменились. Обновите таблицу и повторите попытку.',
+  'libraryTable.clearSelection': 'Снять выделение',
+  'libraryTable.clearValue': 'Очистить значение',
+  'libraryTable.time': 'Время',
+  'libraryTable.invalidDate': 'Укажите корректные дату и время.',
+  'libraryTable.invalidNumber': 'Введите корректное число.',
   'libraryTable.emptyValue': 'Пусто',
   'repoProperties.loadFailed': 'Не удалось загрузить свойства репозитория.',
   'repoProperties.loading': 'Загрузка свойств {path}…',

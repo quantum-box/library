@@ -1,8 +1,42 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryProperty } from '../recordsApi'
-import { canRenameProperty, propertyRenameDraft, tablePropertyTypeChoices } from './propertyDrafts'
+import { canRenameProperty, propertyOptionDraft, propertyRenameDraft, tablePropertyTypeChoices } from './propertyDrafts'
 
 describe('propertyDrafts', () => {
+  const original = { id: 'o1', key: 'in_review', name: 'In Review' }
+  const tags: LibraryProperty = {
+    id: 'p2', name: 'tags', displayName: 'Labels', typ: 'MultiSelect',
+    meta: { options: [original, { id: 'o2', key: 'option', name: '開発中' }] },
+  }
+
+  it('keeps existing IDs, keys and order when relabelling a shared option', () => {
+    const { draft } = propertyOptionDraft(tags, ' 確認中 ', original)
+    expect(draft).toEqual({
+      name: 'tags', displayName: 'Labels', type: 'MULTI_SELECT',
+      options: [
+        { id: 'o1', identifier: 'in_review', label: '確認中' },
+        { id: 'o2', identifier: 'option', label: '開発中' },
+      ],
+    })
+    expect(original.name).toBe('In Review')
+  })
+
+  it('derives keys for additions and avoids collisions even when a label has no Latin characters', () => {
+    expect(propertyOptionDraft(tags, 'New tag').draft.options?.at(-1)).toEqual({
+      identifier: 'newTag', label: 'New tag',
+    })
+    expect(propertyOptionDraft(tags, '完了').draft.options?.at(-1)).toEqual({
+      identifier: 'option2', label: '完了',
+    })
+  })
+
+  it('refuses duplicate labels, stale renames and incomplete definitions', () => {
+    expect(() => propertyOptionDraft(tags, ' in REVIEW ')).toThrow(/already exists/)
+    expect(() => propertyOptionDraft(tags, '開発中', original)).toThrow(/already exists/)
+    expect(() => propertyOptionDraft(tags, 'Done', { ...original, name: 'Old' })).toThrow(/changed/)
+    expect(() => propertyOptionDraft({ ...tags, meta: null }, 'Done')).toThrow(/changed/)
+  })
+
   it('renames a Select display label without changing its key or options', () => {
     const property: LibraryProperty = {
       id: 'p1',

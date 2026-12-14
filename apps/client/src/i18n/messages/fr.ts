@@ -1286,6 +1286,16 @@ export const fr: LocaleMessages = {
 
   // ------------------------------------ repository Properties screen
   'common.editNamed': 'Modifier {name}',
+  'libraryTable.searchOptions': 'Rechercher une option…',
+  'libraryTable.addNamedOption': 'Ajouter « {name} »',
+  'libraryTable.renameOptionHint': 'Le nom changera dans toutes les lignes qui utilisent cette option.',
+  'libraryTable.optionExists': 'Une option porte déjà ce nom.',
+  'libraryTable.optionsChanged': 'Les options ont changé. Actualisez le tableau et réessayez.',
+  'libraryTable.clearSelection': 'Effacer la sélection',
+  'libraryTable.clearValue': 'Effacer la valeur',
+  'libraryTable.time': 'Heure',
+  'libraryTable.invalidDate': 'Saisissez une date et une heure valides.',
+  'libraryTable.invalidNumber': 'Saisissez un nombre valide.',
   'libraryTable.emptyValue': 'Vide',
   'repoProperties.loadFailed': 'Impossible de charger les propriétés du dépôt.',
   'repoProperties.loading': 'Chargement des propriétés de {path}…',
