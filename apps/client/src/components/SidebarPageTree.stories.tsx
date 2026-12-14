@@ -161,9 +161,9 @@ function SidebarTreePreview() {
             visible
           >
             <SidebarItem asChild className="h-7 px-1.5 text-xs [&_svg]:size-3.5">
-              <Link to="/$organization/$repository" params={repository} activeOptions={{ exact: true }}>
+              <Link to="/$organization/$repository" params={repository} title={path} aria-label={path} activeOptions={{ exact: true }}>
                 <FolderGit2 aria-hidden="true" />
-                <SidebarItemLabel>{path}</SidebarItemLabel>
+                <SidebarItemLabel>{repository.repository}</SidebarItemLabel>
               </Link>
             </SidebarItem>
           </SidebarRepositoryTree>
