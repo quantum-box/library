@@ -337,3 +337,39 @@ fn numeric_property_mcp_contracts() {
     assert!(property_data_value(json!("125"), Some("formula")).is_err());
     assert!(property_data_value(json!("125"), Some("rollup")).is_err());
 }
+
+#[test]
+fn the_public_endpoint_offers_only_anonymous_reads() {
+    let tools = public_tools_list();
+    let names: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    for name in
+        ["get_org", "list_repos", "get_repo", "list_data", "get_data"]
+    {
+        assert!(names.contains(&name), "{name}");
+    }
+
+    for tool in tools_list_result(true)["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let request = JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(7)),
+            method: "tools/call".into(),
+            params: Some(json!({"name": name, "arguments": {}})),
+        };
+        let refusal = public_endpoint_refusal(&request);
+        // What is listed is exactly what can be called.
+        assert_eq!(refusal.is_none(), names.contains(&name), "{name}");
+        if let Some(refusal) = refusal {
+            assert_eq!(refusal["id"], 7);
+            assert_eq!(refusal["error"]["code"], -32001);
+        }
+        if tool["annotations"]["readOnlyHint"] == false {
+            assert!(!names.contains(&name), "write {name} is public");
+        }
+    }
+}

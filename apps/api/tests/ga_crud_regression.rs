@@ -172,6 +172,24 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
             StatusCode::UNAUTHORIZED,
             "anonymous private {name}"
         );
+        // The public endpoint ignores credentials, so even the owner's
+        // token must not open a private repository there.
+        for token in [None, Some(TOKEN)] {
+            let response = mcp_rpc_at(
+                &client,
+                &format!("{server}/mcp/public"),
+                token,
+                "tools/call",
+                json!({"name":name,"arguments":arguments}),
+            )
+            .await?;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: Value = response.json().await?;
+            assert_eq!(
+                body["error"]["code"], -32001,
+                "public endpoint, private {name}: {body}"
+            );
+        }
         let denied: Value = mcp_rpc(
             &client,
             &server,
@@ -460,6 +478,19 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
         public["result"]["content"][0]["text"].as_str().unwrap(),
     )?;
     assert_eq!(public_data["data"]["id"], data_id);
+    let public_url = format!("{server}/mcp/public");
+    let initialized =
+        mcp_rpc_at(&client, &public_url, None, "initialize", json!({}))
+            .await?;
+    assert_eq!(initialized.status(), StatusCode::OK);
+    let public: Value = mcp_rpc_at(
+        &client, &public_url, None, "tools/call",
+        json!({"name":"get_data","arguments":{"org":org,"repo":renamed_repo,"data_id":data_id}}),
+    ).await?.json().await?;
+    let public_data: Value = serde_json::from_str(
+        public["result"]["content"][0]["text"].as_str().unwrap(),
+    )?;
+    assert_eq!(public_data["data"]["id"], data_id);
     for id in [data_id, stable_id.as_str()] {
         mcp_call(
             &client,
@@ -487,7 +518,18 @@ async fn mcp_rpc(
     method: &str,
     params: Value,
 ) -> anyhow::Result<reqwest::Response> {
-    let mut request = client.post(format!("{server}/mcp")).json(
+    mcp_rpc_at(client, &format!("{server}/mcp"), token, method, params)
+        .await
+}
+
+async fn mcp_rpc_at(
+    client: &Client,
+    url: &str,
+    token: Option<&str>,
+    method: &str,
+    params: Value,
+) -> anyhow::Result<reqwest::Response> {
+    let mut request = client.post(url).json(
         &json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
     );
     if let Some(token) = token {
