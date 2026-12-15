@@ -667,7 +667,7 @@ export function Sidebar() {
               </Button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+            <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
               {/* The palette is otherwise keyboard-only, which leaves a phone
                   with no way into workspace search. */}
               <button
@@ -1113,7 +1113,7 @@ export function Sidebar() {
             {workspaceLinks.map((link) => renderWorkspaceLink(link))}
           </SidebarSection>
 
-          <SidebarSection className="min-h-0 flex-1 gap-0 overflow-y-auto [&:not(:first-child)]:mt-2">
+          <SidebarSection className="relative min-h-0 flex-1 gap-0 overflow-y-auto [&:not(:first-child)]:mt-2">
             <SidebarSectionLabel className="h-5 px-1.5 text-2xs">
               {t('sidebar.repositories.heading')}
               <span className="ml-auto">{visibleDatabases.length}</span>
