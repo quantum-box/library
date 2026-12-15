@@ -53,7 +53,7 @@ private repo のページをテナント外に渡すときは `create_share_link
 
 ## 接続と認証
 
-接続先は `https://library-api.txcloud.app/mcp`（HTTP）です。公開データは匿名で読めます。更新操作には Library アカウントの認証と対象への権限が必要です。Claude Code では `/mcp` から Library を選んで認証し、Codex ではプラグインの認証導線に従ってください。認証後に接続・ツール一覧を再読み込みします。パスワードやトークンをチャットやこのリポジトリに貼り付ける必要はありません。
+接続先は `https://library-api.txcloud.app/mcp`（HTTP）です。接続には Library アカウントの認証が必要です。認証なしで公開リポジトリを読むだけなら、`https://library-api.txcloud.app/mcp/public` に接続します。更新操作には対象への権限も必要です。Claude Code では `/mcp` から Library を選んで認証し、Codex ではプラグインの認証導線に従ってください。認証後に接続・ツール一覧を再読み込みします。パスワードやトークンをチャットやこのリポジトリに貼り付ける必要はありません。
 
 `0.2.0` 以降は `get_me` / `list_orgs` / `list_repos` / `rename_repo` / `upsert_data` に対応したサーバーで使用します。`0.3.0` は HTML アーティファクトの保存手順を追加したスキルの更新で、サーバー側の要件は `0.2.0` と同じです。`0.4.0` は共有リンク（`create_share_link` / `list_share_links` / `revoke_share_link`）に対応したサーバーを要求します。`0.5.0` はアーティファクト作成手順を `library-artifact` スキルに切り出したスキルの更新で、サーバー側の要件は `0.4.0` と同じです。`0.6.0` は frontmatter 付き Markdown での書き込み手順を足したスキルの更新で、`create_data` / `update_data` / `upsert_data` が `markdown` 引数を受け取るサーバー（2026-09-18 以降）を要求します。`0.7.0` は本文画像の手順を足したスキルの更新で、`upload_image` に対応したサーバーを要求します。認証済みのData読み取りには実際のorg IDと利用者の認証情報を渡し、既存のread権限を評価します。`get_data` はMarkdownに加えて、編集に使える型付き `property_data`、正規URL、`record_version` を返します。`upsert_data` は指定したData IDを再利用するため、再試行で別のレコードを作りません。ただし再書き込みや同時更新の競合は防ぎません。
 
@@ -106,19 +106,17 @@ claude plugin validate --strict ./plugins/library
 claude plugin validate --strict ./.claude-plugin/marketplace.json
 ```
 
-公開MCPの接続確認（書き込みなし）:
+公開MCPの接続確認（書き込みなし）。未認証の `initialize` が `401` を返し、metadata に認可サーバーが載っていれば、クライアントは OAuth を検出できます:
 
 ```bash
-curl --fail-with-body https://library-api.txcloud.app/mcp \
+curl -i https://library-api.txcloud.app/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"library-plugin-check","version":"0.3.0"}}}'
 
-curl --fail-with-body https://library-api.txcloud.app/mcp \
-  -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+curl --fail-with-body https://library-api.txcloud.app/.well-known/oauth-protected-resource/mcp
 ```
 
-manifestの検証と匿名接続の成功は、各クライアントでのOAuthログインや認証済み操作の成功とは別です。
+manifestの検証とOAuth検出の成功は、各クライアントでのOAuthログインや認証済み操作の成功とは別です。
 
 ## 参照
 
