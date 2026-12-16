@@ -20,8 +20,10 @@ client, or move the feed to an explicit tag URL.
 
 ## Automatic releases after merge
 
-Every push to `main` (including each merged PR) starts Desktop Release. There are
-no path filters: API-only and documentation PRs also produce desktop releases.
+Every push to `main` (including each merged PR) starts Desktop Release. When the
+push changes nothing under `apps/client`, `prepare-release` succeeds with
+`build=skip` and every later job is skipped: no tag, draft, or release is made.
+A manual dispatch has no previous SHA to compare with, so it never skips this way.
 The workflow runs the client lint, tests, type check, and build before packaging.
 It creates a draft first and publishes only after all four platform builds pass
 and the updater manifest has every platform, a signature, and a nonempty matching
@@ -29,8 +31,10 @@ release asset. Failed builds keep the previous public feed intact.
 
 ## Bump the version during implementation
 
-Every implementation PR must include a desktop version bump before it is opened
-Ready, including API-only and documentation PRs. From `apps/client`, run:
+Every PR that changes `apps/client` must include a desktop version bump before it
+is opened Ready. Other PRs need no bump. The desktop app also builds
+`packages/local_workspace`; to ship a change made only there, bump the version in
+the same PR. From `apps/client`, run:
 
 ```sh
 npm version patch --no-git-tag-version
