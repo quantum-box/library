@@ -39,10 +39,29 @@ interface WorkflowCanvasRow {
   settings_json: string
 }
 
-const dbPromise = PGlite.create({
-  dataDir: appKitConfig.workflows.pgliteDataDir,
-  relaxedDurability: false,
-}).then(async (db) => {
+let dbPromise: Promise<PGlite> | null = null
+
+/**
+ * Opened on first use, never at import: the router pulls this module into every
+ * page, and public pages must not download PGlite (about 8 MB).
+ */
+function workflowDb(): Promise<PGlite> {
+  if (!dbPromise) {
+    dbPromise = openWorkflowDb().catch((error: unknown) => {
+      // Do not memoize a failure: a transient WASM fetch should stay retryable.
+      dbPromise = null
+      throw error
+    })
+  }
+  return dbPromise
+}
+
+async function openWorkflowDb(): Promise<PGlite> {
+  const db = await PGlite.create({
+    dataDir: appKitConfig.workflows.pgliteDataDir,
+    relaxedDurability: false,
+  })
+  try {
     await db.exec(`
       CREATE TABLE IF NOT EXISTS workflow_canvases (
         database_id TEXT NOT NULL,
@@ -59,8 +78,13 @@ const dbPromise = PGlite.create({
       CREATE INDEX IF NOT EXISTS workflow_canvases_workspace_updated_idx
         ON workflow_canvases (workspace_id, updated_at DESC);
     `)
+  } catch (error) {
+    // A retry opens the same data directory, so release this connection first.
+    await db.close().catch(() => undefined)
+    throw error
+  }
   return db
-})
+}
 
 function parseJsonArray<T>(value: string): T[] {
   try {
@@ -89,7 +113,7 @@ function toWorkflowCanvas(row: WorkflowCanvasRow): WorkflowCanvas {
 export async function getWorkflowCanvas(
   databaseId: string
 ): Promise<WorkflowCanvas | null> {
-  const db = await dbPromise
+  const db = await workflowDb()
   const result = await db.query<WorkflowCanvasRow>(
     `
       SELECT database_id, selected_template_id, nodes_json, edges_json, updated_at, settings_json
@@ -110,7 +134,7 @@ export async function saveWorkflowCanvas(input: {
   edges: Edge[]
   settings?: WorkflowSettings
 }): Promise<WorkflowCanvas> {
-  const db = await dbPromise
+  const db = await workflowDb()
   const updatedAt = new Date().toISOString()
 
   const result = await db.query<WorkflowCanvasRow>(
