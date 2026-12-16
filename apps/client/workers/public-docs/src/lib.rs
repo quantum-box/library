@@ -556,7 +556,15 @@ async fn render(
             )
         })
         .unwrap_or_default();
-    let body = format!("<main style=\"height:100%;overflow:auto;max-width:900px;margin:auto;padding:32px;background:white;color:#253047\"><a href=\"{}\">{}</a><h1>{}</h1><div style=\"white-space:pre-wrap\">{}</div>{nav}</main>", esc(&base_path), esc(site), esc(&title), esc(&text));
+    // React replaces #root after the app and locale load. Keep the text-only
+    // reader available without JS, but never paint it ahead of the rich reader.
+    let body = format!(
+        r#"<noscript data-public-docs-fallback><main style="height:100%;overflow:auto;max-width:900px;margin:auto;padding:32px;background:white;color:#253047"><a href="{}">{}</a><h1>{}</h1><div style="white-space:pre-wrap">{}</div>{nav}</main></noscript>"#,
+        esc(&base_path),
+        esc(site),
+        esc(&title),
+        esc(&text)
+    );
     let mut shell = shell(env, url).await.map_err(|_| 503u16)?;
     if !(200..300).contains(&shell.status_code()) {
         return Err(503);

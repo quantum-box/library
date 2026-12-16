@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { JSDOM } from 'jsdom'
 import { createFetchMock, Miniflare } from 'miniflare'
 
 const outDir = await mkdtemp(join(tmpdir(), 'library-public-docs-test-'))
@@ -92,6 +93,36 @@ const ready = {
   [`${base}/data/intro`]: { data: article },
   [`${base}/properties`]: { data: properties },
 }
+
+test('only readers without JavaScript see the text fallback before the app mounts', async (t) => {
+  const { fetch } = await scenario(t, {
+    ...ready,
+    [`${base}/data-list?page=1&page_size=100`]: {
+      data: { data: [article], paginator: { total_pages: 1 } },
+    },
+  })
+  for (const path of [route, `${route}/intro`]) {
+    const html = await (await fetch(path)).text()
+    // Enable the HTML parser's scripting flag, leaving external scripts unloaded.
+    const booting = new JSDOM(html, { runScripts: 'dangerously' })
+    const noScript = new JSDOM(html)
+    t.after(() => {
+      booting.window.close()
+      noScript.window.close()
+    })
+    const root = booting.window.document.getElementById('root')
+    assert.equal(root.querySelector('main'), null, path)
+    assert.ok(root.querySelector(':scope > noscript[data-public-docs-fallback]'), path)
+    const fallback = noScript.window.document.querySelector('#root main')
+    assert.ok(fallback, path)
+    if (path === route) {
+      assert.equal(fallback.querySelector('nav a').getAttribute('href'), `${route}/intro`)
+    } else {
+      assert.equal(fallback.querySelector('h1').textContent, article.name)
+      assert.match(fallback.textContent, /A useful public document\./)
+    }
+  }
+})
 
 test('initial HTML includes metadata and body without JS; incoming credentials never reach the API', async (t) => {
   const { fetch, calls } = await scenario(t, ready)

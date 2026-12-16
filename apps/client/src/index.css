@@ -376,6 +376,14 @@
     background: var(--bg-primary);
   }
 
+  /* Give slow downloads a loading indicator until React replaces the fallback. */
+  @media (scripting: enabled) {
+    #root:has(> noscript[data-public-docs-fallback])::before {
+      content: "";
+      @apply absolute inset-0 m-auto size-5 rounded-full border-2 border-border border-t-primary motion-safe:animate-spin;
+    }
+  }
+
   /*
     Body content is other people's markup: a pasted screenshot, a wide code
     block, a table with more columns than a phone has room for. Each one gets

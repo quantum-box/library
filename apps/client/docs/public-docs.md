@@ -43,9 +43,10 @@ capable deployment path, including `_worker.js/index.js`, `_worker.js/index_bg.w
 For each public URL, the worker checks the repository anonymously before
 reading the article or listing. The initial HTML includes title, description,
 canonical URL, Open Graph/Twitter metadata, JSON-LD (`TechArticle` or
-`CollectionPage`), and a visible escaped text fallback with index links. React
-then replaces that fallback with the full rich-text/HTML reader. This is
-response rendering for the public routes, not SSR of the authenticated app.
+`CollectionPage`), and an escaped text fallback with index links in
+`<noscript>`. Readers without JavaScript can read it immediately. With
+JavaScript enabled, browsers skip the text fallback and show a loading
+indicator until React mounts the public reader.
 Repository HTML and scripts are never inserted into the parent response;
 rich-text content and HTML artifacts contribute text only to this fallback.
 SPA navigation updates the same metadata and clears server-owned tags when
