@@ -38,11 +38,13 @@ export function validateVersion(pkg, lock, baseVersion) {
   return version
 }
 
+// The PR check and the release must agree on when a version bump is required.
+const clientChanged = (range) => git('diff', '--name-only', range, '--', 'apps/client') !== ''
+
 function checkVersion() {
   const base = process.env.BASE_REF
   if (!base || !/^[a-zA-Z0-9_./-]+$/.test(base) || base.startsWith('-')) throw new Error('BASE_REF is required')
-  const changedClientFiles = git('diff', '--name-only', `${base}...HEAD`, '--', 'apps/client')
-  if (!changedClientFiles) {
+  if (!clientChanged(`${base}...HEAD`)) {
     console.log('Desktop version bump not required: apps/client is unchanged')
     return
   }
@@ -98,10 +100,16 @@ function prepare() {
   if (!/^[a-f0-9]{40}$/.test(source ?? '')) throw new Error('Source must be a full commit SHA')
   const history = git('rev-list', '--first-parent', 'origin/main').split('\n')
   if (!history.includes(source)) throw new Error('Source must be on main first-parent history')
-  const pkg = JSON.parse(git('show', `${source}:apps/client/package.json`))
-  const lock = JSON.parse(git('show', `${source}:apps/client/package-lock.json`))
   const base = process.env.SOURCE_BASE_SHA
   if (base && !/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid source base SHA')
+  if (base && !clientChanged(`${base}..${source}`)) {
+    console.log('Desktop release skipped: apps/client is unchanged')
+    // Not 'false': that means "already published" and still runs publish-release.
+    output('build', 'skip')
+    return
+  }
+  const pkg = JSON.parse(git('show', `${source}:apps/client/package.json`))
+  const lock = JSON.parse(git('show', `${source}:apps/client/package-lock.json`))
   const baseVersion = base ? JSON.parse(git('show', `${base}:apps/client/package.json`)).version : undefined
   const version = validateVersion(pkg, lock, baseVersion)
   const plan = { source, version, tag: `library-v${version}` }

@@ -66,11 +66,12 @@ Do not commit generated data such as `dist/`, `target/`, local SQLite files, Pla
 
 ## Desktop version and release
 
-- Bump the desktop app version during implementation, before opening every Ready PR.
+- Bump the desktop app version during implementation, before opening a Ready PR
+  that changes `apps/client`.
   Include both `apps/client/package.json` and `apps/client/package-lock.json` in
   the implementation commit (`npm version patch --no-git-tag-version` in this
-  directory). This also applies to API-only and documentation PRs because every
-  main merge releases the desktop app.
+  directory). PRs that do not change `apps/client` need no bump and do not release
+  the desktop app.
 - The version must exceed current main. If another PR takes the same version,
   update the branch and bump again before merge. `desktop-version` CI checks this.
 - Merge triggers packaging/publication of the committed version. Do not defer
