@@ -601,6 +601,49 @@ describe('recordsApi', () => {
     }])
   })
 
+  it('returns the server listing when the local cache cannot be written', async () => {
+    vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
+    vi.stubEnv('VITE_LIBRARY_REPO', 'docs')
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    vi.stubEnv('VITE_LIBRARY_PLATFORM_ID', 'platform-1')
+    vi.stubEnv('VITE_LIBRARY_OPERATOR_ID', 'operator-1')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: {
+        repo: {
+          id: 'repo-oom',
+          name: 'Docs',
+          dataList: {
+            items: [
+              {
+                id: 'data-oom',
+                name: 'Still shown',
+                createdAt: '2026-05-21T01:00:00.000Z',
+                updatedAt: '2026-05-21T01:30:00.000Z',
+                propertyData: [],
+              },
+            ],
+          },
+          properties: [],
+        },
+      },
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })))
+    vi.mocked(photonEngine.ingestClientEngineRecords)
+      .mockRejectedValue(new RangeError('Out of memory'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    try {
+      await expect(fetchServerRecords()).resolves.toMatchObject([
+        { id: 'data-oom', title: 'Still shown' },
+      ])
+    } finally {
+      vi.mocked(photonEngine.ingestClientEngineRecords).mockReset().mockResolvedValue(undefined)
+      warn.mockRestore()
+    }
+  })
+
   it('fetches a pinned build\'s repo data through the GraphQL API contract', async () => {
     vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
     vi.stubEnv('VITE_LIBRARY_REPO', 'docs')
