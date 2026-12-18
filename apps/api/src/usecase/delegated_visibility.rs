@@ -302,8 +302,8 @@ mod tests {
         assert!(calls.lock().unwrap().is_empty());
     }
 
-    /// `get_org` and `list_repos` both list through here, so the three
-    /// callers below see the same repositories from either tool.
+    /// `get_org` and `list_repos` both list through here, so each caller
+    /// below sees the same repositories from either tool.
     #[tokio::test]
     async fn organization_repos_follow_the_read_rule_for_each_caller() {
         let scope = create_test_multi_tenancy();
