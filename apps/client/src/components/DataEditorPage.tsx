@@ -52,7 +52,8 @@ import {
 import { getLibraryDataPropertyValue, propertyValueEditText } from '../lib/libraryTable/libraryPropertyFormat'
 import { mergeLibraryDataProperty } from '../lib/libraryTable/libraryPropertyInput'
 import { createLibraryChildData, loadLibraryDataAncestors, moveLibraryDataToParent, selectLibraryDataParent } from '../lib/libraryTable/childData'
-import { repositoryDataId, repositoryPagePath } from '../lib/libraryTable/childPageLink'
+import { libraryPageTarget, repositoryDataId, repositoryPagePath, type LibraryPageTarget } from '../lib/libraryTable/childPageLink'
+import { openExternalUrl } from '../lib/desktop/openExternalUrl'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
 import { pageWithDraft, savedRow, type RowEdits } from '../lib/libraryTable/rowEdits'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
@@ -89,6 +90,8 @@ interface DataEditorPageProps {
   autoFocusTitle?: boolean
   onBack: () => void
   onOpenData?: (dataId: string) => void | Promise<void>
+  /** Open a record of another repository that a link in the body points at. */
+  onOpenLibraryPage?: (target: LibraryPageTarget) => void | Promise<void>
   onRecordSaved?: (record: DatabaseRecord) => void
 }
 
@@ -138,6 +141,7 @@ function RecordPage({
   autoFocusTitle = false,
   onBack,
   onOpenData,
+  onOpenLibraryPage,
   onRecordSaved,
 }: DataEditorPageProps) {
   const { t } = useI18n()
@@ -674,14 +678,30 @@ function RecordPage({
       className={artifact ? 'flex min-h-0 flex-1 flex-col' : 'mt-6'}
       aria-labelledby="data-page-body"
       onClickCapture={(event) => {
-        if (!onOpenData || event.defaultPrevented || event.button !== 0 ||
+        if (event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
           !(event.target instanceof Element)) return
-        const childId = repositoryDataId(event.target.closest('a[href]')?.getAttribute('href'), dataPath)
-        if (!childId) return
-        event.preventDefault()
-        event.stopPropagation()
-        void onOpenData(childId)
+        const href = event.target.closest('a[href]')?.getAttribute('href')
+        if (!href) return
+        // A record of this repository opens in place, one of another
+        // repository through the router, and anything else in the default
+        // browser on the desktop, where a WebView link would do nothing.
+        const page = libraryPageTarget(href, window.location.href)
+        const open = page && page.org === org && page.repo === repo
+          ? onOpenData && (() => onOpenData(page.dataId))
+          : page
+            ? onOpenLibraryPage && (() => onOpenLibraryPage(page))
+            : undefined
+        if (open) {
+          event.preventDefault()
+          event.stopPropagation()
+          void open()
+          return
+        }
+        if (!page && openExternalUrl(href)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
       }}
     >
     <h2 id="data-page-body" className="sr-only">{t('detail.body')}</h2>
