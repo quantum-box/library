@@ -1644,6 +1644,7 @@ function DataWorkspace({
                   databaseId={selectedDatabase?.databaseId}
                   repoLabel={selectedDatabase?.label}
                   onOpenData={(dataId) => navigateToData(navigate, database, { view: canonicalViewParam }, { recordId: dataId })}
+                  onOpenLibraryPage={(page) => navigateToData(navigate, `${page.org}/${page.repo}`, {}, { recordId: page.dataId })}
                   onRecordSaved={syncRecord}
                 />
               )}
@@ -1927,6 +1928,7 @@ function RecordDetailPanel({
         autoFocusTitle={Boolean(titleFocusLocation)}
         onBack={closeEditor}
         onOpenData={(dataId) => navigateToData(navigate, database, { view }, { recordId: dataId })}
+        onOpenLibraryPage={(page) => navigateToData(navigate, `${page.org}/${page.repo}`, {}, { recordId: page.dataId })}
         onRecordSaved={syncRecord}
       />
     )

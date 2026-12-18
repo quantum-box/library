@@ -91,7 +91,11 @@ vi.mock('./RecordBodyEditor', () => ({
   }) => (
     <>
       <div data-testid="body-editor" data-editable={String(editable ?? true)}>
-        {value}
+        {/* Markdown links come out as anchors, as the real editor draws them. */}
+        {value.split(/(\[[^\]]*\]\([^)]*\))/).map((part, index) => {
+          const link = part.match(/^\[([^\]]*)\]\(([^)]*)\)$/)
+          return link ? <a key={index} href={link[2]}>{link[1]}</a> : part
+        })}
       </div>
       <button type="button" onClick={() => void onCommit('updated body', { keepalive: true })}>
         Save body urgently
@@ -99,6 +103,9 @@ vi.mock('./RecordBodyEditor', () => ({
     </>
   ),
 }))
+
+const desktop = vi.hoisted(() => ({ openExternalUrl: vi.fn<(url: string | null | undefined) => boolean>(() => true) }))
+vi.mock('../lib/desktop/openExternalUrl', () => desktop)
 
 vi.mock('./ShareLinkDialog', () => ({ ShareLinkDialog: () => null }))
 vi.mock('./files/FilePreviewModal', () => ({ FilePreviewModal: () => null }))
@@ -637,5 +644,60 @@ describe('DataEditorPage', () => {
     renderPage()
 
     expect(cache.readDataDetail).not.toHaveBeenCalled()
+  })
+
+  describe('links in the body', () => {
+    function renderWithLinks() {
+      cache.peekDataDetail.mockReturnValue({
+        item: record('Hub', [
+          '[same](/acme/docs/data/data-2)',
+          '[other](/other-org/kb/data/data-3)',
+          '[other web](https://planetlibrary.txcloud.app/other-org/kb/data/data-4)',
+          '[outside](https://example.com/page)',
+        ].join(' ')),
+        properties,
+        complete: true,
+      })
+      deferredDetail()
+      const onOpenData = vi.fn()
+      const onOpenLibraryPage = vi.fn()
+      render(
+        <DataEditorPage
+          dataId="data-1"
+          org="acme"
+          repo="docs"
+          onBack={() => undefined}
+          onOpenData={onOpenData}
+          onOpenLibraryPage={onOpenLibraryPage}
+        />
+      )
+      return { onOpenData, onOpenLibraryPage }
+    }
+
+    it('opens a record of this repository in place', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'same' }))
+      expect(onOpenData).toHaveBeenCalledWith('data-2')
+      expect(onOpenLibraryPage).not.toHaveBeenCalled()
+      expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a record of another repository in the app, by path or by its web address', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'other' }))
+      fireEvent.click(screen.getByRole('link', { name: 'other web' }))
+      expect(onOpenLibraryPage).toHaveBeenNthCalledWith(1, { org: 'other-org', repo: 'kb', dataId: 'data-3' })
+      expect(onOpenLibraryPage).toHaveBeenNthCalledWith(2, { org: 'other-org', repo: 'kb', dataId: 'data-4' })
+      expect(onOpenData).not.toHaveBeenCalled()
+      expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('hands any other web link to the desktop bridge', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'outside' }))
+      expect(desktop.openExternalUrl).toHaveBeenCalledWith('https://example.com/page')
+      expect(onOpenData).not.toHaveBeenCalled()
+      expect(onOpenLibraryPage).not.toHaveBeenCalled()
+    })
   })
 })
