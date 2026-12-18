@@ -668,6 +668,18 @@ function RecordPage({
   // row instead of being dropped.
   const artifact = bodyProperty?.typ === 'Html' && isArtifactHtml(bodyValue)
 
+  // A record of this repository opens in place and one of another
+  // repository through the router. Returns whether it opened the link.
+  const openLibraryLink = (href: string) => {
+    const page = libraryPageTarget(href, window.location.href)
+    const open = page && page.org === org && page.repo === repo
+      ? onOpenData && (() => onOpenData(page.dataId))
+      : page && onOpenLibraryPage && (() => onOpenLibraryPage(page))
+    if (!open) return false
+    void open()
+    return true
+  }
+
   // Rendered in both layouts: inside the article column normally, inside the
   // folded row when an artifact has taken the region. One definition so the
   // two cannot drift.
@@ -681,24 +693,15 @@ function RecordPage({
         if (event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
           !(event.target instanceof Element)) return
-        const href = event.target.closest('a[href]')?.getAttribute('href')
-        if (!href) return
-        // A record of this repository opens in place, one of another
-        // repository through the router, and anything else in the default
-        // browser on the desktop, where a WebView link would do nothing.
-        const page = libraryPageTarget(href, window.location.href)
-        const open = page && page.org === org && page.repo === repo
-          ? onOpenData && (() => onOpenData(page.dataId))
-          : page
-            ? onOpenLibraryPage && (() => onOpenLibraryPage(page))
-            : undefined
-        if (open) {
-          event.preventDefault()
-          event.stopPropagation()
-          void open()
-          return
-        }
-        if (!page && openExternalUrl(href)) {
+        const anchor = event.target.closest('a[href]')
+        const href = anchor?.getAttribute('href')
+        // An editable body opens its own links (onOpenLink) on mouseup; a
+        // child page link is not one of them and still comes here.
+        if (!href || (anchor?.matches('a[data-inline-content-type="link"]') &&
+          anchor.closest('[contenteditable="true"]'))) return
+        // Anything that is not a Library page goes to the default browser on
+        // the desktop, where a WebView link would do nothing.
+        if (openLibraryLink(href) || (!libraryPageTarget(href, window.location.href) && openExternalUrl(href))) {
           event.preventDefault()
           event.stopPropagation()
         }
@@ -729,6 +732,7 @@ function RecordPage({
     onMovePastedPage={(childId) => moveLibraryDataToParent({ ...repoTarget, databaseId }, childId, item.id)}
     watchChildPageTitle={bodyProperty.typ === 'RichText' ? watchChildPageTitle : undefined}
     childPageParentPath={bodyProperty.typ === 'RichText' ? [org, repoLabel ?? repo, item.name].join(' / ') : undefined}
+    onOpenLink={openLibraryLink}
     onLiveOfflineChange={handleLiveOfflineChange}
     onPendingChange={setBodyPending}
     onLivePendingChange={setLivePending}

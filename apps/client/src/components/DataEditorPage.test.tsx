@@ -84,10 +84,11 @@ vi.mock('../lib/libraryTable/libraryPropertyEditableCell', () => ({
 }))
 
 vi.mock('./RecordBodyEditor', () => ({
-  RecordBodyEditor: ({ value, editable, onCommit }: {
+  RecordBodyEditor: ({ value, editable, onCommit, onOpenLink }: {
     value: string
     editable?: boolean
     onCommit: (value: string, options?: { keepalive?: boolean }) => Promise<boolean>
+    onOpenLink?: (href: string) => boolean
   }) => (
     <>
       <div data-testid="body-editor" data-editable={String(editable ?? true)}>
@@ -99,6 +100,21 @@ vi.mock('./RecordBodyEditor', () => ({
       </div>
       <button type="button" onClick={() => void onCommit('updated body', { keepalive: true })}>
         Save body urgently
+      </button>
+      {/* The real editor opens links in an editable body on mouseup. */}
+      <div contentEditable="true" suppressContentEditableWarning>
+        <a href="/other-org/kb/data/data-5" data-inline-content-type="link">editing</a>
+        <a href="/acme/docs/data/data-6">child page</a>
+      </div>
+      <button type="button" onClick={(event) => {
+        event.currentTarget.dataset.opened = String(onOpenLink?.('/other-org/kb/data/data-5') ?? false)
+      }}>
+        Open link from editor
+      </button>
+      <button type="button" onClick={(event) => {
+        event.currentTarget.dataset.opened = String(onOpenLink?.('https://example.com/page') ?? false)
+      }}>
+        Open outside link from editor
       </button>
     </>
   ),
@@ -690,6 +706,31 @@ describe('DataEditorPage', () => {
       expect(onOpenLibraryPage).toHaveBeenNthCalledWith(2, { org: 'other-org', repo: 'kb', dataId: 'data-4' })
       expect(onOpenData).not.toHaveBeenCalled()
       expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a Library page the editable editor hands it, and leaves other links to the editor', () => {
+      const { onOpenLibraryPage } = renderWithLinks()
+      const library = screen.getByRole('button', { name: 'Open link from editor' })
+      const outside = screen.getByRole('button', { name: 'Open outside link from editor' })
+      fireEvent.click(library)
+      fireEvent.click(outside)
+      expect(library.dataset.opened).toBe('true')
+      expect(outside.dataset.opened).toBe('false')
+      expect(onOpenLibraryPage).toHaveBeenCalledExactlyOnceWith({ org: 'other-org', repo: 'kb', dataId: 'data-5' })
+    })
+
+    it('does not open a link clicked inside the editable body a second time', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'editing' }))
+      expect(onOpenLibraryPage).not.toHaveBeenCalled()
+      expect(onOpenData).not.toHaveBeenCalled()
+      expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a child page link in the editable body, which the editor does not open', () => {
+      const { onOpenData } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'child page' }))
+      expect(onOpenData).toHaveBeenCalledExactlyOnceWith('data-6')
     })
 
     it('hands any other web link to the desktop bridge', () => {

@@ -34,6 +34,7 @@ import {
   pastedRepositoryDataId, repositoryPagePath, richTextDocumentBlocks, type ChildPageLink, type ChildPageLinkTarget,
 } from '../lib/libraryTable/childPageLink'
 import { checkpointLiveBodyOutlivingPage } from '../lib/libraryTable/libraryDataCrud'
+import { openBodyLink } from './blocknote/openBodyLink'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
 import { fetchOrganizationMembers, uploadLibraryImage, type LibraryDataItem } from '../lib/recordsApi'
 import {
@@ -166,6 +167,12 @@ export interface RecordBodyEditorProps {
   onMovePastedPage?: (dataId: string) => Promise<PastedPageRecord>
   watchChildPageTitle?: WatchChildPageTitle
   childPageParentPath?: string
+  /**
+   * Opens a link clicked in an editable body, returning whether it did. A
+   * link it leaves goes to the default browser on the desktop and to a new
+   * tab on the web.
+   */
+  onOpenLink?: (href: string) => boolean
   /** The record/property scope used by the opt-in Photon Live adapter. */
   liveTarget?: PhotonLiveRecordTarget
   /**
@@ -401,9 +408,11 @@ function useBodyEditor(
   onUploadFailure?: (failed: boolean) => void,
   watchChildPageTitle?: WatchChildPageTitle,
   childPageParentPath?: string,
+  onOpenLink?: (href: string) => boolean,
 ) {
   const imageTargetRef = useRef(imageTarget)
   const parentPathRef = useRef(childPageParentPath)
+  const onOpenLinkRef = useRef(onOpenLink)
   const [uploads] = useState(() => imageTarget !== undefined)
   // A language change must not replace the document under the caret.
   const [dictionary] = useState(() => bodyDictionary(getActiveLocale(), t('editor.blockHint')))
@@ -414,11 +423,15 @@ function useBodyEditor(
   useEffect(() => {
     parentPathRef.current = childPageParentPath
   }, [childPageParentPath])
+  useEffect(() => {
+    onOpenLinkRef.current = onOpenLink
+  }, [onOpenLink])
 
   return useCreateBlockNote({
     dictionary,
     schema: recordBodySchema,
     extensions: [ChildPageExtension({ watch: watchChildPageTitle, getParentPath: () => parentPathRef.current })],
+    links: { onClick: (event) => openBodyLink(event, onOpenLinkRef.current) },
     // The local draft has no one else in it, so no awareness until a room.
     collaboration: collaboration
       ? {
@@ -468,6 +481,7 @@ function BlockRecordBodyEditor({
   onMovePastedPage,
   watchChildPageTitle,
   childPageParentPath,
+  onOpenLink,
   collaboration,
   live,
   liveCollab,
@@ -498,7 +512,9 @@ function BlockRecordBodyEditor({
   const imagePreviewStageRef = useRef<HTMLDivElement>(null)
   const imagePreviewPointers = useRef(new Map<number, ImagePreviewPoint>())
   const imagePreviewGesture = useRef<ImagePreviewGesture | null>(null)
-  const editor = useBodyEditor(imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath)
+  const editor = useBodyEditor(
+    imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath, onOpenLink,
+  )
   const childPageAttempt = useRef<ChildPageAttempt | null>(null)
   const childPagePending = useRef(false)
   const mounted = useRef(false)
