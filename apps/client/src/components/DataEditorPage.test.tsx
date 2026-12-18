@@ -103,7 +103,8 @@ vi.mock('./RecordBodyEditor', () => ({
       </button>
       {/* The real editor opens links in an editable body on mouseup. */}
       <div contentEditable="true" suppressContentEditableWarning>
-        <a href="/other-org/kb/data/data-5">editing</a>
+        <a href="/other-org/kb/data/data-5" data-inline-content-type="link">editing</a>
+        <a href="/acme/docs/data/data-6">child page</a>
       </div>
       <button type="button" onClick={(event) => {
         event.currentTarget.dataset.opened = String(onOpenLink?.('/other-org/kb/data/data-5') ?? false)
@@ -724,6 +725,12 @@ describe('DataEditorPage', () => {
       expect(onOpenLibraryPage).not.toHaveBeenCalled()
       expect(onOpenData).not.toHaveBeenCalled()
       expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a child page link in the editable body, which the editor does not open', () => {
+      const { onOpenData } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'child page' }))
+      expect(onOpenData).toHaveBeenCalledExactlyOnceWith('data-6')
     })
 
     it('hands any other web link to the desktop bridge', () => {

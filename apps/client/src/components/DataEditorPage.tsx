@@ -693,9 +693,12 @@ function RecordPage({
         if (event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
           !(event.target instanceof Element)) return
-        const href = event.target.closest('a[href]')?.getAttribute('href')
-        // An editable body opens its links itself (onOpenLink), on mouseup.
-        if (!href || event.target.closest('[contenteditable="true"]')) return
+        const anchor = event.target.closest('a[href]')
+        const href = anchor?.getAttribute('href')
+        // An editable body opens its own links (onOpenLink) on mouseup; a
+        // child page link is not one of them and still comes here.
+        if (!href || (anchor?.matches('a[data-inline-content-type="link"]') &&
+          anchor.closest('[contenteditable="true"]'))) return
         // Anything that is not a Library page goes to the default browser on
         // the desktop, where a WebView link would do nothing.
         if (openLibraryLink(href) || (!libraryPageTarget(href, window.location.href) && openExternalUrl(href))) {
