@@ -3070,7 +3070,8 @@ export async function fetchServerRecords(options: {
     try {
       return await fetchRepositoryRecords([configured], options.onFirstPage)
     } catch (error) {
-      const cached = await cachedLibraryRecords()
+      // A cache that cannot be read must not replace the server's error.
+      const cached = await cachedLibraryRecords().catch(() => [])
       if (cached.length > 0) return cached
       throw error
     }
@@ -3094,7 +3095,8 @@ export async function fetchServerRecords(options: {
         options.onFirstPage,
       )
     } catch (error) {
-      const cached = await cachedLibraryRecords()
+      // A cache that cannot be read must not replace the server's error.
+      const cached = await cachedLibraryRecords().catch(() => [])
       if (cached.length > 0) return cached
       throw error
     }
