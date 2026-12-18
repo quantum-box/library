@@ -3029,22 +3029,34 @@ async function fetchRepositoryRecords(
   for (const { target, reason } of failures) {
     console.warn(`Failed to load Library repository ${target.org}/${target.repo}`, reason)
     if (!target.databaseId) continue
-    const cached = await listClientEngineRecords<DatabaseRecord>(
-      libraryRecordsCollection(target.databaseId)
-    )
-    kept.push(...cached.map((record) => record.value))
+    try {
+      const cached = await listClientEngineRecords<DatabaseRecord>(
+        libraryRecordsCollection(target.databaseId)
+      )
+      kept.push(...cached.map((record) => record.value))
+    } catch (error) {
+      console.warn(`Failed to read the local copy of ${target.org}/${target.repo}`, error)
+    }
   }
 
   const repositories = fetched
     .map((entry) => entry.repository)
     .filter((repository): repository is LibraryRecordsRepository => repository != null)
-  await rememberRepositories(repositories)
-  // Only now can the old shared collection be split up: routing its rows needs
-  // the repositories they belong to, and this is where those become known.
-  await carryLegacyLibraryRecords(knownLibraryRepositories())
+  // The local store is a cache. On a device that cannot open it (a 2 GB iPad
+  // whose WebView refuses PGlite's WebAssembly memory with "Out of memory"),
+  // failing here would throw away a listing the server already answered.
+  try {
+    await rememberRepositories(repositories)
+    // Only now can the old shared collection be split up: routing its rows
+    // needs the repositories they belong to, and this is where those become
+    // known.
+    await carryLegacyLibraryRecords(knownLibraryRepositories())
 
-  for (const entry of fetched) {
-    if (entry.repository) await cacheLibraryRecords(entry.repository, entry.records)
+    for (const entry of fetched) {
+      if (entry.repository) await cacheLibraryRecords(entry.repository, entry.records)
+    }
+  } catch (error) {
+    console.warn('Failed to cache Library records on this device', error)
   }
   return [...fetched.flatMap((entry) => entry.records), ...kept]
 }
@@ -3058,7 +3070,8 @@ export async function fetchServerRecords(options: {
     try {
       return await fetchRepositoryRecords([configured], options.onFirstPage)
     } catch (error) {
-      const cached = await cachedLibraryRecords()
+      // A cache that cannot be read must not replace the server's error.
+      const cached = await cachedLibraryRecords().catch(() => [])
       if (cached.length > 0) return cached
       throw error
     }
@@ -3082,7 +3095,8 @@ export async function fetchServerRecords(options: {
         options.onFirstPage,
       )
     } catch (error) {
-      const cached = await cachedLibraryRecords()
+      // A cache that cannot be read must not replace the server's error.
+      const cached = await cachedLibraryRecords().catch(() => [])
       if (cached.length > 0) return cached
       throw error
     }

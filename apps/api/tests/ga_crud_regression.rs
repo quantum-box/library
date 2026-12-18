@@ -111,6 +111,12 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
         mcp_call(&client, &server, "list_repos", json!({"org":org}))
             .await?;
     assert_eq!(repos["repos"].as_array().unwrap().len(), 1);
+    let member_org =
+        mcp_call(&client, &server, "get_org", json!({"org":org})).await?;
+    assert_eq!(
+        member_org["repos"], repos["repos"],
+        "get_org lists what list_repos lists"
+    );
     for token in [None, Some(OUTSIDER_TOKEN)] {
         let response: Value = mcp_rpc(
             &client,
