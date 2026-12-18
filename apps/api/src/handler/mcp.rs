@@ -1101,40 +1101,9 @@ async fn list_repos(
     let library_org = resolve_library_org(&library_app, &args.org)
         .await
         .map_err(tool_execution_error)?;
-    let output = library_app
-        .view_org
-        .execute(&ViewOrgInputData {
-            executor: &executor,
-            multi_tenancy: &library_org,
-            organization_username: args.org,
-        })
-        .await
-        .map_err(tool_execution_error)?;
-    let mut repos = output.repos;
-    // A token issued for Library carries no membership of this org, so the
-    // organization view showed public repositories only. Add the private
-    // ones a read of each would allow.
-    if executor.is_user()
-        && !executor.has_tenant_id(output.organization.id())
-    {
-        let all = library_app
-            .repo_repo
-            .find_all(output.organization.id())
-            .await
-            .map_err(tool_execution_error)?;
-        repos.extend(
-            crate::usecase::delegated_visibility::readable_private_repos(
-                library_app.auth_app.as_ref(),
-                &executor,
-                &library_org,
-                all,
-            )
-            .await
-            .map_err(tool_execution_error)?,
-        );
-        repos
-            .sort_by(|a, b| a.username().value().cmp(b.username().value()));
-    }
+    let (_, repos) =
+        view_org_repos(&library_app, &executor, &library_org, args.org)
+            .await?;
     let repos = repos.iter().map(repo_to_mcp).collect();
     let (repos, paginator) = paginate(repos, page);
     Ok(json!({ "repos": repos, "paginator": paginator }))
@@ -1361,6 +1330,40 @@ async fn list_data(
     }))
 }
 
+/// An organization and the repositories the caller may see in it: what the
+/// organization view shows, plus the private ones a read of each would
+/// allow when the token carries no membership of the organization.
+async fn view_org_repos(
+    library_app: &LibraryApp,
+    executor: &LibraryExecutor,
+    library_org: &LibraryOrg,
+    org: String,
+) -> Result<(crate::domain::Organization, Vec<crate::domain::Repo>), Value>
+{
+    let output = library_app
+        .view_org
+        .execute(&ViewOrgInputData {
+            executor,
+            multi_tenancy: library_org,
+            organization_username: org,
+        })
+        .await
+        .map_err(tool_execution_error)?;
+    let organization_id = output.organization.id().clone();
+    let repos =
+        crate::usecase::delegated_visibility::with_readable_private_repos(
+            library_app.auth_app.as_ref(),
+            executor,
+            library_org,
+            &organization_id,
+            output.repos,
+            || library_app.repo_repo.find_all(&organization_id),
+        )
+        .await
+        .map_err(tool_execution_error)?;
+    Ok((output.organization, repos))
+}
+
 async fn get_org(
     library_app: Arc<LibraryApp>,
     auth: McpAuthContext,
@@ -1370,20 +1373,13 @@ async fn get_org(
     let library_org = resolve_library_org(&library_app, &args.org)
         .await
         .map_err(tool_execution_error)?;
-    let input = ViewOrgInputData {
-        executor: &executor,
-        multi_tenancy: &library_org,
-        organization_username: args.org,
-    };
-    let output = library_app
-        .view_org
-        .execute(&input)
-        .await
-        .map_err(tool_execution_error)?;
-    let repos = output.repos.iter().map(repo_to_mcp).collect::<Vec<_>>();
+    let (organization, repos) =
+        view_org_repos(&library_app, &executor, &library_org, args.org)
+            .await?;
+    let repos = repos.iter().map(repo_to_mcp).collect::<Vec<_>>();
 
     Ok(json!({
-        "organization": organization_to_mcp(&output.organization),
+        "organization": organization_to_mcp(&organization),
         "repos": repos,
     }))
 }
