@@ -1,0 +1,45 @@
+# library native — a Whisker app that renders Library with native views.
+#
+# Its own workspace: `whisker run` needs the app crate as a workspace root,
+# and the root workspace excludes this directory.
+
+[workspace]
+members = ["."]
+resolver = "2"
+
+[package]
+name = "library-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "whisker-config"
+path = "whisker.rs"
+required-features = ["whisker-config"]
+test = false
+bench = false
+
+[features]
+whisker-config = ["whisker-cng/generate"]
+
+[dependencies]
+# Kept on the 0.18 line to match the installed `whisker` CLI; the packages are
+# pinned because their newer releases require whisker 0.19.
+whisker = "0.18"
+whisker-cng = { version = "0.18", default-features = false }
+whisker-router = "=0.14.6"
+whisker-safe-area = "=0.14.7"
+whisker-web-browser = "=0.14.7"
+whisker-secure-store = "=0.14.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+form_urlencoded = "1"
+ureq = { version = "2", features = ["json"] }
+
