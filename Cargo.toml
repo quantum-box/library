@@ -27,7 +27,7 @@ members = [
     "sdk/rust",
 ]
 resolver = "2"
-exclude = ["apps/client/src-tauri", "apps/client/workers"]
+exclude = ["apps/client/src-tauri", "apps/client/workers", "apps/native"]
 
 [workspace.package]
 license = "MIT"
