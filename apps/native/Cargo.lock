@@ -432,6 +432,7 @@ dependencies = [
  "ureq",
  "whisker",
  "whisker-cng",
+ "whisker-input",
  "whisker-router",
  "whisker-safe-area",
  "whisker-secure-store",
@@ -1115,6 +1116,16 @@ dependencies = [
  "whisker-layout",
  "whisker-protocol",
  "whisker-style",
+]
+
+[[package]]
+name = "whisker-input"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de2e39c636c2145c780d38d4a08c9d0f4402a1da47f73c8c3a5d1d676acd097c"
+dependencies = [
+ "serde",
+ "whisker",
 ]
 
 [[package]]

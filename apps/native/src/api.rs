@@ -165,32 +165,71 @@ pub fn parse_data_page(value: &Value) -> Result<DataPage, String> {
     Ok(DataPage { items, total })
 }
 
-/// The record as markdown. `get_data` already puts the id and title in
-/// front matter; a record without it gets its title added the same way.
-pub async fn markdown(
+/// A record as the editor needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Document {
+    pub title: String,
+    /// The front matter's inner lines, kept as they came.
+    pub frontmatter: String,
+    pub body: String,
+    /// Sent back on save so an edit made elsewhere is not overwritten.
+    pub version: String,
+}
+
+pub async fn document(
     session: RwSignal<Option<Session>>,
     org: String,
     repo: String,
     id: String,
-) -> Result<String, String> {
+) -> Result<Document, String> {
     let value = call_tool(
         session,
         "get_data",
         json!({ "org": org, "repo": repo, "data_id": id }),
     )
     .await?;
-    document(&value)
+    parse_document(&value)
 }
 
-pub fn document(value: &Value) -> Result<String, String> {
+pub fn parse_document(value: &Value) -> Result<Document, String> {
     let data = value.get("data").ok_or("ドキュメントがありません")?;
-    let title = data.get("title").and_then(Value::as_str).unwrap_or("");
-    let body = data.get("markdown").and_then(Value::as_str).unwrap_or("");
-    if body.starts_with("---\n") {
-        return Ok(body.to_string());
+    let text = |name: &str| {
+        data.get(name).and_then(Value::as_str).unwrap_or("").to_string()
+    };
+    let markdown = text("markdown");
+    let (frontmatter, body) = crate::markdown::split_frontmatter(&markdown);
+    let frontmatter = frontmatter.unwrap_or("").to_string();
+    let title = crate::markdown::title_of(&frontmatter)
+        .unwrap_or_else(|| text("title"));
+    Ok(Document {
+        title,
+        body: body.to_string(),
+        frontmatter,
+        version: text("record_version"),
+    })
+}
+
+/// Saves the whole markdown document and returns the record's new version.
+pub async fn save_document(
+    session: RwSignal<Option<Session>>,
+    org: String,
+    repo: String,
+    id: String,
+    markdown: String,
+    expected_version: String,
+) -> Result<String, String> {
+    let mut arguments = json!({
+        "org": org, "repo": repo, "data_id": id, "markdown": markdown,
+    });
+    if !expected_version.is_empty() {
+        arguments["expected_record_version"] = json!(expected_version);
     }
-    let title = title.replace('\n', " ");
-    Ok(format!("---\ntitle: {title}\n---\n{body}"))
+    let value = call_tool(session, "update_data", arguments).await?;
+    Ok(value
+        .pointer("/data/record_version")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string())
 }
 
 #[cfg(test)]
@@ -241,22 +280,24 @@ mod tests {
     }
 
     #[test]
-    fn document_puts_the_title_in_front_matter() {
-        let value = json!({"data": {"id": "d1", "title": "Hello", "markdown": "# Body"}});
-        let source = document(&value).unwrap();
-        let (title, body) = crate::markdown::split_frontmatter(&source);
-        assert_eq!(title.as_deref(), Some("Hello"));
-        assert_eq!(body, "# Body");
+    fn a_document_keeps_its_front_matter_and_version() {
+        let value = json!({"data": {
+            "id": "d1", "title": "Hello", "record_version": "7",
+            "markdown": "---\nid: d1\ntitle: Hello\n---\n# Body\n"
+        }});
+        let doc = parse_document(&value).unwrap();
+        assert_eq!(doc.title, "Hello");
+        assert_eq!(doc.frontmatter, "id: d1\ntitle: Hello");
+        assert_eq!(doc.body, "# Body\n");
+        assert_eq!(doc.version, "7");
     }
 
     #[test]
-    fn existing_front_matter_is_kept_as_is() {
-        let markdown = "---\nid: d1\ntitle: Hello\n---\n# Body";
-        let value = json!({"data": {"id": "d1", "title": "Hello", "markdown": markdown}});
-        let source = document(&value).unwrap();
-        assert_eq!(source, markdown);
-        let (title, body) = crate::markdown::split_frontmatter(&source);
-        assert_eq!(title.as_deref(), Some("Hello"));
-        assert_eq!(body, "# Body");
+    fn a_document_without_front_matter_takes_the_record_title() {
+        let value = json!({"data": {"title": "Plain", "markdown": "text"}});
+        let doc = parse_document(&value).unwrap();
+        assert_eq!(doc.title, "Plain");
+        assert_eq!(doc.frontmatter, "");
+        assert_eq!(doc.body, "text");
     }
 }
