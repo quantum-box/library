@@ -110,12 +110,8 @@ pub trait AddDataInputPort: Debug + Send + Sync + 'static {
     ) -> errors::Result<Data>;
 }
 
-// UpdatePropertyData
-#[derive(Debug)]
-pub struct PropertyDataInputData {
-    pub property_id: PropertyId,
-    pub value: PropertyValueCommand,
-}
+/// Compatibility name for the same typed input used by versioned writes.
+pub use crate::domain::RecordPropertyPatch as PropertyDataInputData;
 
 // UpdateData
 #[derive(Debug)]

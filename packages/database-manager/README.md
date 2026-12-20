@@ -3,8 +3,7 @@
 [![hackmd-github-sync-badge](https://hackmd.io/7bD-N3V5RAq7MRGn9pHd9A/badge)](https://hackmd.io/7bD-N3V5RAq7MRGn9pHd9A)
 
 
-動的スキーマのデータを格納するサービス
-カスタム
+テナントごとに、利用者が定義した項目とレコードを管理する。
 
 ## usecase
 
@@ -33,99 +32,51 @@ user --> update_data
 
 ```
 
-## domain
+## ドメインモデル
 
-```plantuml
+`Database` は一つのテナントに属する。項目の定義を変更する操作と、レコードに値を入力する操作には、それぞれ異なる制約がある。両者は `PropertyId` で対応づける。表示名や保存先の列番号が変わっても、数式や関連は同じ ID を参照する。
 
-hide methods
+| 概念 | 役割 |
+| --- | --- |
+| [PropertyDefinition](domain/src/property/definition.rs) | 項目の ID、API キー、表示名、型とその設定を保持する。未対応の型やバージョンも読み取り専用で保持できる。 |
+| [Property](domain/src/property/mod.rs) | 対応している型の定義をアプリケーションで扱う。型と設定は [PropertyType](domain/src/property/property_type.rs) が表し、保存処理でも同じ型を `PropertyConfig` という名前で使う。 |
+| [Data](domain/src/data/mod.rs) | 1 件のレコード。名前、バージョン、日時と、項目ごとに最大 1 個の値を持つ。未入力の項目は省略できる。 |
+| [PropertyData](domain/src/data/property_data.rs) | `PropertyId` と値の組。未設定、型が分かる値、未対応の値を区別する。 |
+| [PropertyValueCommand](domain/src/data/property_value_command.rs) | 利用者の入力。型付きの値を指定するか、`Clear` で値を消す。パッチから省略した項目は保持する。 |
 
-rectangle Database {
-    entity Database<<root>> {
-        DatabaseId
-        TenantId
-        Name
-    }
-}
+### 項目の定義を変更する
 
-rectangle Property {
-    entity Property<<root>> {
-        PropertyId
-        TenantId
-        DatabaseId
-        Name
-        PropertyType
-        IsIndexed
-        PropertyNum
-        ' Index // user defined index
-    }
-    
-    enum PropertyType {
-        String
-    }
-    Property -> PropertyType
-}
+[PropertySchema](domain/src/property/schema_mutation.rs) は同じテナント・データベースの定義を使って、キーの重複、ID 項目の個数、数式の参照先と循環を検査する。日付のみと日時の切り替え、保存済みの値を表せなくする小数の桁数変更、選択肢 ID の削除は通常の更新では行えない。
 
-rectangle Data {
-    entity Data <<root>> {
-        DataId
-        TenantId
-        DatabaseId
-        Name
-        propertyData 
-    }
-    
-    class PropertyData {
-        PropertyId
-        Value
-    }
-    Data "1"-->"1..n" PropertyData
-}
+たとえば「1 人分の原価」を「原価合計 ÷ 人数」と定義した場合、先に数式を変更するか削除するまで「人数」を削除できない。「原価合計」が明細の「単価」を集計する場合は、明細への関連と集計先の「単価」も保護される。集計を作成・変更するときは、保存処理が参照元と参照先のデータベースを ID 順でロックし、確定前に両方の定義を検査する。
 
-note right of Data
-    propertyDataは、50propertyまで
-    （増やすことは可能）
-end note
+### レコードを保存する
 
+[RecordWriter](src/usecase/record_writer.rs) は追加、更新、Upsert で共通の [作成・更新処理](domain/src/data/record_mutation.rs) を使う。入力を定義に照らして検証し、反映後のレコードと保存する変更を同じ値から作る。関連先の検査を通過した変更を一つのトランザクションで保存する。
 
-' 以下は一旦実装しない　追加のリリースとかで
-entity Indexes {
-    id
-    TenantId
-    ObjectId
-    FieldNum
-}
+- 自動生成の ID 項目は作成時に `DataId` を採用する。手入力の ID も含め、保存済みの ID は変更・消去できない。
+- 通常の関連で空配列を指定すると、関連先が 0 件の値になる。親ページの空配列は親なしを表す。重複した関連先は受け付けない。
+- 数式と集計は読み出し時に評価する。計算結果や未対応の値を更新コマンドに変換しようとするとエラーになる。
+- 従来の文字列入力も型付き入力と同じ規則を通す。保存済みの関連の CSV には先頭にデータベース ID があるので、[復元専用の処理](domain/src/property/kernel/legacy.rs) で読み取る。
 
-entity Relationships {
-    Id
-    TenantId
-    ObjectId
-    RelationId
-    TargetObjectId
-}
+### Rust から値を扱うとき
 
-Data }|--|| Database
-Property }|--|| Database
-Indexes }|--|| Data
-Relationships }|--|| Data
+- `PropertyData::value()` は `Option<&PropertyDataValue>` を返す。未設定と未対応の区別が必要な場合は `envelope()` を確認する。
+- 値の種類は `PropertyDataValue::kind()` で調べる。選択肢や関連先などの設定は `Property::property_type()` から取得する。
+- 値を再入力する場合は `PropertyData::into_command()` または `PropertyValueCommand::try_from(value)` で変換し、エラーを呼び出し元に返す。
+- `CreateRecordCommand` と `PatchRecordCommand` は `plan` で作る。検証済みの内容は `record()` と `changes()` で参照できる。
 
-```
+### 保存形式とテスト
 
-### Ubiquitous language
+従来の `fields.field_num` は `data.value0` から `data.value50` までの **51 枠** を指す。未対応の項目も枠を使用する。移行中の保存方式では、`fields` の型キー・バージョン・設定と `property_values` の値を使う。読み書きの切り替えは [定義](src/property_definition_rollout.rs) と [値](src/property_value_rollout.rs) で個別に管理する。
 
+項目の削除時には、削除前のレコードを履歴に保存し、対象の列を空にしてから枠を解放する。全項目を一括削除した場合も、各レコードのバージョンはその操作で 1 回進む。すでに項目がないときは履歴もバージョンも変わらない。
 
+入力と更新の規則は [ドメインのテスト](domain/tests/property_data_contract.rs) で確認できる。保存方式ごとの動作と同時更新は [数値・集計](tests/numeric_properties.rs) と [スキーマの並行更新](tests/property_schema_concurrency.rs) の MySQL テストで確認する。
 
-| 言語             | eng                 | desc                                       |
-| ---------------- | ------------------- | ------------------------------------------ |
-| データベース     | database            | RDBでいうtableみたいなもの                 |
-| プロパティ       | property            | RDBでいうcolumnにあたる                    |
-| プロパティタイプ | property_type       | propertyの制約                             |
-| データベース定義 | database_definition | データベースのproperty_type一覧            |
-| データ           | data                | データベースの一つ一つの要素、RDBでいうrow　s |
+## 初期の設計資料
 
-
-## salesforceを参考にマルチテナントスキーマを構築
-
-https://www.publickey1.jp/blog/09/3_2.html
+以下の図は [Salesforce のマルチテナント設計の解説](https://www.publickey1.jp/blog/09/3_2.html) を参考にした初期案。現在のテーブル定義は [マイグレーション](migrations) を参照。
 
 ### Overview
 

@@ -1,4 +1,6 @@
+use super::relation_schema_repository::lock_endpoints;
 use super::*;
+use sqlx::{MySql, Transaction};
 
 #[derive(Clone, Debug)]
 pub struct PropertyRepositoryImpl {
@@ -43,6 +45,202 @@ impl PropertyRepositoryImpl {
             self.definition_mode,
         )
     }
+
+    /// The preliminary relation lookup only chooses the lock order. The
+    /// relation and target must both be checked again after acquiring locks.
+    async fn lock_schema(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        editing: Option<&PropertyId>,
+        requested: Option<&PropertyType>,
+    ) -> errors::Result<(
+        Transaction<'static, MySql>,
+        Vec<PropertyDefinition>,
+    )> {
+        let target_id = match requested {
+            Some(PropertyType::Relation(relation)) if editing.is_none() => {
+                relation.database_id.clone()
+            }
+            Some(PropertyType::Rollup(config)) => {
+                config.validate()?;
+                let id = PropertyId::new(&config.relation_property_id)?;
+                let relation = self
+                    .find_by_id(&id, database_id, tenant_id)
+                    .await?
+                    .ok_or_else(|| {
+                        errors::Error::invalid("unknown rollup relation")
+                    })?;
+                config.target_database(&relation)?.clone()
+            }
+            _ => database_id.clone(),
+        };
+
+        let mut transaction = self.db.pool().begin().await?;
+        lock_endpoints(
+            &mut transaction,
+            tenant_id,
+            database_id,
+            &target_id,
+        )
+        .await?;
+        let definitions = sqlx::query_as::<_, FieldRow>(
+            "SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? FOR UPDATE",
+        )
+        .bind(tenant_id.as_str())
+        .bind(database_id.as_str())
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let edited = editing.is_some_and(|id| id.as_str() == row.id);
+            let relation = matches!(requested, Some(PropertyType::Rollup(config))
+                if config.relation_property_id == row.id);
+            if edited || relation {
+                row.definition_for_schema_write(self.definition_mode)
+            } else {
+                row.definition(self.definition_mode)
+            }
+        })
+        .collect::<errors::Result<Vec<_>>>()?;
+
+        if let Some(PropertyType::Rollup(config)) = requested {
+            let relation = definitions
+                .iter()
+                .find(|def| {
+                    def.id().as_str() == config.relation_property_id
+                })
+                .ok_or_else(|| {
+                    errors::Error::invalid("unknown rollup relation")
+                })?
+                .to_property()?;
+            let target = sqlx::query_as::<_, FieldRow>(
+                "SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE",
+            )
+            .bind(tenant_id.as_str())
+            .bind(target_id.as_str())
+            .bind(&config.target_property_id)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(|| errors::Error::invalid("unknown rollup target property"))?
+            .definition_for_schema_write(self.definition_mode)?
+            .to_property()?;
+            config.validate_target(&relation, &target)?;
+        }
+        Ok((transaction, definitions))
+    }
+
+    /// All writers of a dependent rollup lock its target database. Read the
+    /// dependent schemas after that lock, without locking unrelated fields.
+    async fn clear_removed_values(
+        &self,
+        transaction: &mut Transaction<'_, MySql>,
+        removed: &[PropertyDefinition],
+    ) -> errors::Result<()> {
+        let Some(first) = removed.first() else {
+            return Ok(());
+        };
+        let tenant_id = first.tenant_id();
+        let database_id = first.database_id();
+        let mut ids = Vec::with_capacity(removed.len());
+        let mut assignments = Vec::with_capacity(removed.len());
+        for definition in removed {
+            if definition.tenant_id() != tenant_id
+                || definition.database_id() != database_id
+                || definition.property_num() > MAX_PROPERTY_NUM
+            {
+                return Err(errors::Error::conflict(
+                    "invalid Property deletion scope or slot",
+                ));
+            }
+            ids.push(definition.id().clone());
+            assignments
+                .push(format!("value{} = NULL", definition.property_num()));
+        }
+        let dependents = sqlx::query_as::<_, FieldRow>(
+            r#"
+            SELECT * FROM fields
+            WHERE tenant_id = ? AND (
+                (object_id = ? AND (datatype = 'FORMULA' OR type_key = 'formula'))
+                OR ((datatype = 'ROLLUP' OR type_key = 'rollup') AND (
+                    object_id = ?
+                    OR object_id IN (
+                        SELECT object_id FROM relationships
+                        WHERE tenant_id = ? AND target_object_id = ?
+                    )
+                    OR object_id IN (
+                        SELECT target_object_id FROM relationships
+                        WHERE tenant_id = ? AND object_id = ? AND inverse_field_id IS NOT NULL
+                    )
+                ))
+            )
+            "#,
+        )
+        .bind(tenant_id.as_str())
+        .bind(database_id.as_str())
+        .bind(database_id.as_str())
+        .bind(tenant_id.as_str())
+        .bind(database_id.as_str())
+        .bind(tenant_id.as_str())
+        .bind(database_id.as_str())
+        .fetch_all(&mut **transaction)
+        .await?
+        .into_iter()
+        .map(|row| row.definition(self.definition_mode))
+        .collect::<errors::Result<Vec<_>>>()?;
+        PropertySchema::validate_removal(
+            tenant_id,
+            database_id,
+            &ids,
+            &dependents,
+        )?;
+
+        // Canonical values cascade when the field is deleted. The reusable
+        // legacy slots must also be cleared before a new field can claim
+        // them. Archive and advance once per batch, even for multiple slots.
+        self.records()
+            .archive_before_schema_change(
+                transaction,
+                tenant_id,
+                database_id,
+                None,
+            )
+            .await?;
+        sqlx::query(&format!(
+            "UPDATE data SET {}, record_version = record_version + 1
+             WHERE tenant_id = ? AND object_id = ?",
+            assignments.join(", ")
+        ))
+        .bind(tenant_id.as_str())
+        .bind(database_id.as_str())
+        .execute(&mut **transaction)
+        .await?;
+        Ok(())
+    }
+
+    pub(super) async fn delete_locked_property(
+        &self,
+        transaction: &mut Transaction<'_, MySql>,
+        definition: &PropertyDefinition,
+    ) -> errors::Result<()> {
+        self.clear_removed_values(
+            transaction,
+            std::slice::from_ref(definition),
+        )
+        .await?;
+        let result = sqlx::query(
+            "DELETE FROM fields WHERE tenant_id = ? AND object_id = ? AND id = ?",
+        )
+        .bind(definition.tenant_id().as_str())
+        .bind(definition.database_id().as_str())
+        .bind(definition.id().as_str())
+        .execute(&mut **transaction)
+        .await?;
+        if result.rows_affected() != 1 {
+            return Err(errors::Error::not_found("resource not found"));
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn encoded_definition(
@@ -83,63 +281,14 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         &self,
         command: &AddPropertyCommand,
     ) -> errors::Result<Property> {
-        let pool = self.db.pool();
-        let mut transaction = pool.begin().await?;
-
-        // Database rows are the serialization boundary for schema changes.
-        // Relation writers lock both endpoints in the same primary-key order
-        // so opposite A -> B and B -> A additions cannot deadlock while the
-        // relationship foreign keys are checked.
-        let source_database_id = command.database_id().to_string();
-        let target_database_id = match command.property_type() {
-            PropertyType::Relation(relation) => {
-                relation.database_id.to_string()
-            }
-            _ => source_database_id.clone(),
-        };
-        let mut endpoint_ids =
-            [source_database_id.clone(), target_database_id];
-        endpoint_ids.sort();
-        let locked_database_ids = sqlx::query_scalar::<_, String>(
-            r#"
-            SELECT id
-            FROM objects
-            WHERE tenant_id = ? AND id IN (?, ?)
-            ORDER BY id
-            FOR UPDATE;
-            "#,
-        )
-        .bind(command.tenant_id().to_string())
-        .bind(&endpoint_ids[0])
-        .bind(&endpoint_ids[1])
-        .fetch_all(&mut *transaction)
-        .await?;
-        if !locked_database_ids.contains(&source_database_id) {
-            return Err(errors::Error::not_found("resource not found"));
-        }
-
-        // Every writer reads fields only after acquiring the endpoint locks,
-        // so the domain evaluates slot and singleton invariants against the
-        // latest schema.
-
-        let existing_properties = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT id, tenant_id, object_id, field_name,
-                   field_display_name, datatype,
-                   datatype_meta, is_indexed, field_num, meta_json,
-                   type_key, type_version, type_config
-            FROM fields
-            WHERE tenant_id = ? AND object_id = ?
-            FOR UPDATE;
-            "#,
-        )
-        .bind(command.tenant_id().to_string())
-        .bind(command.database_id().to_string())
-        .fetch_all(&mut *transaction)
-        .await?
-        .into_iter()
-        .map(|row| row.definition(self.definition_mode))
-        .collect::<errors::Result<Vec<_>>>()?;
+        let (mut transaction, existing_properties) = self
+            .lock_schema(
+                command.tenant_id(),
+                command.database_id(),
+                None,
+                Some(command.property_type()),
+            )
+            .await?;
 
         // Match the database collation when reserving a key. This catches
         // legacy spellings whose case or accents compare equal in SQL even
@@ -245,39 +394,20 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         &self,
         command: &UpdatePropertyCommand,
     ) -> errors::Result<Property> {
-        let mut transaction = self.db.pool().begin().await?;
-        let database = sqlx::query_scalar::<_, String>(
-            r#"
-            SELECT id FROM objects
-            WHERE tenant_id = ? AND id = ?
-            FOR UPDATE
-            "#,
-        )
-        .bind(command.tenant_id().to_string())
-        .bind(command.database_id().to_string())
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if database.is_none() {
-            return Err(errors::Error::not_found("resource not found"));
-        }
-
-        let row = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT id, tenant_id, object_id, field_name,
-                   field_display_name, datatype,
-                   datatype_meta, is_indexed, field_num, meta_json,
-                   type_key, type_version, type_config
-            FROM fields
-            WHERE tenant_id = ? AND object_id = ? AND id = ?
-            FOR UPDATE
-            "#,
-        )
-        .bind(command.tenant_id().to_string())
-        .bind(command.database_id().to_string())
-        .bind(command.property_id().to_string())
-        .fetch_optional(&mut *transaction)
-        .await?
-        .ok_or_else(|| errors::Error::not_found("resource not found"))?;
+        let (mut transaction, definitions) = self
+            .lock_schema(
+                command.tenant_id(),
+                command.database_id(),
+                Some(command.property_id()),
+                command.property_type(),
+            )
+            .await?;
+        let current = definitions
+            .iter()
+            .find(|definition| definition.id() == command.property_id())
+            .ok_or_else(|| {
+                errors::Error::not_found("resource not found")
+            })?;
 
         let generated_inverse_owner = sqlx::query_scalar::<_, bool>(
             r#"
@@ -319,12 +449,8 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
             ));
         }
 
-        // Even in legacy-read mode, an unknown canonical envelope is owned by
-        // a newer binary and must never be overwritten by this writer.
-        let current = if let Some(target_database_id) = relation_target {
-            let definition =
-                row.definition_for_schema_write(self.definition_mode)?;
-            let property = definition.to_property()?;
+        if let Some(target_database_id) = relation_target {
+            let property = current.to_property()?;
             let PropertyType::Relation(relation) = property.property_type()
             else {
                 return Err(errors::Error::conflict(
@@ -336,12 +462,8 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
                     "RelationDefinition target does not match its source Property",
                 ));
             }
-            definition
-        } else {
-            row.ensure_canonical_definition_writable()?;
-            row.definition(self.definition_mode)?
-        };
-        let updated = command.apply(&current)?;
+        }
+        let updated = PropertySchema::plan_update(&definitions, command)?;
         if updated.name() != current.name() {
             let duplicate_key = sqlx::query_scalar::<_, bool>(
                 r#"
@@ -365,21 +487,6 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
                 )));
             }
         }
-        let schema_rows = sqlx::query_as::<_, FieldRow>(
-            "SELECT id, tenant_id, object_id, field_name, field_display_name, datatype, datatype_meta, is_indexed, field_num, meta_json, type_key, type_version, type_config FROM fields WHERE tenant_id = ? AND object_id = ? FOR UPDATE"
-        ).bind(command.tenant_id().to_string()).bind(command.database_id().to_string())
-         .fetch_all(&mut *transaction).await?;
-        let mut proposed = Vec::new();
-        for row in schema_rows {
-            let definition = row.definition(self.definition_mode)?;
-            if definition.id() != command.property_id() {
-                if let Ok(property) = definition.to_property() {
-                    proposed.push(property);
-                }
-            }
-        }
-        proposed.push(updated.to_property()?);
-        crate::domain::validate_computed_schema(&proposed)?;
         let (property, type_key, type_version, type_config) =
             encoded_definition(&updated)?;
 
@@ -485,9 +592,8 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
             ));
         }
         row.ensure_canonical_definition_writable()?;
-        let field_num = row.field_num;
-        let property =
-            row.definition(self.definition_mode)?.to_property()?;
+        let definition = row.definition(self.definition_mode)?;
+        let property = definition.to_property()?;
 
         sqlx::query(
             r#"
@@ -500,41 +606,8 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         .bind(property_id.to_string())
         .execute(&mut *transaction)
         .await?;
-        // Removing a Property changes every Record in the Database, so each
-        // one advances its version in the same statement. A versioned
-        // caller holding the pre-delete version must get a Conflict rather
-        // than patch a record whose shape moved underneath it. No Record
-        // event is emitted: this is a schema mutation, not a Record patch.
-        // A record already at u64::MAX makes the unsigned column reject the
-        // statement, so the delete rolls back instead of wrapping a version.
-        self.records()
-            .archive_before_schema_change(
-                &mut transaction,
-                tenant_id,
-                database_id,
-                None,
-            )
+        self.delete_locked_property(&mut transaction, &definition)
             .await?;
-        sqlx::query(&format!(
-            "UPDATE data SET value{field_num} = NULL, \
-             record_version = record_version + 1 \
-             WHERE tenant_id = ? AND object_id = ?"
-        ))
-        .bind(tenant_id.to_string())
-        .bind(database_id.to_string())
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query(
-            r#"
-            DELETE FROM fields
-            WHERE tenant_id = ? AND object_id = ? AND id = ?
-            "#,
-        )
-        .bind(tenant_id.to_string())
-        .bind(database_id.to_string())
-        .bind(property_id.to_string())
-        .execute(&mut *transaction)
-        .await?;
         transaction.commit().await?;
         Ok(property)
     }
@@ -542,6 +615,42 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
 
 #[async_trait::async_trait]
 impl PropertyRepository for PropertyRepositoryImpl {
+    async fn find_by_ids(
+        &self,
+        ids: &[&PropertyId],
+        database_id: &DatabaseId,
+        tenant_id: &TenantId,
+    ) -> errors::Result<Vec<Property>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ids.len() > MAX_PROPERTY_NUM as usize + 1 {
+            return Err(errors::Error::invalid(
+                "too many Properties in record patch",
+            ));
+        }
+        let mut query = sqlx::QueryBuilder::<sqlx::MySql>::new(
+            "SELECT * FROM fields WHERE tenant_id = ",
+        );
+        query
+            .push_bind(tenant_id.as_str())
+            .push(" AND object_id = ")
+            .push_bind(database_id.as_str())
+            .push(" AND id IN (");
+        let mut separated = query.separated(", ");
+        for id in ids {
+            separated.push_bind(id.as_str());
+        }
+        query.push(")");
+        query
+            .build_query_as::<FieldRow>()
+            .fetch_all(self.db.pool().as_ref())
+            .await?
+            .into_iter()
+            .map(|row| row.definition(self.definition_mode)?.to_property())
+            .collect()
+    }
+
     async fn find_by_id(
         &self,
         id: &PropertyId,
@@ -588,20 +697,19 @@ impl PropertyRepository for PropertyRepositoryImpl {
         database_id: &DatabaseId,
     ) -> errors::Result<()> {
         let mut transaction = self.db.pool().begin().await?;
-        let database = sqlx::query_scalar::<_, String>(
-            r#"
-            SELECT id FROM objects
-            WHERE tenant_id = ? AND id = ?
-            FOR UPDATE
-            "#,
-        )
-        .bind(tenant_id.to_string())
-        .bind(database_id.to_string())
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if database.is_none() {
-            return Err(errors::Error::not_found("resource not found"));
-        }
+        let removed = self
+            .records()
+            .lock_database_and_fields(
+                &mut transaction,
+                tenant_id,
+                database_id,
+            )
+            .await?
+            .into_iter()
+            .map(|row| {
+                row.definition_for_schema_write(self.definition_mode)
+            })
+            .collect::<errors::Result<Vec<_>>>()?;
         let read_only_definition = sqlx::query_scalar::<_, String>(
             r#"
             SELECT id
@@ -648,6 +756,8 @@ impl PropertyRepository for PropertyRepositoryImpl {
                 "bulk Property delete would orphan an owned inverse; delete Relation schemas first",
             ));
         }
+        self.clear_removed_values(&mut transaction, &removed)
+            .await?;
         sqlx::query(
             r#"
             DELETE FROM relationships

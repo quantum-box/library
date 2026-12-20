@@ -178,20 +178,145 @@ impl PropertySchemaMutation {
 pub struct PropertySchema;
 
 impl PropertySchema {
+    fn validate_scope(
+        definitions: &[PropertyDefinition],
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+    ) -> errors::Result<()> {
+        if definitions.iter().any(|definition| {
+            definition.tenant_id() != tenant_id
+                || definition.database_id() != database_id
+        }) {
+            return Err(errors::Error::not_found("resource not found"));
+        }
+        Ok(())
+    }
+
+    fn validate_key_available(
+        definitions: &[PropertyDefinition],
+        name: &str,
+        except: Option<&PropertyId>,
+    ) -> errors::Result<()> {
+        if definitions.iter().any(|definition| {
+            Some(definition.id()) != except
+                && definition.name().eq_ignore_ascii_case(name)
+        }) {
+            return Err(errors::Error::conflict(format!(
+                "Property key `{name}` is already in use"
+            )));
+        }
+        Ok(())
+    }
+
+    fn validate_proposed(
+        definitions: &[PropertyDefinition],
+        proposed: Property,
+    ) -> errors::Result<()> {
+        let mut known = definitions
+            .iter()
+            .filter(|definition| {
+                definition.id() != proposed.id()
+                    && matches!(
+                        definition.config(),
+                        ResolvedPropertyConfig::Known(_)
+                    )
+            })
+            .map(PropertyDefinition::to_property)
+            .collect::<errors::Result<Vec<_>>>()?;
+        known.push(proposed);
+        validate_computed_schema(&known)
+    }
+
+    pub fn plan_update(
+        definitions: &[PropertyDefinition],
+        command: &UpdatePropertyCommand,
+    ) -> errors::Result<PropertyDefinition> {
+        Self::validate_scope(
+            definitions,
+            command.tenant_id(),
+            command.database_id(),
+        )?;
+        let current = definitions
+            .iter()
+            .find(|definition| definition.id() == command.property_id())
+            .ok_or_else(|| {
+                errors::Error::not_found("resource not found")
+            })?;
+        let updated = command.apply(current)?;
+        if updated.name() != current.name() {
+            Self::validate_key_available(
+                definitions,
+                updated.name(),
+                Some(current.id()),
+            )?;
+        }
+        Self::validate_proposed(definitions, updated.to_property()?)?;
+        Ok(updated)
+    }
+
+    /// Check the remaining dependencies, including rollups in other databases.
+    /// A batch may remove both a formula and its inputs together.
+    pub fn validate_removal(
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        removed: &[PropertyId],
+        dependents: &[PropertyDefinition],
+    ) -> errors::Result<()> {
+        let removed = removed
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for definition in dependents {
+            let local = definition.database_id() == database_id;
+            if definition.tenant_id() != tenant_id
+                || (local && removed.contains(definition.id().as_str()))
+            {
+                continue;
+            }
+            let ResolvedPropertyConfig::Known(config) = definition.config()
+            else {
+                continue;
+            };
+            let referenced = match config {
+                PropertyType::Formula(formula) if local => formula
+                    .expression
+                    .dependencies()?
+                    .iter()
+                    .any(|id| removed.contains(id.as_str())),
+                PropertyType::Rollup(rollup) => {
+                    (local
+                        && removed
+                            .contains(rollup.relation_property_id.as_str()))
+                        || removed
+                            .contains(rollup.target_property_id.as_str())
+                }
+                _ => false,
+            };
+            if referenced {
+                return Err(errors::Error::conflict(
+                    "Property is referenced by a formula or rollup",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn plan_addition(
         existing_definitions: &[PropertyDefinition],
         command: &AddPropertyCommand,
     ) -> errors::Result<PropertySchemaMutation> {
+        Self::validate_scope(
+            existing_definitions,
+            command.tenant_id(),
+            command.database_id(),
+        )?;
         validate_property_key(command.name())?;
         validate_property_display_name(command.display_name())?;
-        if existing_definitions.iter().any(|definition| {
-            definition.name().eq_ignore_ascii_case(command.name())
-        }) {
-            return Err(errors::Error::conflict(format!(
-                "Property key `{}` is already in use",
-                command.name()
-            )));
-        }
+        Self::validate_key_available(
+            existing_definitions,
+            command.name(),
+            None,
+        )?;
         validate_property_definition_addition(
             existing_definitions,
             command.property_type(),
@@ -208,12 +333,7 @@ impl PropertySchema {
             false,
             property_num,
         );
-        let mut proposed = existing_definitions
-            .iter()
-            .filter_map(|definition| definition.to_property().ok())
-            .collect::<Vec<_>>();
-        proposed.push(property.clone());
-        super::validate_computed_schema(&proposed)?;
+        Self::validate_proposed(existing_definitions, property.clone())?;
         let relation_definition = match property.property_type() {
             PropertyType::Relation(relation) if relation.parent => {
                 if &relation.database_id != command.database_id() {
@@ -294,6 +414,133 @@ mod tests {
             false,
             property_num,
         ))
+    }
+
+    #[test]
+    fn update_checks_the_proposed_schema_and_removal_checks_remaining_inputs()
+     {
+        let tenant = TenantId::default();
+        let db = DatabaseId::default();
+        let input = property(&tenant, &db, PropertyType::Integer, 0);
+        let formula = |id: &PropertyId| {
+            PropertyType::Formula(TypeFormula {
+                expression: FormulaExpr::Property { id: id.to_string() },
+                ..Default::default()
+            })
+        };
+        let (derived, _) = PropertySchema::plan_addition(
+            std::slice::from_ref(&input),
+            &AddPropertyCommand::new(
+                &tenant,
+                &db,
+                "total",
+                &formula(input.id()),
+            ),
+        )
+        .unwrap()
+        .into_parts();
+        let schema = [input.clone(), derived.clone()];
+        let update = |name: Option<&str>, typ: Option<&PropertyType>| {
+            PropertySchema::plan_update(
+                &schema,
+                &UpdatePropertyCommand::new(
+                    &tenant,
+                    &db,
+                    derived.id(),
+                    name,
+                    typ,
+                    None,
+                ),
+            )
+        };
+        assert!(matches!(
+            update(Some("EXISTING"), None),
+            Err(errors::Error::Conflict { .. })
+        ));
+        assert!(update(None, Some(&formula(derived.id()))).is_err());
+        assert!(
+            update(None, Some(&formula(&PropertyId::default()))).is_err()
+        );
+        assert_eq!(update(Some("sum"), None).unwrap().name(), "sum");
+        let removed = std::slice::from_ref(input.id());
+        assert!(matches!(
+            PropertySchema::validate_removal(
+                &tenant, &db, removed, &schema
+            ),
+            Err(errors::Error::Conflict { .. })
+        ));
+        PropertySchema::validate_removal(
+            &tenant,
+            &db,
+            &[input.id().clone(), derived.id().clone()],
+            &schema,
+        )
+        .unwrap();
+        PropertySchema::validate_removal(
+            &tenant,
+            &DatabaseId::default(),
+            removed,
+            &schema,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rollups_require_a_numeric_target_in_the_related_database_and_tenant()
+    {
+        let tenant = TenantId::default();
+        let source = DatabaseId::default();
+        let target = DatabaseId::default();
+        let lines = property(
+            &tenant,
+            &source,
+            PropertyType::Relation(TypeRelation::new(target.clone())),
+            0,
+        )
+        .to_property()
+        .unwrap();
+        let price = PropertyId::default();
+        let config = TypeRollup {
+            relation_property_id: lines.id().to_string(),
+            target_property_id: price.to_string(),
+            ..Default::default()
+        };
+        let check = |tenant: &TenantId,
+                     db: &DatabaseId,
+                     typ: PropertyType| {
+            config.validate_target(
+                &lines,
+                &Property::new(&price, tenant, db, "price", &typ, false, 0),
+            )
+        };
+        check(&tenant, &target, PropertyType::Decimal(Default::default()))
+            .unwrap();
+        assert!(check(&tenant, &source, PropertyType::Integer).is_err());
+        assert!(
+            check(&TenantId::default(), &target, PropertyType::Integer)
+                .is_err()
+        );
+        assert!(check(&tenant, &target, PropertyType::String).is_err());
+        assert!(
+            check(&tenant, &target, PropertyType::Rollup(config.clone()))
+                .is_err()
+        );
+        let schemas =
+            [property(&tenant, &source, PropertyType::Rollup(config), 1)];
+        let removed = std::slice::from_ref(&price);
+        assert!(
+            PropertySchema::validate_removal(
+                &tenant, &target, removed, &schemas
+            )
+            .is_err()
+        );
+        PropertySchema::validate_removal(
+            &TenantId::default(),
+            &target,
+            removed,
+            &schemas,
+        )
+        .unwrap();
     }
 
     #[test]

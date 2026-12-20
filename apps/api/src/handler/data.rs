@@ -136,7 +136,7 @@ pub async fn view_data(
                     .unwrap()
                     .name()
                     .to_string(),
-                value: p.value().clone().map(|v| v.into()),
+                value: p.value().cloned().map(|v| v.into()),
             })
             .collect(),
     };
@@ -328,7 +328,7 @@ pub async fn view_data_list(
                         .unwrap()
                         .name()
                         .to_string(),
-                    value: p.value().clone().map(|v| {
+                    value: p.value().cloned().map(|v| {
                         if include_body {
                             v.into()
                         } else {
@@ -396,7 +396,7 @@ pub async fn add_data(
                     .unwrap()
                     .name()
                     .to_string(),
-                value: p.value().clone().map(|v| v.into()),
+                value: p.value().cloned().map(|v| v.into()),
             })
             .collect(),
     };
@@ -464,7 +464,7 @@ pub async fn update_data(
                     .unwrap()
                     .name()
                     .to_string(),
-                value: p.value().clone().map(|v| v.into()),
+                value: p.value().cloned().map(|v| v.into()),
             })
             .collect(),
     };
@@ -549,7 +549,7 @@ pub async fn upsert_data(
                     .unwrap()
                     .name()
                     .to_string(),
-                value: p.value().clone().map(|v| v.into()),
+                value: p.value().cloned().map(|v| v.into()),
             })
             .collect(),
     };
@@ -644,7 +644,7 @@ pub async fn search_data(
                         .unwrap()
                         .name()
                         .to_string(),
-                    value: p.value().clone().map(|v| {
+                    value: p.value().cloned().map(|v| {
                         if include_body {
                             v.into()
                         } else {
@@ -850,7 +850,7 @@ fn build_parquet_bytes(
         for column in &mut property_columns {
             let value = data
                 .get_property_data(&column.id)
-                .and_then(|property_data| property_data.value().as_ref());
+                .and_then(|property_data| property_data.value());
             match &mut column.values {
                 ColumnValues::Ints(values) => {
                     let number = match value {
