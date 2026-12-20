@@ -40,7 +40,19 @@ pub async fn load_canonical_values(
     database_id: &DatabaseId,
     data_ids: &[String],
 ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
-    if data_ids.is_empty() {
+    load_canonical_columns(db, tenant_id, database_id, data_ids, None).await
+}
+
+/// `None` reads all values. An empty selection reads no values, even for a
+/// Database that stores large documents in the canonical representation.
+pub(super) async fn load_canonical_columns(
+    db: &Db,
+    tenant_id: &TenantId,
+    database_id: &DatabaseId,
+    data_ids: &[String],
+    fields: Option<&[FieldRow]>,
+) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
+    if data_ids.is_empty() || fields.is_some_and(<[FieldRow]>::is_empty) {
         return Ok(HashMap::new());
     }
 
@@ -62,6 +74,15 @@ pub async fn load_canonical_values(
             }
         }
         query.push(")");
+
+        if let Some(fields) = fields {
+            query.push(" AND property_id IN (");
+            let mut columns = query.separated(", ");
+            for field in fields {
+                columns.push_bind(&field.id);
+            }
+            query.push(")");
+        }
 
         for row in query
             .build_query_as::<PropertyValueRow>()
