@@ -3,7 +3,7 @@ pub extern crate database_domain as domain;
 pub mod database_app;
 pub mod interface_adapter;
 mod migration;
-pub use migration::migrate;
+pub use migration::{migrate, verify_schema};
 // The preflight lives in its own tiny crate so the preview-migrate deploy
 // hook can build it without database-manager's gRPC/web dependency tree.
 pub use migration_preflight;

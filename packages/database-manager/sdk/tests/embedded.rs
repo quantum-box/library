@@ -1,7 +1,7 @@
 //! Exercise the public SDK exactly as an embedding application would.
 use anyhow::{ensure, Result};
 use database_manager_sdk::{
-    migrate, Data, DataId, DatabaseManager, Error, Executor,
+    migrate, verify_schema, Data, DataId, DatabaseManager, Error, Executor,
     ExecutorAction, MySqlPool, OffsetPage, Property,
     PropertyDataValue as Value, PropertyType, PropertyUpdate,
     PropertyValueCommand as Command, RecordMutationDecision as Decision,
@@ -94,6 +94,9 @@ async fn migrated_runtime_pool() -> Result<MySqlPool> {
     owner.close().await;
 
     let pool = fixture_pool("DATABASE_URL").await?;
+    // Only the migration role has DDL privileges. Readiness must work
+    // with a single runtime connection and SELECT access to the history.
+    verify_schema(&pool).await?;
     let denial =
         sqlx::query("CREATE TABLE sdk_ddl_should_be_denied (id INT)")
             .execute(&pool)

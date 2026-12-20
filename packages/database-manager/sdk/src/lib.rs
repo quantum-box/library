@@ -1,7 +1,8 @@
 //! Embed Library's typed database engine in a trusted Rust service.
 //!
-//! Run [`migrate`] separately with a schema owner. Construct a [`DatabaseManager`]
-//! once from a runtime pool, then open a [`Session`] per authorized request.
+//! Run [`migrate`] separately with a schema owner. Call [`verify_schema`]
+//! once with the runtime pool before attaching a [`DatabaseManager`], then
+//! open a [`Session`] per authorized request.
 //! The host authenticates the caller and enforces permissions on each database,
 //! record and relation endpoint. The SDK scopes all operations to one tenant.
 //!
@@ -35,7 +36,7 @@ mod schema;
 pub use database_manager::usecase::{
     ArchivedProperty, ArchivedRecord, Backlink, VersionSummary,
 };
-pub use database_manager::{domain, migrate, UpsertOutcome};
+pub use database_manager::{domain, migrate, verify_schema, UpsertOutcome};
 pub use domain::{
     Data, DataId, Database, DatabaseId, Property, PropertyData,
     PropertyDataValue, PropertyId, PropertyType, PropertyValueCommand,

@@ -24,7 +24,10 @@ database-manager-sdk = { git = "https://github.com/quantum-box/library.git", rev
 2. デプロイ時にその DB を選択した移行用の `MySqlPool` を用意し、
    `database_manager_sdk::migrate(&pool).await?` を実行します。移行用アカウントにはこの DB のスキーマ変更権限が必要です。
    TiDB では管理者が事前に `tidb_enable_check_constraint=ON` を設定します。
-3. サービス起動時に同じ DB の読み書き用プールを `DatabaseManager::from_pool(pool)` に渡します。
+3. サービス起動時に同じ DB の読み書き用プールで `database_manager_sdk::verify_schema(&pool).await?` を実行し、
+   成功したら `DatabaseManager::from_pool(pool)` に渡します。
+   検証は読み取りだけで行い、CHECK の設定、適用に失敗した移行、必要な移行の欠落とチェックサムの違いを調べます。
+   ローリング更新中に旧バージョンも接続できるよう、後から追加された移行の成功履歴は許容します。
    通常の台帳操作に必要な権限は `SELECT`、`INSERT`、`UPDATE`、`DELETE` です。
    クライアントを複製してもプールを共有します。SDK は接続先を環境変数から選ばず、起動時に移行を実行しません。
 4. ホストで認証・認可したリクエストごとに `manager.session(tenant, actor)?` を作ります。
