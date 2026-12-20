@@ -138,6 +138,8 @@ describe('public landing SEO', () => {
     expect(demo).toContain(lang === 'ja' ? '表の一行が' : 'Every row is a page.')
     expect(demo).toContain(lang === 'ja' ? '夏の星空観測会' : 'Summer stargazing')
     expect(demo).toContain(lang === 'ja' ? '変更は保存されません' : 'changes won’t be saved')
+    // Back navigation must not restore the old page's owner or date over a different row.
+    expect(demo).toMatch(/<form\b[^>]*autocomplete="off"[^>]*>.*<select\b.*<\/form>/i)
     expect(demo).toContain('href="#product"')
     expect(body).toContain('href="#product"')
     expect(body).toContain(`href="${base}#product"`)

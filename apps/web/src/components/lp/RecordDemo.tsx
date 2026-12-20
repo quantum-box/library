@@ -118,7 +118,13 @@ export function RecordDemo({ lang }: { lang: LpLanguage }) {
 				<p className='lp-kicker'>{ja ? 'Libraryを体験' : 'Try Library'}</p>
 				<div className='lp-section-head'>
 					<h2 id='demo-heading'>
-						{ja ? '表の一行が、ひとつのページ。' : 'Every row is a page.'}
+						{ja ? (
+							<>
+								表の一行が、<span>ひとつのページ。</span>
+							</>
+						) : (
+							'Every row is a page.'
+						)}
 					</h2>
 					<p>
 						{ja ? (
@@ -132,7 +138,13 @@ export function RecordDemo({ lang }: { lang: LpLanguage }) {
 						)}
 					</p>
 				</div>
-				<div className='lp-desk'>
+				{/* Disable history restoration on the whole form. WebKit can restore
+				    individual selects before hydration even when they opt out. */}
+				<form
+					className='lp-desk'
+					autoComplete='off'
+					aria-labelledby='demo-heading'
+				>
 					<div className='lp-desk-bar'>
 						<strong>
 							<img src='/favicon-light.png' width='24' height='24' alt='' />
@@ -306,7 +318,7 @@ export function RecordDemo({ lang }: { lang: LpLanguage }) {
 									: 'Select a page name to open another document.')}
 						</output>
 					</div>
-				</div>
+				</form>
 				<div className='lp-demo-footer'>
 					<p>
 						{ja

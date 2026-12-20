@@ -76,6 +76,36 @@ for (const width of [390, 1049, 1440]) {
 	})
 }
 
+test('the tracker and the page agree after returning from a scenario', async ({
+	page,
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await page.goto('/#try')
+	const demo = page.locator('#try')
+	const note = demo.getByRole('article')
+	await note.getByRole('button', { name: '日程を1日遅らせる' }).click()
+	await expect(note).toContainText('7月25日')
+	await note.getByRole('button', { name: '定期船の時刻表' }).click()
+	await note.getByRole('link', { name: '船を1便増やす案を試す' }).click()
+	await expect(page.locator('.lp-plan-output')).toContainText('80,000円')
+	await page.goBack()
+	await expect(demo).toBeVisible()
+	// The browser can resume the whole document or load it from scratch.
+	// It must not restore only the selects from the last page we opened.
+	const row = demo
+		.getByRole('row')
+		.filter({ has: page.getByRole('button', { pressed: true }) })
+	await expect(note).toHaveAccessibleName(
+		await row.getByRole('button').innerText(),
+	)
+	await expect(note).toContainText(
+		await row.locator('option:checked').innerText(),
+	)
+	await expect(row).toContainText(
+		await note.locator('option:checked').innerText(),
+	)
+})
+
 test('the English demo handles narrow screens, keyboard control and a fresh visit', async ({
 	page,
 }, info) => {
