@@ -76,6 +76,7 @@ function example(fields: Partial<Summary> = {}): Scenario {
 }
 const parent = example({
   id: 'policy',
+  sequenceId: 1,
   base: 0,
   version: 1,
   kind: 'policy',
@@ -131,52 +132,65 @@ describe('repository scenario review', () => {
     await waitFor(() => expect(api.review).toHaveBeenCalledWith('draft', false, 'Over budget'))
   })
 
-  it('branches from the model and approved base, even when two versions share a date', async () => {
+  it('keeps the adopted path and alternatives together, including versions effective on the same day', async () => {
     const draft = example()
     const other = example({ id: 'other', model: 'travel', title: 'Other model' })
     const later = example({ id: 'later', base: 2, title: 'Next generation' })
-    const rejected = example({ id: 'old', title: 'Old option', reviewedAt: '2026-12-15T01:00:00Z' })
+    const rejected = example({ id: 'old', title: 'Old option', passed: true, reviewedAt: '2026-12-15T01:00:00Z' })
     // Neither the parent nor the latest approved revision is in the loaded page.
     const view = mount(draft, newer, [draft, other, later, rejected])
     const track = within(await screen.findByRole('group', { name: t('scenario.origin') }))
-    const plans = within(screen.getByRole('group', { name: t('scenario.branches') }))
+    const first = within(track.getByRole('group', { name: /Plans from this point · v1/ }))
+    const second = within(track.getByRole('group', { name: /Plans from this point · v2/ }))
+    const adopted = track.getByRole('button', { name: /v2 · New plan · Adopted/ })
+    expect(adopted).toHaveAttribute('aria-pressed', 'false')
     expect(track.getByRole('button', { name: /v1 · Budget approved/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(track.getByRole('button', { name: /v2 · New plan/ })).toHaveAttribute('aria-pressed', 'false')
     expect(track.getByRole('button', { name: /v1 ·/ })).toHaveAccessibleName(/Plans from this point 3/)
-    expect(track.getByRole('button', { name: /v2 ·/ })).toHaveAccessibleName(/Plans from this point 1/)
-    expect(plans.getByRole('button', { name: /Draft for April/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(plans.getByRole('button', { name: /Old option/ })).toHaveTextContent(t('scenario.rejected'))
-    expect(plans.queryByText('Other model')).toBeNull()
-    expect(plans.queryByText('Next generation')).toBeNull()
-    fireEvent.click(plans.getByRole('button', { name: /New plan/ }))
+    expect(adopted).toHaveAccessibleName(/Plans from this point 1/)
+    expect(track.getAllByText('New plan')).toHaveLength(1)
+    expect(first.getByRole('button', { name: /Draft for April/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(first.getByRole('button', { name: /Old option/ })).toHaveTextContent(t('scenario.rejected'))
+    expect(first.getByRole('button', { name: /Old option/ })).toHaveTextContent(t('scenario.passed'))
+    expect(first.queryByText('Next generation')).toBeNull()
+    expect(track.queryByText('Other model')).toBeNull()
+    expect(second.getByText('Next generation')).toBeVisible()
+    fireEvent.click(adopted)
     expect(select).toHaveBeenCalledWith('new')
     view.rerender(<RepositoryScenarios organization="org" repository="plans" revision="new" select={select} />)
     await screen.findByRole('heading', { name: 'New plan' })
-    const fromParent = within(screen.getByRole('group', { name: t('scenario.branches') }))
-    expect(fromParent.getByRole('button', { name: /New plan/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(fromParent.getByText('Draft for April')).toBeVisible()
-    click(/v2 · New plan/)
-    const fromNew = within(screen.getByRole('group', { name: t('scenario.branches') }))
-    expect(fromNew.getByText('Next generation')).toBeVisible()
-    expect(fromNew.queryByText('Draft for April')).toBeNull()
+    expect(adopted).toHaveAttribute('aria-pressed', 'true')
+    expect(first.getByText('Draft for April')).toBeVisible()
+    expect(second.getByText('Next generation')).toBeVisible()
     click(t('scenario.branch'))
     expect(api.simulate).toHaveBeenCalledWith('hiring', 2, expect.anything(), expect.any(AbortSignal))
     expect(api.propose).not.toHaveBeenCalled()
   })
 
-  it('opens the page of the selected plan and pages through sibling plans', async () => {
+  it('retains a directly linked plan outside the loaded page when following the next generation', async () => {
+    const draft = example()
+    const later = example({ id: 'later', base: 2, title: 'Next generation' })
+    const view = mount(draft, newer, [later, newer])
+    const show = (revision: string) =>
+      view.rerender(<RepositoryScenarios organization="org" repository="plans" revision={revision} select={select} />)
+    show('draft')
+    const track = within(await screen.findByRole('group', { name: t('scenario.origin') }))
+    fireEvent.click(track.getByRole('button', { name: /Next generation/ }))
+    show('later')
+    await screen.findByRole('heading', { name: 'Next generation' })
+    expect(track.getByText('Budget approved')).toBeVisible()
+    expect(track.getByText('Draft for April')).toBeVisible()
+    expect(track.getAllByText('New plan')).toHaveLength(1)
+  })
+
+  it('keeps all siblings available at their own origin', async () => {
     const draft = example()
     const plans = Array.from({ length: 5 }, (_, i) =>
       example({ id: `sibling-${i}`, sequenceId: i + 3, title: `Alternative ${i}` }),
     )
     mount(draft, parent, [draft, ...plans])
-    const choices = within(await screen.findByRole('group', { name: t('scenario.branches') }))
-    expect(choices.getByText('Draft for April')).toBeVisible()
-    expect(screen.getByRole('button', { name: t('common.next') })).toBeDisabled()
-    click(t('common.previous'))
+    const choices = within(await screen.findByRole('group', { name: /Plans from this point · v1/ }))
+    expect(choices.getAllByRole('button')).toHaveLength(6)
     expect(choices.getByText('Alternative 4')).toBeVisible()
-    expect(choices.queryByText('Draft for April')).toBeNull()
-    click(t('common.next'))
     expect(choices.getByText('Draft for April')).toBeVisible()
     expect(select).not.toHaveBeenCalled()
   })
@@ -185,7 +199,7 @@ describe('repository scenario review', () => {
     const collection = example({ kind: 'records', id: 'collection', base: 0, version: 1 })
     mount(collection, collection, [collection])
     await screen.findByRole('group', { name: t('scenario.origin') })
-    expect(screen.queryByRole('group', { name: t('scenario.branches') })).toBeNull()
+    expect(screen.queryByRole('group', { name: /Plans from this point/ })).toBeNull()
     expect(screen.queryByRole('button', { name: t('scenario.branch') })).toBeNull()
   })
 
@@ -209,13 +223,59 @@ describe('repository scenario review', () => {
     })
     const track = within(await screen.findByRole('group', { name: t('scenario.origin') }))
     expect(track.getByRole('button', { name: /v1 ·/ })).not.toHaveAccessibleName(/Plans from this point/)
+    expect(document.querySelector('.decision-route[data-gap]')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: t('libraryTable.loadMore') }).at(-1)!)
     const menu = await screen.findByRole('combobox', { name: t('scenario.origin') })
     expect(within(menu).getAllByRole('option')).toHaveLength(4)
-    expect(track.getAllByRole('button')).toHaveLength(3)
+    expect(track.getAllByRole('button', { name: /· v\d ·/ })).toHaveLength(4)
+    expect(document.querySelector('.decision-route[data-gap]')).toBeNull()
     expect(track.getByRole('button', { name: /v1 ·/ })).toHaveAccessibleName(/Plans from this point 2/)
     fireEvent.change(menu, { target: { value: 'policy-4' } })
     expect(select).toHaveBeenCalledWith('policy-4')
+  })
+
+  it('promotes the approved plan once and reloads through older branches after another page shift', async () => {
+    const old = example({ id: 'rejected', sequenceId: 3, title: 'Earlier plan', reviewedAt: '2026-12-15T00:00:00Z' })
+    const sibling = example({ id: 'sibling', sequenceId: 4, title: 'Another June plan', base: 2, passed: true })
+    const draft = example({ id: 'third', sequenceId: 5, title: 'Later plan', base: 2, passed: true })
+    const future = example({ id: 'future', sequenceId: 6, title: 'New alternative', base: 3 })
+    const approved = example({ ...draft.summary, reviewedAt: '2026-12-16T00:00:00Z', version: 3 })
+    let rows = [draft, sibling, old, newer, parent]
+    const view = mount(draft, newer, rows)
+    api.get.mockImplementation(async (id: string) => rows.find((row) => row.summary.id === id))
+    api.list.mockImplementation(async (query: ScenarioQuery) => {
+      if (query.latest || query.version) {
+        const found = rows.find(({ summary }) => query.latest ? !!summary.version : summary.version === query.version)
+        return { items: [found!.summary], next: null }
+      }
+      const page = rows.map((row) => row.summary).filter((row) => !query.before || row.sequenceId < query.before)
+      return { items: page.slice(0, 2), next: page.length > 2 ? page[1].sequenceId : null }
+    })
+    api.review.mockImplementation(async () => {
+      rows = [future, approved, sibling, old, newer, parent]
+      return approved
+    })
+    await screen.findByLabelText('Decision rationale')
+    fireEvent.click(screen.getAllByRole('button', { name: t('libraryTable.loadMore') }).at(-1)!)
+    const before = within(screen.getByRole('group', { name: t('scenario.origin') }))
+    await before.findByText('Earlier plan')
+    expect(before.getByRole('button', { name: /v1 · Base revision/ })).toBeDisabled()
+    expect(before.getByRole('button', { name: /Later plan/ })).toHaveTextContent(t('scenario.pending'))
+    fill('Decision rationale', 'Meets the new staffing requirements')
+    click('Approve')
+    await waitFor(() => expect(select).toHaveBeenCalledWith('third'))
+    view.rerender(<RepositoryScenarios organization="org" repository="plans" revision="third" select={select} />)
+    const chosen = await screen.findByRole('button', { name: /v3 · Later plan · Adopted/ })
+    expect(chosen).toHaveAttribute('aria-pressed', 'true')
+    const track = within(screen.getByRole('group', { name: t('scenario.origin') }))
+    expect(track.getAllByText('Later plan')).toHaveLength(1)
+    expect(track.getAllByText(t('scenario.adopted'))).toHaveLength(2)
+    expect(track.getByText('Budget approved')).toBeVisible()
+    expect(track.getByText('Earlier plan')).toBeVisible()
+    expect(track.getByRole('button', { name: /Another June plan/ })).toHaveTextContent(t('scenario.pending'))
+    expect(track.getByText('New alternative')).toBeVisible()
+    click(t('scenario.branch'))
+    expect(api.simulate).toHaveBeenCalledWith('hiring', 3, expect.anything(), expect.any(AbortSignal))
   })
 
   it('follows references in both directions and shows earlier cell values as inert text', async () => {
@@ -370,22 +430,26 @@ describe('repository scenario review', () => {
     render(<RepositoryScenarios organization="org" repository="plans" select={select} />)
     await screen.findByRole('heading', { name: /When can we hire 12 people/ })
     expect(screen.getByRole('status')).toHaveTextContent(/exceeds the budget by ¥12M/)
-    click(/10 in April/)
+    const february = within(screen.getByRole('group', { name: /Plans from this point · v1/ }))
+    const march = within(screen.getByRole('group', { name: /Plans from this point · v3/ }))
+    fireEvent.click(february.getByRole('button', { name: /10 in April/ }))
     expect(screen.getByRole('status')).toHaveTextContent(/short by 2 hires/)
-    click(/12 in June/)
+    click(/v2 · 12 in June · Adopted/)
     expect(screen.getByRole('status')).toHaveTextContent(/saves ¥12M/)
-    expect(screen.getAllByRole('button', { name: /All checks passed/ })).toHaveLength(2)
+    expect(february.getByRole('button', { name: /8 in April, 4 in October/ })).toHaveTextContent(t('scenario.passed'))
     fireEvent.click(screen.getByRole('checkbox', { name: 'At least 8 in April' }))
     expect(screen.getByRole('status')).toHaveTextContent(/June hires cannot cover April/)
-    expect(screen.getAllByRole('button', { name: /All checks passed/ })).toHaveLength(1)
-    click(/8 in April, 4 in October/)
+    expect(march.getByRole('button', { name: /12 in June/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(february.getByRole('button', { name: /8 in April, 4 in October/ })).toBeVisible()
+    fireEvent.click(march.getByRole('button', { name: /8 in April, 4 in October/ }))
     expect(screen.getByRole('status')).toHaveTextContent(/saves ¥12M/)
     click('Start with this plan')
     expect(screen.getByRole('checkbox', { name: 'At least 8 in April' })).toBeChecked()
     expect(screen.getByText(/April hires 8 people/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Submit for review' })).toBeDisabled()
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0])
-    expect(screen.getByRole('button', { name: /8 in April, 4 in October/ })).toHaveAttribute(
+    const restored = within(screen.getByRole('group', { name: /Plans from this point · v3/ }))
+    expect(restored.getByRole('button', { name: /8 in April, 4 in October/ })).toHaveAttribute(
       'aria-pressed',
       'true',
     )

@@ -8,6 +8,7 @@ import {
   type Scenario,
   type ScenarioHistory,
   type ScenarioTarget,
+  type Summary,
 } from '../../lib/scenariosApi'
 import { RepositoryTabs } from '../RepositoryTabs'
 import { HiringExample } from './HiringExample'
@@ -47,8 +48,8 @@ export function RepositoryScenarios({
   const target = useMemo(() => ({ organization, repository, operatorId }), [organization, repository, operatorId])
   const api = useMemo(() => scenarioApi(target), [target])
   const [history, setHistory] = useState<ScenarioHistory>()
-  const [data, setData] = useState<RevisionData>()
-  const [timelineChoice, setTimelineChoice] = useState<{ id: string; origin: string }>()
+  const [data, setData] = useState<RevisionData & { visited: Summary[] }>()
+  const [timelineChoice, setTimelineChoice] = useState<string>()
   const [mode, setMode] = useState<Mode>({ type: 'view' })
   const [choice, setChoice] = useState<HiringChoice>({ plan: hiringPlans[0], early: false })
   const [error, setError] = useState('')
@@ -60,17 +61,15 @@ export function RepositoryScenarios({
   const [filter, setFilter] = useState('')
   const [recordName, setRecordName] = useState<string>()
   const requests = useRef<AbortController | undefined>(undefined)
+  const oldestLoaded = useRef<number | undefined>(undefined)
   const sidebar = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const id = revision ?? history?.items[0]?.id
   const current = data?.item.summary.id === id ? data : undefined
   // Keep the focused date/plan mounted during navigation inside this graph.
   // Details and actions only become available once the new revision is loaded.
-  const node = timelineChoice?.id === id ? timelineChoice : undefined
-  const timeline = current ?? (node ? data : undefined)
-  // An approved plan can be inspected as a branch or chosen as the next origin.
-  const asBranch = node && timeline?.parent?.summary.id === node.origin
-  const source = timeline?.item.summary.version && !asBranch ? timeline.item : timeline?.parent
+  const timeline = current ?? (timelineChoice && timelineChoice === id ? data : undefined)
+  const source = timeline?.item.summary.version ? timeline.item : timeline?.parent
 
   const load = useCallback(
     async (before?: number) => {
@@ -80,11 +79,21 @@ export function RepositoryScenarios({
       setLoading(true)
       setError('')
       try {
-        const page = await api.list({ before, dataId }, controller.signal)
-        if (!controller.signal.aborted)
-          setHistory((old) => (before && old ? { items: [...old.items, ...page.items], next: page.next } : page))
+        let page = await api.list({ before, dataId }, controller.signal)
+        // Submitting a proposal can push an earlier branch onto another page.
+        // On refresh, re-authorize and reload through the last visible row.
+        const through = before === undefined ? oldestLoaded.current : undefined
+        while (!controller.signal.aborted && through !== undefined && page.next && page.next > through) {
+          const older = await api.list({ before: page.next, dataId }, controller.signal)
+          if (older.next && older.next >= page.next) break
+          page = { items: [...page.items, ...older.items], next: older.next }
+        }
+        if (controller.signal.aborted) return
+        oldestLoaded.current = page.items.at(-1)?.sequenceId
+        setHistory((old) => (before && old ? { items: [...old.items, ...page.items], next: page.next } : page))
       } catch (err) {
         if (!controller.signal.aborted) {
+          oldestLoaded.current = undefined
           setError(errorMessage(err, t))
           setHistory(undefined)
           setData(undefined)
@@ -127,7 +136,18 @@ export function RepositoryScenarios({
     const controller = new AbortController()
     void fetchRevision(api, id, controller.signal)
       .then((value) => {
-        if (!controller.signal.aborted) setData(value)
+        if (controller.signal.aborted) return
+        setData((previous) => {
+          // Deep links and date lookups may reveal revisions beyond the
+          // loaded page. Keep their context when following another branch.
+          const { item, parent, head } = value
+          const keep = !dataId && previous?.item.summary.model === item.summary.model
+          const visited = new Map(keep ? previous.visited.map((row) => [row.id, row]) : [])
+          if (!dataId && head) visited.set(head.id, head)
+          if (parent) visited.set(parent.summary.id, parent.summary)
+          visited.set(item.summary.id, item.summary)
+          return { ...value, visited: [...visited.values()] }
+        })
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
@@ -136,16 +156,18 @@ export function RepositoryScenarios({
         }
       })
     return () => controller.abort()
-  }, [api, id, t, authorized])
+  }, [api, id, dataId, t, authorized])
 
-  const open = (key: string, origin?: string) => {
-    setTimelineChoice(origin ? { id: key, origin } : undefined)
+  const open = (key: string, inTimeline = false) => {
+    setTimelineChoice(inTimeline ? key : undefined)
     setMode({ type: 'view' })
     setError('')
     setLookup('')
     select(key)
-    panel.current?.scrollTo(0, 0)
-    panel.current?.scrollIntoView({ block: 'nearest' })
+    if (!inTimeline) {
+      panel.current?.scrollTo(0, 0)
+      panel.current?.scrollIntoView({ block: 'nearest' })
+    }
   }
   const edit = (next: Mode) => {
     setMode(next)
@@ -304,11 +326,10 @@ export function RepositoryScenarios({
           <div className="mx-auto max-w-4xl space-y-5 pb-12">
             {mode.type === 'view' && timeline && source && (
               <RevisionTimeline
-                data={timeline}
+                item={timeline.item}
                 source={source}
-                history={items}
-                filtered={!!dataId}
-                select={open}
+                history={[...items, ...timeline.visited]}
+                select={(key) => open(key, true)}
                 tryPlan={
                   current
                     ? () => branch(source, current.item.summary.kind === 'plan' ? current.item : undefined)

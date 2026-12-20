@@ -4,35 +4,47 @@ import { expect, test } from './test-fixtures'
 
 test.use({ locale: 'ja-JP' })
 
-// Compare the rendered curve endpoints and controls in the same coordinate
-// space. At phone widths one curve feeds the shared rail beside the cards.
-async function expectConnectedBranches(timeline: Locator, stacked: boolean) {
-  const { cards, gaps } = await timeline.evaluate((root, vertical) => {
-    const point = root.querySelector('.scenario-point[aria-pressed="true"] i')!.getBoundingClientRect()
-    const cards = root.querySelectorAll('.scenario-outcome')
-    const paths = Array.from(root.querySelectorAll<SVGPathElement>('.scenario-fork > svg > path'))
-      .filter((path) => path.ownerSVGElement!.getBoundingClientRect().height > 0)
-    const gaps = paths.map((path, i) => {
-      const matrix = path.getScreenCTM()!
-      const start = path.getPointAtLength(0).matrixTransform(matrix)
-      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
-      const card = cards[i].getBoundingClientRect()
-      const targetX = vertical
-        ? cards[i].querySelector('.scenario-join')!.getBoundingClientRect().left
-        : card.left + card.width / 2
-      return {
-        origin: Math.hypot(start.x - point.left - point.width / 2, start.y - point.top - point.height / 2),
-        target: Math.hypot(end.x - targetX, end.y - card.top),
+// Verify the path and each branch at their rendered positions, including
+// offscreen points in the phone layout and cards with wrapped labels.
+async function expectConnectedBranches(timeline: Locator, vertical: boolean) {
+  const { offsets, plans, stages } = await timeline.evaluate((root, stacked) => {
+    const stages = Array.from(root.querySelectorAll('.decision-stage'))
+    const offsets: number[] = []
+    const centre = (stage: Element) => {
+      const dot = stage.querySelector('.decision-dot')!.getBoundingClientRect()
+      return { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 }
+    }
+    for (const [index, stage] of stages.entries()) {
+      const start = centre(stage)
+      const next = stages[index + 1]
+      if (next) {
+        const path = stage.querySelector('.decision-route:not([data-gap])')!.getBoundingClientRect()
+        const end = centre(next)
+        if (stacked) {
+          offsets.push(path.left + path.width / 2 - start.x, path.top - start.y, path.bottom - end.y, start.x - end.x)
+        } else {
+          offsets.push(path.top + path.height / 2 - start.y, path.left - start.x, path.right - end.x, start.y - end.y)
+        }
       }
-    })
-    return { cards: cards.length, gaps }
-  }, stacked)
-  expect(gaps).toHaveLength(stacked ? 1 : cards)
-  for (const gap of gaps) {
-    expect(gap.origin).toBeLessThan(2)
-    expect(gap.target).toBeLessThan(2)
-  }
+      for (const plan of stage.querySelectorAll('.decision-plan')) {
+        const card = plan.getBoundingClientRect()
+        const join = plan.querySelector('.decision-join')!.getBoundingClientRect()
+        offsets.push(join.right - card.left, join.bottom - 1 - card.top - card.height / 2)
+        const point = stage.querySelector('.decision-point')!
+        const rail = getComputedStyle(point, '::after')
+        offsets.push(point.getBoundingClientRect().left + parseFloat(rail.left) + parseFloat(rail.width) - join.left - 2)
+      }
+    }
+    return { offsets, plans: root.querySelectorAll('.decision-plan').length, stages: stages.length }
+  }, vertical)
+  expect(stages).toBeGreaterThan(1)
+  expect(plans).toBeGreaterThan(1)
+  expect(Math.max(...offsets.map(Math.abs))).toBeLessThan(2)
+  expect(await timeline.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(4)
 }
+
+const plansFrom = (timeline: Locator, version: number) =>
+  timeline.getByRole('group', { name: `この時点からの案 · v${version}`, exact: true })
 
 for (const width of [390, 1440]) {
   test(`try hiring plans without writing to a repository at ${width}px`, async ({ page }, info) => {
@@ -48,14 +60,14 @@ for (const width of [390, 1440]) {
     await expect(example).toBeVisible()
     const result = example.getByRole('status')
     await expect(result).toContainText('予算を1,200万円超えます')
-    await example.getByRole('button', { name: /6月に12人/ }).click()
+    await example.getByRole('button', { name: /v2 · 6月に12人 · 採用/ }).click()
     await expect(result).toContainText('すべての条件を満たす')
     await example.getByRole('checkbox', { name: '4月に最低8人' }).check()
     await expect(result).toContainText('4月に人が足りません')
-    await example.getByRole('button', { name: /4月に8人、10月に4人/ }).click()
+    await plansFrom(example, 3).getByRole('button', { name: /4月に8人、10月に4人/ }).click()
     await expect(result).toContainText('すべての条件を満たす')
     await expect(result).toContainText('1,200万円')
-    await expect(example.getByRole('button', { name: /4月に8人、10月に4人/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(plansFrom(example, 3).getByRole('button', { name: /4月に8人、10月に4人/ })).toHaveAttribute('aria-pressed', 'true')
     await page.screenshot({ path: info.outputPath('hiring.png'), animations: 'disabled' })
     await example.getByRole('button', { name: 'この案をもとに設定する' }).click()
     await expect(page.getByRole('checkbox', { name: '4月に最低8人' })).toBeChecked()
@@ -90,35 +102,61 @@ test.describe('public hiring example', () => {
       const months = example.getByRole('listitem')
       await expect(months).toHaveCount(12)
       await expect(example.getByRole('button', { name: 'この案をもとに設定する' })).toHaveCount(0)
-      await example.getByRole('button', { name: /6月に12人/ }).click()
+      await example.getByRole('button', { name: /v2 · 6月に12人 · 採用/ }).click()
       await expect(months.nth(0)).toHaveText('4月0')
       await expect(months.nth(1)).toHaveText('5月0')
       await expect(months.nth(2)).toHaveText('6月12')
       const february = example.getByRole('button', { name: /2月1日/ })
       const march = example.getByRole('button', { name: /3月1日/ })
       const condition = example.getByRole('checkbox', { name: '4月に最低8人' })
-      await expect(february).toHaveAttribute('aria-pressed', 'true')
+      const adopted = example.getByRole('button', { name: /v2 · 6月に12人 · 採用/ })
+      const earlier = plansFrom(example, 1).getByRole('button', { name: /4月に8人、10月に4人/ })
+      await expect(adopted).toHaveAttribute('aria-pressed', 'true')
+      await expect(earlier).toContainText('見送り')
+      const timeline = example.getByRole('region', { name: '時間軸と分岐' })
+      await expectConnectedBranches(timeline, width === 390)
       await march.press('Enter')
       await expect(march).toHaveAttribute('aria-pressed', 'true')
       await expect(condition).toBeChecked()
-      await expect(example.getByRole('button', { name: /6月に12人/ })).toHaveAttribute('aria-pressed', 'true')
+      await expect(plansFrom(example, 3).getByRole('button', { name: /6月に12人/ })).toHaveAttribute('aria-pressed', 'true')
       await expect(example.getByRole('status')).toContainText('4月に人が足りません')
+      const adopt = example.getByRole('button', { name: 'この案を採用' })
+      await expect(adopt).toBeDisabled()
       await page.screenshot({ path: info.outputPath('june.png'), animations: 'disabled' })
       await february.click()
       await expect(condition).not.toBeChecked()
       await expect(example.getByRole('status')).toContainText('すべての条件を満たす')
       await condition.check()
       await expect(march).toHaveAttribute('aria-pressed', 'true')
-      await example.getByRole('button', { name: /4月に8人、10月に4人/ }).click()
+      await plansFrom(example, 3).getByRole('button', { name: /4月に8人、10月に4人/ }).click()
       await expect(example.getByRole('status')).toContainText('すべての条件を満たす')
       await expect(months.nth(0)).toHaveText('4月8')
       await expect(months.nth(5)).toHaveText('9月8')
       await expect(months.nth(6)).toHaveText('10月12')
       await expect(months.last()).toHaveText('3月12')
       await page.screenshot({ path: info.outputPath('split.png'), animations: 'disabled' })
+      await adopt.click()
+      const chosen = example.getByRole('button', { name: /v4 · 4月に8人、10月に4人 · 採用/ })
+      await expect(chosen).toHaveAttribute('aria-pressed', 'true')
+      await expect(chosen).toBeFocused()
+      await expect(earlier).toContainText('見送り')
+      await expect(adopted).toBeVisible()
+      await expect(plansFrom(example, 3)).not.toContainText('4月に8人、10月に4人')
+      await expect(plansFrom(example, 4).getByRole('button')).toHaveCount(2)
+      await expectConnectedBranches(timeline, width === 390)
+      await page.screenshot({ path: info.outputPath('adopted.png'), animations: 'disabled' })
+      await plansFrom(example, 4).getByRole('button', { name: /4月に9人、10月に3人/ }).click()
+      await expect(example.getByRole('status')).toContainText('予算を300万円超えます')
+      await expect(months.first()).toHaveText('4月9')
+      await earlier.click()
+      await expect(february).toHaveAttribute('aria-pressed', 'true')
+      await expect(chosen).toHaveAttribute('aria-pressed', 'false')
+      await expect(plansFrom(example, 4)).toContainText('1人不足')
       await page.getByRole('button', { name: 'リセット' }).click()
       await expect(example.getByRole('checkbox')).not.toBeChecked()
-      await expect(example.getByRole('status')).toContainText('予算を1,200万円超えます')
+      await expect(chosen).toHaveCount(0)
+      await expect(adopted).toHaveAttribute('aria-pressed', 'true')
+      await expect(example.getByRole('status')).toContainText('すべての条件を満たす')
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       expect(calls).toEqual([])
     })
@@ -126,15 +164,15 @@ test.describe('public hiring example', () => {
 })
 
 function voyage(id: string, title: string, base: number, boats: number, version: number | null = null): Scenario {
-  const minimum = (version ?? base) === 1 ? 2 : 3
+  const minimum = 3
   const passed = boats >= minimum
-  const effectiveOn = version === 1 ? '2026-07-03' : version === 2 ? '2026-07-06' : '2026-07-18'
+  const effectiveOn = ['2026-07-18', '2026-07-03', '2026-07-06', '2026-07-09'][version ?? 0]
   const values = { boats: String(boats) }
   return {
     summary: {
       id: `trip-${id}`,
       sequenceId: Number(id),
-      kind: version ? 'policy' : 'plan',
+      kind: version === 1 ? 'policy' : 'plan',
       model: 'stargazing',
       title,
       base,
@@ -166,13 +204,19 @@ function voyage(id: string, title: string, base: number, boats: number, version:
 for (const width of [390, 1440]) {
   test(`follows saved plans from their effective revision at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 960 })
+    const rejected = voyage('2', '定期船の2便で運航', 1, 2)
+    rejected.summary.reviewedAt = '2026-07-05T03:00:00Z'
+    rejected.summary.reviewedBy = 'umi'
+    rejected.summary.reviewNote = '60人分の座席が足りません。'
     const rows = [
-      voyage('6', '夕方に1便を追加', 2, 3),
-      voyage('5', '当初の2便で運航', 2, 2),
-      voyage('4', '昼と夕方に1便ずつ追加', 2, 4),
-      voyage('3', '参加者が60人に増加', 1, 2, 2),
-      voyage('2', '定期便を2便確保', 1, 2),
-      voyage('1', '参加者40人で計画', 0, 2, 1),
+      voyage('8', '朝の臨時便を追加', 3, 5),
+      voyage('7', '予備便を取りやめる', 3, 3),
+      voyage('6', '予備の1便を確保', 2, 4, 3),
+      voyage('5', '3便のまま運航', 2, 3),
+      voyage('4', '夕方に1便を追加', 1, 3, 2),
+      voyage('3', '昼に1便を追加', 1, 3),
+      rejected,
+      voyage('1', '60人で観測会を計画', 0, 2, 1),
     ]
     const writes: string[] = []
     const simulations: number[] = []
@@ -187,37 +231,46 @@ for (const width of [390, 1440]) {
       if (request.method() !== 'GET') writes.push(pathname)
       const detail = rows.find((row) => pathname.endsWith('/' + row.summary.id))
       if (detail) return route.fulfill({ json: detail })
-      const version = searchParams.has('latest') ? 2 : Number(searchParams.get('version'))
+      const version = searchParams.has('latest') ? 3 : Number(searchParams.get('version'))
       const items = rows.map((row) => row.summary).filter((row) => !version || row.version === version)
       await route.fulfill({ json: { items, next: null } })
     })
     await page.goto('/quantum-box/photon-core/scenarios')
     const timeline = page.getByRole('region', { name: '時間軸と分岐' })
-    const plans = timeline.getByRole('group', { name: 'この時点からの案' })
-    const old = timeline.getByRole('button', { name: /参加者40人で計画/ })
-    const latest = timeline.getByRole('button', { name: /参加者が60人に増加/ })
+    const old = timeline.getByRole('button', { name: /v1 · 60人で観測会を計画/ })
+    const middle = timeline.getByRole('button', { name: /v2 · 夕方に1便を追加 · 採用/ })
+    const latest = timeline.getByRole('button', { name: /v3 · 予備の1便を確保 · 採用/ })
+    const branch = page.getByRole('button', { name: '別案を試す' })
+    const original = plansFrom(timeline, 1).getByRole('button', { name: /定期船の2便で運航/ })
+    const future = plansFrom(timeline, 3).getByRole('button', { name: /朝の臨時便を追加/ })
     await expect(latest).toHaveAttribute('aria-pressed', 'true')
-    await expect(plans.getByRole('button')).toHaveCount(4)
-    await expect(plans.getByRole('button', { name: /夕方に1便を追加/ })).toHaveAttribute('aria-pressed', 'true')
-    await expect(plans).not.toContainText('定期便を2便確保')
+    await expect(original).toContainText('却下済み')
+    await expect(plansFrom(timeline, 1).getByRole('button', { name: /昼に1便を追加/ })).toContainText('承認待ち')
+    await expect(plansFrom(timeline, 2)).toContainText('3便のまま運航')
+    await expect(timeline.getByText('夕方に1便を追加')).toHaveCount(1)
+    await expect(timeline.getByText('予備の1便を確保')).toHaveCount(1)
+    await expect(future).toHaveAttribute('aria-pressed', 'true')
     await expectConnectedBranches(timeline, width === 390)
-    expect(await timeline.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(4)
     await page.screenshot({ path: info.outputPath('timeline.png'), animations: 'disabled' })
-    const original = plans.getByRole('button', { name: /当初の2便で運航/ })
     await original.press('Enter')
-    await expect(page.getByRole('heading', { name: '当初の2便で運航' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '定期船の2便で運航' })).toBeVisible()
     await expect(original).toBeFocused()
-    await expect(latest).toHaveAttribute('aria-pressed', 'true')
-    await expect(page).toHaveURL(/revision=trip-5/)
+    await expect(old).toHaveAttribute('aria-pressed', 'true')
+    await expect(page).toHaveURL(/revision=trip-2/)
+    await expect(future).toHaveAttribute('aria-pressed', 'false')
+    await expect(middle).toBeVisible()
+    await expect(latest).toBeVisible()
+    await expectConnectedBranches(timeline, width === 390)
+    await page.screenshot({ path: info.outputPath('earlier.png'), animations: 'disabled' })
+    await middle.press('Space')
+    await expect(middle).toHaveAttribute('aria-pressed', 'true')
+    await expect(middle).toBeFocused()
+    await expect(original).toBeVisible()
+    await expect(future).toBeVisible()
     await old.press('Space')
     await expect(old).toHaveAttribute('aria-pressed', 'true')
     await expect(old).toBeFocused()
-    await expect(plans.getByRole('button')).toHaveCount(2)
-    await expect(plans).toContainText('定期便を2便確保')
-    await expect(plans).not.toContainText('当初の2便で運航')
-    await expectConnectedBranches(timeline, width === 390)
-    await page.screenshot({ path: info.outputPath('earlier.png'), animations: 'disabled' })
-    await plans.getByRole('button', { name: '別案を試す' }).click()
+    await branch.click()
     await expect(page.getByRole('alert')).toContainText('新しい版があります')
     await page.getByLabel('理由', { exact: true }).fill('過去の条件で試算')
     await expect.poll(() => simulations).toContain(1)
@@ -225,10 +278,10 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'キャンセル' }).first().click()
     await latest.click()
     await expect(latest).toHaveAttribute('aria-pressed', 'true')
-    await plans.getByRole('button', { name: '別案を試す' }).click()
-    await page.getByLabel('船の便数 · 便').fill('3')
+    await branch.click()
+    await page.getByLabel('船の便数 · 便').fill('5')
     await page.getByLabel('理由', { exact: true }).fill('60人分の座席を確保')
-    await expect.poll(() => simulations).toContain(2)
+    await expect.poll(() => simulations).toContain(3)
     await expect(page.getByRole('button', { name: '承認を依頼' })).toBeEnabled()
     expect(writes).toEqual([])
   })

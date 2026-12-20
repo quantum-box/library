@@ -45,7 +45,17 @@ export const hiringPlans = [
   { labelKey: 'scenario.planD', values: { apr: '8', jun: '0', oct: '4' } },
 ] as const
 
-export type HiringChoice = { plan: (typeof hiringPlans)[number]; early: boolean }
+// Additional what-ifs shown only after adopting the split plan in the public example.
+export const hiringFollowUps = [
+  { labelKey: 'scenario.planE', values: { apr: '9', jun: '0', oct: '3' } },
+  { labelKey: 'scenario.planF', values: { apr: '8', jun: '0', oct: '3' } },
+] as const
+
+export type HiringChoice = {
+  plan: (typeof hiringPlans | typeof hiringFollowUps)[number]
+  early: boolean
+  atRule?: boolean
+}
 export const hiringTerms = { salary: 500_000, budget: 60_000_000, target: 12, minimumApril: 8 }
 
 export function aprilMinimum(t: I18nContextValue['t']): Constraint {
