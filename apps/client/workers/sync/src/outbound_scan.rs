@@ -24,6 +24,27 @@ struct AccessToken {
     expires_in: u64,
 }
 
+// Cloudflare documents signing failures and invalid binding metadata
+// separately. Pass only our own static labels to the scheduler's log.
+fn issuance_error(error: JsValue) -> &'static str {
+    let message = js_sys::Reflect::get(&error, &"message".into())
+        .ok()
+        .and_then(|s| s.as_string())
+        .or_else(|| error.as_string())
+        .unwrap_or_default();
+    if message.starts_with("authorization_error") {
+        "Worker OIDC metadata rejected"
+    } else if message.starts_with("Internal error") {
+        "Worker OIDC signing failed"
+    } else if message.contains("not supported")
+        || message.contains("unsupported")
+    {
+        "Worker OIDC context unsupported"
+    } else {
+        "Worker OIDC issuance rejected"
+    }
+}
+
 // workers-rs 0.8 predates the native getToken() binding. Preserve the
 // receiver and never propagate JS exceptions containing upstream data.
 async fn subject_token(env: &Env) -> Result<String> {
@@ -45,7 +66,7 @@ async fn subject_token(env: &Env) -> Result<String> {
     // from a different realm fails the binding code's instanceof check.
     JsFuture::from(js_sys::Promise::resolve(&result))
         .await
-        .map_err(|_| "Worker OIDC issuance rejected")?
+        .map_err(issuance_error)?
         .as_string()
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "Worker OIDC response invalid".into())

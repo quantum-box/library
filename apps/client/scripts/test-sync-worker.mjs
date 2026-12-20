@@ -235,6 +235,7 @@ test('preview tolerates delayed cron registration and stops requesting assertion
 test('an unavailable identity or denied exchange never falls back to an old scanner secret', async (t) => {
   for (const [overrides, exchangeStatus] of [
     [{ TEST_OIDC: '' }], [{ TEST_OIDC: 'throw' }], [{ TEST_OIDC: 'fail' }], [{ TEST_OIDC: 'empty' }], [{ TEST_OIDC: 'object' }],
+    [{ TEST_OIDC: 'metadata' }], [{ TEST_OIDC: 'signing' }], [{ TEST_OIDC: 'unsupported' }],
     [{ PHOTON_LIVE_API_BASE_URL: 'https://preview.example.test' }], [{}, 403],
   ]) {
     const test = await scenario(t, { exchangeStatus, bindings: {

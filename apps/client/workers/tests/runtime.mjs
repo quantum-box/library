@@ -15,6 +15,9 @@ export default class TestWorker extends SyncWorker {
       getToken() {
         if (this !== binding || env.TEST_OIDC === 'throw') throw new Error('test binding error')
         if (env.TEST_OIDC === 'fail') return Promise.reject(new Error('test rejection'))
+        if (env.TEST_OIDC === 'metadata') return Promise.reject(new Error('authorization_error: test detail'))
+        if (env.TEST_OIDC === 'signing') return Promise.reject(new Error('Internal error (reference: test detail)'))
+        if (env.TEST_OIDC === 'unsupported') return Promise.reject(new Error('not supported: test detail'))
         if (env.TEST_OIDC === 'empty') return Promise.resolve(' ')
         if (env.TEST_OIDC === 'object') return Promise.resolve({ value: 'not a JWT' })
         const token = 'single-use-subject-' + (++issued)
