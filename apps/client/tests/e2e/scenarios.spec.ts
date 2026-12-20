@@ -1,7 +1,38 @@
+import type { Locator } from '@playwright/test'
 import type { Scenario } from '../../src/lib/scenariosApi'
 import { expect, test } from './test-fixtures'
 
 test.use({ locale: 'ja-JP' })
+
+// Compare the rendered curve endpoints and controls in the same coordinate
+// space. At phone widths one curve feeds the shared rail beside the cards.
+async function expectConnectedBranches(timeline: Locator, stacked: boolean) {
+  const { cards, gaps } = await timeline.evaluate((root, vertical) => {
+    const point = root.querySelector('.scenario-point[aria-pressed="true"] i')!.getBoundingClientRect()
+    const cards = root.querySelectorAll('.scenario-outcome')
+    const paths = Array.from(root.querySelectorAll<SVGPathElement>('.scenario-fork > svg > path'))
+      .filter((path) => path.ownerSVGElement!.getBoundingClientRect().height > 0)
+    const gaps = paths.map((path, i) => {
+      const matrix = path.getScreenCTM()!
+      const start = path.getPointAtLength(0).matrixTransform(matrix)
+      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
+      const card = cards[i].getBoundingClientRect()
+      const targetX = vertical
+        ? cards[i].querySelector('.scenario-join')!.getBoundingClientRect().left
+        : card.left + card.width / 2
+      return {
+        origin: Math.hypot(start.x - point.left - point.width / 2, start.y - point.top - point.height / 2),
+        target: Math.hypot(end.x - targetX, end.y - card.top),
+      }
+    })
+    return { cards: cards.length, gaps }
+  }, stacked)
+  expect(gaps).toHaveLength(stacked ? 1 : cards)
+  for (const gap of gaps) {
+    expect(gap.origin).toBeLessThan(2)
+    expect(gap.target).toBeLessThan(2)
+  }
+}
 
 for (const width of [390, 1440]) {
   test(`try hiring plans without writing to a repository at ${width}px`, async ({ page }, info) => {
@@ -169,6 +200,7 @@ for (const width of [390, 1440]) {
     await expect(plans.getByRole('button')).toHaveCount(4)
     await expect(plans.getByRole('button', { name: /夕方に1便を追加/ })).toHaveAttribute('aria-pressed', 'true')
     await expect(plans).not.toContainText('定期便を2便確保')
+    await expectConnectedBranches(timeline, width === 390)
     expect(await timeline.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(4)
     await page.screenshot({ path: info.outputPath('timeline.png'), animations: 'disabled' })
     const original = plans.getByRole('button', { name: /当初の2便で運航/ })
@@ -183,6 +215,7 @@ for (const width of [390, 1440]) {
     await expect(plans.getByRole('button')).toHaveCount(2)
     await expect(plans).toContainText('定期便を2便確保')
     await expect(plans).not.toContainText('当初の2便で運航')
+    await expectConnectedBranches(timeline, width === 390)
     await page.screenshot({ path: info.outputPath('earlier.png'), animations: 'disabled' })
     await plans.getByRole('button', { name: '別案を試す' }).click()
     await expect(page.getByRole('alert')).toContainText('新しい版があります')
