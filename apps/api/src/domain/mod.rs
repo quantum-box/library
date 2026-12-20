@@ -4,6 +4,7 @@ pub mod ingredient_catalog;
 mod organization;
 pub mod policy;
 pub mod repo;
+pub mod repository_view;
 pub mod rich_text_template;
 mod role;
 pub mod share_link;

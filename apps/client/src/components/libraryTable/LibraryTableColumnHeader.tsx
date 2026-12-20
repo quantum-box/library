@@ -24,6 +24,7 @@ interface ColumnHeaderProps {
   columnId: string
   label: string
   width: number
+  pinnedLeft?: string
   sorted: ColumnSortState
   canSort: boolean
   onSort: (direction: 'asc' | 'desc' | null) => void
@@ -48,6 +49,7 @@ export function LibraryTableColumnHeader({
   columnId,
   label,
   width,
+  pinnedLeft,
   sorted,
   canSort,
   onSort,
@@ -101,11 +103,12 @@ export function LibraryTableColumnHeader({
       ref={property ? sortable.setNodeRef : undefined}
       data-testid={`library-table-header-${columnId}`}
       data-dragging={property && sortable.isDragging ? 'true' : undefined}
-      className={`group/th relative border-b border-border bg-background px-3 py-2 text-left text-xs font-medium text-muted-foreground select-none ${
+      className={`group/th ${pinnedLeft ? 'sticky z-10 shadow-[1px_0_var(--color-border)]' : 'relative'} border-b border-border bg-surface px-3 py-2 text-left text-xs font-medium text-muted-foreground select-none ${
         property && sortable.isDragging ? 'z-20 opacity-60' : ''
       }`}
       style={{
         width,
+        left: pinnedLeft,
         ...(property
           ? { transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }
           : {}),

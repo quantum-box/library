@@ -272,6 +272,7 @@ function resetState() {
   liveDecisions = new Map()
   state = {
     repository: clone(repositoryTemplate),
+    repositoryViews: {},
     relationRepository: clone(relationRepositoryTemplate),
     externalRepositories: [],
     properties: clone(propertyTemplates),
@@ -554,7 +555,12 @@ function updateProperty(id, input = {}) {
   return clone(property)
 }
 
-function graphqlResponse(query, variables) {
+function graphqlResponse(query, variables, authorization) {
+  // The client reconciles its active account with "me" on each page load.
+  // Match the two identities already used for Live sessions.
+  const me = authorization === 'Bearer dev:ren'
+    ? { id: 'library-e2e-ren', email: 'ren@local.test' }
+    : { id: 'library-e2e-user', email: 'library-e2e@local.test' }
   if (query.includes('LibraryClientCanDeleteData')) {
     return { canDeleteData: true }
   }
@@ -562,8 +568,7 @@ function graphqlResponse(query, variables) {
   if (query.includes('LibraryClientMeOrganizations')) {
     return {
       me: {
-        id: 'library-e2e-user',
-        email: 'library-e2e@local.test',
+        ...me,
         tenantIdList: ['org-1'],
         organizations: [
           {
@@ -586,13 +591,7 @@ function graphqlResponse(query, variables) {
   }
 
   if (query.includes('LibraryClientMeTenantList')) {
-    return {
-      me: {
-        id: 'library-e2e-user',
-        email: 'library-e2e@local.test',
-        tenantIdList: ['org-1'],
-      },
-    }
+    return { me: { ...me, tenantIdList: ['org-1'] } }
   }
 
   if (query.includes('LibraryClientCreateRepository')) {
@@ -944,7 +943,7 @@ const server = createServer(async (request, response) => {
         sendJson(response, 200, { data: null, errors: [{ message: 'Forbidden: Upstream authorization rejected', extensions: { code: 'FORBIDDEN' } }] })
         return
       }
-      const data = graphqlResponse(query, variables)
+      const data = graphqlResponse(query, variables, request.headers.authorization)
       if (data === null) {
         sendJson(response, 400, { errors: [{ message: 'Unsupported E2E GraphQL operation' }] })
         return
@@ -1075,6 +1074,35 @@ const server = createServer(async (request, response) => {
       if (!readable) {
         sendJson(response, 404, { error: 'Repository not found' })
         return
+      }
+
+      if (suffix === 'views' || suffix.startsWith('views/')) {
+        const token = request.headers.authorization
+        if (!['Bearer dev:local', 'Bearer dev:ren', 'Bearer dev:editor'].includes(token)) {
+          return sendJson(response, 403, { message: 'Members only' })
+        }
+        const canEdit = token !== 'Bearer dev:ren'
+        const items = state.repositoryViews[readable.repository.id] ??= []
+        if (request.method === 'GET' && suffix === 'views') return sendJson(response, 200, { canEdit, items })
+        if (!canEdit) return sendJson(response, 403, { message: 'Editors only' })
+        if (request.method === 'POST' && suffix === 'views') {
+          const item = { id: randomUUID(), revision: 1, definition: await readJson(request) }
+          items.push(item)
+          return sendJson(response, 200, item)
+        }
+        const index = items.findIndex((item) => item.id === suffix.slice('views/'.length))
+        if (index === -1 || items[index].revision !== Number(url.searchParams.get('revision'))) {
+          return sendJson(response, 409, { message: 'View changed' })
+        }
+        if (request.method === 'DELETE') {
+          items.splice(index, 1)
+          return sendJson(response, 200, true)
+        }
+        if (request.method === 'PUT') {
+          items[index].definition = await readJson(request)
+          items[index].revision += 1
+          return sendJson(response, 200, items[index])
+        }
       }
 
       if (request.method === 'GET' && suffix === '') {

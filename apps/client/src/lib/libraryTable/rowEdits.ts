@@ -73,6 +73,11 @@ export class RowEdits {
   private rows = new Map<string, Entry>()
   private listeners = new Set<() => void>()
   private commits = new Set<(saved: Item, previous: Item) => void>()
+  // The table can wrap a row with tree metadata but keeps its propertyData.
+  // A fetch creates a different array, so a refresh cannot pass as our write.
+  private acknowledgements = new WeakMap<Item['propertyData'], {
+    from: string; to: string; fields: Set<string>
+  }>()
 
   snapshot = (): ReadonlyMap<string, Entry> => this.rows
 
@@ -84,6 +89,16 @@ export class RowEdits {
   onCommit(listener: (saved: Item, previous: Item) => void) {
     this.commits.add(listener)
     return () => { this.commits.delete(listener) }
+  }
+
+  /** A second cell may open before our first save is acknowledged. Use the
+   * confirmed version only when that exact save left the second cell alone. */
+  canCommit(previous: Item, next: Item, baseVersion = previous.recordVersion) {
+    if (baseVersion === previous.recordVersion) return true
+    const own = this.acknowledgements.get(previous.propertyData)
+    if (!own || own.from !== baseVersion || own.to !== previous.recordVersion) return false
+    const patch = changes(previous, next)
+    return patch.name === undefined && patch.propertyData.every(({ propertyId }) => !own.fields.has(propertyId))
   }
 
   private publish(id: string, entry?: Entry) {
@@ -210,7 +225,14 @@ export class RowEdits {
       return
     }
     const current = this.rows.get(id)!
-    this.commit(savedRow(entry.confirmed, sent, result), current)
+    const saved = savedRow(entry.confirmed, sent, result)
+    if (entry.confirmed.recordVersion && saved.recordVersion) {
+      this.acknowledgements.set(saved.propertyData, {
+        from: entry.confirmed.recordVersion, to: saved.recordVersion,
+        fields: new Set(changes(entry.confirmed, saved).propertyData.map(({ propertyId }) => propertyId)),
+      })
+    }
+    this.commit(saved, current)
   }
 
   private commit(confirmed: Item, current: Entry) {

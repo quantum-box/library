@@ -18,6 +18,26 @@ const row: LibraryDataItem = {
 }
 
 describe('optimistic repository edits', () => {
+  it('allows only untouched cells to follow the exact local save that advanced the row', async () => {
+    const edits = new RowEdits()
+    const before = { ...row, recordVersion: '41' }
+    const commit = vi.fn()
+    edits.onCommit(commit)
+    edits.edit(before, mergeLibraryDataProperty(before, 'tags', { string: 'Launch' }), async () => ({
+      id: row.id, name: row.name, recordVersion: '42',
+      propertyData: [{ propertyId: 'cycle', value: { string: 'Spring' } }],
+    }))
+    await edits.whenSettled(row.id)
+    const saved: LibraryDataItem = commit.mock.calls[0][0]
+    const next = mergeLibraryDataProperty(saved, 'due', { date: '2027-01-06' })
+    expect(edits.canCommit(saved, next, '41')).toBe(true)
+    expect(edits.canCommit(saved, next, '40')).toBe(false)
+    expect(edits.canCommit({ ...saved, propertyData: [...saved.propertyData] }, next, '41')).toBe(false)
+    expect(edits.canCommit({ ...saved, recordVersion: '43' }, next, '41')).toBe(false)
+    expect(edits.canCommit(saved, mergeLibraryDataProperty(saved, 'tags', { string: 'Other' }), '41')).toBe(false)
+    expect(edits.canCommit(saved, mergeLibraryDataProperty(saved, 'cycle', { string: 'Summer' }), '41')).toBe(false)
+  })
+
   it('opens on the edited title and keeps a complete body from the cache', async () => {
     const edits = new RowEdits()
     const write = deferred()
