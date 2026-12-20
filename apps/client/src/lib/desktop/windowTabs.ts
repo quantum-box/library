@@ -72,6 +72,7 @@ export function listenWindowTabsChanged(onChange: () => void) {
 
 const STATIC_TITLE_KEYS: Record<string, MessageKey> = {
   home: 'sidebar.nav.home',
+  scenarios: 'scenario.title',
   local: 'local.title',
   repositories: 'sidebar.repositories.heading',
   databases: 'repository.tab.data',
@@ -82,6 +83,7 @@ const STATIC_TITLE_KEYS: Record<string, MessageKey> = {
 
 const REPOSITORY_SECTION_TITLE_KEYS: Record<string, MessageKey> = {
   data: 'repository.tab.data',
+  scenarios: 'scenario.title',
   settings: 'common.settings',
   api: 'apiKeys.cardTitle',
 }

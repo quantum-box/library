@@ -11,6 +11,7 @@ use tachyon_sdk::auth::AuthApp;
 
 #[derive(Clone)]
 pub struct LibraryApp {
+    pub(crate) scenarios: crate::scenarios::Store,
     pub view_org: Arc<dyn usecase::ViewOrganizationInputPort>,
     /// The organization alone, without its repositories. Request-path
     /// lookups that only need the organization's id use this instead of
@@ -181,6 +182,10 @@ impl LibraryApp {
         // auth trait object (SdkAuthApp implements AuthApp)
         let auth_app: Arc<dyn AuthApp> = sdk.clone();
         let platform_sdk = sdk.clone();
+        let scenarios = crate::scenarios::Store::new(
+            library_db.pool(),
+            database_app.clone(),
+        );
 
         // SDK-backed repositories
         let user_policy_mapping_repo =
@@ -714,6 +719,7 @@ impl LibraryApp {
             );
 
         Self {
+            scenarios,
             view_org,
             get_organization_by_username,
             update_organization,

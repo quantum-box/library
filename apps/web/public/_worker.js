@@ -1,13 +1,23 @@
 const publicHost = 'planet-library.txcloud.app'
-const indexablePaths = new Set([
+const chapters = ['connections', 'history', 'scenarios', 'ai']
+const landingPaths = new Set([
   '/',
   '/en/',
+  ...['pricing', 'use-cases', ...chapters].flatMap(page => [`/${page}/`, `/en/${page}/`]),
+])
+const indexablePaths = new Set([
+  ...landingPaths,
   '/sitemap.xml',
   '/llms.txt',
   '/favicon.ico',
   '/brand/planet-library-logo-512.png',
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
+  ...['table', 'page', 'board', 'plan'].flatMap(view => [
+    `/brand/product/${view}-ja.jpg`,
+    `/brand/product/${view}-en.jpg`,
+  ]),
+  ...chapters.flatMap(page => [`/brand/hoshimi/${page}-ja.jpg`, `/brand/hoshimi/${page}-en.jpg`]),
 ])
 const standaloneAppRoutes = new Set([
   '/sign_in',
@@ -41,9 +51,12 @@ export default {
     }
 
     const legacyLanguage = url.searchParams.get('lang')
-    if (path === '/en' || (path === '/' && (legacyLanguage === 'ja' || legacyLanguage === 'en'))) {
-      url.pathname = path === '/en' || legacyLanguage === 'en' ? '/en/' : '/'
-      url.searchParams.delete('lang')
+    const canonical = path.endsWith('/') ? path : path + '/'
+    const languageSwitch = legacyLanguage === 'ja' || legacyLanguage === 'en'
+    if (landingPaths.has(canonical) && (canonical !== path || languageSwitch)) {
+      const suffix = canonical.replace(/^\/en\//, '/')
+      url.pathname = languageSwitch ? (legacyLanguage === 'en' ? '/en' : '') + suffix : canonical
+      if (languageSwitch) url.searchParams.delete('lang')
       // Keep the redirect on the original host when a proxy fronts this deployment.
       return new Response(null, {
         status: 308,

@@ -19,7 +19,7 @@ const server = await createServer({
 })
 
 try {
-  const { landingLanguages, landingOrigin, landingPages, renderLanding, renderLlmsTxt, renderSitemap } =
+  const { landingLanguages, landingOrigin, pageNames, pageInfo, renderLanding, renderLlmsTxt, renderSitemap } =
     await server.ssrLoadModule('/src/landing-prerender.tsx')
   const templateUrl = new URL('landing.html', dist)
   const template = await readFile(templateUrl, 'utf8')
@@ -28,21 +28,23 @@ try {
   }
 
   await rename(new URL('index.html', dist), new URL('app.html', dist))
-  for (const lang of landingLanguages) {
-    const directory = new URL(landingPages[lang].path.slice(1), dist)
-    const { body, head } = renderLanding(lang)
-    const metadata =
-      lang === 'ja' && verification
-        ? `${head}\n    <meta name="google-site-verification" content="${verification}" />`
-        : head
-    await mkdir(directory, { recursive: true })
-    await writeFile(
-      new URL('index.html', directory),
-      template
-        .replace('<html lang="ja">', `<html lang="${lang}">`)
-        .replace('<!-- landing-metadata -->', () => metadata)
-        .replace('<div id="root"></div>', () => `<div id="root">${body}</div>`),
-    )
+  for (const name of pageNames) {
+    for (const lang of landingLanguages) {
+      const directory = new URL(pageInfo(lang, name).path.slice(1), dist)
+      const { body, head } = renderLanding(lang, name)
+      const metadata =
+        name === 'home' && lang === 'ja' && verification
+          ? `${head}\n    <meta name="google-site-verification" content="${verification}" />`
+          : head
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        new URL('index.html', directory),
+        template
+          .replace('<html lang="ja"', `<html lang="${lang}"`)
+          .replace('<!-- landing-metadata -->', () => metadata)
+          .replace('<div id="root"></div>', () => `<div id="root">${body}</div>`),
+      )
+    }
   }
   await writeFile(new URL('sitemap.xml', dist), renderSitemap())
   await writeFile(new URL('llms.txt', dist), renderLlmsTxt())

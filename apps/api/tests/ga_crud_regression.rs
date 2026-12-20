@@ -831,6 +831,342 @@ async fn mcp_call(
     )?)
 }
 
+/// A record-backed model and a plan go through both transports. The
+/// simulated number comes from the accepted snapshot after the live
+/// record has been edited.
+#[tokio::test]
+async fn scenarios_share_pinned_evidence_and_checks_with_mcp(
+) -> anyhow::Result<()> {
+    let (server, shutdown, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = format!("scenarios-{}", unique_suffix());
+    let repo = "plans";
+    mcp_call(
+        &client,
+        &server,
+        "create_org",
+        json!({"name":"Scenarios","username":org}),
+    )
+    .await?;
+    mcp_call(&client,&server,"create_repo",json!({"org":org,"name":"Plans","username":repo,"is_public":true,"skip_sample_data":true})).await?;
+    let prop = mcp_call(&client,&server,"create_property",json!({"org":org,"repo":repo,"name":"rate","property_type":"integer"})).await?;
+    let price = &prop["property"]["id"];
+    let rate = mcp_call(
+        &client,
+        &server,
+        "create_data",
+        json!({"org":org,"repo":repo,"name":"Original","property_data":[
+            {"property_id":price,"value_type":"integer","value":30}
+        ]}),
+    )
+    .await?;
+    let data_id = &rate["data"]["id"];
+    let url = format!("{server}/v1beta/repos/{org}/{repo}/scenarios");
+    let form = mcp_call(
+        &client,
+        &server,
+        "create_data",
+        json!({"org":org,"repo":repo,"name":"Travel request form"}),
+    )
+    .await?;
+    let mut collection = json!({
+        "model":"manual", "title":"Rate and form", "reason":"April release",
+        "base":0, "effectiveOn":"2027-04-01", "values":{},
+        "policy":{"name":"Travel handbook", "inputs":[], "formulas":[],
+            "constraints":[], "recordIds":[data_id, form["data"]["id"]]}
+    });
+    let draft = post_json(
+        &client,
+        &format!("{url}/propose"),
+        collection.clone(),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(draft["summary"]["kind"], "records");
+    assert_eq!(draft["snapshot"]["records"].as_array().unwrap().len(), 2);
+    let manual = post_json(&client, &format!("{url}/review"),
+        json!({"id":draft["summary"]["id"],"approve":true,"note":"Review complete"}), StatusCode::OK).await?;
+    assert_eq!(manual["summary"]["version"], 1);
+    let proposal = json!({
+        "model":"trip", "title":"Travel expenses", "reason":"Limit", "base":0, "effectiveOn":"2027-04-01",
+        "values":{"days":"1"},
+        "policy":{
+            "name":"Travel",
+            "inputs":[
+                {"key":"days","label":"Days","kind":"variable","minimum":"1","integer":true},
+                {"key":"price","label":"Price","kind":"source","source":{"dataId":data_id,"propertyId":price}}
+            ],
+            "formulas":[{"key":"cost","label":"Cost","expression":{"op":"multiply","left":{"op":"property","id":"days"},"right":{"op":"property","id":"price"}}}],
+            "constraints":[{"label":"Budget","metric":"cost","operator":"lte","limit":"90"}]
+        }
+    });
+    let created = post_json(
+        &client,
+        &format!("{url}/propose"),
+        proposal.clone(),
+        StatusCode::OK,
+    )
+    .await?;
+    let id = created["summary"]["id"].as_str().unwrap();
+    assert_eq!(created["snapshot"]["inputs"]["price"], "30");
+    assert_eq!(created["snapshot"]["records"][0]["title"], "Original");
+    let cells = created["snapshot"]["records"][0]["fields"]
+        .as_array()
+        .unwrap();
+    let cell = cells.iter().find(|c| c["id"] == *price).unwrap();
+    assert_eq!(cell["name"], "rate");
+    assert_eq!(cell["value"], json!({"Integer":30}));
+    for auth in [None, Some(DENIED_TOKEN)] {
+        let mut req = client
+            .get(format!("{url}/{id}"))
+            .header("x-platform-id", LIBRARY_TENANT_ID);
+        if let Some(token) = auth {
+            req = req.bearer_auth(token);
+        }
+        let response = req.send().await?;
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            ),
+            "private draft in public repo: {:?}",
+            response.status()
+        );
+    }
+    let v1 = post_json(
+        &client,
+        &format!("{url}/review"),
+        json!({"id":id,"approve":true,"note":"Checked original rate"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(v1["summary"]["version"], 1);
+    mcp_call(&client,&server,"update_data",json!({"org":org,"repo":repo,"data_id":data_id,"name":"Replacement","property_data":[
+        {"property_id":price,"value_type":"integer","value":100}
+    ]})).await?;
+    let args = json!({"org":org,"repo":repo,"model":"trip","base":1,"values":{"days":"3"}});
+    let simulation =
+        mcp_call(&client, &server, "simulate_scenario", args.clone())
+            .await?;
+    assert_eq!(simulation["values"]["cost"], "90");
+    assert_eq!(simulation["passed"], true);
+    let mut branch = args;
+    branch["title"] = json!("Three days");
+    branch["reason"] = json!("Within limit");
+    branch["effectiveOn"] = json!("2027-05-01");
+    let plan =
+        mcp_call(&client, &server, "propose_scenario", branch).await?;
+    assert_eq!(plan["snapshot"]["result"], simulation);
+    let plan_id = plan["summary"]["id"].as_str().unwrap();
+    let read =
+        get_json(&client, &format!("{url}/{plan_id}"), StatusCode::OK)
+            .await?;
+    assert_eq!(read["snapshot"], plan["snapshot"]);
+    assert_eq!(read["snapshot"]["records"][0]["recordVersion"], "1");
+    let reviewed = post_json(
+        &client,
+        &format!("{url}/review"),
+        json!({"id":plan_id,"approve":true,"note":"Checked"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(reviewed["summary"]["version"], 2);
+    let history = get_json(
+        &client,
+        &format!("{url}?model=trip&asOf=2027-04-30"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(history["items"][0]["id"], id);
+    let latest = mcp_call(
+        &client,
+        &server,
+        "list_scenarios",
+        json!({"org":org,"repo":repo,"model":"trip","latest":true}),
+    )
+    .await?;
+    assert_eq!(latest["items"][0]["id"], plan_id);
+    let pinned = mcp_call(
+        &client,
+        &server,
+        "get_scenario",
+        json!({"org":org,"repo":repo,"id":id}),
+    )
+    .await?;
+    assert_eq!(pinned["snapshot"], created["snapshot"]);
+    // The form starts referring to this rate only in the second release.
+    let db = &created["snapshot"]["records"][0]["databaseId"];
+    let link = mcp_call(
+        &client,
+        &server,
+        "create_property",
+        json!({"org":org,"repo":repo,"name":"rate_schedule",
+            "property_type":"relation", "meta":{"database_id":db}}),
+    )
+    .await?;
+    mcp_call(
+        &client,
+        &server,
+        "update_data",
+        json!({"org":org,"repo":repo,"data_id":form["data"]["id"],
+            "name":"Travel request form","property_data":[
+                {"property_id":link["property"]["id"],"value_type":"relation","value":[data_id]}
+            ]}),
+    ).await?;
+    // Re-capture only on an explicit policy/collection change. A second
+    // release on the same date supersedes the first without erasing it.
+    collection["base"] = json!(1);
+    collection["reason"] = json!("Correction");
+    let correction = post_json(
+        &client,
+        &format!("{url}/propose"),
+        collection,
+        StatusCode::OK,
+    )
+    .await?;
+    let v2 = post_json(&client, &format!("{url}/review"),
+        json!({"id":correction["summary"]["id"],"approve":true,"note":"Reviewed correction"}), StatusCode::OK).await?;
+    let latest = get_json(
+        &client,
+        &format!("{url}?model=manual&asOf=2027-04-01"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(latest["items"][0]["id"], v2["summary"]["id"]);
+    let v1 = get_json(
+        &client,
+        &format!("{url}/{}", manual["summary"]["id"].as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(v1["snapshot"], manual["snapshot"]);
+    let form_links = |revision: &Value| {
+        revision["snapshot"]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == form["data"]["id"])
+            .unwrap()["relations"]
+            .clone()
+    };
+    assert_eq!(form_links(&v1), json!([]));
+    assert_eq!(
+        form_links(&v2),
+        json!([{"property":"rate_schedule","databaseId":db,"targets":[data_id]}])
+    );
+    let form_history = mcp_call(
+        &client,
+        &server,
+        "list_scenarios",
+        json!({"org":org,"repo":repo,"dataId":form["data"]["id"]}),
+    )
+    .await?;
+    assert_eq!(form_history["items"].as_array().unwrap().len(), 2);
+    assert!(form_history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["model"] == "manual"));
+    let rate_history = get_json(
+        &client,
+        &format!("{url}?dataId={}", data_id.as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(rate_history["items"].as_array().unwrap().len(), 4);
+    for (revision, value) in [(&v1, "30"), (&v2, "100")] {
+        let record = revision["snapshot"]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == *data_id)
+            .unwrap();
+        assert_eq!(record["numbers"][price.as_str().unwrap()], value);
+    }
+    // The proposed trip still uses the original rate. Only an explicit
+    // policy revision below may bind it to the edited record.
+    let declined = post_json(
+        &client,
+        &format!("{url}/propose"),
+        json!({"model":"trip","base":2,"title":"Two days","reason":"Shorter visit",
+            "effectiveOn":"2027-05-01","values":{"days":"2"}}),
+        StatusCode::OK,
+    )
+    .await?;
+    let origin = string_field(&declined["summary"], "id")?;
+    let paths = format!("{url}/{origin}/branches");
+    post_json(
+        &client,
+        &format!("{url}/review"),
+        json!({"id":origin,"approve":false,"note":"Keep the current plan"}),
+        StatusCode::OK,
+    )
+    .await?;
+    let fork = json!({"parentId":null,"forkVersion":2,"title":"Longer visit","values":{"days":"4"}});
+    for request in [client.get(&paths), client.post(&paths).json(&fork)] {
+        let response = request
+            .bearer_auth(DENIED_TOKEN)
+            .header("x-platform-id", LIBRARY_TENANT_ID)
+            .send()
+            .await?;
+        assert!(matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ));
+    }
+    let saved = post_json(&client, &paths, fork, StatusCode::OK).await?;
+    assert_eq!(saved["variables"]["days"]["value"], "4");
+    assert!(saved["variables"].get("price").is_none());
+    let head = get_json(
+        &client,
+        &format!("{url}?model=trip&latest=true"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(head["items"][0]["id"], plan_id);
+    let mut update = proposal;
+    update["base"] = json!(2);
+    update["effectiveOn"] = json!("2027-06-01");
+    let policy = post_json(
+        &client,
+        &format!("{url}/propose"),
+        update,
+        StatusCode::OK,
+    )
+    .await?;
+    let current = post_json(
+        &client,
+        &format!("{url}/review"),
+        json!({"id":policy["summary"]["id"],"approve":true,"note":"Use new rate"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(current["summary"]["version"], 3);
+    let follow_up = post_json(
+        &client,
+        &paths,
+        json!({"parentId":saved["id"],"forkVersion":3,"title":"Day trip","values":{"days":"1"}}),
+        StatusCode::OK,
+    )
+    .await?;
+    let tree = get_json(&client, &paths, StatusCode::OK).await?;
+    assert_eq!(tree["items"], json!([saved, follow_up]));
+    assert_eq!(tree["items"][1]["parentId"], saved["id"]);
+    for (revision, cost) in [(2, "120"), (3, "400")] {
+        let result = post_json(
+            &client,
+            &format!("{url}/simulate"),
+            json!({"model":"trip","base":revision,
+                "values":{"days":tree["items"][0]["variables"]["days"]["value"]}}),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(result["values"]["cost"], cost);
+    }
+    let _ = shutdown.send(());
+    Ok(())
+}
+
 #[tokio::test]
 async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
     let (server_url, shutdown_tx, _) = setup_test_server().await?;

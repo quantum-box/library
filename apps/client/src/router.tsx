@@ -41,6 +41,8 @@ import { isPendingRecordId } from './lib/pendingRecordId'
 import { LibraryHome } from './components/LibraryHome'
 import { OrganizationOverview } from './components/OrganizationOverview'
 import { RepositoryStrategyView } from './components/RepositoryStrategyView'
+import { RepositoryScenarios } from './components/scenarios/RepositoryScenarios'
+import { PublicScenarioExample } from './components/scenarios/PublicScenarioExample'
 import { RepositoryOverview } from './components/RepositoryOverview'
 import { ApiKeysView } from './components/ApiKeysView'
 import { RepositorySettingsView } from './components/RepositorySettingsView'
@@ -994,6 +996,40 @@ function RepositoryPage() {
     />
   }
   return <RepositoryOverview organization={organization} repository={repository} />
+}
+
+const repositoryScenariosRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '$organization/$repository/scenarios',
+  validateSearch: (search: Record<string, unknown>): { revision?: string; dataId?: string; compare?: string } => ({
+    revision: typeof search.revision === 'string' && search.revision ? search.revision : undefined,
+    dataId: typeof search.dataId === 'string' && search.dataId ? search.dataId : undefined,
+    compare: typeof search.compare === 'string' && search.compare ? search.compare : undefined,
+  }),
+  component: RepositoryScenariosPage,
+})
+
+function RepositoryScenariosPage() {
+  const { organization, repository } = repositoryScenariosRoute.useParams()
+  const { revision, dataId, compare } = repositoryScenariosRoute.useSearch()
+  const navigate = repositoryScenariosRoute.useNavigate()
+  const { databases } = useWorkspaceDatabases()
+  const operatorId = databases.find(database => database.orgUsername === organization && database.repoUsername === repository)?.operatorId
+  return (
+    <RepositoryScenarios
+      key={`${organization}/${repository}/${operatorId ?? ''}/${dataId ?? ''}`}
+      organization={organization}
+      repository={repository}
+      operatorId={operatorId}
+      dataId={dataId}
+      revision={revision}
+      compare={compare}
+      select={(id, branchId) => {
+        void navigate({ search: { revision: id, dataId, compare: branchId }, replace: !!compare })
+      }}
+      clearRecord={() => { void navigate({ search: {} }) }}
+    />
+  )
 }
 
 const repositoryStrategyRoute = createRoute({
@@ -2274,6 +2310,26 @@ const legacyKanbanRoute = createRoute({
 
 // ── Public Read-only Routes (/public/$org/$repo) ──────────────
 
+const publicScenarioExampleRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'scenarios',
+  validateSearch: (search: Record<string, unknown>): { compare?: string } => ({
+    compare: search.compare === 'split' ? 'split' : undefined,
+  }),
+  component: PublicScenarioPage,
+})
+
+function PublicScenarioPage() {
+  const { compare } = publicScenarioExampleRoute.useSearch()
+  const navigate = publicScenarioExampleRoute.useNavigate()
+  return (
+    <PublicScenarioExample
+      startWithComparison={compare === 'split'}
+      clearComparisonLink={() => { if (compare) void navigate({ search: {}, replace: true }) }}
+    />
+  )
+}
+
 const publicRepositoryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'public/$organization/$repository',
@@ -2331,6 +2387,7 @@ const routeTree = rootRoute.addChildren([
   organizationRoute,
   repositoryRoute,
   repositoryStrategyRoute,
+  repositoryScenariosRoute,
   repositorySettingsRoute,
   repositoryPropertiesRoute,
   repositoryApiKeysRoute,
@@ -2344,6 +2401,7 @@ const routeTree = rootRoute.addChildren([
   legacyKanbanRoute,
   chatRoute,
   syncRoute,
+  publicScenarioExampleRoute,
   publicRepositoryRoute,
   publicDataRoute,
   sharedDataRoute,

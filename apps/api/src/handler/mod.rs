@@ -21,6 +21,7 @@ pub mod record_context;
 pub(crate) mod repo_backend;
 pub mod repository;
 pub mod repository_views;
+pub(crate) mod scenarios;
 pub mod share_link;
 pub mod source;
 pub mod translation;

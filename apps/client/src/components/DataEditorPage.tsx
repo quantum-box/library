@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Button } from '@tachyon-sdk/native-ui'
 import {
   ArrowLeft,
+  Calculator,
   Check,
   ChevronRight,
   Database,
@@ -868,6 +869,18 @@ function RecordPage({
                   ? t('common.saved')
                   : null}
           </span>
+          {confirmed && (
+            <Link
+              to="/$organization/$repository/scenarios"
+              params={{ organization: org, repository: repo }}
+              search={{ dataId: item.id }}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={t('scenario.usedBy')}
+              title={t('scenario.usedBy')}
+            >
+              <Calculator className="size-3.5" aria-hidden="true" />
+            </Link>
+          )}
           <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
             disabled={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
             onClick={() => setBranchSource({ dataId: item.id, name: item.name, baseVersion: item.recordVersion })}

@@ -102,6 +102,22 @@ Data Platform の作成時に `dataset_id` と `version_id` を指定する。Li
 Repo の閲覧を許可したあと、Data Platform が閲覧者の Bearer token と組織を検証し、
 `tenant_operations` の用途で認めた版と列を返す。Data Platform が有効な組織が対象。
 
+#### シナリオ
+
+共通のパスは `/v1beta/repos/{org}/{repo}/scenarios`。リポジトリの公開範囲にかかわらず、全操作に `library:UpdateRepo` が必要です。正常応答は JSON で、キャッシュを禁止します。
+
+| メソッド | 相対パス | 内容 |
+| --- | --- | --- |
+| GET | なし | 新しい順に50件。続きは `before=nextの値` で取得。`model` や `dataId` で絞り込み |
+| GET | `/{id}` | 提案の固定内容と判定、審査の記録 |
+| POST | `/simulate` | 承認済みの `model` と `base` に変数 `values` を適用して試算。保存しない |
+| POST | `/propose` | 試算の入力と `title`、`reason`、`effectiveOn` を保存。`policy` がある場合はルールまたは記録のまとまりを提案 |
+| POST | `/review` | `id`、`approve`、`note` で一度だけ判断。承認時には再計算と基準の版の確認を行う |
+
+履歴から1件を指定するときは、`model` と `version`、`latest=true`、`asOf` のいずれかを使います。`asOf` は適用日、`knownAt` は承認日時の上限です。両方を指定しても構いません。該当なしは空の `items` 配列です。1件の検索と `before` や `dataId` は併用できません。
+
+新規モデルは `base: 0`。小数は文字列で渡し、入力の精度は整数部16桁、小数部12桁までです。保存する提案は最新の承認済み版を基準にしてください。古い版の試算は可能です。承認の競合や条件未達は HTTP 409 です。[操作と制限](../guides/scenarios.md) も参照してください。
+
 ### 4.4 Data
 
 | Method | Path | 認証 | 主な入力 | 主な出力 | 備考 |

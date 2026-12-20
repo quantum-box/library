@@ -17,6 +17,7 @@ members = [
     "packages/local_workspace",
     "packages/os-trust",
     "packages/verified_org_scope",
+    "packages/verified_scenario",
     "apps/api/packages/inbound_sync",
     "apps/api/packages/inbound_sync/domain",
     "apps/api/packages/outbound_sync",
