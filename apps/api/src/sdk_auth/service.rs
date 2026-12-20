@@ -193,6 +193,14 @@ struct LambdaIdentity {
 
 #[async_trait::async_trait]
 impl SubjectTokenProvider for LambdaIdentity {
+    fn exchange_retry_delay(&self) -> Option<Duration> {
+        // Stagger concurrent Lambda renewals after a gateway failure.
+        tracing::warn!(
+            "Retrying Tachyon exchange with a fresh STS assertion"
+        );
+        Some(Duration::from_millis(100 + rand::random::<u64>() % 301))
+    }
+
     async fn subject_token(&self, audience: &str) -> Result<String, Error> {
         let request = async {
             let client = self
@@ -309,6 +317,8 @@ mod tests {
                 aws_sdk_sts::Client::from_conf(config),
             )),
         };
+        let delay = provider.exchange_retry_delay().unwrap();
+        assert!((100..=400).contains(&delay.as_millis()));
         let subject = provider
             .subject_token(tachyon_sdk::workload_identity::DEFAULT_AUDIENCE)
             .await
