@@ -26,7 +26,7 @@
 .decision-viewport {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(222px, 1fr);
+  grid-auto-columns: minmax(200px, 1fr);
   overflow: auto;
   max-height: max(380px, 62dvh);
   padding: 4px 2px 8px;
@@ -316,6 +316,12 @@
   background: var(--path);
 }
 
+@container decisions (min-width: 661px) {
+  .decision-viewport:has(.decision-stage:nth-child(4)) .decision-plan {
+    padding-inline: 9px 6px;
+  }
+}
+
 @container decisions (max-width: 660px) {
   .decision-viewport {
     --dot-y: 19px;
@@ -367,6 +373,30 @@
 
   .decision-plan {
     padding: 8px 11px;
+  }
+
+  /* Keep the review state and date beside the plan and its evaluation. */
+  .decision-timeline .decision-plan:has(.decision-plan-title) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    gap: 3px 10px;
+    text-wrap: balance;
+  }
+
+  .decision-plan:has(.decision-plan-title) .decision-row {
+    display: contents;
+  }
+
+  .decision-plan time {
+    grid-area: 2 / 1;
+  }
+
+  .decision-plan .decision-plan-title,
+  .decision-plan .decision-plan-title + span {
+    grid-column: 2;
+    margin-top: 0;
   }
 }
 

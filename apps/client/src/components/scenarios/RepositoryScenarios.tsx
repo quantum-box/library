@@ -50,6 +50,7 @@ export function RepositoryScenarios({
   const [history, setHistory] = useState<ScenarioHistory>()
   const [data, setData] = useState<RevisionData & { visited: Summary[] }>()
   const [timelineChoice, setTimelineChoice] = useState<string>()
+  const [adoptedId, setAdoptedId] = useState<string>()
   const [mode, setMode] = useState<Mode>({ type: 'view' })
   const [choice, setChoice] = useState<HiringChoice>({ plan: hiringPlans[0], early: false })
   const [error, setError] = useState('')
@@ -159,6 +160,7 @@ export function RepositoryScenarios({
   }, [api, id, dataId, t, authorized])
 
   const open = (key: string, inTimeline = false) => {
+    setAdoptedId(undefined)
     setTimelineChoice(inTimeline ? key : undefined)
     setMode({ type: 'view' })
     setError('')
@@ -178,6 +180,7 @@ export function RepositoryScenarios({
   const cancel = () =>
     edit({ type: mode.type === 'policy' && mode.choice && history?.items.length ? 'choose' : 'view' })
   const reload = () => {
+    setAdoptedId(undefined)
     setError('')
     setLookup('')
     // Wait for the new history response before requesting private revision details again.
@@ -190,6 +193,9 @@ export function RepositoryScenarios({
     open(result.summary.id)
     setFilter('')
     reload()
+    // The review button disappears after approval. Move keyboard focus
+    // to the new point, including when it is below the fold on a phone.
+    if (result.summary.kind === 'plan' && result.summary.version) setAdoptedId(result.summary.id)
     sidebar.current?.scrollTo(0, 0)
   }
   const submit = async (proposal: Proposal) => update(await api.propose(proposal))
@@ -328,6 +334,7 @@ export function RepositoryScenarios({
               <RevisionTimeline
                 item={timeline.item}
                 source={source}
+                adoptedId={adoptedId}
                 history={[...items, ...timeline.visited]}
                 select={(key) => open(key, true)}
                 tryPlan={

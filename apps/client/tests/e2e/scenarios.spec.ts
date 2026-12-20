@@ -167,6 +167,7 @@ function voyage(id: string, title: string, base: number, boats: number, version:
   const minimum = 3
   const passed = boats >= minimum
   const effectiveOn = ['2026-07-18', '2026-07-03', '2026-07-06', '2026-07-09'][version ?? 0]
+  const submitted = version ? effectiveOn : (['', '2026-07-04', '2026-07-07', '2026-07-10'][base] ?? effectiveOn)
   const values = { boats: String(boats) }
   return {
     summary: {
@@ -178,11 +179,11 @@ function voyage(id: string, title: string, base: number, boats: number, version:
       base,
       version,
       effectiveOn,
-      createdAt: `${effectiveOn}T02:00:00Z`,
+      createdAt: `${submitted}T02:00:00Z`,
       createdBy: 'sora',
       reviewedAt: version ? `${effectiveOn}T03:00:00Z` : null,
       reviewedBy: version ? 'umi' : null,
-      reviewNote: null,
+      reviewNote: version ? '参加者全員が日没までに到着できるよう手配します。' : null,
       reason: '星見島の観測会に向かう参加者全員が、日没までに島に着けるようにします。',
       passed,
     },
@@ -205,6 +206,7 @@ for (const width of [390, 1440]) {
   test(`follows saved plans from their effective revision at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 960 })
     const rejected = voyage('2', '定期船の2便で運航', 1, 2)
+    rejected.summary.reason = '定期船だけで運航費を抑えます。'
     rejected.summary.reviewedAt = '2026-07-05T03:00:00Z'
     rejected.summary.reviewedBy = 'umi'
     rejected.summary.reviewNote = '60人分の座席が足りません。'
@@ -220,6 +222,7 @@ for (const width of [390, 1440]) {
     ]
     const writes: string[] = []
     const simulations: number[] = []
+    const reviews: unknown[] = []
     await page.route('**/v1beta/repos/quantum-box/photon-core/scenarios**', async (route) => {
       const request = route.request()
       const { pathname, searchParams } = new URL(request.url())
@@ -228,10 +231,21 @@ for (const width of [390, 1440]) {
         simulations.push(base)
         return route.fulfill({ json: voyage('7', '試算', base, Number(values.boats)).snapshot.result })
       }
+      if (pathname.endsWith('/review')) {
+        const review = request.postDataJSON()
+        reviews.push(review)
+        const candidate = rows[0]
+        if (review.id !== candidate.summary.id || !review.approve) return route.fulfill({ status: 409 })
+        candidate.summary.version = 4
+        candidate.summary.reviewedBy = 'umi'
+        candidate.summary.reviewedAt = '2026-07-11T03:00:00Z'
+        candidate.summary.reviewNote = review.note
+        return route.fulfill({ json: candidate })
+      }
       if (request.method() !== 'GET') writes.push(pathname)
       const detail = rows.find((row) => pathname.endsWith('/' + row.summary.id))
       if (detail) return route.fulfill({ json: detail })
-      const version = searchParams.has('latest') ? 3 : Number(searchParams.get('version'))
+      const version = searchParams.has('latest') ? (rows[0].summary.version ?? 3) : Number(searchParams.get('version'))
       const items = rows.map((row) => row.summary).filter((row) => !version || row.version === version)
       await route.fulfill({ json: { items, next: null } })
     })
@@ -283,6 +297,26 @@ for (const width of [390, 1440]) {
     await page.getByLabel('理由', { exact: true }).fill('60人分の座席を確保')
     await expect.poll(() => simulations).toContain(3)
     await expect(page.getByRole('button', { name: '承認を依頼' })).toBeEnabled()
+    await page.getByRole('button', { name: 'キャンセル' }).first().click()
+    await future.click()
+    if (width === 390) await page.setViewportSize({ width, height: 780 })
+    await page.getByLabel('判断の理由').fill('朝の便で混雑を緩和')
+    await page.getByRole('button', { name: '承認', exact: true }).click()
+    const adopted = timeline.getByRole('button', { name: /v4 · 朝の臨時便を追加 · 採用/ })
+    await expect(adopted).toHaveAttribute('aria-pressed', 'true')
+    await expect(adopted).toBeFocused()
+    await expect(adopted).toBeInViewport({ ratio: 0.95 })
+    await expect(timeline.getByText('朝の臨時便を追加')).toHaveCount(1)
+    await expect(future).toHaveCount(0)
+    await expect(plansFrom(timeline, 3)).toContainText('予備便を取りやめる')
+    await expect(original).toBeVisible()
+    await expectConnectedBranches(timeline, width === 390)
+    const track = timeline.getByRole('group', { name: '分岐の起点' })
+    expect(await track.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: info.outputPath('next-decision.png'), animations: 'disabled' })
+    await branch.click()
+    await expect.poll(() => simulations).toContain(4)
+    expect(reviews).toEqual([{ id: 'trip-8', approve: true, note: '朝の便で混雑を緩和' }])
     expect(writes).toEqual([])
   })
 }

@@ -84,20 +84,20 @@ const screens = {
 			next: '別案を試す',
 			description: (
 				<>
-					<span>7月6日の記録から、3つの案が分岐します。</span>
-					<span>1便24席の船を2便から3便に増やせば、</span>
-					<span>予算8万円で60人を招けます。</span>
+					<span>7月6日に定員が1便24席に増え、</span>
+					<span>予算8万円で60人を招ける増便案を採用。</span>
+					<span>見送った案を残したまま、次の案を試せます。</span>
 				</>
 			),
-			alt: 'シナリオの時間軸。7月6日の版から増便、観測会の追加、定期船2便の3案に分かれ、増便案だけが条件を満たしている',
+			alt: 'シナリオの時間軸。定期船2便の案は7月6日の枝に残り、7月8日に採用した3便の計画から、予備の船を追加する案などが分岐している',
 		},
 		en: {
 			label: 'Scenarios',
 			action: 'Compare plans',
 			next: 'Try another plan',
 			description:
-				'The July 6 record shows 24 seats per sailing. Three plans branch from that point. Only adding a sailing brings all 60 guests within the ¥80,000 budget.',
-			alt: 'Three plans branch from the July 6 revision. Adding a sailing passes both checks. Adding a session or keeping two sailings falls short.',
+				'On July 6, capacity rose to 24 seats per sailing. The team chose three sailings to bring all 60 guests for ¥80,000. The earlier options stay visible as new plans branch from that decision.',
+			alt: 'The two-sailing option stays on the July 6 branch. The team adopted three sailings on July 8, then considered adding a backup sailing or holding just one session.',
 		},
 	},
 }
@@ -159,11 +159,12 @@ export function ProductShowcase({ lang }: { lang: LpLanguage }) {
 							<>
 								<span>企画書や議事録はページに書き、</span>
 								<span>進捗は表やボードで管理します。</span>
-								<span>シナリオでは、時間軸から日付を選び、</span>
-								<span>その時点の条件で案を比べられます。</span>
+								<span>シナリオでは、過去に比べた案も、</span>
+								<span>採用した案から分かれる次の選択肢も、</span>
+								<span>ひとつの時間軸でたどれます。</span>
 							</>
 						) : (
-							'Write briefs and meeting notes on pages. Track progress in a table or on a board. In Scenarios, choose a date on the timeline to compare plans under the rules in effect then.'
+							'Write briefs and meeting notes on pages. Track progress in a table or on a board. In Scenarios, follow one timeline from earlier options to the plan you chose and the possibilities it opened up.'
 						)}
 					</p>
 				</div>

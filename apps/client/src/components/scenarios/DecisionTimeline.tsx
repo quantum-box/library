@@ -77,7 +77,6 @@ export function DecisionTimeline({ points, origin, choosePoint, showYear = true 
               key={point.id}
               className="decision-stage"
               ref={current ? active : undefined}
-              data-current={current || undefined}
               data-adopted={point.adopted || undefined}
               data-missing={!date || undefined}
             >

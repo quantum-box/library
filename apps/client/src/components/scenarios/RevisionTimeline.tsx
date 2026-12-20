@@ -7,6 +7,7 @@ import { Status, Verdict, card, input, link, muted } from './shared'
 interface RevisionTimelineProps {
   item: Scenario
   source: Scenario
+  adoptedId?: string
   history: Summary[]
   select: (id: string) => void
   tryPlan?: () => void
@@ -17,6 +18,7 @@ interface RevisionTimelineProps {
 export function RevisionTimeline({
   item,
   source,
+  adoptedId,
   history,
   select,
   tryPlan,
@@ -74,6 +76,7 @@ export function RevisionTimeline({
       title: row?.title ?? t('scenario.base'),
       date: row?.effectiveOn,
       adopted: row?.kind === 'plan',
+      focusOnMount: !!adoptedId && row?.id === adoptedId,
       planCount: loadMore ? undefined : plans.length,
       alternatives,
     }
@@ -87,12 +90,12 @@ export function RevisionTimeline({
           <GitBranch className="size-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden />
           {t('scenario.timeline')}
         </h2>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 basis-24 truncate text-xs text-muted-foreground">
           {source.snapshot.policy.name}
         </span>
         {points.length > 3 && (
           <select
-            className={`${input} max-w-48 pr-7`}
+            className={`${input} max-w-80 pr-7 sm:max-w-72`}
             aria-label={t('scenario.origin')}
             value={origin}
             onChange={(event) => select(event.target.value)}

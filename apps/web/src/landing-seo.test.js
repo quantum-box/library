@@ -167,6 +167,7 @@ describe('public landing SEO', () => {
     expect(body).toContain(`href="${base}#product"`)
     expect(legacyDestination(lang, '#product')).toBeNull()
     expect(gallery).toContain(lang === 'ja' ? '実際の製品画面' : 'Inside Library')
+    expect(gallery).toContain(lang === 'ja' ? '7月8日に採用した3便の計画から' : 'adopted three sailings on July 8')
     expect(gallery).toContain(lang === 'ja' ? 'サンプルデータ' : 'Sample data')
     expect(gallery).toContain('/public/library/userguide/')
     expect(gallery).toContain(`href="${base}scenarios/?boats=3&amp;shows=2#experience"`)
