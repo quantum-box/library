@@ -566,7 +566,10 @@ export function WorkflowView({
 
   useEffect(() => {
     if (sharedCanvas === undefined) return
-    if (sharedCanvas === lastEmittedCanvas.current && records === lastCanvasRecords.current) return
+    // Creating a record can refresh the rows in the same render that adds
+    // its node. Publish that edit before hydrating the refreshed records.
+    if (sharedCanvas === lastEmittedCanvas.current &&
+        (records === lastCanvasRecords.current || hasLocalCanvasChanges.current)) return
     lastCanvasRecords.current = records
     lastEmittedCanvas.current = sharedCanvas
     hasLocalCanvasChanges.current = false
@@ -672,9 +675,9 @@ export function WorkflowView({
 
   useEffect(() => {
     if (!shared || !workflowLoaded || !hasLocalCanvasChanges.current || localNodeDragActive.current) return
-    // A paged table may not yet include every node. Keep those placements
-    // when editing visible nodes, without storing any record snapshots.
-    const loaded = new Set(records.map((record) => record.id))
+    // Preserve placements outside the last hydrated page, even if more
+    // records arrived while the user was editing the visible nodes.
+    const loaded = new Set((lastCanvasRecords.current ?? records).map((record) => record.id))
     const pending = sharedCanvas?.nodes.filter((node) => !loaded.has(node.recordId)) ?? []
     const next = sharedViewCanvas({ selectedTemplateId, settings, nodes: [...persistedNodes, ...pending], edges })
     hasLocalCanvasChanges.current = false

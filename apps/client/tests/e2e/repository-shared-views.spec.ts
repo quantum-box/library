@@ -205,6 +205,25 @@ test('shared node views save positions and references without record snapshots',
   }
 })
 
+test('keeps the new node and connection when creating a record refreshes a shared view', async ({ page }) => {
+  await page.goto(data)
+  await create(page, 'Project map', 'workflow')
+  await page.getByTestId('workflow-add-record').first().click()
+  const nodes = page.getByTestId('workflow-node-record')
+  await expect(nodes).toHaveCount(1)
+  const parent = await page.locator('.react-flow__node').first().getAttribute('data-id')
+  await page.getByLabel('New data title', { exact: true }).fill('Map out next steps')
+  await page.getByLabel('Parent node', { exact: true }).selectOption(parent!)
+  await page.locator('form').getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(nodes).toHaveCount(2)
+  await expect(page.locator('.react-flow__edge')).toHaveCount(1)
+  await save(page)
+  await page.reload()
+  await expect(nodes).toHaveCount(2)
+  await expect(nodes.filter({ hasText: 'Map out next steps' })).toHaveCount(1)
+  await expect(page.locator('.react-flow__edge')).toHaveCount(1)
+})
+
 test('reopens a shared batch of nodes at the positions shown before saving', async ({ page }) => {
   await page.goto(data)
   await create(page, 'Reading map', 'workflow')
