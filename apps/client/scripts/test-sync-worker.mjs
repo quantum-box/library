@@ -194,6 +194,23 @@ test('scheduled scanner exchanges a fresh Cloudflare subject and sends only its 
   assert.deepEqual(scan.body, {})
 })
 
+test('scheduled OIDC invokes a callable RPC proxy without looking up a remote call or apply method', async (t) => {
+  const s = await scenario(t, { bindings: {
+    ...scannerBindings, TEST_OIDC: 'rpc', LIBRARY_WORKER_VERSION: { timestamp: new Date().toISOString() },
+  } })
+  await s.scheduled()
+  assert.deepEqual(s.state.calls.map(({ method }) => method), ['POST', 'HEAD'])
+  assert.equal(s.state.calls[0].body.subjectToken, 'single-use-subject-1')
+})
+
+test('the scheduled Worker awaits a binding result without relying on instanceof Promise', async (t) => {
+  const s = await scenario(t, { bindings: { ...scannerBindings, TEST_OIDC: 'thenable', EXTERNAL_SYNC_SCANNER_ENABLED: 'true' } })
+  await s.scheduled()
+  assert.equal(s.state.calls.length, 2)
+  assert.equal(s.state.calls[0].body.subjectToken, 'single-use-subject-1')
+  assert.equal(s.state.calls[1].headers.authorization, 'Bearer short-lived-wif')
+})
+
 test('a new deployment checks scanner authorization without scanning while disabled', async (t) => {
   const version = (age) => ({ timestamp: new Date(Date.now() - age).toISOString() })
   const fresh = await scenario(t, { bindings: { ...scannerBindings, LIBRARY_WORKER_VERSION: version(1000) } })
@@ -204,9 +221,31 @@ test('a new deployment checks scanner authorization without scanning while disab
   assert.deepEqual(old.state.calls, [])
 })
 
+test('a preview exercises issuance without exchanging or forwarding a credential', async (t) => {
+  const s = await scenario(t, { bindings: {
+    ...scannerBindings, TEST_OIDC: 'preview', LIBRARY_WIF_PREVIEW_PROBE: 'true',
+    EXTERNAL_SYNC_SCANNER_ENABLED: 'true', LIBRARY_WORKER_VERSION: { timestamp: new Date().toISOString() },
+  } })
+  await s.scheduled()
+  assert.deepEqual(s.state.calls, [])
+})
+
+test('preview tolerates delayed cron registration and stops requesting assertions after the probe window', async (t) => {
+  for (const [minutes, expected] of [[16, 'preview'], [21, 'expired']]) {
+    const s = await scenario(t, { bindings: {
+      TEST_OIDC: expected, LIBRARY_WIF_PREVIEW_PROBE: 'true',
+      LIBRARY_WORKER_VERSION: { timestamp: new Date(Date.now() - minutes * 60_000).toISOString() },
+    } })
+    await s.scheduled()
+    assert.deepEqual(s.state.calls, [])
+  }
+})
+
 test('an unavailable identity or denied exchange never falls back to an old scanner secret', async (t) => {
   for (const [overrides, exchangeStatus] of [
-    [{ TEST_OIDC: '' }], [{ TEST_OIDC: 'fail' }], [{ PHOTON_LIVE_API_BASE_URL: 'https://preview.example.test' }], [{}, 403],
+    [{ TEST_OIDC: '' }], [{ TEST_OIDC: 'throw' }], [{ TEST_OIDC: 'fail' }], [{ TEST_OIDC: 'empty' }], [{ TEST_OIDC: 'object' }],
+    [{ TEST_OIDC: 'metadata' }], [{ TEST_OIDC: 'signing' }], [{ TEST_OIDC: 'unsupported' }],
+    [{ PHOTON_LIVE_API_BASE_URL: 'https://preview.example.test' }], [{}, 403],
   ]) {
     const test = await scenario(t, { exchangeStatus, bindings: {
       ...scannerBindings, EXTERNAL_SYNC_SCANNER_ENABLED: 'true', EXTERNAL_SYNC_SCANNER_TOKEN: 'obsolete-test-secret',

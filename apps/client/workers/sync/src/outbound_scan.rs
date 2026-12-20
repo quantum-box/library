@@ -24,30 +24,56 @@ struct AccessToken {
     expires_in: u64,
 }
 
+// Cloudflare documents signing failures and invalid binding metadata
+// separately. Pass only our own static labels to the scheduler's log.
+fn issuance_error(error: JsValue) -> &'static str {
+    let message = js_sys::Reflect::get(&error, &"message".into())
+        .ok()
+        .and_then(|s| s.as_string())
+        .or_else(|| error.as_string())
+        .unwrap_or_default();
+    if message.contains("RPC receiver") {
+        "Worker OIDC RPC method rejected"
+    } else if message.starts_with("authorization_error") {
+        "Worker OIDC metadata rejected"
+    } else if message.starts_with("Internal error") {
+        "Worker OIDC signing failed"
+    } else if message.contains("not supported")
+        || message.contains("unsupported")
+    {
+        "Worker OIDC context unsupported"
+    } else {
+        "Worker OIDC issuance rejected"
+    }
+}
+
 // workers-rs 0.8 predates the native getToken() binding. Preserve the
 // receiver and never propagate JS exceptions containing upstream data.
 async fn subject_token(env: &Env) -> Result<String> {
-    let unavailable =
-        || Error::RustError("Worker OIDC binding unavailable".into());
     let binding =
         js_sys::Reflect::get(env, &JsValue::from_str("TACHYON_WIF"))
-            .map_err(|_| unavailable())?;
+            .map_err(|_| "Worker OIDC binding unreadable")?;
+    if binding.is_null() || binding.is_undefined() {
+        return Err("Worker OIDC binding missing".into());
+    }
     let issue =
         js_sys::Reflect::get(&binding, &JsValue::from_str("getToken"))
-            .map_err(|_| unavailable())?
+            .map_err(|_| "Worker OIDC method unreadable")?
             .dyn_into::<js_sys::Function>()
-            .map_err(|_| unavailable())?;
-    let promise = issue
-        .call0(&binding)
-        .map_err(|_| unavailable())?
-        .dyn_into::<js_sys::Promise>()
-        .map_err(|_| unavailable())?;
-    JsFuture::from(promise)
+            .map_err(|_| "Worker OIDC method missing")?;
+    // getToken is a callable RPC proxy. Function::call0 would read
+    // getToken.call and try to invoke a remote method named "call".
+    let result =
+        js_sys::Reflect::apply(&issue, &binding, &js_sys::Array::new())
+            .map_err(|_| "Worker OIDC call failed")?;
+    // Match JS `await binding.getToken()`. An RPC thenable or a Promise
+    // from a different realm fails the binding code's instanceof check.
+    JsFuture::from(js_sys::Promise::resolve(&result))
         .await
-        .map_err(|_| unavailable())?
+        .map_err(issuance_error)?
         .as_string()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(unavailable)
+        .ok_or_else(|| "Worker OIDC response invalid".into())
 }
 
 async fn scanner_token(env: &Env) -> Result<String> {
@@ -96,24 +122,35 @@ struct Version {
     timestamp: String,
 }
 
-/// Verify a new production deployment for its first few cron ticks.
+/// Limit readiness checks to the start of a deployment.
 /// No public route can trigger a token exchange. HEAD never scans records.
-fn deployment_probe(env: &Env) -> bool {
-    if variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID").is_none() {
-        return false;
-    }
+fn deployment_probe(env: &Env, minutes: u32) -> bool {
     let Ok(version) = env.object_var::<Version>("LIBRARY_WORKER_VERSION")
     else {
         return false;
     };
     let age = now() as f64 - js_sys::Date::parse(&version.timestamp);
-    (0.0..300_000.0).contains(&age)
+    (0.0..f64::from(minutes) * 60_000.0).contains(&age)
 }
 
 pub async fn run(env: &Env) -> Result<()> {
     let enabled = variable(env, ENABLED)
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-    if !enabled && !deployment_probe(env) {
+    if variable(env, "LIBRARY_WIF_PREVIEW_PROBE").as_deref() == Some("true")
+    {
+        // Never exchange or forward a preview assertion, even if the
+        // scanner or the production app ID was accidentally configured.
+        // A new preview cron can take 15 minutes to propagate.
+        if deployment_probe(env, 20) {
+            drop(subject_token(env).await?);
+            console_log!("Library preview OIDC issuance verified");
+        }
+        return Ok(());
+    }
+    if !enabled
+        && (variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID").is_none()
+            || !deployment_probe(env, 5))
+    {
         return Ok(());
     }
     // A preview or a local dev server must never receive the production bearer.

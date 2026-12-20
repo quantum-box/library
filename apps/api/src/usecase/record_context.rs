@@ -96,16 +96,38 @@ pub(super) async fn visible_proposals(
     links
 }
 
-/// Check all changed Member fields against the repository's organization
-/// in a single lookup. Unsets and unrelated edits must remain possible even
-/// after somebody has left the organization.
-pub(super) async fn authorize_members(
+/// Record writes only need to know whether the selected IDs all belong
+/// to the target organization. A client need not receive a directory.
+#[async_trait::async_trait]
+pub trait RecordAuth: AuthApp {
+    async fn contains_members(
+        &self,
+        input: &tachyon_sdk::auth::FindUsersByTenantInput<'_>,
+        requested: &BTreeSet<&value_object::UserId>,
+    ) -> errors::Result<bool>;
+}
+
+/// Use the caller's normal directory access for forwardable credentials.
+pub(crate) async fn directory_contains(
     auth: &dyn AuthApp,
+    input: &tachyon_sdk::auth::FindUsersByTenantInput<'_>,
+    requested: &BTreeSet<&value_object::UserId>,
+) -> errors::Result<bool> {
+    let users = auth.find_users_by_tenant(input).await?;
+    let members =
+        users.iter().map(|user| user.id()).collect::<BTreeSet<_>>();
+    Ok(requested.is_subset(&members))
+}
+
+/// Unsets and unrelated edits must remain possible even after somebody
+/// has left the organization.
+pub(super) async fn authorize_members(
+    auth: &dyn RecordAuth,
     executor: &dyn ExecutorAction,
     org: &crate::domain::Organization,
     changes: &[database_manager::PropertyDataInputData],
 ) -> errors::Result<()> {
-    let mut requested = changes
+    let requested = changes
         .iter()
         .filter_map(|change| match &change.value {
             database_manager::domain::PropertyValueCommand::Member(id) => {
@@ -118,17 +140,12 @@ pub(super) async fn authorize_members(
         return Ok(());
     }
     let scope = super::LibraryOrg::for_member_listing(org);
-    let members = auth
-        .find_users_by_tenant(&tachyon_sdk::auth::FindUsersByTenantInput {
-            executor,
-            multi_tenancy: &scope,
-            tenant_id: org.id(),
-        })
-        .await?;
-    for user in &members {
-        requested.remove(user.id());
-    }
-    if !requested.is_empty() {
+    let input = tachyon_sdk::auth::FindUsersByTenantInput {
+        executor,
+        multi_tenancy: &scope,
+        tenant_id: org.id(),
+    };
+    if !auth.contains_members(&input, &requested).await? {
         return Err(errors::Error::invalid(
             "user is not a member of this organization",
         ));
@@ -723,6 +740,17 @@ mod tests {
         )
         .await
         .is_none());
+    }
+
+    #[async_trait::async_trait]
+    impl RecordAuth for MockAuthApp {
+        async fn contains_members(
+            &self,
+            input: &tachyon_sdk::auth::FindUsersByTenantInput<'_>,
+            requested: &BTreeSet<&value_object::UserId>,
+        ) -> errors::Result<bool> {
+            directory_contains(self, input, requested).await
+        }
     }
 
     #[tokio::test]
