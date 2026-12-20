@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@tachyon-sdk/native-ui'
-import { Check, ChevronDown, ChevronUp, Clock3, Columns3, Eye, EyeOff, Pin, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronUp, Clock3, Columns3, Eye, EyeOff, Pin, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { LibraryProperty } from '../../lib/recordsApi'
 import { retainNewFocus } from '../../lib/ui/retainNewFocus'
 import { PropertyTypeIcon } from './propertyTypeIcon'
@@ -18,8 +18,8 @@ export function ColumnVisibilityMenu({
   previewId,
   showUpdatedAt,
   onToggleUpdatedAt,
-  namePinned,
-  onToggleNamePin,
+  pinnedColumns,
+  onTogglePin,
 }: {
   /** In display order, hidden ones included. */
   properties: LibraryProperty[]
@@ -32,8 +32,8 @@ export function ColumnVisibilityMenu({
   previewId?: string
   showUpdatedAt: boolean
   onToggleUpdatedAt: () => void
-  namePinned: boolean
-  onToggleNamePin?: () => void
+  pinnedColumns: ReadonlySet<string>
+  onTogglePin?: (id: string) => void
 }) {
   const { t, formatCount } = useI18n()
   const [open, setOpen] = useState(false)
@@ -45,6 +45,23 @@ export function ColumnVisibilityMenu({
   const fields = properties.filter((p) => p.id !== previewId)
   const preview = properties.find((p) => p.id === previewId)
   const entries = preview ? [...fields, preview] : fields
+
+  const pinButton = (id: string, label: string) => {
+    if (!onTogglePin) return null
+    const active = pinnedColumns.has(id)
+    return (
+      <button
+        type="button"
+        aria-label={t('libraryTable.pinColumn', { name: label })}
+        aria-pressed={active}
+        title={t(active ? 'libraryTable.unpinColumn' : 'libraryTable.pinColumn', { name: label })}
+        onClick={() => onTogglePin(id)}
+        className={`flex size-8 shrink-0 items-center justify-center rounded hover:bg-muted ${active ? 'text-primary' : 'text-subtle-foreground hover:text-foreground'}`}
+      >
+        <Pin className={`size-3.5 ${active ? 'fill-current' : ''}`} aria-hidden />
+      </button>
+    )
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -72,17 +89,11 @@ export function ColumnVisibilityMenu({
           <p className="px-2 py-1 text-2xs font-semibold uppercase tracking-wide text-subtle-foreground">
             {title}
           </p>
-          {onToggleNamePin && (
-            <button
-              type="button"
-              aria-pressed={namePinned}
-              onClick={onToggleNamePin}
-              className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            >
-              <Pin className="size-3.5 shrink-0" aria-hidden />
-              {t('libraryTable.pinName')}
-              {namePinned && <Check className="ml-auto size-3.5 shrink-0 text-primary" aria-hidden />}
-            </button>
+          {onTogglePin && (
+            <div className="flex items-center justify-between rounded pl-2 text-xs text-muted-foreground hover:bg-surface-hover">
+              {t('apiKeys.nameLabel')}
+              {pinButton('name', t('apiKeys.nameLabel'))}
+            </div>
           )}
           {!list && properties.length > 0 && shown === 0 && (
             <p className="px-2 pb-1 text-2xs leading-4 text-subtle-foreground">
@@ -128,20 +139,24 @@ export function ColumnVisibilityMenu({
                       })}
                     </div>
                   )}
+                  {pinButton(`property:${property.id}`, label)}
                 </div>
               )
             })}
-            <button
-              type="button" data-testid="library-table-toggle-updated" aria-pressed={showUpdatedAt}
-              className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-              onClick={onToggleUpdatedAt}
-            >
-              {showUpdatedAt
-                ? <Eye className="size-3.5 shrink-0 text-primary" aria-hidden />
-                : <EyeOff className="size-3.5 shrink-0 opacity-60" aria-hidden />}
-              <Clock3 className="size-3.5 shrink-0 opacity-70" aria-hidden />
-              <span className={showUpdatedAt ? '' : 'opacity-50'}>{t('table.column.updated')}</span>
-            </button>
+            <div className="flex items-center rounded hover:bg-surface-hover focus-within:bg-surface-hover">
+              <button
+                type="button" data-testid="library-table-toggle-updated" aria-pressed={showUpdatedAt}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2 text-left text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                onClick={onToggleUpdatedAt}
+              >
+                {showUpdatedAt
+                  ? <Eye className="size-3.5 shrink-0 text-primary" aria-hidden />
+                  : <EyeOff className="size-3.5 shrink-0 opacity-60" aria-hidden />}
+                <Clock3 className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                <span className={showUpdatedAt ? '' : 'opacity-50'}>{t('table.column.updated')}</span>
+              </button>
+              {pinButton('updatedAt', t('table.column.updated'))}
+            </div>
           </div>
           <div className="mt-1 border-t border-border pt-1">
             <button
