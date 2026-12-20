@@ -131,10 +131,16 @@ async fn run() -> Result<(), Error> {
     // depends on it finishing: a request that arrives first resolves
     // the configuration itself. On Lambda the task may also be frozen
     // mid-flight between invocations, which is equally harmless.
-    let warm_oauth = oauth_bootstrap.clone();
-    tokio::spawn(async move {
-        warm_oauth.get().await;
-    });
+    // Preview has only lookup permissions. Do not request production
+    // OAuth secrets on every preview cold start.
+    if std::env::var("TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT").as_deref()
+        == Ok("production")
+    {
+        let warm_oauth = oauth_bootstrap.clone();
+        tokio::spawn(async move {
+            warm_oauth.get().await;
+        });
+    }
 
     let oauth_service = Arc::new(
         HttpOAuthService::new(oauth_token_repo.clone())
@@ -327,6 +333,89 @@ mod tests {
             },
             "isBase64Encoded": false
         })
+    }
+
+    #[test]
+    fn lambda_runtime_environments_match_the_registered_identities() {
+        use serde::Deserialize;
+        use serde_json::Value;
+        let manifest = serde_yaml::Deserializer::from_str(include_str!(
+            "../../../tachyon.yaml"
+        ))
+        .next()
+        .unwrap();
+        let apps = Value::deserialize(manifest).unwrap();
+        let trust: Value = serde_json::from_str(include_str!(
+            "../../../.tachyon/library-wif.json"
+        ))
+        .unwrap();
+        let api = apps["spec"]["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|app| app["name"] == "library-api")
+            .unwrap();
+        let binding = |app: &str, environment: &str| {
+            trust["workloads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|w| {
+                    w["appId"] == app && w["environment"] == environment
+                })
+                .unwrap()
+        };
+        let mut accounts = std::collections::BTreeSet::new();
+        // Compute reconciles production Lambda runtime settings from the
+        // base list, and preview settings from the explicit overlay.
+        for (env, variables) in [
+            ("production", &api["envVars"]),
+            ("preview", &api["environments"]["preview"]["envVars"]),
+        ] {
+            let vars = variables.as_array().unwrap();
+            let val = |name: &str| {
+                vars.iter()
+                    .find(|v| v["name"] == name)
+                    .map(|v| &v["value"])
+                    .unwrap_or(&Value::Null)
+            };
+            for retired in
+                ["SERVICE_AUTH_TOKEN", "EXTERNAL_SYNC_SCANNER_TOKEN"]
+            {
+                assert!(!vars.iter().any(|v| v["name"] == retired));
+            }
+            assert_eq!(val("LIBRARY_TENANT_ID"), &trust["operatorId"]);
+            assert_eq!(val("TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT"), env);
+            assert_eq!(
+                val("TACHYON_WORKLOAD_IDENTITY_AUDIENCE"),
+                &trust["audience"]
+            );
+            let entry = binding(
+                val("TACHYON_WORKLOAD_IDENTITY_APP_ID").as_str().unwrap(),
+                env,
+            );
+            let account = val("LIBRARY_WIF_SERVICE_ACCOUNT_ID");
+            assert_eq!(account, &entry["serviceAccountId"]);
+            assert!(accounts.insert(account.as_str().unwrap()));
+            let scanner = val("LIBRARY_EXTERNAL_SYNC_SCANNER_ACCOUNT_ID");
+            if env == "production" {
+                let worker = trust["workloads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|w| {
+                        w["allowedActions"]
+                            == serde_json::json!([
+                                "library_sync:ScanOutbound"
+                            ])
+                    })
+                    .unwrap();
+                assert_eq!(scanner, &worker["serviceAccountId"]);
+                assert!(accounts.insert(scanner.as_str().unwrap()));
+            } else {
+                assert!(scanner.is_null());
+            }
+        }
     }
 
     #[test]

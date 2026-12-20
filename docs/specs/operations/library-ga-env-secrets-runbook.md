@@ -2,7 +2,7 @@
 
 ## 目的
 
-Library GA の初回デプロイ、ロールバック、障害対応で確認する env / secret / 起動ガードを定義する。対象は txcloud Cloud App `library-api` production と、その backend として txcloud が管理する AWS Lambda runtime である。旧 `lambda-library-api` は rollback 用に残すが、通常 deploy / health / build 確認の入口は txcloud Cloud App とする。
+Library GA の初回デプロイ、ロールバック、障害対応で確認する env / secret / 起動ガードを定義する。対象は txcloud Cloud App `library-api` production と、その backend として txcloud が管理する AWS Lambda runtime である。本番トラフィックは Cloud App が管理する `lambda-library-api` の `prod` エイリアスに届く。
 
 ## 起動ガード
 
@@ -76,17 +76,17 @@ Lambdaの起動要件である `ENVIRONMENT=production` は変更しない。
 
 ```bash
 tachyon compute apps get library-api \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b
 
 tachyon compute deployments list library-api \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b
 ```
 
-2. Cloud App env は値を表示せず、key と secret flag だけ確認する。`tachyon env list` の通常出力は値を表示するため使わない。
+2. Cloud App env は値を表示せず、key と secret flag だけ確認する。`tachyon compute env list` の通常出力は値を表示するため使わない。
 
 ```bash
-tachyon env list library-api \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy \
+tachyon compute env list library-api \
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b \
   --json \
   | jq -r '.[] | [.key, .target, .is_secret] | @tsv' \
   | sort
@@ -123,10 +123,10 @@ curl -fsS https://library-api.txcloud.app/version
 
 ```bash
 tachyon compute builds list library-api \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b
 
 tachyon compute deployments list library-api \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b
 ```
 
 4. Runtime log は既存の txcloud Cloud App backend log で確認する。`tachyon compute logs --tail` は Cloudflare-backed app 専用で、`deploymentTarget: lambda` では使わない。
@@ -153,55 +153,32 @@ PLT-1680 では CloudWatch log metric filter / alarm の新規作成はしない
 
 ## Migration 実行経路
 
-Library repo には `library-api` の deploy / migration CI を置かない。API build / deploy は txcloud Cloud App 側の build / deployment status を正とする。
-
-PLT-1954 が完了するまでは、Library 側に GitHub Actions の migration bridge を追加しない。migration 実行が必要な場合は txcloud / Tachyon 側の運用手順として扱い、Library repo の CI から AWS credential / Lambda invoke を実行しない。
-
-Tachyon 側に Cloud App migration hook が実装されるまでは、`tachyon.yaml` に hook 設定は追加しない。現時点では hook phase / schema が未確定のため、Library 側は `library-api-migrate` Cloud App の定義だけを保持する。
-
-PLT-1954 完了後の切替手順:
-
-1. Tachyon 側の実装に合わせて、`tachyon.yaml` に migration hook 設定を追加する。
-2. txcloud 側の build / deployment flow で migration hook が `library-api` deploy 前に実行されることを確認する。
-3. Library repo に deploy / migration CI を再追加しない。
-4. txcloud build / deploy 後に `/health`, `/version`, GraphQL introspection, `planet-library` sign-in route を確認する。
+`tachyon.yaml` の `migration-gate-before-activation` は、デプロイ候補の Lambda に内部イベントを送る。WIF で期待したサービスアカウントと権限を確認してから、候補に同梱した SQL を実行する。どちらかが失敗した場合は、その候補を本番に昇格させない。通常の HTTP リクエストからこの処理を起動することはできない。
 
 ## ロールバック
 
-1. 直前の安定版 txcloud deployment を確認する。
+1. 切り替え前に、公開中のデプロイ ID と `prod` エイリアスのバージョン、ロールを記録する。環境変数の値は取得しない。
 
 ```bash
 tachyon compute deployments list library-api \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b
+
+aws lambda get-function-configuration --region ap-northeast-1 \
+  --function-name lambda-library-api --qualifier prod \
+  --query '{Version:Version,Role:Role}'
 ```
 
-2. txcloud deployment を戻す。
+2. 同期 Worker も更新した場合は、先に Worker の動作を確認し、必要なら直前の安定版に戻す。
+3. API は本番専用ロールを使う安定版だけをロールバック先に選ぶ。次の `STABLE_DEPLOYMENT_ID` には対象の本番デプロイ ID を指定する。
 
 ```bash
-tachyon compute deployments rollback library-api <deployment-id> \
-  --tenant-id tn_01j702qf86pc2j35s0kv0gv3gy
+tachyon compute deployments rollback library-api \
+  --deployment-id "$STABLE_DEPLOYMENT_ID" \
+  --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b
 ```
 
-3. txcloud rollback で復旧できない場合だけ、旧 rollback Lambda の安定版 version / alias を確認する。
-
-```bash
-aws lambda list-versions-by-function \
-  --function-name lambda-library-api \
-  --query 'Versions[*].{Version:Version,LastModified:LastModified}'
-```
-
-4. alias を安定版へ戻す。
-
-```bash
-aws lambda update-alias \
-  --function-name lambda-library-api \
-  --name production \
-  --function-version <stable-version>
-```
-
-5. env / secret の変更が原因の場合は、Terraform / Tachyon Cloud App 側の変更を revert して再適用する。`DATABASE_URL`, `SERVICE_AUTH_TOKEN`, `SENTRY_DSN` は値をログや PR に貼らない。
-
-6. health / version / logs を再確認する。
+4. 初回切り替え時は旧ロールで発行されたバージョンへの昇格を Compute が拒否する。その場合は本番用ロールを保持し、直前の安定したコードと対応する環境設定を Cloud App から再デプロイする。鍵を使っていた旧コードには以前の secret 参照が必要になる。AWS 側でエイリアスを直接書き換えない。
+5. 公開バージョン、ヘルス、ログと組織検索を確認する。WIF を使う稼働版がなくなった場合に限り、該当する環境の provider を無効にする。ログや PR にはキー、トークン、接続文字列を貼らない。
 
 ## 障害時の一次切り分け
 

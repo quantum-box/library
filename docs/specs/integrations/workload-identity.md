@@ -145,7 +145,7 @@ API は `LIBRARY_EXTERNAL_SYNC_SCANNER_ACCOUNT_ID`、プラットフォームテ
 - プラットフォームの管理権限で `node scripts/check-library-wif.mjs` を実行し、3 組のバインディング、信頼条件、キーが 0 件であることを照合する。このコマンドは登録内容を変更しない。
 - Preview、API 本番、同期 Worker の順で確認する。API のデプロイフックは移行処理の前に WIF で本人と権限を検証する。旧トークンの環境変数、アカウントの不一致、必須権限の不足は昇格を止める。ヘルスチェックに加え、公開中のエイリアスのロールと `Library candidate workload identity verified` の記録、5 分後のサービス権限を使う処理を確認する。
 - 同期 Worker では `TACHYON_WIF` と `LIBRARY_WORKER_VERSION` の存在、API 側の `Library sync Worker identity verified` の記録を確認する。スキャンの有効化は切り替えに含めない。
-- 失敗した候補は昇格させない。切り替え後に戻す場合は先に Worker、次に API の稼働先を、記録しておいた旧デプロイと旧 Lambda バージョンに戻す。必要なら Compute の旧設定と参照も復元し、戻した環境の WIF provider を無効化する。WIF を使う新バージョンは旧キーへ自動で切り替わらない。
+- 失敗した候補は昇格させない。切り替え後の[復旧手順](../operations/library-ga-env-secrets-runbook.md#ロールバック)では Worker、API の順に戻す。Compute は旧ロールの Lambda バージョンを再昇格できないため、初回の復旧には専用ロールでの再デプロイが必要になる。WIF を使う新バージョンは旧キーへ自動で切り替わらない。
 
 ## 切り分け
 
