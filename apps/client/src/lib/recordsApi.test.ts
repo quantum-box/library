@@ -295,6 +295,33 @@ describe('recordsApi', () => {
     ])
   })
 
+  it('sends exact list filters as variables and keeps page boundaries on older servers', async () => {
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    const fetchMock = vi.fn()
+    const result = () => Response.json({ data: { repo: {
+      name: 'Docs', properties: [], dataList: { items: [], paginator: { totalPages: 1, totalItems: 0 } },
+    } } })
+    fetchMock.mockResolvedValueOnce(result())
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'Unknown argument "filters" on field "dataList".' }] }))
+      .mockResolvedValueOnce(result())
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'Permission denied' }] }))
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.stubGlobal('fetch', fetchMock)
+    const target = { org: 'acme', repo: 'docs' }
+    const filters = [{ propertyId: 'p1', value: 'us_sam' }, { propertyId: 'p2', value: 'false' }]
+    await fetchLibraryRepoTableData(target, 2, { filters })
+    const request = (i: number) => JSON.parse(fetchMock.mock.calls[i][1].body)
+    expect(request(0).query).toContain('filters: $filters')
+    expect(request(0).query).not.toContain('us_sam')
+    expect(request(0).variables).toMatchObject({ page: 2, filters })
+    await expect(fetchLibraryRepoTableData(target, 1, { filters })).resolves.toMatchObject({ localFiltersOnly: true })
+    expect(request(2).query).not.toContain('$filters')
+    expect(request(2).variables.filters).toBeUndefined()
+    await expect(fetchLibraryRepoTableData(target, 1, { filters })).rejects.toThrow('Permission denied')
+    await expect(fetchLibraryRepoTableData(target, 2, { filters })).rejects.toThrow('offline')
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
   /**
    * This used to loop until the paginator ran out, so opening a table
    * downloaded every record in the repository before drawing a row. One
