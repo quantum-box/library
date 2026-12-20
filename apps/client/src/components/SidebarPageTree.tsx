@@ -1,18 +1,17 @@
 import { Link } from '@tanstack/react-router'
-import {
-  DndContext, DragOverlay, KeyboardCode, KeyboardSensor, MouseSensor, TouchSensor,
-  pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors,
-  type CollisionDetection, type DragEndEvent, type DragOverEvent, type KeyboardCoordinateGetter, type UniqueIdentifier,
-} from '@dnd-kit/core'
+import { DndContext, DragOverlay, useDndContext, useDraggable, useDroppable, type DragEndEvent, type Modifier } from '@dnd-kit/core'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@tachyon-sdk/native-ui'
-import { ChevronRight, FileText, GripVertical, Loader2 } from 'lucide-react'
+import { ChevronRight, FileText, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { appendLibraryChildPageBlock, moveLibraryDataToParent } from '../lib/libraryTable/childData'
 import { fetchLibraryDataTree, type LibraryDataTreeEntry } from '../lib/recordsApi'
+import {
+  canDropOn, pageCollisions, pageDrop, useSidebarPageSensors, type PageDrop, type PageReference,
+} from '../lib/ui/sidebarPageDrag'
 import { useSidebarTreeExpansion, useSidebarTreeOrder } from '../lib/ui/useSidebarPreferences'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 
@@ -26,64 +25,83 @@ interface TreeProps {
   onNavigate?: () => void
 }
 
-const canDropOn = (source: UniqueIdentifier, target: UniqueIdentifier, ancestors: readonly string[]) =>
-  source !== target && !ancestors.includes(String(source))
-
-type SidebarDropPosition = 'before' | 'after' | 'under'
-
-function getSameParentDropPosition(
-  active: DragEndEvent['active'],
-  over: NonNullable<DragEndEvent['over']>,
-  deltaY: number,
-  pointerDrag: boolean,
-): SidebarDropPosition {
-  if (!pointerDrag) return deltaY < 0 ? 'before' : 'after'
-  const dragged = active.rect.current.translated
-  if (!dragged || over.rect.height <= 0) return deltaY < 0 ? 'before' : 'after'
-  const offset = dragged.top + dragged.height / 2 - over.rect.top
-  const edge = over.rect.height * 0.25
-  if (offset < edge) return 'before'
-  if (offset > over.rect.height - edge) return 'after'
-  return 'under'
-}
-
-const pageCollisions: CollisionDetection = (args) => {
-  const candidates = args.droppableContainers.filter(({ id, data }) =>
-    canDropOn(args.active.id, id, data.current?.ancestors ?? []),
-  )
-  const detect = args.pointerCoordinates ? pointerWithin : rectIntersection
-  return detect({ ...args, droppableContainers: candidates })
-}
-
-const getPageDragCoordinates: KeyboardCoordinateGetter = (event, { active, context }) => {
-  if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return
-  event.preventDefault()
-  const current = context.over?.rect ?? context.collisionRect
-  if (!current) return
-  const direction = event.code === 'ArrowDown' ? 1 : -1
-  const next = context.droppableContainers.getEnabled()
-    .filter(({ id, data }) => canDropOn(active, id, data.current?.ancestors ?? []))
-    .flatMap(({ id }) => {
-      const rect = context.droppableRects.get(id)
-      return rect && direction * (rect.top - current.top) > 0 ? [rect] : []
-    })
-    .sort((first, second) => direction * (first.top - second.top))[0]
-  if (next) return { x: next.left, y: next.top }
-}
-
 interface TreeInteraction {
   opened: ReadonlySet<string>
   toggle: (id: string) => void
   moving: boolean
   moveSource: PageReference | null
   startMove: (source: PageReference) => void
+  moveToRoot: (source: PageReference) => void
   chooseDestination: (parent: PageReference) => void
   sortPages: (parentId: string | undefined, items: LibraryDataTreeEntry[]) => LibraryDataTreeEntry[]
-  reorderPages: (parentId: string | undefined, sourceId: string, targetId: string, after: boolean, siblingIds: string[]) => Promise<void>
-  dropIndicator: { pageId: string; position: 'before' | 'after' | 'under' } | null
 }
 
-type PageReference = Pick<LibraryDataTreeEntry, 'id' | 'name'>
+const keepPreviewBesideTree: Modifier = ({ transform }) => ({ ...transform, x: Math.max(0, transform.x) })
+
+// Subscribe to pointer movement only on the current target, not every page in the tree.
+function PageDropIndicator({ pageId }: { pageId: string }) {
+  const drop = pageDrop(useDndContext().collisions)
+  if (drop?.id !== pageId) return null
+  const under = drop.position === 'under'
+  return (
+    <span
+      aria-hidden="true"
+      data-drop-position={drop.position}
+      className={`pointer-events-none absolute inset-x-0 z-10 ${under
+        ? 'inset-y-0 rounded-md bg-primary/10 ring-1 ring-inset ring-primary'
+        : `flex h-0.5 items-center rounded-full bg-primary ${drop.position === 'before' ? '-top-px' : '-bottom-px'}`}`}
+    >
+      {!under && <span className="size-1.5 rounded-full bg-primary" />}
+    </span>
+  )
+}
+
+function PageDragFeedback({ mobile, onExpand, onDraggingChange }: {
+  mobile?: boolean
+  onExpand: (id: string) => void
+  onDraggingChange?: (dragging: boolean) => void
+}) {
+  const { t } = useI18n()
+  const { active, activatorEvent, collisions } = useDndContext()
+  const dragging = Boolean(active)
+  const drop = pageDrop(collisions)
+  const expandId = activatorEvent?.type !== 'keydown' && drop?.position === 'under' && drop.collapsed
+    ? drop.id : undefined
+
+  useEffect(() => {
+    if (!expandId) return
+    const timer = window.setTimeout(() => onExpand(expandId), 650)
+    return () => window.clearTimeout(timer)
+  }, [expandId, onExpand])
+
+  useEffect(() => {
+    if (!dragging || !onDraggingChange) return
+    onDraggingChange(true)
+    return () => onDraggingChange(false)
+  }, [dragging, onDraggingChange])
+
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {drop && (drop.position === 'under'
+          ? t('sidebar.tree.dropUnder', { parent: drop.name })
+          : t(drop.position === 'before' ? 'sidebar.tree.dropBefore' : 'sidebar.tree.dropAfter', { name: drop.name }))}
+      </span>
+      {typeof document !== 'undefined' && createPortal(
+        <DragOverlay className="pointer-events-none" dropAnimation={null} modifiers={mobile ? undefined : [keepPreviewBesideTree]}>
+          {active && (
+            <div
+              aria-hidden="true"
+              className={`absolute w-max max-w-56 truncate rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground shadow-md ${mobile ? 'bottom-full mb-5' : 'left-full ml-2'}`}
+            >
+              {active.data.current?.name}
+            </div>
+          )}
+        </DragOverlay>, document.body,
+      )}
+    </>
+  )
+}
 
 function BranchToggle({ name, open, controls, onClick }: {
   name: string
@@ -101,113 +119,92 @@ function BranchToggle({ name, open, controls, onClick }: {
       className="flex h-7 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:h-10 max-md:w-8"
       onClick={onClick}
     >
-      <ChevronRight className={`size-3.5 ${open ? 'rotate-90' : ''}`} aria-hidden="true" />
+      <ChevronRight className={`size-3.5 motion-safe:transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden="true" />
     </button>
   )
 }
 
-export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tree }: TreeProps & {
+export function SidebarRepositoryTree({ name, visible, children, viewerId, onDraggingChange, ...tree }: TreeProps & {
   name: string
   visible: boolean
   children: ReactNode
   viewerId?: string
+  onDraggingChange?: (dragging: boolean) => void
 }) {
   const { t } = useI18n()
-  const { open, opened, toggleRepository, updatePage } = useSidebarTreeExpansion({ ...tree, viewerId })
-  const { sortPages, reorderPages } = useSidebarTreeOrder(tree)
+  const { open, opened, toggleRepository, togglePage, openPages } = useSidebarTreeExpansion({ ...tree, viewerId })
+  const { sortPages, reorderPages } = useSidebarTreeOrder(tree, visible && !!open)
   const [revision, setRevision] = useState(0)
-  const [dragName, setDragName] = useState<string | null>(null)
-  const [dropIndicator, setDropIndicator] = useState<TreeInteraction['dropIndicator']>(null)
+  const [previewBranches, setPreviewBranches] = useState<readonly string[]>([])
+  const expandOnHover = useCallback((pageId: string) => {
+    setPreviewBranches((ids) => ids.includes(pageId) ? ids : [...ids, pageId])
+  }, [])
   const [reorderFeedback, setReorderFeedback] = useState<string | null>(null)
   const [reorderFailed, setReorderFailed] = useState(false)
   const [moveSource, setMoveSource] = useState<PageReference | null>(null)
   const [moveFeedback, setMoveFeedback] = useState<{
     status: 'moving' | 'moved' | 'failed' | 'linkFailed'
     source: PageReference
-    destination: PageReference
+    destination: PageReference | null
   } | null>(null)
   const moving = useRef(false)
-  const pointerDrag = useRef(true)
   const movePrompt = useRef<HTMLDivElement>(null)
   const id = useId()
   const { org, repo, operatorId, databaseId } = tree
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: getPageDragCoordinates,
-      keyboardCodes: {
-        start: [KeyboardCode.Space],
-        cancel: [KeyboardCode.Esc],
-        end: [KeyboardCode.Space, KeyboardCode.Enter, KeyboardCode.Tab],
-      },
-    }),
-  )
+  const sensors = useSidebarPageSensors()
 
-  const movePage = async (source: PageReference, destination: PageReference, retry = false) => {
+  const placeBeside = (source: PageReference, drop: PageDrop) =>
+    reorderPages(drop.parent?.id, source.id, drop.id, drop.position === 'after', drop.siblingIds)
+
+  const movePage = async (
+    source: PageReference,
+    destination: PageReference | null,
+    { retry = false, drop }: { retry?: boolean; drop?: PageDrop } = {},
+  ) => {
     if (moving.current) return
     const target = { org, repo, operatorId, databaseId }
     let moved = retry
     moving.current = true
     setMoveSource(null)
+    setReorderFailed(false)
+    setReorderFeedback(null)
     setMoveFeedback({ status: 'moving', source, destination })
     try {
-      const child = retry ? source : await moveLibraryDataToParent(target, source.id, destination.id)
+      const child = retry ? source : await moveLibraryDataToParent(target, source.id, destination?.id ?? null)
       moved = true
-      updatePage(destination.id, 'open')
-      await appendLibraryChildPageBlock(target, destination.id, child, { retry })
+      if (destination) openPages([...(drop?.ancestors ?? []), destination.id])
+      if (drop && drop.position !== 'under') {
+        // The parent change already succeeded even if saving its order fails.
+        await placeBeside(source, drop).catch(() => setReorderFailed(true))
+      }
+      if (destination) await appendLibraryChildPageBlock(target, destination.id, child, { retry })
       setMoveFeedback({ status: 'moved', source, destination })
     } catch {
       setMoveFeedback({ status: moved ? 'linkFailed' : 'failed', source, destination })
     } finally {
       moving.current = false
+      setPreviewBranches([])
     }
   }
 
-  const handleDrop = ({ active, over, delta }: DragEndEvent) => {
-    setDragName(null)
-    setDropIndicator(null)
-    if (!over || active.id === over.id) return
-    const sourceParentId = active.data.current?.parentId as string | null | undefined
-    const targetParentId = over.data.current?.parentId as string | null | undefined
-    const sameParent = (sourceParentId ?? null) === (targetParentId ?? null)
-    const position = sameParent
-      ? getSameParentDropPosition(active, over, delta.y, pointerDrag.current)
-      : 'under'
-    if (sameParent && position !== 'under') {
-      const siblingIds = Array.isArray(active.data.current?.siblingIds)
-        ? active.data.current.siblingIds as string[]
-        : []
-      const pageName = String(active.data.current?.name ?? t('common.untitled'))
-      setReorderFeedback(null)
-      setReorderFailed(false)
-      void reorderPages(sourceParentId, String(active.id), String(over.id), position === 'after', siblingIds)
-        .then(() => setReorderFeedback(pageName))
-        .catch(() => setReorderFailed(true))
+  const handleDrop = ({ active, collisions }: DragEndEvent) => {
+    setPreviewBranches([])
+    const drop = pageDrop(collisions)
+    const data = active.data.current
+    if (!data || !drop) return
+    const source = { id: String(active.id), name: String(data.name) }
+    const destination = drop.position === 'under' ? drop : drop.parent
+    if (data.parentId !== destination?.id) {
+      setPreviewBranches(drop.ancestors)
+      void movePage(source, destination, { drop })
       return
     }
-    if (!canDropOn(active.id, over.id, over.data.current?.ancestors ?? [])) return
-    setReorderFeedback(null)
-    void movePage(
-      { id: String(active.id), name: String(active.data.current?.name ?? t('common.untitled')) },
-      { id: String(over.id), name: String(over.data.current?.name ?? t('common.untitled')) },
-    )
-  }
-
-  const handleDragOver = ({ active, over, delta }: DragOverEvent) => {
-    if (!over || active.id === over.id) {
-      setDropIndicator(null)
-      return
-    }
-    const sourceParentId = active.data.current?.parentId as string | null | undefined
-    const targetParentId = over.data.current?.parentId as string | null | undefined
-    const sameParent = (sourceParentId ?? null) === (targetParentId ?? null)
-    setDropIndicator({
-      pageId: String(over.id),
-      position: sameParent
-        ? getSameParentDropPosition(active, over, delta.y, pointerDrag.current)
-        : 'under',
-    })
+    if (drop.position === 'under') return
+    const offset = drop.position === 'after' ? 1 : -1
+    if (drop.siblingIds.indexOf(source.id) === drop.siblingIds.indexOf(drop.id) + offset) return
+    void placeBeside(source, drop)
+      .then(() => setReorderFeedback(source.name))
+      .catch(() => setReorderFailed(true))
   }
 
   useEffect(() => {
@@ -257,35 +254,19 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
         <DndContext
           sensors={sensors}
           collisionDetection={pageCollisions}
-          onDragOver={handleDragOver}
-          onDragStart={({ active, activatorEvent }) => {
-            pointerDrag.current = activatorEvent.type !== 'keydown'
+          autoScroll={{ acceleration: 5, interval: 10, threshold: { x: 0.01, y: 0.08 } }}
+          onDragStart={() => {
             setMoveFeedback(null)
             setReorderFeedback(null)
             setReorderFailed(false)
-            setDragName(String(active.data.current?.name ?? t('common.untitled')))
           }}
-          onDragCancel={() => {
-            setDragName(null)
-            setDropIndicator(null)
-          }}
+          onDragCancel={() => setPreviewBranches([])}
           onDragEnd={handleDrop}
           accessibility={{
             screenReaderInstructions: { draggable: t('sidebar.tree.moveInstructions') },
             announcements: {
               onDragStart: ({ active }) => t('sidebar.tree.pickedUp', { name: String(active.data.current?.name ?? '') }),
-              onDragOver: ({ active, over }) => {
-                if (!over || active.id === over.id) return undefined
-                const sourceParentId = active.data.current?.parentId as string | null | undefined
-                const targetParentId = over.data.current?.parentId as string | null | undefined
-                if ((sourceParentId ?? null) === (targetParentId ?? null)) {
-                  const position = getSameParentDropPosition(active, over, 0, pointerDrag.current)
-                  return position === 'under'
-                    ? t('sidebar.tree.dropUnder', { parent: String(over.data.current?.name ?? '') })
-                    : t('sidebar.tree.dropReorder', { name: String(over.data.current?.name ?? '') })
-                }
-                return t('sidebar.tree.dropUnder', { parent: String(over.data.current?.name ?? '') })
-              },
+              onDragOver: () => undefined,
               onDragEnd: () => undefined,
               onDragCancel: () => t('sidebar.tree.moveCancelled'),
             },
@@ -294,25 +275,20 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
           <SidebarPageBranch
             {...tree} id={id} active={visible && open} revision={revision} depth={0} ancestors={[]}
             interaction={{
-              opened, toggle: (pageId) => updatePage(pageId, 'toggle'), moving: moveFeedback?.status === 'moving', moveSource,
-              sortPages, reorderPages, dropIndicator,
+              opened: previewBranches.length ? new Set([...opened, ...previewBranches]) : opened,
+              toggle: togglePage, moving: moveFeedback?.status === 'moving', moveSource, sortPages,
               startMove: (source) => {
                 setMoveFeedback(null)
                 setMoveSource(source)
               },
+              moveToRoot: (source) => void movePage(source, null),
               chooseDestination: (parent) => {
                 if (moveSource) void movePage(moveSource, parent)
               },
             }}
           />
-          {typeof document !== 'undefined' && createPortal(
-            <DragOverlay dropAnimation={null}>
-              {dragName !== null && (
-                <div className="inline-flex max-w-56 items-center rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground shadow-md">
-                  <span className="truncate">{dragName}</span>
-                </div>
-              )}
-            </DragOverlay>, document.body,
+          {visible && open && (
+            <PageDragFeedback mobile={tree.mobile} onExpand={expandOnHover} onDraggingChange={onDraggingChange} />
           )}
         </DndContext>
       )}
@@ -330,14 +306,16 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
       {visible && open && moveFeedback?.status === 'linkFailed' && (
         <div role="alert" className="flex flex-wrap items-center gap-x-2 px-2 py-1 text-xs text-destructive">
           <span>{t('sidebar.tree.moveLinkFailed')}</span>
-          <button type="button" className="underline" onClick={() => void movePage(moveFeedback.source, moveFeedback.destination, true)}>
+          <button type="button" className="underline" onClick={() => void movePage(moveFeedback.source, moveFeedback.destination, { retry: true })}>
             {t('common.retry')}
           </button>
         </div>
       )}
       {moveFeedback?.status === 'moved' && (
         <p role="status" className="sr-only">
-          {t('sidebar.tree.moved', { name: moveFeedback.source.name, parent: moveFeedback.destination.name })}
+          {moveFeedback.destination
+            ? t('sidebar.tree.moved', { name: moveFeedback.source.name, parent: moveFeedback.destination.name })
+            : t('sidebar.tree.movedToRoot', { name: moveFeedback.source.name })}
         </p>
       )}
       {reorderFeedback !== null && (
@@ -352,7 +330,7 @@ export function SidebarRepositoryTree({ name, visible, children, viewerId, ...tr
 
 interface BranchProps extends TreeProps {
   id: string
-  parentId?: string
+  parent?: PageReference
   active: boolean
   revision: number
   depth: number
@@ -363,56 +341,65 @@ interface BranchProps extends TreeProps {
 interface BranchContents {
   items: LibraryDataTreeEntry[]
   revision?: number
+  loadedThrough?: number
   nextPage?: number
   failedPage?: number
 }
 
-function SidebarPageBranch({ id, parentId, active, revision, depth, ancestors, interaction, ...tree }: BranchProps) {
+function SidebarPageBranch({ id, parent, active, revision, depth, ancestors, interaction, ...tree }: BranchProps) {
   const { t } = useI18n()
   const { org, repo, operatorId } = tree
+  const parentId = parent?.id
   const target = useMemo(() => ({ org, repo, operatorId }), [org, repo, operatorId])
   const [contents, setContents] = useState<BranchContents>({ items: [] })
   const [manualLoading, setManualLoading] = useState(false)
   const request = useRef<AbortController>(null)
   const needsLoad = contents.revision !== revision
   const loading = needsLoad || manualLoading
-  const { items, nextPage } = contents
+  const { items, nextPage, loadedThrough = 1 } = contents
   const failedPage = loading ? undefined : contents.failedPage
   const orderedItems = interaction.sortPages(parentId, items)
   const siblingIds = orderedItems.map(({ id: pageId }) => pageId)
 
-  const load = useCallback((page: number) => {
+  const load = useCallback(async (page: number) => {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    void fetchLibraryDataTree(target, parentId, page, controller.signal).then((result) => {
+    try {
+      // A move can shift page boundaries. Refresh the whole visible range
+      // together so a destination beyond the first page stays on screen.
+      let last = page
+      let result = await fetchLibraryDataTree(target, parentId, last, controller.signal)
+      const refreshed = [...result.items]
+      while (result.nextPage && result.nextPage <= loadedThrough) {
+        last = result.nextPage
+        result = await fetchLibraryDataTree(target, parentId, last, controller.signal)
+        refreshed.push(...result.items)
+      }
       if (controller.signal.aborted) return
+      const nextPage = result.nextPage
       setContents((current) => {
-        if (page === 1) return { ...result, revision }
-        const listed = new Set(current.items.map((item) => item.id))
-        return {
-          revision,
-          nextPage: result.nextPage,
-          items: [...current.items, ...result.items.filter((item) => !listed.has(item.id))],
-        }
+        const listed = new Map((page === 1 ? [] : current.items).map((item) => [item.id, item]))
+        for (const item of refreshed) listed.set(item.id, item)
+        return { items: [...listed.values()], revision, loadedThrough: last, nextPage }
       })
-      setManualLoading(false)
-    }).catch(() => {
+    } catch {
       if (controller.signal.aborted) return
       setContents((current) => ({ ...current, revision, failedPage: page }))
-      setManualLoading(false)
-    })
-  }, [target, parentId, revision])
+    } finally {
+      if (!controller.signal.aborted) setManualLoading(false)
+    }
+  }, [target, parentId, revision, loadedThrough])
 
   useEffect(() => {
-    if (active && needsLoad) load(1)
+    if (active && needsLoad) void load(1)
   }, [active, load, needsLoad])
 
   useEffect(() => () => request.current?.abort(), [])
 
   const requestPage = (page: number) => {
     setManualLoading(true)
-    load(page)
+    void load(page)
   }
 
   const rowClass = tree.mobile ? 'min-h-10 text-sm' : 'min-h-7 text-xs'
@@ -421,7 +408,7 @@ function SidebarPageBranch({ id, parentId, active, revision, depth, ancestors, i
       <ul role="list" className={depth < 6 ? 'ml-2.5 border-l border-border pl-1' : undefined}>
         {orderedItems.map((item) => (
           <SidebarPageItem
-            key={item.id} {...tree} item={item} parentId={parentId} siblingIds={siblingIds} active={active} revision={revision} depth={depth}
+            key={item.id} {...tree} item={item} parent={parent} siblingIds={siblingIds} active={active} revision={revision} depth={depth}
             ancestors={ancestors} interaction={interaction}
           />
         ))}
@@ -453,9 +440,9 @@ function SidebarPageBranch({ id, parentId, active, revision, depth, ancestors, i
   )
 }
 
-function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, ancestors, interaction, ...tree }: TreeProps & {
+function SidebarPageItem({ item, parent, siblingIds, active, revision, depth, ancestors, interaction, ...tree }: TreeProps & {
   item: LibraryDataTreeEntry
-  parentId?: string
+  parent?: PageReference
   siblingIds: string[]
   active: boolean
   revision: number
@@ -473,11 +460,15 @@ function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, 
   const { moveSource } = interaction
   const { attributes, listeners, isDragging, setNodeRef: setDragRef, setActivatorNodeRef } = useDraggable({
     id: item.id,
-    data: { name, parentId: parentId ?? null, siblingIds },
+    data: { name, parentId: parent?.id },
     disabled: disabled || Boolean(moveSource),
   })
-  const { isOver, setNodeRef: setDropRef } = useDroppable({
-    id: item.id, data: { name, ancestors, parentId: parentId ?? null, siblingIds }, disabled: disabled || Boolean(moveSource),
+  const { active: dragging, isOver, setNodeRef: setDropRef } = useDroppable({
+    id: item.id,
+    data: {
+      name, ancestors, parent: parent ?? null, siblingIds, collapsed: item.hasChildren && !open,
+    } satisfies Omit<PageDrop, 'id' | 'position'>,
+    disabled: disabled || Boolean(moveSource),
   })
   const setRowRef = useCallback((node: HTMLDivElement | null) => {
     setDragRef(node)
@@ -486,16 +477,14 @@ function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, 
   const pageIcon = <FileText className="size-3.5 shrink-0" aria-hidden="true" />
   const pageLabel = <span className="truncate">{name}</span>
   const pageActionsLabel = t('sidebar.tree.pageActions', { name })
-  const dropPosition = interaction.dropIndicator?.pageId === item.id ? interaction.dropIndicator.position : null
+  const pageStyle = current
+    ? 'bg-selected font-medium text-foreground'
+    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
   const linkClass = `flex min-w-0 flex-1 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${tree.mobile ? 'h-10 text-sm' : 'h-7 text-xs'}`
   return (
-    <li>
-      <div
-        ref={setRowRef}
-        className={`relative flex min-w-0 items-center rounded-md ${isOver && dropPosition === 'under' ? 'bg-primary/10 ring-2 ring-inset ring-primary' : ''} ${isDragging ? 'opacity-40' : ''}`}
-      >
-        {dropPosition === 'before' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-px z-10 h-0.5 bg-primary" />}
-        {dropPosition === 'after' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 -bottom-px z-10 h-0.5 bg-primary" />}
+    <li className={isDragging ? 'opacity-40' : undefined}>
+      <div ref={setRowRef} className="relative flex min-w-0 items-center">
+        {isOver && <PageDropIndicator pageId={item.id} />}
         {item.hasChildren ? (
           <BranchToggle name={name} open={open} controls={id} onClick={() => interaction.toggle(item.id)} />
         ) : (
@@ -513,7 +502,7 @@ function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, 
             {pageLabel}
           </button>
         ) : (
-          <div className={`flex min-w-0 flex-1 items-center rounded-md ${current ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'}`}>
+          <div className={`flex min-w-0 flex-1 items-center rounded-md ${pageStyle} ${dragging ? 'pointer-events-none' : ''}`}>
             <DropdownMenu open={active && menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <button
@@ -530,6 +519,11 @@ function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, 
                 <DropdownMenuItem onSelect={() => interaction.startMove({ id: item.id, name })}>
                   {t('sidebar.tree.chooseDestination')}
                 </DropdownMenuItem>
+                {parent && (
+                  <DropdownMenuItem onSelect={() => interaction.moveToRoot({ id: item.id, name })}>
+                    {t('sidebar.tree.moveToRoot')}
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
             <Link
@@ -551,9 +545,8 @@ function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, 
               onClick={(event) => {
                 if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) tree.onNavigate?.()
               }}
-              className={`${linkClass} group cursor-grab pl-0.5 pr-1.5 [-webkit-touch-callout:none] hover:bg-muted hover:text-foreground active:cursor-grabbing`}
+              className={`${linkClass} cursor-pointer select-none pl-0.5 pr-1.5 [-webkit-touch-callout:none]`}
             >
-              <GripVertical className="size-3.5 shrink-0 opacity-0 group-hover:opacity-50 group-focus-visible:opacity-50" aria-hidden="true" />
               {pageLabel}
             </Link>
           </div>
@@ -561,7 +554,7 @@ function SidebarPageItem({ item, parentId, siblingIds, active, revision, depth, 
       </div>
       {item.hasChildren && (
         <SidebarPageBranch
-          {...tree} id={id} parentId={item.id} active={active && open} revision={revision} depth={depth + 1}
+          {...tree} id={id} parent={{ id: item.id, name }} active={active && open} revision={revision} depth={depth + 1}
           ancestors={[...ancestors, item.id]} interaction={interaction}
         />
       )}

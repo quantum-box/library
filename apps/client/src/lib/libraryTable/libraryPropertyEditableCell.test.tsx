@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryPropertyEditableCell } from './libraryPropertyEditableCell'
 import { libraryPropertyValueToGraphqlInput } from './libraryPropertyInput'
 import type { LibraryDataItem, LibraryProperty } from '../recordsApi'
 import type { LibraryRelationRecordLoader } from './relationRecords'
+import type { SavePropertyOption } from './propertyDrafts'
 
 const dateProperty: LibraryProperty = {
   id: 'prop-date',
@@ -22,6 +23,117 @@ const item: LibraryDataItem = {
   name: 'Sample row',
   propertyData: [{ propertyId: 'prop-date', value: { date: '2026-08-30' } }],
 }
+
+describe('inline option picker', () => {
+  const property: LibraryProperty = {
+    id: 'status', name: 'Status', typ: 'Select',
+    meta: { options: [{ id: 'a', name: 'Draft' }, { id: 'b', name: 'In review, QA' }, { id: 'c', key: 'done' }] },
+  }
+  const originalScroll = HTMLElement.prototype.scrollIntoView
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    HTMLElement.prototype.scrollIntoView = originalScroll
+  })
+
+  function setup(multiple = false, disabled = false, onSaveOption?: SavePropertyOption) {
+    const onCommit = vi.fn()
+    const openRow = vi.fn()
+    const value = multiple ? { optionIds: ['a'] } : { optionId: 'a' }
+    render(
+      <div onClick={openRow}>
+        <LibraryPropertyEditableCell
+          item={{ ...item, propertyData: [{ propertyId: 'status', value }] }}
+          property={multiple ? { ...property, typ: 'MultiSelect' } : property}
+          activation="single" disabled={disabled} onCommit={onCommit} onSaveOption={onSaveOption}
+        />
+      </div>,
+    )
+    const trigger = screen.getByTestId('library-editable-cell-status')
+    fireEvent.click(trigger)
+    return { trigger, onCommit, openRow }
+  }
+
+  it('filters the original labels and commits the option id without opening the row', () => {
+    const { onCommit, openRow } = setup()
+    const search = screen.getByRole('combobox')
+    expect(search).toHaveFocus()
+    expect(screen.getByRole('option', { name: 'Draft' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.change(search, { target: { value: 'missing' } })
+    expect(screen.getByText('No matches')).toBeVisible()
+    fireEvent.change(search, { target: { value: 'QA' } })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('option', { name: 'In review, QA' }))
+    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(onCommit.mock.calls[0][0].propertyData).toEqual([{ propertyId: 'status', value: { optionId: 'b' } }])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(openRow).not.toHaveBeenCalled()
+  })
+
+  it('stages multiple tags until done and never splits a label on commas', () => {
+    const { onCommit } = setup(true)
+    fireEvent.click(screen.getByRole('option', { name: 'In review, QA' }))
+    fireEvent.click(screen.getByRole('option', { name: 'done' }))
+    fireEvent.click(screen.getByRole('button', { name: /Remove Draft/ }))
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(onCommit.mock.calls[0][0].propertyData).toEqual([{ propertyId: 'status', value: { optionIds: ['b', 'c'] } }])
+  })
+
+  it('retains the draft on a failed addition, then commits only the returned ID on retry', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('Could not save')).mockResolvedValueOnce('new-id')
+    const { onCommit, openRow } = setup(false, false, save)
+    const search = screen.getByRole('combobox')
+    fireEvent.change(search, { target: { value: ' 検討中 ' } })
+    fireEvent.click(screen.getByRole('option', { name: 'Add “検討中”' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save')
+    expect(search).toHaveValue(' 検討中 ')
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('option', { name: 'Add “検討中”' }))
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1))
+    expect(save).toHaveBeenCalledWith(property, '検討中', undefined)
+    expect(onCommit.mock.calls[0][0].propertyData[0].value).toEqual({ optionId: 'new-id' })
+    expect(openRow).not.toHaveBeenCalled()
+  })
+
+  it('returns to the filtered picker on Escape without saving a rename or changing the cell', async () => {
+    const save = vi.fn()
+    const { onCommit } = setup(false, false, save)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'done' } })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit done' }))
+    const edit = screen.getByRole('textbox', { name: 'Rename' })
+    fireEvent.change(edit, { target: { value: 'Complete' } })
+    fireEvent.keyDown(edit, { key: 'Escape' })
+    expect(await screen.findByRole('combobox')).toHaveValue('done')
+    expect(screen.getByRole('combobox')).toHaveFocus()
+    expect(save).not.toHaveBeenCalled()
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('cancels with Escape and clears explicitly (multiple=%s)', async (multiple) => {
+    const { trigger, onCommit } = setup(multiple)
+    if (multiple) fireEvent.click(screen.getByRole('option', { name: 'done' }))
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(onCommit.mock.calls[0][0].propertyData[0].value).toEqual(multiple ? { optionIds: [] } : { optionId: '' })
+  })
+
+  it('does not expose editing on locked cells', () => {
+    const { trigger, onCommit } = setup(false, true)
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+})
 
 describe('LibraryPropertyEditableCell', () => {
   it.each(['single', 'double'] as const)('keeps Id values read-only with %s activation', (activation) => {
@@ -92,6 +204,46 @@ describe('LibraryPropertyEditableCell', () => {
     expect(libraryPropertyValueToGraphqlInput(dateProperty, next.propertyData[0].value)).toEqual({
       date: '',
     })
+  })
+
+  it('keeps an invalid date out of the patch and converts a valid wall time to an instant', () => {
+    const onCommit = vi.fn()
+    render(<LibraryPropertyEditableCell
+      item={{ ...item, propertyData: [] }}
+      property={{ ...dateProperty, meta: { includeTime: true } }}
+      activation="single" onCommit={onCommit}
+    />)
+    fireEvent.click(screen.getByTestId('library-editable-cell-prop-date'))
+    const day = screen.getByTestId('library-editable-input-prop-date')
+    fireEvent.change(day, { target: { value: '2026-02-30' } })
+    fireEvent.keyDown(day, { key: 'Enter' })
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.change(day, { target: { value: '2026-02-20' } })
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '14:30' } })
+    fireEvent.keyDown(day, { key: 'Enter' })
+    expect(onCommit.mock.calls[0][0].propertyData[0].value).toEqual({
+      date: new Date(2026, 1, 20, 14, 30).toISOString(),
+    })
+  })
+
+  it('keeps the row stable while editing multiple lines and handles IME confirmation separately', () => {
+    const onCommit = vi.fn()
+    render(<LibraryPropertyEditableCell
+      item={{ ...item, propertyData: [{ propertyId: 'notes', value: { markdown: 'First' } }] }}
+      property={{ id: 'notes', name: 'Notes', typ: 'Markdown' }}
+      activation="single" onCommit={onCommit}
+    />)
+    const trigger = screen.getByRole('button', { name: 'Edit Notes' })
+    fireEvent.click(trigger)
+    expect(trigger).toHaveTextContent('First')
+    const editor = within(screen.getByRole('dialog')).getByRole('textbox')
+    fireEvent.change(editor, { target: { value: 'First\n追加' } })
+    fireEvent.keyDown(editor, { key: 'Enter', metaKey: true, isComposing: true })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.keyDown(editor, { key: 'Enter', metaKey: true })
+    expect(onCommit.mock.calls[0][0].propertyData[0].value).toEqual({ markdown: 'First\n追加' })
   })
 
   it('toggles a Boolean straight from the cell, with no edit mode in between', () => {
@@ -189,6 +341,50 @@ describe('LibraryPropertyEditableCell', () => {
     expect(next.propertyData).toEqual([
       { propertyId: relationProperty.id, value: { dataIds: ['data-2'] } },
     ])
+  })
+
+  it('can explicitly unlink records after access to the target was lost', async () => {
+    const onCommit = vi.fn()
+    render(<LibraryPropertyEditableCell
+      item={{ ...item, propertyData: [{ propertyId: 'owner', value: { dataIds: ['private-1'] } }] }}
+      property={{ id: 'owner', name: 'Owner', typ: 'Relation', meta: { databaseId: 'people' } }}
+      activation="single"
+      relationLoader={{
+        loadPage: vi.fn().mockRejectedValue(new Error('Target unavailable')),
+        loadSelected: vi.fn().mockRejectedValue(new Error('Target unavailable')),
+      }}
+      onCommit={onCommit}
+    />)
+    fireEvent.click(screen.getByTestId('library-relation-cell-owner'))
+    await screen.findByRole('alert')
+    expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear links' }))
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save 0 links' }))
+    expect(onCommit.mock.calls[0][0].propertyData).toEqual([{ propertyId: 'owner', value: { dataIds: [] } }])
+  })
+
+  it('will not apply a pending selection to a new revision that arrived while editing', async () => {
+    const onCommit = vi.fn()
+    const loader = {
+      loadSelected: vi.fn().mockResolvedValue([]),
+      loadPage: vi.fn().mockResolvedValue({ items: [{ id: 'person', name: 'Aoi' }], repositoryLabel: 'People' }),
+    }
+    const editor = (recordVersion: string) => <LibraryPropertyEditableCell
+      item={{ ...item, propertyData: [], recordVersion }}
+      property={{ id: 'owner', name: 'Owner', typ: 'Relation', meta: { databaseId: 'people' } }}
+      activation="single"
+      relationLoader={loader}
+      onCommit={onCommit}
+    />
+    const { rerender } = render(editor('9007199254740992'))
+    fireEvent.click(screen.getByTestId('library-relation-cell-owner'))
+    fireEvent.click(await screen.findByRole('button', { name: /Aoi/ }))
+    rerender(editor('9007199254740993'))
+    expect(screen.getByRole('alert')).toHaveTextContent('The record changed')
+    expect(screen.getByRole('button', { name: /Aoi/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeDisabled()
+    expect(onCommit).not.toHaveBeenCalled()
   })
 
   it('replaces the parent when choosing another page and excludes the page itself', async () => {

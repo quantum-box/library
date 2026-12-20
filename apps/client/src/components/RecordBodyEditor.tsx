@@ -34,6 +34,7 @@ import {
   pastedRepositoryDataId, repositoryPagePath, richTextDocumentBlocks, type ChildPageLink, type ChildPageLinkTarget,
 } from '../lib/libraryTable/childPageLink'
 import { checkpointLiveBodyOutlivingPage } from '../lib/libraryTable/libraryDataCrud'
+import { openBodyLink } from './blocknote/openBodyLink'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
 import { fetchOrganizationMembers, uploadLibraryImage, type LibraryDataItem } from '../lib/recordsApi'
 import {
@@ -166,6 +167,12 @@ export interface RecordBodyEditorProps {
   onMovePastedPage?: (dataId: string) => Promise<PastedPageRecord>
   watchChildPageTitle?: WatchChildPageTitle
   childPageParentPath?: string
+  /**
+   * Opens a link clicked in an editable body, returning whether it did. A
+   * link it leaves goes to the default browser on the desktop and to a new
+   * tab on the web.
+   */
+  onOpenLink?: (href: string) => boolean
   /** The record/property scope used by the opt-in Photon Live adapter. */
   liveTarget?: PhotonLiveRecordTarget
   /**
@@ -173,6 +180,9 @@ export interface RecordBodyEditorProps {
    * the editor does not, so a blip cannot shift the article.
    */
   onLiveOfflineChange?: (offline: boolean) => void
+  /** Unsent editor input and unacknowledged room writes both block restore. */
+  onPendingChange?: (pending: boolean) => void
+  onLivePendingChange?: (pending: boolean) => void
 }
 
 export function RecordBodyEditor(props: RecordBodyEditorProps) {
@@ -186,6 +196,7 @@ export function RecordBodyEditor(props: RecordBodyEditorProps) {
       <HtmlArtifactEditor
         value={props.value}
         onCommit={props.onCommit}
+        onPendingChange={props.onPendingChange}
         editable={props.editable}
         surface={props.surface}
       />
@@ -241,6 +252,13 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   const [view, setView] = useState<LiveBodyView>(() => session.getView())
   const onLiveOfflineChange = props.onLiveOfflineChange
   const liveOffline = isLiveOffline(liveStatusState(view))
+  const onLivePendingChange = props.onLivePendingChange
+  const livePending = view.holding || view.mode === 'conflict' ||
+    Boolean(view.provider?.hasUnackedChanges) ||
+    view.provider?.saveStatus === 'saving' || view.provider?.saveStatus === 'error'
+  useEffect(() => {
+    onLivePendingChange?.(livePending)
+  }, [livePending, onLivePendingChange])
 
   useEffect(() => {
     onLiveOfflineChange?.(liveOffline)
@@ -390,9 +408,11 @@ function useBodyEditor(
   onUploadFailure?: (failed: boolean) => void,
   watchChildPageTitle?: WatchChildPageTitle,
   childPageParentPath?: string,
+  onOpenLink?: (href: string) => boolean,
 ) {
   const imageTargetRef = useRef(imageTarget)
   const parentPathRef = useRef(childPageParentPath)
+  const onOpenLinkRef = useRef(onOpenLink)
   const [uploads] = useState(() => imageTarget !== undefined)
   // A language change must not replace the document under the caret.
   const [dictionary] = useState(() => bodyDictionary(getActiveLocale(), t('editor.blockHint')))
@@ -403,11 +423,15 @@ function useBodyEditor(
   useEffect(() => {
     parentPathRef.current = childPageParentPath
   }, [childPageParentPath])
+  useEffect(() => {
+    onOpenLinkRef.current = onOpenLink
+  }, [onOpenLink])
 
   return useCreateBlockNote({
     dictionary,
     schema: recordBodySchema,
     extensions: [ChildPageExtension({ watch: watchChildPageTitle, getParentPath: () => parentPathRef.current })],
+    links: { onClick: (event) => openBodyLink(event, onOpenLinkRef.current) },
     // The local draft has no one else in it, so no awareness until a room.
     collaboration: collaboration
       ? {
@@ -446,6 +470,7 @@ function BlockRecordBodyEditor({
   format = 'markdown',
   onCommit,
   onDraftChange,
+  onPendingChange,
   editable = true,
   surface = 'panel',
   theme,
@@ -456,6 +481,7 @@ function BlockRecordBodyEditor({
   onMovePastedPage,
   watchChildPageTitle,
   childPageParentPath,
+  onOpenLink,
   collaboration,
   live,
   liveCollab,
@@ -476,6 +502,7 @@ function BlockRecordBodyEditor({
   const pendingValue = useRef<string | null>(null)
   const onCommitRef = useRef(onCommit)
   const onDraftChangeRef = useRef(onDraftChange)
+  const onPendingChangeRef = useRef(onPendingChange)
   const [uploadFailed, setUploadFailed] = useState(false)
   const [imagePreview, setImagePreview] = useState<{ src: string; alt: string } | null>(null)
   const [imagePreviewZoom, setImagePreviewZoom] = useState(1)
@@ -485,7 +512,9 @@ function BlockRecordBodyEditor({
   const imagePreviewStageRef = useRef<HTMLDivElement>(null)
   const imagePreviewPointers = useRef(new Map<number, ImagePreviewPoint>())
   const imagePreviewGesture = useRef<ImagePreviewGesture | null>(null)
-  const editor = useBodyEditor(imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath)
+  const editor = useBodyEditor(
+    imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath, onOpenLink,
+  )
   const childPageAttempt = useRef<ChildPageAttempt | null>(null)
   const childPagePending = useRef(false)
   const mounted = useRef(false)
@@ -672,6 +701,10 @@ function BlockRecordBodyEditor({
   }, [onDraftChange])
 
   useEffect(() => {
+    onPendingChangeRef.current = onPendingChange
+  }, [onPendingChange])
+
+  useEffect(() => {
     if (!live) return
     const port: LiveBodyEditorPort = {
       serializeFragment: (fragment) =>
@@ -724,6 +757,7 @@ function BlockRecordBodyEditor({
 
     const next = pendingValue.current
     pendingValue.current = null
+    onPendingChangeRef.current?.(false)
     // A Yjs transaction can advance the room without changing the serialized
     // text. Live still needs this fresh generation after a stale checkpoint.
     if (next === null || (!confirmChange && !live && next === lastCommitted.current)) return
@@ -963,6 +997,7 @@ function BlockRecordBodyEditor({
       live?.compositionEnded()
     }
     onDraftChangeRef.current?.(pendingValue.current)
+    onPendingChangeRef.current?.(true)
     schedulePendingCommit()
   }, editor)
 
@@ -989,6 +1024,7 @@ function BlockRecordBodyEditor({
         valueBeforeComposition.current = null
         if (pendingValue.current !== null) {
           onDraftChangeRef.current?.(pendingValue.current)
+          onPendingChangeRef.current?.(true)
           schedulePendingCommit()
         }
         live?.compositionEnded()

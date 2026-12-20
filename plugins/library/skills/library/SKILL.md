@@ -22,7 +22,7 @@ Library organizes content as **organization → repository → Data**, with **Pr
 
 ## Authentication and current limits
 
-The bundled endpoint is `https://library-api.txcloud.app/mcp` over HTTP. Public reads work without credentials. For org discovery, private reads, and writes, use the client's MCP authentication UI with the user's Library account; do not ask for passwords or tokens in chat. Refresh the connection/tool list after login.
+The bundled endpoint is `https://library-api.txcloud.app/mcp` over HTTP. Connecting to it requires signing in. A separate endpoint, `https://library-api.txcloud.app/mcp/public`, reads public repositories without credentials and offers no other tools. For the bundled endpoint, use the client's MCP authentication UI with the user's Library account; do not ask for passwords or tokens in chat. Refresh the connection/tool list after login.
 
 Private Data reads use the authenticated caller and require the server's normal read permission. Anonymous reads of protected content return an OAuth challenge; authentication alone does not grant access. If `list_orgs`, `list_repos`, or the typed Data fields are missing, the server is older than this skill: report the deployment/tool-refresh mismatch rather than inventing tools or treating the missing capability as an empty result.
 

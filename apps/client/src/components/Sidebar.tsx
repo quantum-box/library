@@ -149,6 +149,12 @@ function sidebarRepositoryKey(database: WorkspaceDatabase, viewerId: string | un
   return JSON.stringify([viewerId, database.operatorId, database.databaseId, database.id])
 }
 
+function sidebarRepositoryLabel({ orgUsername, repoUsername, label }: WorkspaceDatabase) {
+  const name = repoUsername || label
+  const path = orgUsername && repoUsername ? `${orgUsername}/${repoUsername}` : name
+  return { name, path }
+}
+
 function AccountMenu({ mobile = false }: { mobile?: boolean }) {
   const [session, setSession] = useState(() => loadAuthTokens())
   const [accounts, setAccounts] = useState(listAuthAccounts)
@@ -318,7 +324,8 @@ export function Sidebar() {
   const isMobileViewport = useIsMobileViewport()
   const [sidebarHovered, setSidebarHovered] = useState(false)
   const [sidebarFocused, setSidebarFocused] = useState(false)
-  const expanded = pinned || sidebarHovered || sidebarFocused
+  const [sidebarDragging, setSidebarDragging] = useState(false)
+  const expanded = pinned || sidebarHovered || sidebarFocused || sidebarDragging
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const mobileNavRef = useRef<HTMLDivElement>(null)
   const [createOrganizationOpen, setCreateOrganizationOpen] = useState(false)
@@ -660,7 +667,7 @@ export function Sidebar() {
               </Button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+            <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
               {/* The palette is otherwise keyboard-only, which leaves a phone
                   with no way into workspace search. */}
               <button
@@ -818,17 +825,18 @@ export function Sidebar() {
 
                 {!repositoriesError &&
                   visibleDatabases.map((database) => {
-                    const path = database.orgUsername && database.repoUsername
-                      ? `${database.orgUsername}/${database.repoUsername}`
-                      : database.label
+                    const { name, path } = sidebarRepositoryLabel(database)
+                    const current = selectedDatabaseId === database.id && !currentPageId
                     const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
                     const row = (
                       <button
                         type="button"
                         data-testid={`database-${database.id}-mobile`}
-                        aria-current={selectedDatabaseId === database.id && !currentPageId ? 'page' : undefined}
+                        title={path}
+                        aria-label={path}
+                        aria-current={current ? 'page' : undefined}
                         className={`flex h-10 w-full items-center gap-2 rounded-md px-2 text-sm ${
-                          selectedDatabaseId === database.id
+                          current
                             ? 'bg-selected font-medium text-foreground'
                             : 'text-muted-foreground'
                         }`}
@@ -838,7 +846,7 @@ export function Sidebar() {
                         }}
                       >
                         <FolderGit2 className="size-4 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{path}</span>
+                        <span className="truncate">{name}</span>
                         {isDatabaseRepo ? <span className="ml-auto text-2xs text-subtle-foreground">
                           {recordCountByProject.get(database.label) ?? 0}
                         </span> : null}
@@ -896,7 +904,7 @@ export function Sidebar() {
       )}
 
       <div
-        className={`relative hidden shrink-0 md:block ${pinned ? 'w-60' : 'w-0 md:[&+*>header]:pl-12'}`}
+        className={`relative hidden shrink-0 md:block ${pinned ? 'w-60' : 'w-0 md:[&+*>header]:pl-12 md:[&+*>*:first-child>header]:pl-12'}`}
         onPointerEnter={() => setSidebarHovered(true)}
         onPointerLeave={() => setSidebarHovered(false)}
         onFocusCapture={() => setSidebarFocused(true)}
@@ -928,7 +936,7 @@ export function Sidebar() {
           data-testid="side-nav"
           collapsed={!expanded}
           inert={!expanded}
-          className={`absolute inset-y-0 left-0 z-50 gap-0 p-1.5 ${pinned ? '' : 'shadow-xl'} ${expanded ? '' : 'invisible pointer-events-none'}`}
+          className={`absolute inset-y-0 left-0 z-50 gap-0 p-1.5 ${pinned ? '' : 'shadow-xl'} ${expanded ? '' : 'invisible pointer-events-none'} ${sidebarDragging ? 'cursor-grabbing' : ''}`}
           aria-label={t('sidebar.navigationLabel')}
         >
           <SidebarHeader className={`h-7 pr-1.5 text-xs ${pinned ? 'pl-1.5' : 'pl-9'}`}>
@@ -1105,7 +1113,7 @@ export function Sidebar() {
             {workspaceLinks.map((link) => renderWorkspaceLink(link))}
           </SidebarSection>
 
-          <SidebarSection className="min-h-0 flex-1 gap-0 overflow-y-auto [&:not(:first-child)]:mt-2">
+          <SidebarSection className="relative min-h-0 flex-1 gap-0 overflow-y-auto [&:not(:first-child)]:mt-2">
             <SidebarSectionLabel className="h-5 px-1.5 text-2xs">
               {t('sidebar.repositories.heading')}
               <span className="ml-auto">{visibleDatabases.length}</span>
@@ -1156,9 +1164,7 @@ export function Sidebar() {
 
             {!repositoriesError &&
               visibleDatabases.map((database) => {
-                const path = database.orgUsername && database.repoUsername
-                  ? `${database.orgUsername}/${database.repoUsername}`
-                  : database.label
+                const { name, path } = sidebarRepositoryLabel(database)
                 const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
                 const count = recordCountByProject.get(database.label) ?? 0
 
@@ -1167,8 +1173,7 @@ export function Sidebar() {
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <SidebarItem
-                          active={selectedDatabaseId === database.id}
-                          aria-current={selectedDatabaseId === database.id && !currentPageId ? 'page' : undefined}
+                          active={selectedDatabaseId === database.id && !currentPageId}
                           aria-label={path}
                           className={denseSidebarItemClass}
                           onClick={() => handleRepositorySelect(database)}
@@ -1176,8 +1181,10 @@ export function Sidebar() {
                           title={path}
                         >
                           <FolderGit2 aria-hidden="true" />
-                          <SidebarItemLabel>{path}</SidebarItemLabel>
-                          {isDatabaseRepo ? <span className="text-2xs text-subtle-foreground">{count}</span> : null}
+                          <SidebarItemLabel>{name}</SidebarItemLabel>
+                          <span className="min-w-5 shrink-0 text-center text-2xs tabular-nums text-subtle-foreground group-hover/row:invisible group-focus-within/row:invisible">
+                            {isDatabaseRepo ? count : null}
+                          </span>
                         </SidebarItem>
                       </TooltipTrigger>
                       {!expanded && <TooltipContent side="right">{path}</TooltipContent>}
@@ -1231,6 +1238,7 @@ export function Sidebar() {
                     name={path}
                     currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
                     visible={expanded && !isMobileViewport}
+                    onDraggingChange={setSidebarDragging}
                   >
                     {row}
                   </SidebarRepositoryTree>

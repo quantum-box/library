@@ -1,4 +1,6 @@
-import type { LibraryProperty } from '../recordsApi'
+import { t } from '../../i18n'
+import { deriveOptionIdentifier } from '../propertyOptionDrafts'
+import type { LibraryProperty, LibrarySelectOption } from '../recordsApi'
 import { libraryPropertyTypeWireValue } from '../recordsApi'
 import type {
   RepositoryPropertyDraft,
@@ -66,17 +68,53 @@ export function propertyRenameDraft(
   return draft
 }
 
+export type SavePropertyOption = (
+  property: LibraryProperty, label: string, original?: LibrarySelectOption,
+) => Promise<string>
+
+export function hasOptionLabel(options: LibrarySelectOption[], label: string, exceptId?: string) {
+  const normalized = label.trim().normalize().toLowerCase()
+  return options.some((option) => option.id !== exceptId &&
+    (option.name || option.key || option.id).trim().normalize().toLowerCase() === normalized)
+}
+
+/** Apply one edit to the latest complete definition. Keep server IDs and keys,
+ * including legacy keys that the current settings form would not generate. */
+export function propertyOptionDraft(
+  property: LibraryProperty, label: string, original?: LibrarySelectOption,
+) {
+  const options = property.meta?.options
+  const draft = propertyRenameDraft(property, property.displayName || property.name)
+  if (!options || !draft?.options || options.some((option) => !option.key || !option.id)) {
+    throw new Error(t('libraryTable.optionsChanged'))
+  }
+  const current = original && options.find((option) => option.id === original.id)
+  if (original && (!current || current.name !== original.name || current.key !== original.key)) {
+    throw new Error(t('libraryTable.optionsChanged'))
+  }
+  if (hasOptionLabel(options, label, original?.id)) throw new Error(t('libraryTable.optionExists'))
+  const name = label.trim()
+  const existing = draft.options.find((option) => option.id === original?.id)
+  if (existing) {
+    existing.label = name
+    return { draft, identifier: existing.identifier }
+  }
+  // Non-Latin labels and labels beginning with digits have no derived key.
+  const base = deriveOptionIdentifier(name) || 'option'
+  const keys = new Set(draft.options.map((option) => option.identifier))
+  let identifier = base
+  for (let suffix = 2; keys.has(identifier); suffix++) identifier = base + suffix
+  draft.options.push({ identifier, label: name })
+  return { draft, identifier }
+}
+
 /**
- * Types the header's two-field picker can create on its own.
- *
- * Relation is left out: it cannot be created without a target repository, and
- * this picker has nowhere to ask for one. It stays available on the
- * repository's Properties screen.
+ * Computed properties still require the expression editor in settings.
  */
 export function tablePropertyTypeChoices<T extends { value: RepositoryPropertyType }>(
   choices: T[],
 ): T[] {
-  return choices.filter((choice) => !['RELATION', 'FORMULA', 'ROLLUP'].includes(choice.value))
+  return choices.filter((choice) => !['FORMULA', 'ROLLUP'].includes(choice.value))
 }
 
 /** The draft that creates a column from the table header. */

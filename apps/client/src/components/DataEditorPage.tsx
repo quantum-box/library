@@ -3,11 +3,14 @@ import { Link } from '@tanstack/react-router'
 import { Button } from '@tachyon-sdk/native-ui'
 import {
   ArrowLeft,
+  Calculator,
   Check,
   ChevronRight,
   Database,
   FileText,
   GitBranch,
+  History,
+  Network,
   Link2,
   RefreshCw,
   Trash2,
@@ -28,6 +31,7 @@ import {
 } from '../lib/recordsApi'
 import {
   forgetData,
+  forgetDataPages,
   peekDataDetail,
   readDataDetail,
   rememberDataDetail,
@@ -49,7 +53,8 @@ import {
 import { getLibraryDataPropertyValue, propertyValueEditText } from '../lib/libraryTable/libraryPropertyFormat'
 import { mergeLibraryDataProperty } from '../lib/libraryTable/libraryPropertyInput'
 import { createLibraryChildData, loadLibraryDataAncestors, moveLibraryDataToParent, selectLibraryDataParent } from '../lib/libraryTable/childData'
-import { repositoryDataId, repositoryPagePath } from '../lib/libraryTable/childPageLink'
+import { libraryPageTarget, repositoryDataId, repositoryPagePath, type LibraryPageTarget } from '../lib/libraryTable/childPageLink'
+import { openExternalUrl } from '../lib/desktop/openExternalUrl'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
 import { pageWithDraft, savedRow, type RowEdits } from '../lib/libraryTable/rowEdits'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
@@ -62,6 +67,9 @@ import { DataEditorOfflineIndicator } from './DataEditorOfflineIndicator'
 import { DataEditorHeader } from './DataEditorHeader'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
 import { RecordBodyEditor } from './RecordBodyEditor'
+import { RecordContextDialog } from './RecordContextDialog'
+import { BranchDialog } from './branches/BranchDialog'
+import type { BranchSource } from '../lib/recordBranches'
 import { PageTitle } from './PageTitle'
 import { ShareLinkDialog } from './ShareLinkDialog'
 import { useI18n, t as translate } from '../i18n'
@@ -83,6 +91,8 @@ interface DataEditorPageProps {
   autoFocusTitle?: boolean
   onBack: () => void
   onOpenData?: (dataId: string) => void | Promise<void>
+  /** Open a record of another repository that a link in the body points at. */
+  onOpenLibraryPage?: (target: LibraryPageTarget) => void | Promise<void>
   onRecordSaved?: (record: DatabaseRecord) => void
 }
 
@@ -132,6 +142,7 @@ function RecordPage({
   autoFocusTitle = false,
   onBack,
   onOpenData,
+  onOpenLibraryPage,
   onRecordSaved,
 }: DataEditorPageProps) {
   const { t } = useI18n()
@@ -173,8 +184,14 @@ function RecordPage({
   // A successful change to another field must never hide an earlier failure.
   // The title is the only save without a property id.
   const failures = useRef(new Map<string | undefined, string>())
+  const conflictFields = useRef(new Set<string | undefined>())
   const fieldRevisions = useRef(new Map<string | undefined, number>())
   const [liveOffline, setLiveOffline] = useState(false)
+  const [bodyPending, setBodyPending] = useState(false)
+  const [livePending, setLivePending] = useState(false)
+  const [contextPanel, setContextPanel] = useState<'relations' | 'history'>()
+  const [branchSource, setBranchSource] = useState<BranchSource>()
+  const [conflicted, setConflicted] = useState(false)
   const handleLiveOfflineChange = useCallback((offline: boolean) => {
     setLiveOffline(offline)
   }, [])
@@ -335,6 +352,10 @@ function RecordPage({
       itemRef.current = restored
       setItem(restored)
       if (failures.current.size) {
+        if (edits?.snapshot().get(dataId)?.conflicted) {
+          conflictFields.current = new Set(failures.current.keys())
+          setConflicted(true)
+        }
         setSaveState('failed')
         setSaveError(failures.current.values().next().value ?? null)
       }
@@ -366,6 +387,29 @@ function RecordPage({
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // A restored document is a new editing session. Drop the old seed and
+  // Live room even if refetching fails, so neither can write the old body back.
+  function afterRestore() {
+    const recordId = itemRef.current?.id ?? dataId
+    setContextPanel(undefined)
+    setConfirmed(false)
+    setBodyKnown(false)
+    setItem(null)
+    itemRef.current = null
+    setSaveState('idle')
+    setConflicted(false)
+    setSaveError(null)
+    setLivePending(false)
+    setBodyPending(false)
+    ownVersionsRef.current.clear()
+    conflictFields.current.clear()
+    failures.current.clear()
+    edits?.discard(recordId)
+    // The old document cannot be used as a seed if the refresh fails.
+    void forgetDataPages(cacheTarget, recordId).catch(() => undefined)
+    void reload()
+  }
 
   /**
    * The remembered record, for the mount that could not have it at once.
@@ -403,10 +447,16 @@ function RecordPage({
    */
   const persistItem = useCallback((
     next: LibraryDataItem,
-    options?: { carriesBody?: boolean; keepalive?: boolean; editedPropertyId?: string },
+    options?: { carriesBody?: boolean; keepalive?: boolean; editedPropertyId?: string; baseVersion?: string },
   ): Promise<boolean> => {
+    if (conflicted) return Promise.resolve(false)
     const properties = propertiesRef.current
     const bodyProperty = getBodyProperty(properties)
+    const liveBodyConfigured = Boolean(
+      appKitConfig.dataLive.baseUrl &&
+      bodyProperty &&
+      (bodyProperty.typ === 'Markdown' || bodyProperty.typ === 'RichText'),
+    )
     // A listing may carry a truncated document and other writers can change
     // a parent or schedule at any time. Only the field being edited travels
     // with the required data name, even on a retry.
@@ -429,17 +479,32 @@ function RecordPage({
     // behind network work the page may not outlive. Keep earlier writes in
     // the queue whenever the urgent save leaves a property out.
     const urgent = Boolean(options?.carriesBody && options.keepalive)
-    return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, { ...options, nameChanged })
+    const baseVersion = options?.baseVersion ?? next.recordVersion
+    return saveQueue.push(() => updateLibraryData(repoTarget, propertiesRef.current, durableNext, {
+      ...options,
+      nameChanged,
+      // A Live room advances its own version independently of this page.
+      // Ordinary edits follow only the intervening versions we produced.
+      expectedRecordVersion: !liveBodyConfigured && baseVersion
+        ? versionAfterOwnWrites(baseVersion, ownVersionsRef.current)
+        : undefined,
+    })
       .then((saved) => {
         if (saved.recordVersion) ownVersionsRef.current.add(saved.recordVersion)
         lastSaved.current = savedRow(lastSaved.current ?? previous, durableNext, saved)
-        if (fieldRevisions.current.get(field) === revision) failures.current.delete(field)
+        if (fieldRevisions.current.get(field) === revision) {
+          failures.current.delete(field)
+          conflictFields.current.delete(field)
+        }
         if (saved.name === itemRef.current?.name) failures.current.delete(undefined)
         return true
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : translate('dataEditor.saveFailed')
-        if (fieldRevisions.current.get(field) === revision) failures.current.set(field, message)
+        if (fieldRevisions.current.get(field) === revision) {
+          failures.current.set(field, message)
+          if (error instanceof RecordApiError && error.status === 409) conflictFields.current.add(field)
+        }
         return false
       }), { urgent, supersedes: false }).then(async (ok) => {
         if (revision !== revisionRef.current) return ok
@@ -457,10 +522,12 @@ function RecordPage({
         const outstanding = failures.current.values().next().value
         setSaveState(outstanding === undefined ? 'saved' : 'failed')
         setSaveError(outstanding ?? null)
-        finish?.(accepted, failures.current)
+        const conflict = [...failures.current.keys()].some((id) => conflictFields.current.has(id))
+        setConflicted(conflict)
+        finish?.(accepted, failures.current, conflict)
         return ok
       })
-  }, [cacheTarget, dataId, edits, repoTarget, saveQueue])
+  }, [cacheTarget, conflicted, dataId, edits, repoTarget, saveQueue])
 
   function retryFailedEdits() {
     const current = itemRef.current
@@ -537,7 +604,9 @@ function RecordPage({
       onDeleted?.()
       onBack()
     } catch (error: unknown) {
-      setDeleteError(error instanceof Error ? error.message : translate('dataEditor.deleteFailed'))
+      setDeleteError(error instanceof RecordApiError && error.status === 409
+        ? translate('recordContext.referenced')
+        : error instanceof Error ? error.message : translate('dataEditor.deleteFailed'))
     } finally {
       setDeleteBusy(false)
     }
@@ -600,6 +669,18 @@ function RecordPage({
   // row instead of being dropped.
   const artifact = bodyProperty?.typ === 'Html' && isArtifactHtml(bodyValue)
 
+  // A record of this repository opens in place and one of another
+  // repository through the router. Returns whether it opened the link.
+  const openLibraryLink = (href: string) => {
+    const page = libraryPageTarget(href, window.location.href)
+    const open = page && page.org === org && page.repo === repo
+      ? onOpenData && (() => onOpenData(page.dataId))
+      : page && onOpenLibraryPage && (() => onOpenLibraryPage(page))
+    if (!open) return false
+    void open()
+    return true
+  }
+
   // Rendered in both layouts: inside the article column normally, inside the
   // folded row when an artifact has taken the region. One definition so the
   // two cannot drift.
@@ -610,14 +691,21 @@ function RecordPage({
       className={artifact ? 'flex min-h-0 flex-1 flex-col' : 'mt-6'}
       aria-labelledby="data-page-body"
       onClickCapture={(event) => {
-        if (!onOpenData || event.defaultPrevented || event.button !== 0 ||
+        if (event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
           !(event.target instanceof Element)) return
-        const childId = repositoryDataId(event.target.closest('a[href]')?.getAttribute('href'), dataPath)
-        if (!childId) return
-        event.preventDefault()
-        event.stopPropagation()
-        void onOpenData(childId)
+        const anchor = event.target.closest('a[href]')
+        const href = anchor?.getAttribute('href')
+        // An editable body opens its own links (onOpenLink) on mouseup; a
+        // child page link is not one of them and still comes here.
+        if (!href || (anchor?.matches('a[data-inline-content-type="link"]') &&
+          anchor.closest('[contenteditable="true"]'))) return
+        // Anything that is not a Library page goes to the default browser on
+        // the desktop, where a WebView link would do nothing.
+        if (openLibraryLink(href) || (!libraryPageTarget(href, window.location.href) && openExternalUrl(href))) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
       }}
     >
     <h2 id="data-page-body" className="sr-only">{t('detail.body')}</h2>
@@ -636,7 +724,7 @@ function RecordPage({
     key={`${item.id}:${bodyProperty.id}:${confirmed ? 'confirmed' : 'remembered'}`}
     value={bodyValue}
     format={bodyPropertyFormat(bodyProperty)}
-    editable={confirmed}
+    editable={confirmed && !conflicted}
     surface={artifact ? 'fill' : 'page'}
     imageTarget={{ org, repo, operatorId }}
     onCreateChildPage={confirmed && bodyProperty.typ === 'RichText' ? createChildPage : undefined}
@@ -645,7 +733,10 @@ function RecordPage({
     onMovePastedPage={(childId) => moveLibraryDataToParent({ ...repoTarget, databaseId }, childId, item.id)}
     watchChildPageTitle={bodyProperty.typ === 'RichText' ? watchChildPageTitle : undefined}
     childPageParentPath={bodyProperty.typ === 'RichText' ? [org, repoLabel ?? repo, item.name].join(' / ') : undefined}
+    onOpenLink={openLibraryLink}
     onLiveOfflineChange={handleLiveOfflineChange}
+    onPendingChange={setBodyPending}
+    onLivePendingChange={setLivePending}
     liveTarget={
     confirmed &&
     appKitConfig.dataLive.baseUrl &&
@@ -681,7 +772,7 @@ function RecordPage({
     <>
       <PageTitle
         value={item.name}
-        disabled={!confirmed}
+        disabled={!confirmed || conflicted}
         onCommit={(name) => persistItem({ ...itemRef.current!, name })}
         autoFocus={focusTitleOnOpen}
         onContinue={() => {
@@ -693,9 +784,9 @@ function RecordPage({
         item={item}
         properties={pageProperties}
         attachments={attachments}
-        confirmed={confirmed}
+        confirmed={confirmed && !conflicted}
         compact={Boolean(bodyProperty && !artifact && pageProperties.length > 2)}
-        onSave={(next, property) => persistItem(next, { editedPropertyId: property.id })}
+        onSave={(next, property, baseVersion) => persistItem(next, { editedPropertyId: property.id, baseVersion })}
         onAttach={handleAttachFiles}
         onPreview={setPreviewFile}
       />
@@ -717,6 +808,27 @@ function RecordPage({
         }}
         onConfirm={() => void handleDelete()}
       />
+
+      {branchSource && (
+        <BranchDialog target={repoTarget} source={branchSource} onClose={() => setBranchSource(undefined)} onMerged={afterRestore} />
+      )}
+
+      {contextPanel && (
+        <RecordContextDialog
+          panel={contextPanel}
+          target={repoTarget}
+          dataId={item.id}
+          name={item.name}
+          properties={properties}
+          restoreBlocked={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
+          onClose={() => setContextPanel(undefined)}
+          onRestored={afterRestore}
+          onBranch={(version) => {
+            setContextPanel(undefined)
+            setBranchSource({ dataId: item.id, name: version.name, baseVersion: version.recordVersion })
+          }}
+        />
+      )}
 
       {shareOpen ? (
         <ShareLinkDialog
@@ -764,9 +876,42 @@ function RecordPage({
               aria-label={t('scenario.usedBy')}
               title={t('scenario.usedBy')}
             >
-              <GitBranch className="size-3.5" aria-hidden="true" />
+              <Calculator className="size-3.5" aria-hidden="true" />
             </Link>
           )}
+          <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
+            disabled={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
+            onClick={() => setBranchSource({ dataId: item.id, name: item.name, baseVersion: item.recordVersion })}
+            aria-label={t('branch.branches')} title={t('branch.branches')}>
+            <GitBranch className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground"
+            disabled={!confirmed}
+            onClick={() => setContextPanel('relations')}
+            aria-label={t('recordContext.relations')}
+            title={t('recordContext.relations')}
+          >
+            <Network className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-1.5 text-muted-foreground"
+            disabled={!confirmed}
+            onClick={() => setContextPanel('history')}
+            aria-label={t('recordContext.history')}
+            title={t('recordContext.history')}
+          >
+            <History className="size-3.5" aria-hidden="true" />
+            {item.recordVersion && !liveBodyConfigured && (
+              <span className="hidden font-mono text-xs md:inline">
+                {t('recordContext.version', { version: item.recordVersion })}
+              </span>
+            )}
+          </Button>
           <Button
             data-testid="data-editor-share"
             variant="ghost"
@@ -797,7 +942,17 @@ function RecordPage({
         </div>
       </DataEditorHeader>
 
-      {saveState === 'failed' && (
+      {conflicted && saveState === 'failed' && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm">
+          <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <p className="flex-1">{t('recordContext.unsavedConflict')}</p>
+          <Button size="sm" variant="ghost" onClick={afterRestore}>{t('viewTabs.discard')}</Button>
+          <Button size="sm" variant="secondary" onClick={() => setContextPanel('history')}>
+            {t('recordContext.history')}
+          </Button>
+        </div>
+      )}
+      {!conflicted && saveState === 'failed' && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border bg-destructive/5 px-4 py-2 text-xs">
           <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
           <p className="min-w-0 flex-1 break-words">{t('dataEditor.saveFailed')}{saveError && saveError !== t('dataEditor.saveFailed') ? ` · ${saveError}` : ''}</p>

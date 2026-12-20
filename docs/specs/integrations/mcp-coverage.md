@@ -30,7 +30,7 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 | メディア | `upload_media` | メディアをリポジトリに保存 |
 | シナリオ | `list_scenarios`, `get_scenario`, `simulate_scenario`, `propose_scenario` | 編集権限のあるリポジトリで根拠を取得し、試算して変数の変更を提案。ルール変更・承認・却下のツールは提供しない |
 
-全43ツール。匿名接続でも一部の読み取りツールを表示するが、`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細、シナリオの参照・試算の実行には認証が必要。書き込みツールは書き込み可能な接続に表示する。カタログへの表示は操作権限の付与ではない。
+全43ツール。本番の`/mcp`は接続時に認証が必要（`MCP_AUTH_REQUIRED=true`）。`/mcp/public`は認証なしで接続でき、公開リポジトリを読み取るツールだけを表示する。認証を必須にしていない環境でも、`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細やシナリオの操作には認証が必要。書き込みツールは書き込み可能な接続に表示する。カタログへの表示は操作権限の付与ではない。
 
 全toolは成功時のJSON形を`outputSchema`で広告する。返却値は構造化処理向けの`structuredContent`と、既存clientとの互換性を保つ同内容の`content[0].text`の両方に載せる。schema追加によってtoolの入力、認可、操作内容は変えない。
 

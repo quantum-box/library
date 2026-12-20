@@ -49,6 +49,7 @@ const libraryAddDataMutation = `
     addData(input: $input) {
       id
       name
+      recordVersion
       createdAt
       updatedAt
       propertyData {
@@ -234,7 +235,7 @@ async function requestLibraryGraphQL<TData>(
       [404, 405, 501].includes(response.status) ? 'endpoint-unavailable' : 'http'
     )
   }
-  let payload: { data?: TData; errors?: Array<{ message?: string }> }
+  let payload: { data?: TData; errors?: Array<{ message?: string; extensions?: { code?: string } }> }
   try {
     payload = await response.json() as typeof payload
   } catch {
@@ -247,7 +248,7 @@ async function requestLibraryGraphQL<TData>(
   if (payload.errors?.length) {
     throw new RecordApiError(
       payload.errors[0]?.message ?? 'Library GraphQL request failed',
-      400,
+      payload.errors[0]?.extensions?.code === 'CONFLICT' ? 409 : 400,
       'graphql'
     )
   }
@@ -285,6 +286,7 @@ function restValueToLibraryPropertyDataValue(
     }
     if (typeof record.html === 'string') return { html: record.html }
     if (typeof record.markdown === 'string') return { markdown: record.markdown }
+    if (typeof record.richText === 'string') return { richText: record.richText }
     if (typeof record.date === 'string') return { date: record.date }
     if (typeof record.image === 'string') return { url: record.image }
     if (typeof record.url === 'string') return { url: record.url }
@@ -428,6 +430,7 @@ function restPropertyValue(property: LibraryProperty, value: LibraryPropertyData
       // The tagged object is load-bearing: a bare string would reach the
       // API's String input arm and be rejected against a RichText property.
       return { richText: value.richText ?? '' }
+    case 'Relation':
     case 'Parent':
       return { relation: value.dataIds ?? [] }
     case 'MultiSelect':
@@ -536,9 +539,13 @@ export async function updateLibraryData(
   properties: LibraryProperty[],
   item: LibraryDataItem,
   /** `keepalive`: the page is unloading; let the request outlive it. */
-  options?: { keepalive?: boolean; nameChanged?: boolean }
+  options?: { keepalive?: boolean; nameChanged?: boolean; expectedRecordVersion?: string }
 ): Promise<LibraryDataItem> {
   const propertyData = knownPropertyData(properties, item.propertyData, 'update')
+  // Drag-and-drop moves and workflow edits use the version they just read.
+  // A Live editor can explicitly opt out while its room tracks revisions.
+  const expectedRecordVersion = options && 'expectedRecordVersion' in options
+    ? options.expectedRecordVersion : item.recordVersion
   const changesTree = options?.nameChanged || properties.some((property) =>
     property.typ === 'Parent' && propertyData.some((entry) => entry.propertyId === property.id),
   )
@@ -553,6 +560,7 @@ export async function updateLibraryData(
             repoUsername: target.repo,
             dataId: item.id,
             dataName: item.name,
+            expectedRecordVersion,
             propertyData: graphqlPropertyPayload(properties, propertyData),
           },
         },
@@ -575,6 +583,7 @@ export async function updateLibraryData(
 
   const restBody = JSON.stringify({
     name: item.name,
+    expected_record_version: expectedRecordVersion,
     property_data: restPropertyPayload(properties, propertyData),
   })
   const response = await fetchOutlivingPage(

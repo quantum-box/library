@@ -1,5 +1,6 @@
 import { compareDecimal, compareQuantity } from '../lib/numericPropertyConfig'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { BranchDialog } from './branches/BranchDialog'
 import {
   Button,
   Dialog,
@@ -29,6 +30,7 @@ import {
   X,
   ChevronsDown,
   ChevronRight,
+  GitBranch,
   Inbox,
   ListTree,
   Plus,
@@ -49,10 +51,13 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   canDeleteLibraryData,
+  fetchLibraryDataDetail,
+  fetchLibraryRepoProperties,
   fetchLibraryRepoTableData,
   libraryPageSize,
   libraryDataToRecord,
   normalizeLibraryPropertyType,
+  RecordApiError,
   type LibraryDataItem,
   type LibraryProperty,
 } from '../lib/recordsApi'
@@ -63,9 +68,8 @@ import {
   isRepositoryPermissionError,
   updateRepositoryProperty,
   type RichTextTemplate,
-  type RepositoryPropertyType,
+  type RepositoryPropertyDraft,
 } from '../lib/repositorySettingsApi'
-import type { DatePropertyOptions } from '../lib/propertyDateFormat'
 import { addLibraryData, deleteLibraryData, updateLibraryData } from '../lib/libraryTable/libraryDataCrud'
 import {
   forgetData,
@@ -94,7 +98,9 @@ import {
 import {
   canRenameProperty,
   newPropertyDraft,
+  propertyOptionDraft,
   propertyRenameDraft,
+  type SavePropertyOption,
 } from '../lib/libraryTable/propertyDrafts'
 import {
   orderedProperties,
@@ -113,6 +119,7 @@ import { useRepositoryMove } from '../lib/libraryTable/useRepositoryMove'
 import { appendLibraryChildPageBlock, createLibraryChildData, newLibraryChildDataId } from '../lib/libraryTable/childData'
 import { RepositoryContents } from './libraryTable/RepositoryContents'
 import { RepositorySidePage, type RenderSidePage } from './libraryTable/RepositorySidePage'
+import { TableSelect } from './libraryTable/TableSelect'
 import { RepositoryFilters } from './libraryTable/RepositoryFilters'
 import { QuickRow } from './libraryTable/QuickRow'
 import { RepositoryBoard } from './libraryTable/RepositoryBoard'
@@ -417,6 +424,7 @@ function RepositoryTable({
     if (isPendingLibraryDataId(item.id)) return
     selectData(edits.snapshot().get(item.id)?.draft ?? item)
   }, [edits, selectData])
+  const [branchesOpen, setBranchesOpen] = useState(false)
   const [internalGlobalFilter, setInternalGlobalFilter] = useState('')
   const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
   const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
@@ -808,13 +816,32 @@ function RepositoryTable({
   ), [operatorId, org, properties, repo, repoLabel])
 
   const writeEdit = useCallback(async (patch: LibraryDataItem, nameChanged: boolean) => {
-    const saved = await updateLibraryData(repoTarget, properties, patch, { nameChanged })
+    const saved = await updateLibraryData(repoTarget, properties, patch, {
+      nameChanged, expectedRecordVersion: patch.recordVersion,
+    }).catch(async (error: unknown) => {
+      // A Live body checkpoint advances the version even when the schedule
+      // is unchanged. Retry a date-only move once, guarded by the fresh version.
+      const base = edits.snapshot().get(patch.id)?.confirmed
+      if (!(error instanceof RecordApiError) || error.status !== 409 || nameChanged ||
+        !base || !patch.recordVersion || base.recordVersion !== patch.recordVersion ||
+        !patch.propertyData.length || !patch.propertyData.every(({ propertyId }) =>
+          properties.some((property) => property.id === propertyId && property.typ === 'Date'))) throw error
+      const fresh = await fetchLibraryDataDetail(patch.id, repoTarget).catch(() => null)
+      if (!fresh || !fresh.item.recordVersion || fresh.item.name !== base.name ||
+        patch.propertyData.some(({ propertyId }) =>
+          !fresh.properties.some((property) => property.id === propertyId && property.typ === 'Date') ||
+          JSON.stringify(getLibraryDataPropertyValue(base, propertyId)) !==
+            JSON.stringify(getLibraryDataPropertyValue(fresh.item, propertyId)))) throw error
+      return updateLibraryData(repoTarget, fresh.properties, patch, {
+        nameChanged: false, expectedRecordVersion: fresh.item.recordVersion,
+      })
+    })
     // A cache eviction failure must not turn a successful write into a retry.
     await forgetDataPages(cacheTarget, saved.id).catch((error: unknown) => {
       console.warn('Could not clear the old cached page', error)
     })
     return saved
-  }, [cacheTarget, properties, repoTarget])
+  }, [cacheTarget, edits, properties, repoTarget])
 
   const publishRecord = useCallback((saved: LibraryDataItem) => {
     if (!onRecordSaved) return
@@ -847,15 +874,19 @@ function RepositoryTable({
   }), [edits, properties, publishRecord, resetTree, updateTreeItem])
 
   const handlePropertyCommit = useCallback(
-    (previous: LibraryDataItem, next: LibraryDataItem) => {
+    (previous: LibraryDataItem, next: LibraryDataItem, baseVersion = previous.recordVersion) => {
       if (isPendingLibraryDataId(previous.id)) return
+      if (previous.recordVersion !== baseVersion) {
+        setMutationError(t('recordContext.conflict'))
+        return
+      }
       edits.edit(previous, next, writeEdit)
     },
-    [edits, writeEdit],
+    [edits, t, writeEdit],
   )
 
   const handleNameCommit = useCallback(
-    (item: LibraryDataItem, name: string) => handlePropertyCommit(item, { ...item, name }),
+    (item: LibraryDataItem, name: string, baseVersion?: string) => handlePropertyCommit(item, { ...item, name }, baseVersion),
     [handlePropertyCommit],
   )
 
@@ -1021,7 +1052,8 @@ function RepositoryTable({
       onDataDeleted?.(deletedItem.id)
       setPendingDelete(null)
     } catch (deleteErr: unknown) {
-      const message = repositoryLoadErrorMessage(deleteErr)
+      const message = deleteErr instanceof RecordApiError && deleteErr.status === 409
+        ? translate('recordContext.referenced') : repositoryLoadErrorMessage(deleteErr)
       if (optimistic) {
         pendingDeletedDataIdsRef.current.delete(deletedItem.id)
         if (treeEnabled) {
@@ -1075,19 +1107,11 @@ function RepositoryTable({
   )
 
   const handleCreateProperty = useCallback(
-    async (
-      name: string,
-      displayName: string,
-      type: RepositoryPropertyType,
-      dateOptions?: DatePropertyOptions,
-    ) => {
+    async (draft: RepositoryPropertyDraft) => {
       setPropertyBusy(true)
       setPropertyError(null)
       try {
-        const created = await createRepositoryProperty(
-          propertyTarget,
-          newPropertyDraft(name, type, displayName, dateOptions),
-        )
+        const created = await createRepositoryProperty(propertyTarget, draft)
         setProperties((current) => [
           ...current,
           {
@@ -1140,6 +1164,36 @@ function RepositoryTable({
       }
     },
     [propertyTarget]
+  )
+
+  const handleSaveOption = useCallback<SavePropertyOption>(
+    async (property, label, original) => {
+      setPropertyBusy(true)
+      try {
+        // An update replaces the entire column. Re-read it so another editor's
+        // new choices and unrelated label changes travel back with this one.
+        const latest = (await fetchLibraryRepoProperties(repoTarget)).find((entry) => entry.id === property.id)
+        if (!latest || latest.typ !== property.typ) throw new Error(t('libraryTable.optionsChanged'))
+        const { draft, identifier } = propertyOptionDraft(latest, label, original)
+        const saved = await updateRepositoryProperty(propertyTarget, property.id, draft)
+        const options = saved.meta?.options?.flatMap(({ id, key, name }) => id ? [{ id, key, name }] : [])
+        const option = options?.find((entry) => entry.key === identifier)
+        if (!option || (original && option.id !== original.id)) throw new Error(t('libraryTable.optionsChanged'))
+        setProperties((current) => current.map((entry) => entry.id === property.id
+          ? { ...latest, meta: { ...latest.meta, options } }
+          : entry))
+        return option.id
+      } catch (error) {
+        if (isRepositoryPermissionError(error)) {
+          setPropertyWritesDenied(true)
+          throw new Error(t('repoSettings.permissionRequired'))
+        }
+        throw error
+      } finally {
+        setPropertyBusy(false)
+      }
+    },
+    [propertyTarget, repoTarget, t],
   )
 
   const handleRenameProperty = useCallback(
@@ -1319,8 +1373,8 @@ function RepositoryTable({
             )}
             <LibraryNameEditableCell
               item={row.original}
-              disabled={rowWritesLocked || sideId === row.original.id || isPendingLibraryDataId(row.original.id)}
-              onCommit={(name) => handleNameCommit(row.original, name)}
+              disabled={rowWritesLocked || sideId === row.original.id || pending.get(row.original.id)?.conflicted || isPendingLibraryDataId(row.original.id)}
+              onCommit={(name, baseVersion) => handleNameCommit(row.original, name, baseVersion)}
               showActions={sideId === row.original.id}
             >
               {renderSidePage && (
@@ -1382,13 +1436,14 @@ function RepositoryTable({
               <LibraryPropertyEditableCell
                 item={row.original}
                 property={property}
-                disabled={rowWritesLocked || sideId === row.original.id || isPendingLibraryDataId(row.original.id)}
+                disabled={rowWritesLocked || sideId === row.original.id || pending.get(row.original.id)?.conflicted || isPendingLibraryDataId(row.original.id)}
                 // One click opens the editor, the way a spreadsheet cell does.
                 // Opening the record moved to the name column's own button, so
                 // the two no longer compete for the same click.
                 activation="single"
                 relationLoader={relationLoader}
-                onCommit={(next) => handlePropertyCommit(row.original, next)}
+                onSaveOption={propertyWritesOpen && !propertyBusy ? handleSaveOption : undefined}
+                onCommit={(next, baseVersion) => handlePropertyCommit(row.original, next, baseVersion)}
               />
             ),
             sortingFn: (rowA, rowB, columnId) =>
@@ -1431,9 +1486,12 @@ function RepositoryTable({
       formatDate,
       handleNameCommit,
       handlePropertyCommit,
+      handleSaveOption,
       locale,
       onSelectData,
       pending,
+      propertyBusy,
+      propertyWritesOpen,
       renderSidePage,
       resultIdentifier,
       sideId,
@@ -1454,7 +1512,9 @@ function RepositoryTable({
       return { ...row, ...draft, children: row.children?.map(overlay), hasChildren: row.hasChildren }
     }
     const source = treeEnabled ? treeRows : items
-    const visible = pending.size ? source.map(overlay) : source
+    // TanStack caches accessor values by data reference. A label change
+    // affects sorting and search even though the option IDs did not change.
+    const visible = pending.size ? source.map(overlay) : source.slice()
     const active = Object.entries(optionFilters ?? {})
     const matches = active.length ? visible.filter((item) => active.every(([id, value]) =>
       getLibraryDataPropertyValue(item, id)?.optionId === value)) : visible
@@ -1506,7 +1566,7 @@ function RepositoryTable({
     creating: isPendingLibraryDataId,
     addField: {
       busy: propertyBusy, error: propertyError,
-      create: propertyWritesOpen ? (key: string, label: string) => handleCreateProperty(key, label, 'DATE') : undefined,
+      create: propertyWritesOpen ? (key: string, label: string) => handleCreateProperty(newPropertyDraft(key, 'DATE', label)) : undefined,
     },
     onEdit: rowWritesLocked ? undefined : move,
     onAdd: rowWritesLocked || searching ? undefined
@@ -1543,6 +1603,8 @@ function RepositoryTable({
     () => new Map(shownProperties.map((property) => [`property:${property.id}`, property])),
     [shownProperties]
   )
+
+
 
   /**
    * Wide enough for every column at its current width, so a column dragged
@@ -1633,6 +1695,14 @@ function RepositoryTable({
               </div>
             )}
           </div>
+          <Button type="button" variant="ghost" size="sm" className="h-8 px-2" disabled={rowWritesLocked || creatingRow || pending.size > 0}
+            aria-label={t('branch.branches')} title={t('branch.branches')} onClick={() => setBranchesOpen(true)}>
+            <GitBranch className="size-4" aria-hidden="true" />
+            <span className="hidden xl:inline">{t('branch.branches')}</span>
+          </Button>
+          {branchesOpen && (
+            <BranchDialog target={repoTarget} onClose={() => setBranchesOpen(false)} onMerged={() => void reload()} />
+          )}
           {view && onChangeView && <RepositoryFilters view={view} properties={arrangedProperties} sortable={shownProperties}
             sort={layout.sort} onChange={onChangeView} onSort={(sort) => updateLayout({ ...layout, sort })} />}
           {mode === 'table' && (layout.hierarchy || properties.some((property) => property.typ === 'Parent')) && (
@@ -1681,11 +1751,18 @@ function RepositoryTable({
           <AlertCircle className="size-4 text-destructive" aria-hidden />
           <p className="min-w-0 flex-1 break-words">
             {t('libraryTable.failedEdit', { name: entry.draft.name })}
+            {entry.conflicted && <span> {t('recordContext.conflict')}</span>}
             {isRepositoryPermissionError(entry.error) && <span> {t('repoSettings.permissionRequired')}</span>}
           </p>
-          <Button variant="secondary" size="sm" disabled={loading || listingFailed || rowWritesLocked}
-            onClick={() => edits.retry(id, writeEdit)}>{t('common.retry')}</Button>
-          <Button variant="ghost" size="sm" onClick={() => edits.discard(id)}>{t('viewTabs.discard')}</Button>
+          {!entry.conflicted && <Button variant="secondary" size="sm" disabled={loading || listingFailed || rowWritesLocked}
+            onClick={() => edits.retry(id, writeEdit)}>{t('common.retry')}</Button>}
+          <Button variant="ghost" size="sm" onClick={() => {
+            edits.discard(id)
+            if (entry.conflicted) {
+              void forgetDataPages(cacheTarget, id).catch(() => undefined)
+              reload()
+            }
+          }}>{t('viewTabs.discard')}</Button>
         </div>
       ))}
       {missingLink && (
@@ -1867,6 +1944,7 @@ function RepositoryTable({
                             >
                               {propertyWritesOpen && (
                                 <AddPropertyMenu
+                                  target={propertyTarget}
                                   busy={propertyBusy}
                                   error={propertyError}
                                   onCreate={async (...args) => Boolean(await handleCreateProperty(...args))}
@@ -1916,12 +1994,12 @@ function RepositoryTable({
                                 : undefined
                             }
                             onRename={
-                              property && propertyWritesOpen && canRenameProperty(property)
+                              property && propertyWritesOpen && !propertyBusy && canRenameProperty(property)
                                 ? (name) => void handleRenameProperty(property, name)
                                 : undefined
                             }
                             onDelete={
-                              property && propertyWritesOpen
+                              property && propertyWritesOpen && !propertyBusy
                                 ? () => void handleDeleteProperty(property)
                                 : undefined
                             }
@@ -2046,17 +2124,16 @@ function RepositoryTable({
           ) : richTextTemplates.length > 0 ? (
             <div className="space-y-1.5">
               <Label htmlFor="new-record-rich-text-template">{t('richTextTemplates.select')}</Label>
-              <select
+              <TableSelect
                 id="new-record-rich-text-template"
+                label={t('richTextTemplates.select')}
                 value={createTemplateId}
-                onChange={(event) => setCreateTemplateId(event.target.value)}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              >
-                <option value="">{t('richTextTemplates.selectNone')}</option>
-                {richTextTemplates.map((template) => (
-                  <option key={template.id} value={template.id}>{template.name}</option>
-                ))}
-              </select>
+                onChange={setCreateTemplateId}
+                options={[
+                  { value: '', label: t('richTextTemplates.selectNone') },
+                  ...richTextTemplates.map((template) => ({ value: template.id, label: template.name })),
+                ]}
+              />
             </div>
           ) : (
             <p className="py-3 text-sm text-muted-foreground">{t('richTextTemplates.empty')}</p>

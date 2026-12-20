@@ -18,8 +18,8 @@ Claude Code / Codex 向けの接続設定とスキルは [Library plugin](../../
 共通の性質:
 
 - Protocol: JSON-RPC 2.0
-- 認証: Bearer token optional
-- 匿名アクセス範囲: public repo の Data のみ
+- 認証: 本番は `MCP_AUTH_REQUIRED=true` で Bearer token 必須。off の環境では optional
+- 匿名アクセス: `POST /mcp/public` で public repo を読み取り専用で公開する
 - 認証後アクセス範囲: 既存 usecase / policy check が許可する Data 操作
 
 private repo は既存の `ViewDataList` / `SearchData` / `ViewData` usecase 側の権限判定で拒否する。MCP endpoint 独自の bypass は持たない。
@@ -74,6 +74,18 @@ MCP client が認証へ進めるように、次の discovery endpoint を公開�
 ```http
 WWW-Authenticate: Bearer resource_metadata="https://{host}/.well-known/oauth-protected-resource"
 ```
+
+MCP client は最初の `initialize` が `401` を返すかどうかで OAuth の要否を判定する。`200` を返すと「認証なし」のサーバーとして登録されるため、本番は `MCP_AUTH_REQUIRED=true` にする。
+
+### 匿名の読み取り: `POST /mcp/public`
+
+同じ URL では OAuth の案内と匿名接続を両立できないため、匿名用の URL を分けている。
+
+- `MCP_AUTH_REQUIRED` に関わらず、認証なしで接続できる。
+- public repo の読み取りだけができる。`Authorization` header は無視するので、所有者の token を付けても private repo は読めない。
+- 認証が必要な tool と書き込み tool は一覧に出さない。呼んだ場合は `401` ではなく JSON-RPC error `-32001` を返し、`/mcp` への接続を案内する。
+
+Lambda Function URL は `WWW-Authenticate` を `x-amzn-remapped-www-authenticate` に改名する。本番ではこの header が client に届かず、client は `/.well-known/oauth-protected-resource/mcp` を直接参照して認可サーバーを見つける。
 
 設定:
 

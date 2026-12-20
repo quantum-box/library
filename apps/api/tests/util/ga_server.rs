@@ -180,10 +180,14 @@ async fn fake_check_policy(
             .map(ToOwned::to_owned),
         actions: actions.clone(),
     });
-    let allowed = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        != Some("Bearer mcp-denied-token");
+    // The outsider belongs to no organization, so delegated evaluation
+    // refuses it like the denied caller.
+    let allowed = !matches!(
+        headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer mcp-denied-token" | "Bearer mcp-outsider-token")
+    );
     let results = body["actions"]
         .as_array()
         .cloned()
@@ -208,14 +212,15 @@ async fn fake_check_policy_for_resource(
         .get("authorization")
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
-    let allowed = authorization.as_deref()
-        != Some("Bearer mcp-denied-token")
-        && !state
-            .denied_resource
-            .lock()
-            .unwrap()
-            .as_deref()
-            .is_some_and(|resource| body["resourceTrn"] == resource);
+    let allowed = !matches!(
+        authorization.as_deref(),
+        Some("Bearer mcp-denied-token" | "Bearer mcp-outsider-token")
+    ) && !state
+        .denied_resource
+        .lock()
+        .unwrap()
+        .as_deref()
+        .is_some_and(|resource| body["resourceTrn"] == resource);
     state.policy_checks.lock().unwrap().push(PolicyCheck {
         authorization,
         operator_id: headers

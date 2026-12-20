@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataEditorPage } from './DataEditorPage'
 import { RowEdits } from '../lib/libraryTable/rowEdits'
 import type { CachedDataDetail } from '../lib/libraryReadCache'
-import type { LibraryDataItem, LibraryProperty } from '../lib/recordsApi'
+import { RecordApiError, type LibraryDataItem, type LibraryProperty } from '../lib/recordsApi'
 
 const mocks = vi.hoisted(() => ({
   fetchLibraryDataDetail: vi.fn(),
@@ -42,6 +42,7 @@ const cache = vi.hoisted(() => ({
   ),
   rememberDataDetail: vi.fn<(target: unknown, dataId: string, detail: unknown) => Promise<void>>(async () => undefined),
   forgetData: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
+  forgetDataPages: vi.fn(async () => undefined),
 }))
 
 vi.mock('../lib/libraryReadCache', () => cache)
@@ -83,21 +84,44 @@ vi.mock('../lib/libraryTable/libraryPropertyEditableCell', () => ({
 }))
 
 vi.mock('./RecordBodyEditor', () => ({
-  RecordBodyEditor: ({ value, editable, onCommit }: {
+  RecordBodyEditor: ({ value, editable, onCommit, onOpenLink }: {
     value: string
     editable?: boolean
     onCommit: (value: string, options?: { keepalive?: boolean }) => Promise<boolean>
+    onOpenLink?: (href: string) => boolean
   }) => (
     <>
       <div data-testid="body-editor" data-editable={String(editable ?? true)}>
-        {value}
+        {/* Markdown links come out as anchors, as the real editor draws them. */}
+        {value.split(/(\[[^\]]*\]\([^)]*\))/).map((part, index) => {
+          const link = part.match(/^\[([^\]]*)\]\(([^)]*)\)$/)
+          return link ? <a key={index} href={link[2]}>{link[1]}</a> : part
+        })}
       </div>
       <button type="button" onClick={() => void onCommit('updated body', { keepalive: true })}>
         Save body urgently
       </button>
+      {/* The real editor opens links in an editable body on mouseup. */}
+      <div contentEditable="true" suppressContentEditableWarning>
+        <a href="/other-org/kb/data/data-5" data-inline-content-type="link">editing</a>
+        <a href="/acme/docs/data/data-6">child page</a>
+      </div>
+      <button type="button" onClick={(event) => {
+        event.currentTarget.dataset.opened = String(onOpenLink?.('/other-org/kb/data/data-5') ?? false)
+      }}>
+        Open link from editor
+      </button>
+      <button type="button" onClick={(event) => {
+        event.currentTarget.dataset.opened = String(onOpenLink?.('https://example.com/page') ?? false)
+      }}>
+        Open outside link from editor
+      </button>
     </>
   ),
 }))
+
+const desktop = vi.hoisted(() => ({ openExternalUrl: vi.fn<(url: string | null | undefined) => boolean>(() => true) }))
+vi.mock('../lib/desktop/openExternalUrl', () => desktop)
 
 vi.mock('./ShareLinkDialog', () => ({ ShareLinkDialog: () => null }))
 vi.mock('./files/FilePreviewModal', () => ({ FilePreviewModal: () => null }))
@@ -423,6 +447,36 @@ describe('DataEditorPage', () => {
     expect(mocks.updateLibraryData).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps a conflicting draft across navigation without retrying it over the newer version', async () => {
+    const edits = new RowEdits()
+    const initial = { ...record('Before', ''), recordVersion: '9007199254740993' }
+    const current = { ...initial, name: 'From another editor', recordVersion: '9007199254740994' }
+    const fields = properties.filter((p) => p.typ !== 'Markdown')
+    mocks.fetchLibraryDataDetail
+      .mockResolvedValueOnce({ item: initial, properties: fields })
+      .mockResolvedValue({ item: current, properties: fields })
+    mocks.updateLibraryData.mockRejectedValueOnce(new RecordApiError('Conflict', 409))
+    const open = () => render(<DataEditorPage dataId={initial.id} org="acme" repo="docs" edits={edits} onBack={() => undefined} />)
+    const page = open()
+    fireEvent.click(await screen.findByTestId('data-editor-title'))
+    const input = screen.getByTestId('data-editor-title-input')
+    fireEvent.change(input, { target: { value: 'My draft' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('A newer version exists')
+    expect(mocks.updateLibraryData.mock.calls[0][3].expectedRecordVersion).toBe(initial.recordVersion)
+    expect(edits.snapshot().get(initial.id)?.conflicted).toBe(true)
+    expect(screen.queryByTestId('data-editor-retry-save')).toBeNull()
+    page.unmount()
+    open()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('A newer version exists')
+    expect(screen.getByTestId('data-editor-title')).toHaveTextContent('My draft')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByRole('heading', { name: current.name })).toBeVisible()
+    expect(edits.snapshot().size).toBe(0)
+    expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a failed property through a successful title save and retries just that property', async () => {
     const initial = record('Before', 'original body')
     mocks.fetchLibraryDataDetail.mockResolvedValue({
@@ -606,5 +660,85 @@ describe('DataEditorPage', () => {
     renderPage()
 
     expect(cache.readDataDetail).not.toHaveBeenCalled()
+  })
+
+  describe('links in the body', () => {
+    function renderWithLinks() {
+      cache.peekDataDetail.mockReturnValue({
+        item: record('Hub', [
+          '[same](/acme/docs/data/data-2)',
+          '[other](/other-org/kb/data/data-3)',
+          '[other web](https://planetlibrary.txcloud.app/other-org/kb/data/data-4)',
+          '[outside](https://example.com/page)',
+        ].join(' ')),
+        properties,
+        complete: true,
+      })
+      deferredDetail()
+      const onOpenData = vi.fn()
+      const onOpenLibraryPage = vi.fn()
+      render(
+        <DataEditorPage
+          dataId="data-1"
+          org="acme"
+          repo="docs"
+          onBack={() => undefined}
+          onOpenData={onOpenData}
+          onOpenLibraryPage={onOpenLibraryPage}
+        />
+      )
+      return { onOpenData, onOpenLibraryPage }
+    }
+
+    it('opens a record of this repository in place', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'same' }))
+      expect(onOpenData).toHaveBeenCalledWith('data-2')
+      expect(onOpenLibraryPage).not.toHaveBeenCalled()
+      expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a record of another repository in the app, by path or by its web address', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'other' }))
+      fireEvent.click(screen.getByRole('link', { name: 'other web' }))
+      expect(onOpenLibraryPage).toHaveBeenNthCalledWith(1, { org: 'other-org', repo: 'kb', dataId: 'data-3' })
+      expect(onOpenLibraryPage).toHaveBeenNthCalledWith(2, { org: 'other-org', repo: 'kb', dataId: 'data-4' })
+      expect(onOpenData).not.toHaveBeenCalled()
+      expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a Library page the editable editor hands it, and leaves other links to the editor', () => {
+      const { onOpenLibraryPage } = renderWithLinks()
+      const library = screen.getByRole('button', { name: 'Open link from editor' })
+      const outside = screen.getByRole('button', { name: 'Open outside link from editor' })
+      fireEvent.click(library)
+      fireEvent.click(outside)
+      expect(library.dataset.opened).toBe('true')
+      expect(outside.dataset.opened).toBe('false')
+      expect(onOpenLibraryPage).toHaveBeenCalledExactlyOnceWith({ org: 'other-org', repo: 'kb', dataId: 'data-5' })
+    })
+
+    it('does not open a link clicked inside the editable body a second time', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'editing' }))
+      expect(onOpenLibraryPage).not.toHaveBeenCalled()
+      expect(onOpenData).not.toHaveBeenCalled()
+      expect(desktop.openExternalUrl).not.toHaveBeenCalled()
+    })
+
+    it('opens a child page link in the editable body, which the editor does not open', () => {
+      const { onOpenData } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'child page' }))
+      expect(onOpenData).toHaveBeenCalledExactlyOnceWith('data-6')
+    })
+
+    it('hands any other web link to the desktop bridge', () => {
+      const { onOpenData, onOpenLibraryPage } = renderWithLinks()
+      fireEvent.click(screen.getByRole('link', { name: 'outside' }))
+      expect(desktop.openExternalUrl).toHaveBeenCalledWith('https://example.com/page')
+      expect(onOpenData).not.toHaveBeenCalled()
+      expect(onOpenLibraryPage).not.toHaveBeenCalled()
+    })
   })
 })

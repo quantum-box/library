@@ -284,6 +284,7 @@ export interface LibraryRepository {
 interface LibraryRestRepository {
   backend_kind?: 'database' | 'cloudflare_artifacts' | 'data_platform'
   id: string
+  databases?: string[]
   username: string
   name: string
   description?: string | null
@@ -550,6 +551,7 @@ const RICH_TEXT_PREVIEW_LIMIT = 200
 const libraryListingItemFields = `
   id
   name
+  recordVersion
   createdAt
   updatedAt
   propertyData {
@@ -875,6 +877,7 @@ const libraryDataRelationsQuery = `
     data(orgUsername: $org, repoUsername: $repo, dataId: $dataId) {
       id
       name
+      recordVersion
       propertyData {
         propertyId
         value {
@@ -2100,6 +2103,7 @@ function restRepoToLibraryRepository(
     name: repo.name,
     description: repo.description,
     ...(repo.backend_kind ? { backendKind: repo.backend_kind.toUpperCase() as LibraryRepoBackendKind } : {}),
+    ...(repo.databases?.length ? { databases: repo.databases } : {}),
     orgUsername: restRepoOrgUsername(repo) ?? organization.operatorName,
     operatorId: organization.id,
     platformTenantId: organization.platformTenantId,
@@ -3025,22 +3029,34 @@ async function fetchRepositoryRecords(
   for (const { target, reason } of failures) {
     console.warn(`Failed to load Library repository ${target.org}/${target.repo}`, reason)
     if (!target.databaseId) continue
-    const cached = await listClientEngineRecords<DatabaseRecord>(
-      libraryRecordsCollection(target.databaseId)
-    )
-    kept.push(...cached.map((record) => record.value))
+    try {
+      const cached = await listClientEngineRecords<DatabaseRecord>(
+        libraryRecordsCollection(target.databaseId)
+      )
+      kept.push(...cached.map((record) => record.value))
+    } catch (error) {
+      console.warn(`Failed to read the local copy of ${target.org}/${target.repo}`, error)
+    }
   }
 
   const repositories = fetched
     .map((entry) => entry.repository)
     .filter((repository): repository is LibraryRecordsRepository => repository != null)
-  await rememberRepositories(repositories)
-  // Only now can the old shared collection be split up: routing its rows needs
-  // the repositories they belong to, and this is where those become known.
-  await carryLegacyLibraryRecords(knownLibraryRepositories())
+  // The local store is a cache. On a device that cannot open it (a 2 GB iPad
+  // whose WebView refuses PGlite's WebAssembly memory with "Out of memory"),
+  // failing here would throw away a listing the server already answered.
+  try {
+    await rememberRepositories(repositories)
+    // Only now can the old shared collection be split up: routing its rows
+    // needs the repositories they belong to, and this is where those become
+    // known.
+    await carryLegacyLibraryRecords(knownLibraryRepositories())
 
-  for (const entry of fetched) {
-    if (entry.repository) await cacheLibraryRecords(entry.repository, entry.records)
+    for (const entry of fetched) {
+      if (entry.repository) await cacheLibraryRecords(entry.repository, entry.records)
+    }
+  } catch (error) {
+    console.warn('Failed to cache Library records on this device', error)
   }
   return [...fetched.flatMap((entry) => entry.records), ...kept]
 }
@@ -3054,7 +3070,8 @@ export async function fetchServerRecords(options: {
     try {
       return await fetchRepositoryRecords([configured], options.onFirstPage)
     } catch (error) {
-      const cached = await cachedLibraryRecords()
+      // A cache that cannot be read must not replace the server's error.
+      const cached = await cachedLibraryRecords().catch(() => [])
       if (cached.length > 0) return cached
       throw error
     }
@@ -3078,7 +3095,8 @@ export async function fetchServerRecords(options: {
         options.onFirstPage,
       )
     } catch (error) {
-      const cached = await cachedLibraryRecords()
+      // A cache that cannot be read must not replace the server's error.
+      const cached = await cachedLibraryRecords().catch(() => [])
       if (cached.length > 0) return cached
       throw error
     }
@@ -3691,7 +3709,7 @@ export interface RepositoryDatasetPreview {
   truncated: boolean
 }
 
-async function requestRepoBackend<T>(
+export async function requestRepoBackend<T>(
   target: LibraryRepoTarget,
   subpath: string,
   init?: RequestInit,
@@ -3710,6 +3728,87 @@ async function requestRepoBackend<T>(
     )
   }
   return await response.json() as T
+}
+
+export interface RecordLink {
+  incoming: boolean
+  propertyId: string
+  propertyLabel: string
+  databaseId: string
+  repo: string
+  repoName: string
+  dataId: string
+  name: string | null
+  recordVersion: string | null
+}
+
+export interface RecordLinks {
+  recordVersion: string
+  items: RecordLink[]
+  nextCursor: string | null
+}
+
+/** Record versions are opaque decimal strings, including beyond MAX_SAFE_INTEGER. */
+export interface RecordVersionHeader {
+  recordVersion: string
+  name: string
+  updatedAt: string
+  proposal?: { repo: string; branchId: string; title: string }
+}
+
+export interface RecordVersions {
+  current: RecordVersionHeader
+  items: RecordVersionHeader[]
+  nextBefore: string | null
+}
+
+export interface RecordVersionDetail {
+  version: RecordVersionHeader
+  current: RecordVersionHeader
+  relationNames: Record<string, Record<string, string>>
+  properties: Array<{
+    propertyId: string
+    key: string
+    label: string
+    typeKey: string
+    value: unknown
+    currentValue: unknown
+    changed: boolean
+  }>
+  compatible: boolean
+}
+
+export function fetchRecordLinks(
+  target: LibraryRepoTarget, dataId: string, cursor?: string, signal?: AbortSignal,
+) {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  return requestRepoBackend<RecordLinks>(target, `data/${encodeURIComponent(dataId)}/relations${query}`, { signal })
+}
+
+export function fetchRecordVersions(
+  target: LibraryRepoTarget, dataId: string, before?: string, signal?: AbortSignal,
+) {
+  const query = before ? `?before=${encodeURIComponent(before)}` : ''
+  return requestRepoBackend<RecordVersions>(target, `data/${encodeURIComponent(dataId)}/versions${query}`, { signal })
+}
+
+export function fetchRecordVersion(
+  target: LibraryRepoTarget, dataId: string, version: string, signal?: AbortSignal,
+) {
+  return requestRepoBackend<RecordVersionDetail>(
+    target, `data/${encodeURIComponent(dataId)}/versions/${encodeURIComponent(version)}`, { signal },
+  )
+}
+
+export async function restoreRecordVersion(
+  target: LibraryRepoTarget, dataId: string, version: string, expectedRecordVersion: string,
+) {
+  const result = await requestRepoBackend<RecordVersionHeader>(
+    target, `data/${encodeURIComponent(dataId)}/versions/${encodeURIComponent(version)}/restore`,
+    { method: 'POST', body: JSON.stringify({ expectedRecordVersion }) },
+  )
+  notifyDataTreeChanged(target)
+  return result
 }
 
 export function listRepositoryMarkdown(target: LibraryRepoTarget, signal?: AbortSignal) {

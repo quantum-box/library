@@ -30,6 +30,42 @@ export function repositoryDataId(path: string | null | undefined, dataPath?: str
   return path.match(pagePathPattern)?.[1]
 }
 
+export interface LibraryPageTarget {
+  org: string
+  repo: string
+  dataId: string
+}
+
+const libraryPagePathPattern = /^\/([^/?#\\]+)\/([^/?#\\]+)\/data\/([A-Za-z0-9_-]+)\/?$/
+
+/**
+ * The record a link in a body points at, in any repository: a root-relative
+ * `/org/repo/data/<id>` path, or the same path on this app's web origin. Any
+ * other host is an external link and gets no target.
+ */
+export function libraryPageTarget(
+  href: string | null | undefined,
+  currentHref: string,
+): LibraryPageTarget | undefined {
+  if (!href) return
+  let url: URL
+  if (/^\/(?![\\/])/.test(href)) {
+    url = new URL(href, 'https://library.invalid')
+  } else {
+    if (!URL.canParse(href)) return
+    url = new URL(href)
+    const origins = [new URL(shareableUrl(currentHref)).origin, new URL(appKitConfig.app.publicOrigin).origin]
+    if (url.username || url.password || !origins.includes(url.origin)) return
+  }
+  const match = url.pathname.match(libraryPagePathPattern)
+  if (!match) return
+  try {
+    return { org: decodeURIComponent(match[1]), repo: decodeURIComponent(match[2]), dataId: match[3] }
+  } catch {
+    return
+  }
+}
+
 export function pastedRepositoryDataId(
   text: string,
   target: Pick<LibraryRepoTarget, 'org' | 'repo'>,

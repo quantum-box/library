@@ -54,7 +54,7 @@ else if(args.some(arg => arg.includes('/releases/tags/'))) {
 }
 else process.exit(1);
 `, { mode: 0o755 })
-  const run = () => spawnSync(process.execPath, [script, 'prepare'], { cwd: repo, encoding: 'utf8', env: { ...env, PATH: `${bin}:${env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: 'quantum-box/library', SOURCE_SHA: source, SOURCE_BASE_SHA: anchor, RELEASE_STATE: state } })
+  const run = (sourceSha = source, baseSha = anchor) => spawnSync(process.execPath, [script, 'prepare'], { cwd: repo, encoding: 'utf8', env: { ...env, PATH: `${bin}:${env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: 'quantum-box/library', SOURCE_SHA: sourceSha, SOURCE_BASE_SHA: baseSha, RELEASE_STATE: state } })
   let result = run()
   assert.equal(result.status, 0, result.stderr)
   assert.equal(readFileSync(state, 'utf8'), 'draft')
@@ -71,6 +71,31 @@ else process.exit(1);
   result = run()
   assert.equal(result.status, 0, result.stderr)
   assert.ok(readFileSync(output, 'utf8').endsWith('build=false\n'))
+
+  // An API-only merge has no desktop version bump and must not release anything.
+  writeFileSync(join(repo, 'api.txt'), 'api')
+  git('add', '.'); git('commit', '-m', 'API-only PR')
+  const apiOnly = git('rev-parse', 'HEAD')
+  git('push', 'origin', 'main')
+  const tags = git('tag')
+  writeFileSync(output, '')
+  writeFileSync(state, 'missing')
+  result = run(apiOnly, source)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readFileSync(output, 'utf8'), 'build=skip\n')
+  assert.equal(readFileSync(state, 'utf8'), 'missing')
+  assert.equal(git('tag'), tags)
+
+  // A client change without a bump still fails, even when an API-only commit follows it.
+  writeFileSync(join(repo, 'apps/client/app.ts'), 'changed')
+  git('add', '.'); git('commit', '-m', 'client PR without a bump')
+  writeFileSync(join(repo, 'api.txt'), 'api 2')
+  git('add', '.'); git('commit', '-m', 'another API-only PR')
+  git('push', 'origin', 'main')
+  result = run(git('rev-parse', 'HEAD'), apiOnly)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Bump desktop version above 0\.1\.8/)
+
   git('tag', '-f', 'library-v0.1.8', anchor)
   result = run()
   assert.notEqual(result.status, 0)

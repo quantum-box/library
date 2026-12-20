@@ -284,6 +284,12 @@ spec:
           value: "https://api.n1.tachy.one"
         - name: MCP_OAUTH_JWKS_URL
           value: "https://api.n1.tachy.one/oauth2/jwks"
+        # MCP クライアントは最初の initialize が 401 を返すかどうかで OAuth の
+        # 要否を判定する。off だと 200 が返り「認証なし」のサーバーとして
+        # 登録される。public repo の匿名読み取りは別 URL の
+        # /mcp/public が受ける。
+        - name: MCP_AUTH_REQUIRED
+          value: "true"
     - name: planet-library
       repository:
         url: https://github.com/quantum-box/library

@@ -21,7 +21,7 @@ export function PageProperties({
   attachments: FileAttachment[]
   confirmed: boolean
   compact: boolean
-  onSave: (item: LibraryDataItem, property: LibraryProperty) => void
+  onSave: (item: LibraryDataItem, property: LibraryProperty, baseVersion?: string) => void
   onAttach: (files: FileList) => void
   onPreview: (file: FileAttachment) => void
 }) {
@@ -46,7 +46,7 @@ export function PageProperties({
     : t('home.time.recently')
   const cell = (property: LibraryProperty) => (
     <LibraryPropertyEditableCell item={item} property={property} disabled={!confirmed}
-      activation="single" relationLoader={relationLoader} onCommit={(next) => onSave(next, property)} />
+      activation="single" relationLoader={relationLoader} onCommit={(next, baseVersion) => onSave(next, property, baseVersion)} />
   )
   const attach = (
     <button type="button" className={action + ' disabled:opacity-50'} title={t('dataEditor.attachFile')}
@@ -71,7 +71,7 @@ export function PageProperties({
             <div key={property.id} className="flex min-h-8 min-w-0 max-w-[46%] items-center gap-1.5 rounded px-1.5 hover:bg-muted sm:max-w-52"
               title={property.displayName || property.name}>
               {property === owner && <UserRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
-              <div className="min-w-0 has-[input]:w-36 has-[select]:w-36">{cell(property)}</div>
+              <div className="min-w-0 has-[input]:w-36">{cell(property)}</div>
             </div>
           ))}
           {pinned.length > 0 && <span className="mx-1 hidden h-4 border-l border-border sm:block" aria-hidden />}

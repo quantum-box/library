@@ -553,6 +553,88 @@ pub async fn mcp_handler(
     )
 }
 
+/// `POST /mcp/public`: read-only access to public repositories, never asking
+/// for credentials.
+///
+/// A client decides from its first `initialize` whether a server uses OAuth,
+/// so one URL cannot both advertise OAuth and accept anonymous connections.
+/// `/mcp` does the former; this endpoint does the latter. Credentials are
+/// ignored, so it can never reveal more than an anonymous caller may read.
+pub async fn mcp_public_handler(
+    headers: HeaderMap,
+    Extension(library_app): Extension<Arc<LibraryApp>>,
+    Extension(image_store): Extension<Arc<dyn ImageObjectStore>>,
+    Json(request): Json<JsonRpcRequest>,
+) -> Response {
+    let is_notification = request.id.is_none();
+    let response = if request.method == "tools/list" {
+        json!({
+            "jsonrpc": "2.0",
+            "id": request.id,
+            "result": public_tools_list(),
+        })
+    } else if let Some(refusal) = public_endpoint_refusal(&request) {
+        refusal
+    } else {
+        crate::sdk_auth::caller_token_scope(
+            None,
+            handle_rpc(
+                library_app,
+                McpImages {
+                    store: image_store,
+                    base_url: image::api_base_url(
+                        &headers,
+                        std::env::var("LIBRARY_API_BASE_URL").ok(),
+                    ),
+                },
+                McpAuthContext::anonymous(),
+                request,
+            ),
+        )
+        .await
+    };
+    into_http_response(Ok((!is_notification).then_some(response)))
+}
+
+/// Tools that work without an identity, and only read.
+fn is_public_tool(name: &str) -> bool {
+    is_read_tool(name) && !requires_auth_tool(name)
+}
+
+fn public_tools_list() -> Value {
+    let mut result = tools_for_access(false, false);
+    if let Some(tools) = result["tools"].as_array_mut() {
+        tools.retain(|tool| {
+            is_public_tool(tool["name"].as_str().unwrap_or_default())
+        });
+    }
+    result
+}
+
+/// The answer for a tool `/mcp/public` does not offer. A JSON-RPC error, not
+/// a `401`: signing in here would change nothing.
+fn public_endpoint_refusal(request: &JsonRpcRequest) -> Option<Value> {
+    if request.method != "tools/call" {
+        return None;
+    }
+    let name = request.params.as_ref()?.get("name")?.as_str()?;
+    if is_public_tool(name) {
+        return None;
+    }
+    Some(json!({
+        "jsonrpc": "2.0",
+        "id": request.id,
+        "error": json_rpc_error(
+            -32001,
+            format!(
+                "{name} is not available on this read-only endpoint. \
+                 Connect to {} and sign in.",
+                mcp_resource_url()
+            ),
+        ),
+    }))
+}
+
 fn into_http_response(result: Result<Option<Value>, Response>) -> Response {
     match result {
         // Streamable HTTP acknowledges accepted notifications without a
@@ -1030,40 +1112,9 @@ async fn list_repos(
     let library_org = resolve_library_org(&library_app, &args.org)
         .await
         .map_err(tool_execution_error)?;
-    let output = library_app
-        .view_org
-        .execute(&ViewOrgInputData {
-            executor: &executor,
-            multi_tenancy: &library_org,
-            organization_username: args.org,
-        })
-        .await
-        .map_err(tool_execution_error)?;
-    let mut repos = output.repos;
-    // A token issued for Library carries no membership of this org, so the
-    // organization view showed public repositories only. Add the private
-    // ones a read of each would allow.
-    if executor.is_user()
-        && !executor.has_tenant_id(output.organization.id())
-    {
-        let all = library_app
-            .repo_repo
-            .find_all(output.organization.id())
-            .await
-            .map_err(tool_execution_error)?;
-        repos.extend(
-            crate::usecase::delegated_visibility::readable_private_repos(
-                library_app.auth_app.as_ref(),
-                &executor,
-                &library_org,
-                all,
-            )
-            .await
-            .map_err(tool_execution_error)?,
-        );
-        repos
-            .sort_by(|a, b| a.username().value().cmp(b.username().value()));
-    }
+    let (_, repos) =
+        view_org_repos(&library_app, &executor, &library_org, args.org)
+            .await?;
     let repos = repos.iter().map(repo_to_mcp).collect();
     let (repos, paginator) = paginate(repos, page);
     Ok(json!({ "repos": repos, "paginator": paginator }))
@@ -1290,6 +1341,40 @@ async fn list_data(
     }))
 }
 
+/// An organization and the repositories the caller may see in it: what the
+/// organization view shows, plus the private ones a read of each would
+/// allow when the token carries no membership of the organization.
+async fn view_org_repos(
+    library_app: &LibraryApp,
+    executor: &LibraryExecutor,
+    library_org: &LibraryOrg,
+    org: String,
+) -> Result<(crate::domain::Organization, Vec<crate::domain::Repo>), Value>
+{
+    let output = library_app
+        .view_org
+        .execute(&ViewOrgInputData {
+            executor,
+            multi_tenancy: library_org,
+            organization_username: org,
+        })
+        .await
+        .map_err(tool_execution_error)?;
+    let organization_id = output.organization.id().clone();
+    let repos =
+        crate::usecase::delegated_visibility::with_readable_private_repos(
+            library_app.auth_app.as_ref(),
+            executor,
+            library_org,
+            &organization_id,
+            output.repos,
+            || library_app.repo_repo.find_all(&organization_id),
+        )
+        .await
+        .map_err(tool_execution_error)?;
+    Ok((output.organization, repos))
+}
+
 async fn get_org(
     library_app: Arc<LibraryApp>,
     auth: McpAuthContext,
@@ -1299,20 +1384,13 @@ async fn get_org(
     let library_org = resolve_library_org(&library_app, &args.org)
         .await
         .map_err(tool_execution_error)?;
-    let input = ViewOrgInputData {
-        executor: &executor,
-        multi_tenancy: &library_org,
-        organization_username: args.org,
-    };
-    let output = library_app
-        .view_org
-        .execute(&input)
-        .await
-        .map_err(tool_execution_error)?;
-    let repos = output.repos.iter().map(repo_to_mcp).collect::<Vec<_>>();
+    let (organization, repos) =
+        view_org_repos(&library_app, &executor, &library_org, args.org)
+            .await?;
+    let repos = repos.iter().map(repo_to_mcp).collect::<Vec<_>>();
 
     Ok(json!({
-        "organization": organization_to_mcp(&output.organization),
+        "organization": organization_to_mcp(&organization),
         "repos": repos,
     }))
 }
@@ -5376,6 +5454,7 @@ mod tests {
                     "https://issuer.example.test/oauth2/jwks",
                 )
                 .env("MCP_RESOURCE_URL", "https://library.example.test/mcp")
+                .env("MCP_AUTH_REQUIRED", "true")
                 .output()
                 .unwrap();
         assert!(
@@ -5398,6 +5477,29 @@ mod tests {
             Router,
         };
         use tower::ServiceExt;
+        // Clients decide whether a server uses OAuth from the very first
+        // request, so discovery itself must be challenged.
+        let mut with_bearer = HeaderMap::new();
+        with_bearer.insert(
+            AUTHORIZATION,
+            HeaderValue::from_static("Bearer token"),
+        );
+        for method in ["initialize", "tools/list"] {
+            let request = JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(1)),
+                method: method.into(),
+                params: None,
+            };
+            assert!(
+                should_challenge(&HeaderMap::new(), &request),
+                "anonymous {method}"
+            );
+            assert!(
+                !should_challenge(&with_bearer, &request),
+                "bearer {method}"
+            );
+        }
         let router = Router::new()
             .route("/metadata", get(protected_resource_metadata))
             .route(

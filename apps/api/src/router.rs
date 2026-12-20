@@ -801,6 +801,7 @@ pub async fn router(
                 handler::mcp::MCP_MAX_REQUEST_BYTES,
             )),
         )
+        .route("/mcp/public", post(handler::mcp::mcp_public_handler))
         .route(
             "/mcp/oauth/register",
             post(handler::mcp::mcp_oauth_register),

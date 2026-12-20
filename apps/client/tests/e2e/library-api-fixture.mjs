@@ -136,6 +136,7 @@ const seedRelationData = () => [
 ]
 
 let state
+const versions = new Map()
 const rooms = new Map()
 let engineOperations = []
 let engineOperationSequences = new Map()
@@ -266,6 +267,7 @@ function pullEngineOperations(payload = {}) {
 }
 
 function resetState() {
+  versions.clear()
   liveEpoch = randomUUID()
   liveDecisions = new Map()
   state = {
@@ -280,6 +282,7 @@ function resetState() {
     relationData: seedRelationData(),
     nextDataNumber: 103,
     nextPropertyNumber: 1,
+    nextOptionNumber: 1,
     liveCheckpoints: [],
     dataWrites: [],
     adoptedOrganizationEnabled: false,
@@ -328,7 +331,10 @@ function treePage(readable, parentId, page, pageSize) {
   }
   const branch = (byParent.get(parentId) ?? []).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
   return {
-    items: branch.slice((page - 1) * pageSize, page * pageSize).map((item) => ({ item, hasChildren: byParent.has(item.id) })),
+    items: branch.slice((page - 1) * pageSize, page * pageSize).map((item) => ({
+      item: { ...item, recordVersion: versionHeader(item).recordVersion },
+      hasChildren: byParent.has(item.id),
+    })),
     paginator: { totalItems: branch.length, totalPages: Math.ceil(branch.length / pageSize) },
   }
 }
@@ -389,6 +395,9 @@ const isClearedPropertyValue = (value) =>
 function updateData(input = {}) {
   const data = findData(input.dataId ?? input.id)
   if (!data) return null
+  const history = versions.get(data.id) ?? []
+  history.unshift(clone(data))
+  versions.set(data.id, history)
   state.dataWrites.push(clone(input))
   if (input.dataName ?? input.name) data.name = String(input.dataName ?? input.name)
   const inputPropertyData = input.propertyData ?? input.property_data
@@ -410,6 +419,41 @@ function updateData(input = {}) {
   data.updatedAt = new Date().toISOString()
   data.record_version = String(BigInt(data.record_version ?? '1') + 1n)
   return data
+}
+
+function versionHeader(item) {
+  return { recordVersion: item.record_version ?? '1', name: item.name, updatedAt: item.updatedAt }
+}
+
+function recordLinks(org, readable, record) {
+  const items = []
+  for (const repo of [state.repository, state.relationRepository]) {
+    const source = readableRepository(org, repo.username)
+    if (!source) continue
+    for (const field of source.properties) {
+      if (!['RELATION', 'PARENT'].includes(wirePropertyType(field.typ))) continue
+      const target = [state.repository, state.relationRepository].find((r) =>
+        r.databases.includes(field.meta?.databaseId ?? repo.databases[0]))
+      if (!target) continue
+      const other = readableRepository(org, target.username)
+      for (const row of source.data) {
+        const ids = row.propertyData.find((v) => v.propertyId === field.id)?.value.dataIds ?? []
+        for (const id of ids) {
+          const incoming = target === readable.repository && id === record.id
+          if (!incoming && row !== record) continue
+          const relatedRepo = incoming ? repo : target
+          const linked = incoming ? row : findData(id, other.data)
+          items.push({
+            incoming, propertyId: field.id, propertyLabel: field.displayName ?? field.name,
+            databaseId: relatedRepo.databases[0], repo: relatedRepo.username, repoName: relatedRepo.name,
+            dataId: linked?.id ?? id, name: linked?.name ?? null,
+            recordVersion: linked ? versionHeader(linked).recordVersion : null,
+          })
+        }
+      }
+    }
+  }
+  return { recordVersion: versionHeader(record).recordVersion, items, nextCursor: null }
 }
 
 /**
@@ -466,23 +510,16 @@ function repositorySettingsProperties() {
   return wireProperties()
 }
 
-function propertyMetaFromInput(input) {
+function propertyMetaFromInput(input, current = []) {
   if (input.propertyType && wirePropertyType(input.propertyType) === 'PARENT') {
     return { databaseId: state.repository.databases[0] }
   }
-  if (input.meta?.select) {
+  const options = input.meta?.select ?? input.meta?.multiSelect
+  if (options) {
     return {
-      options: input.meta.select.map((entry, index) => ({
-        id: `option-${state.nextPropertyNumber}-${index + 1}`,
-        key: entry.identifier,
-        name: entry.label,
-      })),
-    }
-  }
-  if (input.meta?.multiSelect) {
-    return {
-      options: input.meta.multiSelect.map((entry, index) => ({
-        id: `option-${state.nextPropertyNumber}-${index + 1}`,
+      options: options.map((entry) => ({
+        id: entry.id ?? current.find((option) => option.key === entry.identifier)?.id
+          ?? `option-${state.nextOptionNumber++}`,
         key: entry.identifier,
         name: entry.label,
       })),
@@ -513,7 +550,7 @@ function updateProperty(id, input = {}) {
   property.name = input.propertyName
   property.displayName = input.displayName ?? input.propertyName
   property.typ = input.propertyType
-  property.meta = propertyMetaFromInput(input)
+  property.meta = propertyMetaFromInput(input, property.meta?.options)
   return clone(property)
 }
 
@@ -611,6 +648,18 @@ function graphqlResponse(query, variables) {
     }
   }
 
+  if (query.includes('LibraryClientSidebarPageOrder')) {
+    const { repository } = readableRepository(variables.org, variables.repo) ?? {}
+    return { repo: repository ? { sidebarPageOrder: repository.sidebarPageOrder ?? '{}' } : null }
+  }
+
+  if (query.includes('LibraryClientUpdateSidebarPageOrder')) {
+    const { repository } = readableRepository(variables.org, variables.repo) ?? {}
+    if (!repository) return { updateRepoSidebarPageOrder: null }
+    repository.sidebarPageOrder = variables.orderJson
+    return { updateRepoSidebarPageOrder: { id: repository.id, sidebarPageOrder: repository.sidebarPageOrder } }
+  }
+
   if (query.includes('LibraryClientRepositorySettings')) {
     const exists = repositoryExists(variables.orgUsername, variables.repoUsername)
     return {
@@ -626,7 +675,7 @@ function graphqlResponse(query, variables) {
         ? {
             ...publicRepository(readable.repository),
             dataList: {
-              items: clone(readable.data),
+              items: readable.data.map((item) => ({ ...clone(item), recordVersion: versionHeader(item).recordVersion })),
               paginator: {
                 currentPage: 1,
                 itemsPerPage: variables.pageSize ?? 100,
@@ -668,6 +717,7 @@ function graphqlResponse(query, variables) {
       data: item ? {
         id: item.id,
         name: item.name,
+        recordVersion: versionHeader(item).recordVersion,
         propertyData: item.propertyData.map(({ propertyId, value }) => ({
           propertyId,
           value: value.dataIds ? { dataIds: value.dataIds } : {},
@@ -690,6 +740,7 @@ function graphqlResponse(query, variables) {
   const mutationResult = (item) => {
     const result = clone(item)
     if (!result) return result
+    if (query.includes('recordVersion')) result.recordVersion = versionHeader(item).recordVersion
     for (const entry of result.propertyData) {
       for (const [field, type] of [['decimal', 'DecimalValue'], ['quantity', 'QuantityValue'], ['formula', 'FormulaValue'], ['rollup', 'RollupValue']]) {
         if (entry.value && field in entry.value && !query.includes(`... on ${type}`)) entry.value = {}
@@ -876,6 +927,13 @@ const server = createServer(async (request, response) => {
 
     if (request.method === 'POST' && url.pathname === '/v1/graphql') {
       const { query = '', variables = {} } = await readJson(request)
+      if (query.includes('LibraryClientUpdateData') && variables.input?.expectedRecordVersion) {
+        const record = findData(variables.input.dataId)
+        if (record && versionHeader(record).recordVersion !== variables.input.expectedRecordVersion) {
+          sendJson(response, 200, { data: null, errors: [{ message: 'Conflict', extensions: { code: 'CONFLICT' } }] })
+          return
+        }
+      }
       const adoptedRequest = state.adoptedOrganizationEnabled && (
         (query.includes('LibraryClientOrganizationRepos') && variables.org === 'adopted') ||
         (query.includes('LibraryClientRepoData') && variables.org === 'adopted') ||
@@ -1075,6 +1133,54 @@ const server = createServer(async (request, response) => {
         const { data, created } = upsertData(dataId, await readJson(request))
         sendJson(response, created ? 201 : 200, restData(data))
         return
+      }
+
+      const context = suffix.match(/^data\/([^/]+)\/(relations|versions)(?:\/(\d+)(\/restore)?)?$/)
+      if (context) {
+        const [, id, kind, version, restore] = context
+        const item = findData(decodeURIComponent(id), readable.data)
+        if (!item) return sendJson(response, 404, {})
+        if (kind === 'relations') return sendJson(response, 200, recordLinks(org, readable, item))
+        const current = versionHeader(item)
+        const history = versions.get(item.id) ?? []
+        if (!version) return sendJson(response, 200, { current, items: history.map(versionHeader), nextBefore: null })
+        const old = history.find((v) => versionHeader(v).recordVersion === version)
+        if (!old) return sendJson(response, 404, {})
+        if (restore && request.method === 'POST') {
+          const { expectedRecordVersion } = await readJson(request)
+          if (expectedRecordVersion !== current.recordVersion) return sendJson(response, 409, {})
+          const updated = updateData({ dataId: item.id, dataName: old.name })
+          updated.propertyData = clone(old.propertyData)
+          return sendJson(response, 200, versionHeader(updated))
+        }
+        const relationNames = {}
+        const properties = readable.properties.map((field) => {
+          const read = (data) => {
+            const stored = data.propertyData.find((v) => v.propertyId === field.id)?.value
+            if (stored?.dataIds) {
+              const db = field.meta?.databaseId ?? readable.repository.databases[0]
+              const repo = [state.repository, state.relationRepository].find((r) => r.databases.includes(db))
+              const target = repo && readableRepository(org, repo.username)
+              if (target) {
+                relationNames[db] ??= {}
+                for (const id of stored.dataIds) {
+                  const link = findData(id, target.data)
+                  if (link) relationNames[db][id] = link.name
+                }
+              }
+              return { database_id: db, data_ids: stored.dataIds }
+            }
+            return stored ? Object.values(stored)[0] : null
+          }
+          const value = read(old)
+          const currentValue = read(item)
+          return {
+            propertyId: field.id, label: field.displayName ?? field.name, key: field.name,
+            typeKey: wirePropertyType(field.typ).toLowerCase(), value, currentValue,
+            changed: JSON.stringify(value) !== JSON.stringify(currentValue),
+          }
+        })
+        return sendJson(response, 200, { current, version: versionHeader(old), properties, relationNames, compatible: true })
       }
 
       const dataMatch = suffix.match(/^data\/(.+)$/)
