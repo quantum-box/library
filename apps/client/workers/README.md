@@ -46,8 +46,9 @@ and exchanges the assertion for a scanner-only Tachyon bearer. Local and
 preview scripts cannot assume the production Worker identity. With scanning
 disabled, the first five minutes of a production version use an authenticated
 HEAD request to verify the binding without dispatching work. For a preview,
-`LIBRARY_WIF_PREVIEW_PROBE=true` checks issuance in the same window and
-discards the assertion locally. It never exchanges it or calls Library.
+`LIBRARY_WIF_PREVIEW_PROBE=true` checks issuance for the first 20 minutes
+to allow [up to 15 minutes for a new cron to propagate](https://developers.cloudflare.com/workers/configuration/cron-triggers/).
+It discards each assertion locally without exchanging it or calling Library.
 The log records the failing stage without including exception details. See the
 [rollout checks](../../../docs/specs/integrations/workload-identity.md).
 

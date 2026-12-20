@@ -30,6 +30,9 @@ export default class TestWorker extends SyncWorker {
     if (this.env.TEST_OIDC === 'preview' && issued !== before + 1) {
       throw new Error('preview did not request exactly one assertion')
     }
+    if (this.env.TEST_OIDC === 'expired' && issued !== before) {
+      throw new Error('preview requested an assertion after the probe expired')
+    }
   }
 }
 // Test-only transport faults. The Rust Worker calls the global fetch, so this

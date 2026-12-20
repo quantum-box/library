@@ -221,6 +221,17 @@ test('a preview exercises issuance without exchanging or forwarding a credential
   assert.deepEqual(s.state.calls, [])
 })
 
+test('preview tolerates delayed cron registration and stops requesting assertions after the probe window', async (t) => {
+  for (const [minutes, expected] of [[16, 'preview'], [21, 'expired']]) {
+    const s = await scenario(t, { bindings: {
+      TEST_OIDC: expected, LIBRARY_WIF_PREVIEW_PROBE: 'true',
+      LIBRARY_WORKER_VERSION: { timestamp: new Date(Date.now() - minutes * 60_000).toISOString() },
+    } })
+    await s.scheduled()
+    assert.deepEqual(s.state.calls, [])
+  }
+})
+
 test('an unavailable identity or denied exchange never falls back to an old scanner secret', async (t) => {
   for (const [overrides, exchangeStatus] of [
     [{ TEST_OIDC: '' }], [{ TEST_OIDC: 'throw' }], [{ TEST_OIDC: 'fail' }], [{ TEST_OIDC: 'empty' }], [{ TEST_OIDC: 'object' }],

@@ -97,15 +97,15 @@ struct Version {
     timestamp: String,
 }
 
-/// Verify a new production deployment for its first few cron ticks.
+/// Limit readiness checks to the start of a deployment.
 /// No public route can trigger a token exchange. HEAD never scans records.
-fn deployment_probe(env: &Env) -> bool {
+fn deployment_probe(env: &Env, minutes: u32) -> bool {
     let Ok(version) = env.object_var::<Version>("LIBRARY_WORKER_VERSION")
     else {
         return false;
     };
     let age = now() as f64 - js_sys::Date::parse(&version.timestamp);
-    (0.0..300_000.0).contains(&age)
+    (0.0..f64::from(minutes) * 60_000.0).contains(&age)
 }
 
 pub async fn run(env: &Env) -> Result<()> {
@@ -115,7 +115,8 @@ pub async fn run(env: &Env) -> Result<()> {
     {
         // Never exchange or forward a preview assertion, even if the
         // scanner or the production app ID was accidentally configured.
-        if deployment_probe(env) {
+        // A new preview cron can take 15 minutes to propagate.
+        if deployment_probe(env, 20) {
             drop(subject_token(env).await?);
             console_log!("Library preview OIDC issuance verified");
         }
@@ -123,7 +124,7 @@ pub async fn run(env: &Env) -> Result<()> {
     }
     if !enabled
         && (variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID").is_none()
-            || !deployment_probe(env))
+            || !deployment_probe(env, 5))
     {
         return Ok(());
     }
