@@ -1,54 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { appKitConfig } from '../../app/kitConfig'
 import { fetchLibrarySidebarPageOrder, updateLibrarySidebarPageOrder, type LibrarySidebarPageOrder } from '../recordsApi'
+import { useLocalPreference } from './useLocalPreference'
 import { SIDEBAR_PAGE_ORDER_CHANGED_EVENT } from './workspaceEvents'
 
 const prefix = appKitConfig.storage.sidebarPreferencesKeyPrefix
-const unsaved = new Map<string, string>()
-const emptySnapshot = () => null
-
-function readPreference(key: string): string | null {
-  const inMemory = unsaved.get(key)
-  if (inMemory !== undefined) return inMemory
-  try {
-    return window.localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-function useSidebarPreference(key: string) {
-  const subscribe = useCallback((notify: () => void) => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === key || event.key === null) notify()
-    }
-    window.addEventListener('storage', onStorage)
-    window.addEventListener(key, notify)
-    return () => {
-      window.removeEventListener('storage', onStorage)
-      window.removeEventListener(key, notify)
-    }
-  }, [key])
-  const getSnapshot = useCallback(() => readPreference(key), [key])
-  const value = useSyncExternalStore(subscribe, getSnapshot, emptySnapshot)
-  const update = useCallback((change: (current: string | null) => string) => {
-    const current = readPreference(key)
-    const next = change(current)
-    if (next === current) return
-    try {
-      window.localStorage.setItem(key, next)
-      unsaved.delete(key)
-    } catch {
-      // The desktop sidebar and the mobile drawer still share an in-memory preference.
-      unsaved.set(key, next)
-    }
-    window.dispatchEvent(new Event(key))
-  }, [key])
-  return [value, update] as const
-}
 
 export function useSidebarPinned(viewerId: string | undefined) {
-  const [value, update] = useSidebarPreference(`${prefix}:pinned:${JSON.stringify(viewerId ?? null)}`)
+  const [value, update] = useLocalPreference(`${prefix}:pinned:${JSON.stringify(viewerId ?? null)}`)
   const setPinned = useCallback((pinned: boolean) => update(() => String(pinned)), [update])
   return [value !== 'false', setPinned] as const
 }
@@ -240,7 +199,7 @@ export function useSidebarTreeExpansion({ viewerId, operatorId, databaseId, org,
   repo: string
 }) {
   const identity = JSON.stringify([viewerId ?? null, operatorId ?? null, databaseId || [org, repo]])
-  const [value, update] = useSidebarPreference(`${prefix}:tree:${identity}`)
+  const [value, update] = useLocalPreference(`${prefix}:tree:${identity}`)
   const { open, opened } = useMemo(() => {
     const expansion = parseTreeExpansion(value)
     return { open: expansion.open, opened: new Set(expansion.openedPageIds) }

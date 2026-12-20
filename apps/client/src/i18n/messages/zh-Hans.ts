@@ -1139,6 +1139,8 @@ export const zhHans: LocaleMessages = {
   'libraryTable.listPropertiesHint': '显示的属性及其顺序保存在此设备上。',
   'libraryTable.moveUp': '上移{name}',
   'libraryTable.moveDown': '下移{name}',
+  'libraryTable.pinName': '固定名称列',
+  'libraryTable.unpinName': '取消固定名称列',
   'libraryTable.resetLayout': '重置布局',
   'libraryTable.hideColumn': '在此表中隐藏',
   'libraryTable.sortAscending': '升序排序',

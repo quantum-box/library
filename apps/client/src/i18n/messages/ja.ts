@@ -1146,6 +1146,8 @@ export const ja: LocaleMessages = {
   'libraryTable.listPropertiesHint': '表示するプロパティと並び順はこの端末に保存されます。',
   'libraryTable.moveUp': '{name}を上へ移動',
   'libraryTable.moveDown': '{name}を下へ移動',
+  'libraryTable.pinName': '名前列を固定',
+  'libraryTable.unpinName': '名前列の固定を解除',
   'libraryTable.resetLayout': 'レイアウトをリセット',
   'libraryTable.hideColumn': 'この表で非表示にする',
   'libraryTable.sortAscending': '昇順で並べ替え',

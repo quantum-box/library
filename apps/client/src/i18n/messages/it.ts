@@ -1139,6 +1139,8 @@ export const it: LocaleMessages = {
   'libraryTable.listPropertiesHint': 'Le proprietà visibili e il loro ordine sono salvati su questo dispositivo.',
   'libraryTable.moveUp': 'Sposta {name} in alto',
   'libraryTable.moveDown': 'Sposta {name} in basso',
+  'libraryTable.pinName': 'Blocca la colonna Nome',
+  'libraryTable.unpinName': 'Sblocca la colonna Nome',
   'libraryTable.resetLayout': 'Reimposta layout',
   'libraryTable.hideColumn': 'Nascondi in questa tabella',
   'libraryTable.sortAscending': 'Ordina crescente',
