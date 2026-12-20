@@ -35,10 +35,8 @@ import {
 } from '@tachyon-sdk/native-ui'
 import {
   AlertCircle,
-  Bot,
   Check,
   ChevronsUpDown,
-  Cloud,
   Copy,
   FolderGit2,
   FolderOpen,
@@ -98,20 +96,6 @@ import { LanguageMenuSection } from './LanguageMenuSection'
 import { SidebarGuideLinks } from './SidebarGuideLinks'
 import { SidebarRepositoryTree } from './SidebarPageTree'
 import { useDialogFocus } from './useDialogFocus'
-
-type WorkspaceLink = {
-  id: 'home' | 'chat' | 'sync'
-  labelKey: MessageKey
-  icon: LucideIcon
-  to: '/home' | '/chat' | '/sync'
-  shortcut?: string
-}
-
-const workspaceLinks: WorkspaceLink[] = [
-  { id: 'home', labelKey: 'sidebar.nav.home', icon: Home, to: '/home', shortcut: 'H' },
-  { id: 'chat', labelKey: 'sidebar.nav.askLibrary', icon: Bot, to: '/chat' },
-  { id: 'sync', labelKey: 'sidebar.nav.syncStatus', icon: Cloud, to: '/sync' },
-]
 
 const themeOptions: Array<{ mode: ThemeMode; labelKey: MessageKey; icon: LucideIcon }> = [
   { mode: 'light', labelKey: 'appearance.light', icon: Sun },
@@ -220,6 +204,8 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
             onAdd={() => setAddingAccount(true)}
           />
           <DropdownMenuSeparator />
+          <SidebarGuideLinks />
+          <DropdownMenuSeparator />
           <DropdownMenuLabel>{t('account.appearance')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={mode}
@@ -296,7 +282,9 @@ function TenantWorkspaceSwitcher() {
 
 export function Sidebar() {
   const { records } = useDatabaseRecords()
-  const [viewerId, setViewerId] = useState(() => loadStoredAuthIdentity()?.userId)
+  const [viewer, setViewer] = useState(loadStoredAuthIdentity)
+  const viewerId = viewer?.userId
+  const username = viewer?.username?.trim()
   const {
     databases,
     organizations,
@@ -355,19 +343,7 @@ export function Sidebar() {
         : search.view === 'board' || search.view?.includes(':board')
           ? 'board'
           : 'table'
-  const currentSection = pathname.startsWith('/home')
-    ? 'home'
-    : pathname.startsWith('/organizations')
-      ? 'organization'
-      : pathDatabase || pathname.startsWith('/repositories')
-        ? 'repository'
-        : pathname.startsWith('/databases')
-          ? 'data'
-            : pathname.startsWith('/chat')
-              ? 'chat'
-              : pathname.startsWith('/sync')
-                ? 'sync'
-                : 'home'
+  const homeActive = pathname.startsWith('/home')
 
   const visibleDatabases = selectedOrganizationId
     ? databases.filter((database) => database.operatorId === selectedOrganizationId)
@@ -387,18 +363,20 @@ export function Sidebar() {
       ...organizations.map((organization) => ({
         value: organization.id,
         label: organization.isPersonalSpace
-          ? t('sidebar.personalSpace.option', { username: organization.label })
+          ? username
+            ? t('sidebar.personalSpace.option', { username })
+            : t('sidebar.personalSpace.open')
           : organization.label,
         description: organization.platformTenantId,
       })),
     ],
-    [organizations, t],
+    [organizations, t, username],
   )
 
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), [])
 
   useEffect(() => {
-    const updateViewer = () => setViewerId(loadStoredAuthIdentity()?.userId)
+    const updateViewer = () => setViewer(loadStoredAuthIdentity())
     window.addEventListener('library-auth-change', updateViewer)
     return () => window.removeEventListener('library-auth-change', updateViewer)
   }, [])
@@ -557,51 +535,21 @@ export function Sidebar() {
     await navigator.clipboard.writeText(shareableUrl(url.toString()))
   }
 
-  // No head count: the records room is per user, so its presence would only
-  // count this user's own tabs and devices.
   const connectionText = t(connectionLabelKeys[connectionStatus])
-
   const connectionIndicator = (
-    <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-      <span
-        className={`size-1.5 rounded-full ${
-          connectionStatus === 'connected'
-            ? 'bg-success'
-            : connectionStatus === 'connecting'
-              ? 'bg-warning'
-              : 'bg-destructive'
-        }`}
-      />
-      <span>{connectionText}</span>
+    <span
+      title={connectionText}
+      className={`block size-1.5 shrink-0 rounded-full ${
+        connectionStatus === 'connected'
+          ? 'bg-success'
+          : connectionStatus === 'connecting'
+            ? 'bg-warning'
+            : 'bg-destructive'
+      }`}
+    >
+      <span className="sr-only">{connectionText}</span>
     </span>
   )
-
-  const renderWorkspaceLink = (link: WorkspaceLink, suffix = '') => {
-    const Icon = link.icon
-    const active = currentSection === link.id
-    const linkContent = (
-      <>
-        <Icon aria-hidden="true" />
-        <SidebarItemLabel>{t(link.labelKey)}</SidebarItemLabel>
-        {link.shortcut ? <Kbd>{link.shortcut}</Kbd> : null}
-      </>
-    )
-
-    const item = (
-      <SidebarItem asChild active={active} className={denseSidebarItemClass}>
-        <Link data-testid={`view-${link.id}${suffix}`} aria-label={t(link.labelKey)} to={link.to}>
-          {linkContent}
-        </Link>
-      </SidebarItem>
-    )
-
-    return (
-      <Tooltip key={link.id}>
-        <TooltipTrigger asChild>{item}</TooltipTrigger>
-        {!expanded && <TooltipContent side="right">{t(link.labelKey)}</TooltipContent>}
-      </Tooltip>
-    )
-  }
 
   return (
     <>
@@ -626,7 +574,7 @@ export function Sidebar() {
           </Button>
           <img src={libraryAppIcon} alt="" className="size-4 shrink-0" />
           <span className="shrink-0 text-sm font-semibold">Library</span>
-          <span data-testid="sync-presence-status-mobile" className="ml-1 min-w-0 truncate">
+          <span data-testid="sync-presence-status-mobile" className="ml-1">
             {connectionIndicator}
           </span>
           <div className="ml-auto shrink-0">
@@ -731,9 +679,9 @@ export function Sidebar() {
                     ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                     : <UserRound aria-hidden="true" />}
                   <span>{t(personalOrganization ? 'sidebar.personalSpace.open' : 'sidebar.personalSpace.create')}</span>
-                  {personalOrganization && (
+                  {personalOrganization && username && (
                     <span className="ml-auto truncate text-xs text-muted-foreground">
-                      {personalOrganization.label}
+                      {username}
                     </span>
                   )}
                 </Button>
@@ -745,28 +693,21 @@ export function Sidebar() {
               </div>
 
               <nav className="flex flex-col gap-0.5" aria-label={t('sidebar.navigationLabel')}>
-                {workspaceLinks.map((link) => {
-                  const Icon = link.icon
-                  const active = currentSection === link.id
-                  return (
-                    <button
-                      key={link.id}
-                      type="button"
-                      data-testid={`view-${link.id}-mobile`}
-                      aria-current={active ? 'page' : undefined}
-                      className={`flex h-10 w-full items-center gap-2 rounded-md px-2 text-sm ${
-                        active ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'
-                      }`}
-                      onClick={() => {
-                        closeMobileNav()
-                        void navigate({ to: link.to })
-                      }}
-                    >
-                      <Icon className="size-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{t(link.labelKey)}</span>
-                    </button>
-                  )
-                })}
+                <button
+                  type="button"
+                  data-testid="view-home-mobile"
+                  aria-current={homeActive ? 'page' : undefined}
+                  className={`flex h-10 w-full items-center gap-2 rounded-md px-2 text-sm ${
+                    homeActive ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'
+                  }`}
+                  onClick={() => {
+                    closeMobileNav()
+                    void navigate({ to: '/home' })
+                  }}
+                >
+                  <Home className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('sidebar.nav.home')}</span>
+                </button>
               </nav>
 
               <div className="mt-3 flex items-center gap-1 px-2 text-2xs font-medium uppercase tracking-wide text-subtle-foreground">
@@ -884,7 +825,6 @@ export function Sidebar() {
             </div>
 
             <div className="flex shrink-0 flex-col gap-2 border-t border-border p-2">
-              <SidebarGuideLinks mobile />
               <Button
                 variant="primary"
                 size="sm"
@@ -998,28 +938,9 @@ export function Sidebar() {
                 </Tooltip>
               </SidebarSection>
               <div className="flex justify-center px-2 py-1">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span
-                      data-testid="sync-presence-status"
-                      className="flex size-8 items-center justify-center rounded-md"
-                      aria-label={connectionText}
-                    >
-                      <span
-                        className={`size-1.5 rounded-full ${
-                          connectionStatus === 'connected'
-                            ? 'bg-success'
-                            : connectionStatus === 'connecting'
-                              ? 'bg-warning'
-                              : 'bg-destructive'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="sr-only">{connectionText}</span>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">{connectionText}</TooltipContent>
-                </Tooltip>
+                <span data-testid="sync-presence-status" className="flex size-8 items-center justify-center">
+                  {connectionIndicator}
+                </span>
               </div>
             </>
           )}
@@ -1066,7 +987,7 @@ export function Sidebar() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="w-full justify-start"
+                className="w-full justify-start px-1"
                 data-testid="open-personal-space"
                 disabled={personalSpaceBusy}
                 onClick={() => void openPersonalSpace()}
@@ -1075,9 +996,9 @@ export function Sidebar() {
                   ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   : <UserRound aria-hidden="true" />}
                 <span>{t(personalOrganization ? 'sidebar.personalSpace.open' : 'sidebar.personalSpace.create')}</span>
-                {personalOrganization && (
-                  <span className="ml-auto truncate text-2xs text-muted-foreground">
-                    {personalOrganization.label}
+                {personalOrganization && username && (
+                  <span title={username} className="ml-auto truncate text-2xs text-muted-foreground">
+                    {username}
                   </span>
                 )}
               </Button>
@@ -1110,7 +1031,18 @@ export function Sidebar() {
           )}
 
           <SidebarSection className="gap-0 [&:not(:first-child)]:mt-2">
-            {workspaceLinks.map((link) => renderWorkspaceLink(link))}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <SidebarItem asChild active={homeActive} className={denseSidebarItemClass}>
+                  <Link data-testid="view-home" aria-label={t('sidebar.nav.home')} to="/home">
+                    <Home aria-hidden="true" />
+                    <SidebarItemLabel>{t('sidebar.nav.home')}</SidebarItemLabel>
+                    <Kbd>H</Kbd>
+                  </Link>
+                </SidebarItem>
+              </TooltipTrigger>
+              {!expanded && <TooltipContent side="right">{t('sidebar.nav.home')}</TooltipContent>}
+            </Tooltip>
           </SidebarSection>
 
           <SidebarSection className="relative min-h-0 flex-1 gap-0 overflow-y-auto [&:not(:first-child)]:mt-2">
@@ -1254,7 +1186,6 @@ export function Sidebar() {
           </SidebarSection>
 
           <SidebarFooter className="pt-2">
-            <SidebarGuideLinks />
             <AccountMenu />
           </SidebarFooter>
         </NativeSidebar>
