@@ -515,6 +515,9 @@ spec:
             # This reserved origin keeps Preview fail-closed for real clients.
             - name: PHOTON_LIVE_ALLOWED_ORIGINS
               value: "https://preview-disabled.invalid"
+            # Verify the native binding without contacting Tachyon or Library.
+            - name: LIBRARY_WIF_PREVIEW_PROBE
+              value: "true"
             - name: EXTERNAL_SYNC_SCANNER_ENABLED
               value: "false"
 ---
