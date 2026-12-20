@@ -65,7 +65,7 @@ export LIBRARY_API_KEY=pk_xxx
 library --json repo list <org>
 ```
 
-詳細は [apps/cli/README.md](apps/cli/README.md)。
+CI やサービスからは [Tachyon WIF](docs/specs/integrations/workload-identity.md) で API キーを保存せずに接続できます。CLI の詳細は [apps/cli/README.md](apps/cli/README.md) を参照してください。
 
 ## ローカルワークスペース
 

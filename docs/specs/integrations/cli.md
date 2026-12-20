@@ -22,15 +22,16 @@ cargo build -p library-cli --release
 
 ## 2. 認証
 
-`pk_` で始まる Library API key を使う。key は Library client の API keys 画面で発行する。
+REST / GraphQL / MCP は [Tachyon WIF](workload-identity.md) でキーレス接続できる。`pk_` で始まる Library API key を使う場合は Library client の API keys 画面で発行する。
 
-ブラウザのサインインは MCP の `/mcp` 用トークンを取得する。REST / GraphQL コマンドには API key が必要で、MCP 用トークンはそちらへ送らない。
+ブラウザのサインインは MCP の `/mcp` 用トークンを取得する。REST / GraphQL には MCP 用トークンを送らない。
 
 解決順序は次のとおりで、先に見つかったものが勝つ。
 
-1. `--api-key` / `--api-url` / `--operator-id` フラグ
-2. 環境変数 `LIBRARY_API_KEY` / `LIBRARY_API_BASE_URL`
-3. `library auth login` が保存したローカル profile
+1. `--api-key` フラグ
+2. 環境変数 `LIBRARY_API_KEY`
+3. Tachyon WIF。呼び出し先は `--api-url`、`LIBRARY_API_BASE_URL`、既定 URL の順。テナントは `--operator-id`、`LIBRARY_OPERATOR_ID`、`TACHYON_TENANT_ID` の順。保存済み profile は使用しない
+4. `library auth login` が保存したローカル profile
 
 いずれも無い場合、API URL は本番の `https://library-api.txcloud.app` を使う。ローカルの library-api には `--api-url http://localhost:50055` か `LIBRARY_API_BASE_URL` で向ける。
 
@@ -54,7 +55,7 @@ profile の保存先:
 
 ### CI / agent での指定
 
-保存済み profile に依存させたくない場合は環境変数だけで完結する。
+OIDC 対応の CI では [WIF の設定例](workload-identity.md) に従う。`auth status` は設定の確認のみ行い、実際の交換は初回の API 呼び出し時に行う。従来の API キーを環境変数で指定する場合は次のとおり。
 
 ```bash
 export LIBRARY_API_BASE_URL=https://api.example.com

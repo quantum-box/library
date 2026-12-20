@@ -3914,6 +3914,8 @@ dependencies = [
  "async-graphql",
  "async-recursion",
  "async-trait",
+ "aws-config",
+ "aws-sdk-sts",
  "axum 0.7.9",
  "axum-extra",
  "axum-macros",
@@ -4009,6 +4011,7 @@ name = "library-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum 0.7.9",
  "base64 0.22.1",
  "calamine",
  "chrono",
@@ -4022,6 +4025,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tachyon-sdk",
+ "tempfile",
  "tokio",
  "ulid 1.2.1",
  "url",
@@ -7792,6 +7797,8 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
+ "axum 0.7.9",
+ "base64 0.22.1",
  "chrono",
  "errors",
  "mockall 0.13.1",
@@ -7800,6 +7807,9 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serde_with",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
  "url",
  "value_object",
 ]

@@ -19,7 +19,7 @@ where
 
     #[tracing::instrument(
         name = "library_org_from_request_parts",
-        skip(_state)
+        skip_all
     )]
     async fn from_request_parts(
         parts: &mut Parts,
@@ -68,7 +68,7 @@ where
 }
 
 /// Parse the raw organization segment of a request path.
-fn parse_org_segment(
+pub(super) fn parse_org_segment(
     segment: &str,
 ) -> errors::Result<value_object::Identifier> {
     if segment.contains('%') {

@@ -9,9 +9,14 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
+use tachyon_sdk::workload_identity::{
+    validate_api_url, WorkloadIdentityConfig, WorkloadIdentityCredentials,
+    DEFAULT_API_URL,
+};
 
 /// Production. Local development points elsewhere with `--api-url`,
 /// `LIBRARY_API_BASE_URL`, or `library auth login --api-url`.
@@ -40,6 +45,8 @@ pub struct ResolvedConfig {
     pub api_base_url: String,
     /// API key sent to REST and GraphQL requests.
     pub api_key: Option<String>,
+    /// In-memory credentials. Never serialized to the login profile or MCP config.
+    pub workload: Option<Arc<WorkloadIdentityCredentials>>,
     /// MCP-resource token sent only to `/mcp` requests.
     pub mcp_access_token: Option<String>,
     pub operator_id: Option<String>,
@@ -169,8 +176,40 @@ impl EnvConfig {
 }
 
 pub fn resolve(overrides: &ConfigOverrides) -> Result<ResolvedConfig> {
-    let stored = load_stored()?;
-    Ok(merge(overrides, &EnvConfig::from_process(), &stored))
+    let env = EnvConfig::from_process();
+    if let Some(config) = resolve_workload(overrides, &env)? {
+        return Ok(config);
+    }
+    Ok(merge(overrides, &env, &load_stored()?))
+}
+
+/// CI must not borrow a developer's saved tenant, API origin, key or
+/// OAuth session. Explicit Library keys retain their normal precedence.
+fn resolve_workload(
+    overrides: &ConfigOverrides,
+    env: &EnvConfig,
+) -> Result<Option<ResolvedConfig>> {
+    if overrides.api_key.is_some() || env.api_key.is_some() {
+        return Ok(None);
+    }
+    let mut resolved = merge(overrides, env, &StoredConfig::default());
+    let tenant = resolved
+        .operator_id
+        .take()
+        .or_else(|| non_empty_env("TACHYON_TENANT_ID"))
+        .unwrap_or_default();
+    let tachyon = non_empty_env("TACHYON_API_URL")
+        .unwrap_or_else(|| DEFAULT_API_URL.to_owned());
+    let Some(config) =
+        WorkloadIdentityConfig::from_env(&tachyon, &tenant, None)?
+    else {
+        return Ok(None);
+    };
+    validate_api_url(&resolved.api_base_url)?;
+    resolved.operator_id = Some(tenant);
+    resolved.workload =
+        Some(Arc::new(WorkloadIdentityCredentials::new(config)?));
+    Ok(Some(resolved))
 }
 
 /// Like `resolve`, but renews the browser sign-in first when it is the
@@ -210,8 +249,11 @@ pub(crate) async fn acquire_refresh_lock() -> Result<File> {
 pub async fn resolve_fresh(
     overrides: &ConfigOverrides,
 ) -> Result<ResolvedConfig> {
-    let mut stored = load_stored()?;
     let env = EnvConfig::from_process();
+    if let Some(config) = resolve_workload(overrides, &env)? {
+        return Ok(config);
+    }
+    let mut stored = load_stored()?;
 
     // A stale read only decides whether to enter the critical section.
     // Reload after acquiring the OS lock because another CLI process may
@@ -282,6 +324,7 @@ pub fn merge(
     ResolvedConfig {
         api_base_url,
         api_key,
+        workload: None,
         mcp_access_token,
         operator_id,
     }

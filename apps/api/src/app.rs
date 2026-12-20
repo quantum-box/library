@@ -245,6 +245,7 @@ impl LibraryApp {
         let view_org = usecase::ViewOrganization::new(
             get_organization_by_username.clone(),
             repo_repo.clone(),
+            auth_app.clone(),
         );
         let create_repo = Arc::new(usecase::CreateRepo::new(
             repo_repo.clone(),
@@ -317,6 +318,7 @@ impl LibraryApp {
         let search_repo = usecase::SearchRepo::new(
             find_all_repo_query,
             get_organization_by_username.clone(),
+            auth_app.clone(),
         );
         // GitHub auto-writeback: wraps the Data mutation ports so that
         // saving a Data item with ext_github.enabled=true pushes its

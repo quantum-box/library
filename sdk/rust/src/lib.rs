@@ -18,3 +18,6 @@ pub mod models;
 
 #[cfg(feature = "auth")]
 pub mod auth;
+
+#[cfg(feature = "workload-identity")]
+pub mod workload_identity;

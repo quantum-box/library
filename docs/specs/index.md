@@ -16,6 +16,7 @@
 - [MCP 連携仕様](integrations/mcp.md)
 - [MCPツール対応範囲](integrations/mcp-coverage.md)
 - [Library CLI 仕様](integrations/cli.md)
+- [Tachyon WIF で Library に接続する](integrations/workload-identity.md)
 - [運用手順 / トラブル対応](integrations/operations.md)
 - [Library GA env / secrets Runbook](operations/library-ga-env-secrets-runbook.md)
 - [Database Manager tenant composite FK rollout](operations/database-manager-tenant-composite-fk-rollout.md)

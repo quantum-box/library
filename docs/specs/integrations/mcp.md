@@ -56,7 +56,7 @@ route は `/sse` と `/mcp/sse`、`/messages` と `/mcp/messages` の両方を�
 
 `endpoint` event が返す URL は既定で相対パスなので、client は自分が開いた SSE URL を基準に解決する。stream と messages を別ホストで終端する構成では `MCP_SSE_MESSAGE_ENDPOINT` に絶対 URL を設定する。
 
-**認証**: stream を開いたときの `Authorization` header を session に保持する。`GET /sse` でだけ認証し、以降は素の request を post する client がそのまま認証状態を保てる。`POST /messages` 側に header があればそちらが優先される。
+認証には stream を開いたときの `Authorization` と `x-operator-id` を session に保持し、メッセージごとに検証する。`POST /messages` で新しい `Authorization` を指定した場合は session のテナントを引き継がない。
 
 同時に開ける session 数は 1024 で頭打ちにしてある。session table は process global で、`MCP_AUTH_REQUIRED` が off なら無認証で到達できるため。stream が切れた session は登録から外れる。
 
@@ -105,6 +105,10 @@ Lambda Function URL は `WWW-Authenticate` を `x-amzn-remapped-www-authenticate
 | `MCP_COGNITO_REGION` | Cognito region。未指定時は `ap-northeast-1` |
 | `LIBRARY_MCP_SSE_ENABLED` | `true` の場合のみ SSE transport の route を登録する。既定 off |
 | `MCP_SSE_MESSAGE_ENDPOINT` | SSE transport の `endpoint` event が返す post 先。未指定時は相対パス `/messages` |
+
+### Tachyon WIF によるサービスアカウント接続
+
+[Tachyon WIF](workload-identity.md) で交換した短期 Bearer は OAuth 有効時も利用できる。`initialize` や `tools/list`、`get_me` では `x-operator-id` を指定する。ツールの実行時にバインディングと IAM ポリシーを確認する。`/mcp/public` は匿名のまま。
 
 ### Tachyonへの切替
 
@@ -329,7 +333,7 @@ Data を作成する。認証必須。
 
 ### Organization tools
 
-- `get_me`: 認証されたuser / service accountのID・種別・名前。引数不要。認証必須。
+- `get_me` は認証された user / service account の ID・種別・名前を返す。WIF は `type=workload_identity`、サービスアカウントの `id`、`tenantId` を返す。引数不要。認証必須。
 - `list_orgs`: 検証済み所属先のうちLibraryに登録済みのorg一覧。任意`page` / `page_size`。API keyは発行orgのみ。認証必須。
 - `get_org`: organization と配下repoを取得する。必須`org`。匿名・非メンバーには公開repoのみ。
 - `create_org`: organization を作成する。必須 `name`, `username`。任意 `description`, `website`。

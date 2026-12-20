@@ -49,7 +49,7 @@ impl ViewRepoInputPort for ViewRepo {
             && !input.executor.has_tenant_id(org.id())
         {
             return Err(errors::permission_denied!(
-                "API key can only access repositories in the same organization"
+                "Service accounts can only access repositories in their own organization"
             ));
         }
 

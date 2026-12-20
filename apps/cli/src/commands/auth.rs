@@ -83,6 +83,12 @@ async fn login(
     if api_key.trim().is_empty() {
         bail!("--api-key cannot be empty");
     }
+    if tachyon_sdk::workload_identity::looks_like_workload_token(&api_key) {
+        bail!(
+            "Tachyon workload tokens are short-lived and cannot be saved. \
+             Configure TACHYON_WORKLOAD_IDENTITY_APP_ID for keyless access."
+        );
+    }
     if !api_key.starts_with("pk_") {
         // Cognito access tokens work too, but they expire in an hour, so
         // saving one to disk is almost never what the caller wanted.
@@ -260,9 +266,33 @@ async fn verify(stored: &StoredConfig) -> Result<()> {
 }
 
 fn status(overrides: &ConfigOverrides, format: Format) -> Result<()> {
+    let resolved = config::resolve(overrides)?;
+    if resolved.workload.is_some() {
+        // Status must not consume a one-time OIDC token.
+        match format {
+            Format::Json => print_json(&json!({
+                "api_base_url": resolved.api_base_url,
+                "authenticated": true,
+                "credential": "workload_identity",
+                "exchange_pending": true,
+                "operator_id": resolved.operator_id,
+                "api_key": null,
+                "api_key_source": "default",
+                "session_expires_at": null,
+            })),
+            Format::Text => {
+                println!("API URL:     {}", resolved.api_base_url);
+                println!("Credential:  Tachyon workload identity (exchange on first request)");
+                println!(
+                    "Operator id: {}",
+                    resolved.operator_id.as_deref().unwrap_or_default()
+                );
+            }
+        }
+        return Ok(());
+    }
     let path = config::config_path()?;
     let stored = config::load_stored()?;
-    let resolved = config::resolve(overrides)?;
 
     let key_source = source_of(
         overrides.api_key.is_some(),

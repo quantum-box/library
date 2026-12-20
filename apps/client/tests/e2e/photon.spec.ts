@@ -5,6 +5,11 @@ import { expect, test } from './test-fixtures'
 const e2eRepositoryId = 'quantum-box/photon-core'
 const e2eApiUrl = 'http://127.0.0.1:50063'
 
+async function openChat(page: Page) {
+  await page.keyboard.press('Meta+k')
+  await page.getByRole('option', { name: /Ask Library/ }).click()
+}
+
 interface E2eFixtureData {
   id: string
   name: string
@@ -229,7 +234,7 @@ test.describe('Library shell', () => {
     await page.getByTestId('timeline-scale-month').click()
     await expect(page.getByTestId('timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
 
-    await page.getByTestId('view-chat').click()
+    await openChat(page)
 
     await expect(page).toHaveURL(/\/chat$/)
     await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
@@ -531,6 +536,39 @@ test.describe('Library shell', () => {
     await page.getByTestId('organization-repository-quantum-box/photon-core').click()
     await expect(page).toHaveURL(/\/quantum-box\/photon-core$/)
     await expect(page.getByTestId('repository-page')).toBeVisible()
+  })
+
+  test('shows the username in personal space and keeps guides in the account menu', async ({ page }) => {
+    await page.route('**/v1/graphql', async (route) => {
+      if (!route.request().postDataJSON().query.includes('LibraryClientMeOrganizations')) {
+        return route.continue()
+      }
+      const response = await route.fetch()
+      const json = await response.json()
+      json.data.me.personalSpace = { id: 'org-2', username: 'us_123' }
+      json.data.me.organizations.find((org: { id: string }) => org.id === 'org-2').operatorName = 'us_123'
+      await route.fulfill({ response, json })
+    })
+    await page.goto('/home')
+    const sidebar = page.getByTestId('side-nav')
+    const personal = sidebar.getByTestId('open-personal-space')
+    await expect(personal).toHaveAccessibleName('My personal space library-e2e')
+    await expect(sidebar.getByText(/Ask Library|Sync status|Library User Guide|MCP Setup Guide/)).toHaveCount(0)
+    const status = sidebar.getByTestId('sync-presence-status')
+    await expect(status).toHaveText('Synced')
+    expect((await status.boundingBox())!.width).toBeLessThan(12)
+
+    await sidebar.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    for (const name of ['Library User Guide', 'MCP Setup Guide']) {
+      const guide = page.getByRole('menuitem', { name })
+      await expect(guide).toBeVisible()
+      await expect(guide).toHaveAttribute('href', /public\/library\/userguide\//)
+      await expect(guide).toHaveAttribute('target', '_blank')
+    }
+    await page.keyboard.press('Escape')
+    await personal.click()
+    await expect(page).toHaveURL('/organizations/us_123')
+    await expect(sidebar.getByRole('combobox')).toContainText('Personal space · library-e2e')
   })
 
   test('scopes the sidebar to the organization named by the URL', async ({ page }) => {
@@ -980,7 +1018,7 @@ test.describe('Library shell', () => {
 
     await page.getByTestId('side-nav').getByRole('button', { name: /All repositories/ }).click()
     await expect(page).toHaveURL(/\/repositories/)
-    await page.getByTestId('view-chat').click()
+    await openChat(page)
 
     await expect(page.getByTestId('chat-workspace-attachments').getByText(filename)).toBeVisible({
       timeout: 15_000,
@@ -1042,7 +1080,7 @@ test.describe('Library shell', () => {
     await page.getByTestId('library-table-global-filter').fill(title)
     await expect(page.getByText(title)).toBeVisible()
 
-    await page.getByTestId('view-chat').click()
+    await openChat(page)
     await page.getByTestId('chat-message-input').fill(`search record "${title}"`)
     await page.getByTestId('chat-send').click()
 

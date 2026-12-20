@@ -72,6 +72,7 @@ test.describe('Library mobile shell', () => {
     await expect(page.getByTestId('mobile-nav')).toHaveCount(0)
     await page.getByTestId('open-mobile-nav').click()
     await expect(page.getByTestId('mobile-nav')).toBeVisible()
+    await expect(page.getByTestId('mobile-nav').getByText(/Ask Library|Sync status|Library User Guide|MCP Setup Guide/)).toHaveCount(0)
     await expect(
       page.getByTestId('mobile-nav').getByText('photon-core', { exact: true })
     ).toBeVisible()
@@ -99,12 +100,14 @@ test.describe('Library mobile shell', () => {
     await expect(page.getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
 
     await page.getByTestId('open-mobile-nav').click()
-    await page.getByTestId('view-chat-mobile').click()
+    await page.getByTestId('open-command-palette-mobile').click()
+    await page.getByRole('option', { name: /Ask Library/ }).click()
     await expect(page).toHaveURL(/\/chat/)
     await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
 
     await page.getByTestId('open-mobile-nav').click()
-    await page.getByTestId('view-sync-mobile').click()
+    await page.getByTestId('open-command-palette-mobile').click()
+    await page.getByRole('option', { name: /Sync status/ }).click()
     await expect(page).toHaveURL(/\/sync/)
     await expect(page.getByRole('heading', { name: 'Engine diagnostics' })).toBeVisible()
   })

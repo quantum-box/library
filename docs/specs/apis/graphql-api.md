@@ -18,7 +18,7 @@
 1. `Authorization: Bearer ...` はハンドラ側 extractor で受け付け、`pk_` は API キー扱い。
 2. 匿名実行は一部の public フィールドを除き制限される。
 3. `x-operator-id` / `x-platform-id` は GraphQL 層の `LibraryMultiTenancy` を介して tenant 解決。
-4. 実装参照: [/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/library_executor_extractor.rs](/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/library_executor_extractor.rs)
+4. [Tachyon WIF](../integrations/workload-identity.md) では短期 Bearer に加え、バインディングの組織 ID を `x-operator-id` に指定する。処理の詳細は [認証実装](../../../apps/api/src/handler/library_executor_extractor.rs) を参照。
 
 ## 3. 共通応答と失敗仕様
 
