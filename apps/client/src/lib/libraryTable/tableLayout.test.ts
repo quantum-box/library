@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { LibraryProperty } from '../recordsApi'
 import {
+  clearTableLayout,
+  copyTableLayout,
+  defaultListLayout,
   emptyTableLayout,
   loadTableLayout,
   orderedProperties,
@@ -22,6 +25,43 @@ const properties: LibraryProperty[] = [
 describe('tableLayout', () => {
   beforeEach(() => {
     window.localStorage.clear()
+  })
+
+  it('copies a customized default layout independently and only clears the deleted copy', () => {
+    const custom = { ...emptyTableLayout, order: ['c', 'b'], hidden: ['a'], widths: { name: 320 },
+      sort: { id: 'property:c', desc: true }, hierarchy: true, showUpdatedAt: false }
+    const source = 'acme/docs:table'
+    const target = 'acme/docs:table:copy'
+    saveTableLayout('acme', 'docs', custom)
+    copyTableLayout('acme', 'docs', source, target)
+    expect(loadTableLayout('acme', 'docs', target)).toEqual(custom)
+    saveTableLayout('acme', 'docs', emptyTableLayout, target)
+    expect(loadTableLayout('acme', 'docs', source)).toEqual(custom)
+    clearTableLayout('acme', 'docs', target)
+    expect(loadTableLayout('acme', 'docs', target)).toBe(emptyTableLayout)
+    expect(loadTableLayout('acme', 'docs')).toEqual(custom)
+  })
+
+  it('keeps an untouched layout automatic on duplication', () => {
+    copyTableLayout('acme', 'docs', 'acme/docs:list:one', 'acme/docs:list:two')
+    expect(loadTableLayout('acme', 'docs', 'acme/docs:list:two')).toBe(emptyTableLayout)
+  })
+
+  it('leaves the excerpt and short fields visible without requiring any particular property names', () => {
+    const fields: LibraryProperty[] = [
+      { id: 'body', name: 'Notes', typ: 'RichText' },
+      { id: 'parent', name: 'In', typ: 'Parent' },
+      ...properties,
+      { id: 'd', name: 'Room', typ: 'String' },
+      { id: 'e', name: 'Comments', typ: 'String' },
+      { id: 'f', name: 'Visit', typ: 'Date' },
+    ]
+    const layout = defaultListLayout(fields)
+    expect(visibleProperties(fields, layout).map((p) => p.id)).toEqual(['body', 'a', 'b', 'c', 'd', 'f'])
+    expect(layout.hidden).toEqual(['parent', 'e'])
+    const expanded = togglePropertyHidden(layout, 'e')
+    expect(visibleProperties(fields, expanded)).toHaveLength(7)
+    expect(defaultListLayout(fields.slice(0, 2)).hidden).toEqual(['parent'])
   })
 
   it('keeps the repository order until the reader changes it', () => {
@@ -91,7 +131,7 @@ describe('tableLayout', () => {
   })
   it('isolates custom-view sorting and widths from the existing repository preference', () => {
     const original = { ...emptyTableLayout, widths: { name: 314 }, hidden: ['a'] }
-    const copy = { ...emptyTableLayout, sort: { id: 'name', desc: true }, hierarchy: true }
+    const copy = { ...emptyTableLayout, sort: { id: 'name', desc: true }, hierarchy: true, showUpdatedAt: false }
     saveTableLayout('acme', 'docs', original)
     saveTableLayout('acme', 'docs', copy, 'acme/docs:table:v2')
     expect(loadTableLayout('Acme', 'Docs')).toEqual(original)
