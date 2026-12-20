@@ -27,27 +27,28 @@ struct AccessToken {
 // workers-rs 0.8 predates the native getToken() binding. Preserve the
 // receiver and never propagate JS exceptions containing upstream data.
 async fn subject_token(env: &Env) -> Result<String> {
-    let unavailable =
-        || Error::RustError("Worker OIDC binding unavailable".into());
     let binding =
         js_sys::Reflect::get(env, &JsValue::from_str("TACHYON_WIF"))
-            .map_err(|_| unavailable())?;
+            .map_err(|_| "Worker OIDC binding unreadable")?;
+    if binding.is_null() || binding.is_undefined() {
+        return Err("Worker OIDC binding missing".into());
+    }
     let issue =
         js_sys::Reflect::get(&binding, &JsValue::from_str("getToken"))
-            .map_err(|_| unavailable())?
+            .map_err(|_| "Worker OIDC method unreadable")?
             .dyn_into::<js_sys::Function>()
-            .map_err(|_| unavailable())?;
-    let promise = issue
+            .map_err(|_| "Worker OIDC method missing")?;
+    let result = issue
         .call0(&binding)
-        .map_err(|_| unavailable())?
-        .dyn_into::<js_sys::Promise>()
-        .map_err(|_| unavailable())?;
-    JsFuture::from(promise)
+        .map_err(|_| "Worker OIDC call failed")?;
+    // Match JS `await binding.getToken()`. An RPC thenable or a Promise
+    // from a different realm fails the binding code's instanceof check.
+    JsFuture::from(js_sys::Promise::resolve(&result))
         .await
-        .map_err(|_| unavailable())?
+        .map_err(|_| "Worker OIDC issuance rejected")?
         .as_string()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(unavailable)
+        .ok_or_else(|| "Worker OIDC response invalid".into())
 }
 
 async fn scanner_token(env: &Env) -> Result<String> {
@@ -99,9 +100,6 @@ struct Version {
 /// Verify a new production deployment for its first few cron ticks.
 /// No public route can trigger a token exchange. HEAD never scans records.
 fn deployment_probe(env: &Env) -> bool {
-    if variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID").is_none() {
-        return false;
-    }
     let Ok(version) = env.object_var::<Version>("LIBRARY_WORKER_VERSION")
     else {
         return false;
@@ -113,7 +111,20 @@ fn deployment_probe(env: &Env) -> bool {
 pub async fn run(env: &Env) -> Result<()> {
     let enabled = variable(env, ENABLED)
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-    if !enabled && !deployment_probe(env) {
+    if variable(env, "LIBRARY_WIF_PREVIEW_PROBE").as_deref() == Some("true")
+    {
+        // Never exchange or forward a preview assertion, even if the
+        // scanner or the production app ID was accidentally configured.
+        if deployment_probe(env) {
+            drop(subject_token(env).await?);
+            console_log!("Library preview OIDC issuance verified");
+        }
+        return Ok(());
+    }
+    if !enabled
+        && (variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID").is_none()
+            || !deployment_probe(env))
+    {
         return Ok(());
     }
     // A preview or a local dev server must never receive the production bearer.

@@ -45,7 +45,10 @@ The production sync cron calls the native `TACHYON_WIF.getToken()` binding
 and exchanges the assertion for a scanner-only Tachyon bearer. Local and
 preview scripts cannot assume the production Worker identity. With scanning
 disabled, the first five minutes of a production version use an authenticated
-HEAD request to verify the binding without dispatching work. See the
+HEAD request to verify the binding without dispatching work. For a preview,
+`LIBRARY_WIF_PREVIEW_PROBE=true` checks issuance in the same window and
+discards the assertion locally. It never exchanges it or calls Library.
+The log records the failing stage without including exception details. See the
 [rollout checks](../../../docs/specs/integrations/workload-identity.md).
 
 `build:cloud` resolves the same Vite environment for the browser and the

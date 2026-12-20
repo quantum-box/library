@@ -12,12 +12,24 @@ let issued = 0
 export default class TestWorker extends SyncWorker {
   constructor(ctx, env) {
     const binding = {
-      async getToken() {
-        if (this !== binding || env.TEST_OIDC === 'fail') throw new Error('test binding error')
-        return 'single-use-subject-' + (++issued)
+      getToken() {
+        if (this !== binding || env.TEST_OIDC === 'throw') throw new Error('test binding error')
+        if (env.TEST_OIDC === 'fail') return Promise.reject(new Error('test rejection'))
+        if (env.TEST_OIDC === 'empty') return Promise.resolve(' ')
+        if (env.TEST_OIDC === 'object') return Promise.resolve({ value: 'not a JWT' })
+        const token = 'single-use-subject-' + (++issued)
+        if (env.TEST_OIDC === 'thenable') return { then(resolve) { resolve(token) } }
+        return Promise.resolve(token)
       },
     }
     super(ctx, env.TEST_OIDC ? { ...env, TACHYON_WIF: binding } : env)
+  }
+  async scheduled(event) {
+    const before = issued
+    await super.scheduled(event)
+    if (this.env.TEST_OIDC === 'preview' && issued !== before + 1) {
+      throw new Error('preview did not request exactly one assertion')
+    }
   }
 }
 // Test-only transport faults. The Rust Worker calls the global fetch, so this
