@@ -5,6 +5,7 @@ mod property;
 mod relation;
 mod relation_edge;
 mod relation_schema_mutation;
+mod rules;
 
 pub use data::*;
 pub use database::*;
