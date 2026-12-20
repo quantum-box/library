@@ -289,6 +289,19 @@ pub trait DataRepository: Debug + Send + Sync + 'static {
         database_id: &DatabaseId,
         id: &DataId,
     ) -> errors::Result<()>;
+    /// Compare the version inside the same transaction as the deletion.
+    async fn delete_at_version(
+        &self,
+        _tenant_id: &TenantId,
+        _database_id: &DatabaseId,
+        _id: &DataId,
+        _version: RecordVersion,
+    ) -> errors::Result<()> {
+        Err(errors::Error::not_supported(
+            "versioned deletion is unavailable",
+        ))
+    }
+
     async fn delete_all(
         &self,
         tenant_id: &TenantId,

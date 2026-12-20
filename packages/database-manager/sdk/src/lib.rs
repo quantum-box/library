@@ -34,7 +34,8 @@ mod records;
 mod schema;
 
 pub use database_manager::usecase::{
-    ArchivedProperty, ArchivedRecord, Backlink, VersionSummary,
+    ArchivedProperty, ArchivedRecord, Backlink, RelatedRecord,
+    VersionSummary,
 };
 pub use database_manager::{domain, migrate, verify_schema, UpsertOutcome};
 pub use domain::{
@@ -60,18 +61,36 @@ use tachyon_sdk::auth::MultiTenancy;
 #[derive(Debug, Clone)]
 pub struct DatabaseManager {
     app: App,
+    names: std::sync::Arc<dyn database_manager::DatabaseNameWriter>,
 }
 
 impl DatabaseManager {
     /// Attach to a migrated database. This performs no DDL and opens no new pool.
     /// Write both supported formats and read typed definitions and values first.
     pub fn from_pool(pool: MySqlPool) -> Result<Self> {
+        Self::attach(pool, PropertyValueStorageMode::DualWriteCanonicalRead)
+    }
+
+    /// Opt in to 256 properties on a dedicated database. All readers and
+    /// writers of this schema must support slots beyond the legacy columns.
+    pub fn from_pool_with_extended_properties(
+        pool: MySqlPool,
+    ) -> Result<Self> {
+        Self::attach(pool, PropertyValueStorageMode::ExtendedCanonicalRead)
+    }
+
+    fn attach(
+        pool: MySqlPool,
+        mode: PropertyValueStorageMode,
+    ) -> Result<Self> {
+        let db = persistence::Db::from_pool(pool);
+        let names = database_manager::interface_adapter::gateway::DatabaseRepositoryImpl::new(db.clone());
         let app = database_manager::factory_client_with_db(
-            persistence::Db::from_pool(pool),
-            PropertyValueStorageMode::DualWriteCanonicalRead,
+            db,
+            mode,
             PropertyDefinitionStorageMode::DualWriteCanonicalRead,
         )?;
-        Ok(Self { app })
+        Ok(Self { app, names })
     }
 
     /// Bind an authenticated principal to one of its tenants for this request.
@@ -93,6 +112,7 @@ impl DatabaseManager {
         }
         Ok(Session {
             app: &self.app,
+            names: self.names.as_ref(),
             tenant,
             actor,
             tenancy: MultiTenancy::new_operator(tenant.clone()),
@@ -103,6 +123,7 @@ impl DatabaseManager {
 /// One request's tenant and actor. Operations cannot override the tenant.
 pub struct Session<'a> {
     app: &'a App,
+    names: &'a dyn database_manager::DatabaseNameWriter,
     tenant: &'a TenantId,
     actor: &'a dyn ExecutorAction,
     tenancy: MultiTenancy,

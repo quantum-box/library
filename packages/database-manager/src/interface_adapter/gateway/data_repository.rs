@@ -222,6 +222,9 @@ impl DataRepositoryImpl {
             .execute(&mut **transaction)
             .await?;
         }
+        if !self.property_value_mode.has_legacy_column(field_num)? {
+            return Ok(());
+        }
         sqlx::query(&format!(
             "UPDATE data SET value{field_num} = NULL \
              WHERE tenant_id = ? AND object_id = ? AND id = ?"
@@ -259,8 +262,14 @@ impl DataRepositoryImpl {
         };
         // The caller holds the Database row lock, so simultaneous moves
         // validate against one another's committed ancestry.
+        let column =
+            if self.property_value_mode.has_legacy_column(field_num)? {
+                format!("value{field_num}")
+            } else {
+                "CAST(NULL AS CHAR)".to_owned()
+            };
         let sql = format!(
-            "SELECT value{field_num} FROM data \
+            "SELECT {column} FROM data \
              WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE"
         );
         let mut visited = HashSet::from([data_id.clone()]);
@@ -395,6 +404,9 @@ impl DataRepositoryImpl {
                     .await?;
                 }
 
+                if !self.property_value_mode.has_legacy_column(field_num)? {
+                    return Ok(());
+                }
                 let legacy = LegacyPropertyValueCodec::encode(
                     value.value(),
                     property.property_type(),
@@ -542,6 +554,7 @@ impl DataRepositoryImpl {
         tenant_id: &TenantId,
         database_id: &DatabaseId,
         data_id: &DataId,
+        expected_version: Option<RecordVersion>,
     ) -> errors::Result<bool> {
         let mut transaction = self.db.pool().begin().await?;
         let fields = match self
@@ -556,6 +569,23 @@ impl DataRepositoryImpl {
             Err(error) if error.is_not_found() => return Ok(false),
             Err(error) => return Err(error),
         };
+        if let Some(expected) = expected_version {
+            let actual = sqlx::query_scalar::<_, u64>(
+                "SELECT record_version FROM data
+                 WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE",
+            )
+            .bind(tenant_id.as_str())
+            .bind(database_id.as_str())
+            .bind(data_id.as_str())
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(|| errors::Error::not_found("resource not found"))?;
+            if actual != expected.get() {
+                return Err(errors::Error::conflict(
+                    "data was modified concurrently",
+                ));
+            }
+        }
         self.guard_referenced_record(
             &mut transaction,
             tenant_id,
@@ -758,6 +788,7 @@ impl RecordUnitOfWork for DataRepositoryImpl {
                 tenant_id,
                 database_id,
                 data_id,
+                None,
             )
             .await?
         {
@@ -940,8 +971,34 @@ impl DataRepository for DataRepositoryImpl {
         database_id: &DatabaseId,
         id: &DataId,
     ) -> errors::Result<()> {
-        self.delete_record_and_clear_parents(tenant_id, database_id, id)
-            .await?;
+        self.delete_record_and_clear_parents(
+            tenant_id,
+            database_id,
+            id,
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn delete_at_version(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        id: &DataId,
+        version: RecordVersion,
+    ) -> errors::Result<()> {
+        if !self
+            .delete_record_and_clear_parents(
+                tenant_id,
+                database_id,
+                id,
+                Some(version),
+            )
+            .await?
+        {
+            return Err(errors::Error::not_found("resource not found"));
+        }
         Ok(())
     }
 

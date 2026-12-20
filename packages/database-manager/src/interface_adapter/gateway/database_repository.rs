@@ -244,6 +244,34 @@ impl DatabaseDeletionUnitOfWork for DatabaseRepositoryImpl {
 }
 
 #[async_trait::async_trait]
+impl crate::usecase::DatabaseNameWriter for DatabaseRepositoryImpl {
+    async fn rename(
+        &self,
+        tenant: &TenantId,
+        id: &DatabaseId,
+        name: &Text,
+    ) -> errors::Result<Database> {
+        let mut tx = self.db.pool().begin().await?;
+        let mut database = sqlx::query_as::<_, ObjectRow>(
+            "SELECT id, tenant_id, object_name FROM objects
+             WHERE tenant_id = ? AND id = ? FOR UPDATE",
+        )
+        .bind(tenant.as_str())
+        .bind(id.as_str())
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(Database::from)
+        .ok_or_else(|| errors::Error::not_found("resource not found"))?;
+        database.change_name(name);
+        sqlx::query("UPDATE objects SET object_name = ? WHERE tenant_id = ? AND id = ?")
+            .bind(name.as_str()).bind(tenant.as_str()).bind(id.as_str())
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(database)
+    }
+}
+
+#[async_trait::async_trait]
 impl RepositoryV1<DatabaseId, Database> for DatabaseRepositoryImpl {
     async fn save(&self, database: &Database) -> errors::Result<()> {
         sqlx::query(

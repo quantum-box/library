@@ -335,6 +335,17 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
     assert!(foreign.list_databases().await?.is_empty());
     assert!(foreign.definition(inspections.id()).await.is_err());
     assert!(foreign
+        .rename_database(assets.id(), "別会社")
+        .await
+        .is_err());
+    assert!(session.rename_database(assets.id(), "").await.is_err());
+    let renamed = session.rename_database(assets.id(), "備品一覧").await?;
+    assert_eq!(renamed.id(), assets.id());
+    assert_eq!(
+        reader.definition(assets.id()).await?.0.name().as_str(),
+        "備品一覧"
+    );
+    assert!(foreign
         .get_record(inspections.id(), record.id())
         .await
         .is_err());
@@ -436,7 +447,205 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
         .is_err());
     session.delete_database(inspections.id()).await?;
     session.delete_database(assets.id()).await?;
+    assert!(session
+        .rename_database(assets.id(), "削除済み")
+        .await
+        .is_err());
     assert!(session.list_databases().await?.is_empty());
     foreign.delete_database(other_db.id()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires separate migration and DML accounts on database_manager_sdk_test"]
+async fn extended_properties_preserve_legacy_values_history_and_links(
+) -> Result<()> {
+    let pool = migrated_runtime_pool().await?;
+    let compatibility = DatabaseManager::from_pool(pool.clone())?;
+    let manager =
+        DatabaseManager::from_pool_with_extended_properties(pool.clone())?;
+    let actor = Actor::default();
+    let legacy = compatibility.session(&actor.tenant, &actor)?;
+    let session = manager.session(&actor.tenant, &actor)?;
+    let ledger = legacy.create_database("計測結果").await?;
+    let id = ledger.id();
+    let mut fields = vec![];
+    for n in 0..=50 {
+        fields.push(
+            legacy
+                .add_property(
+                    id,
+                    &format!("v{n}"),
+                    None,
+                    PropertyType::Integer,
+                )
+                .await?,
+        );
+    }
+    assert!(legacy
+        .add_property(id, "overflow", None, PropertyType::Integer)
+        .await
+        .is_err());
+    let old = legacy
+        .create_record(
+            id,
+            "既存",
+            vec![Patch::new(fields[50].id(), Command::Integer(7))],
+        )
+        .await?;
+    let assets = session.create_database("設備").await?;
+    let target =
+        session.create_record(assets.id(), "試験器", vec![]).await?;
+    let relation = session
+        .add_property(
+            id,
+            "equipment",
+            None,
+            PropertyType::Relation(TypeRelation::new(assets.id().clone())),
+        )
+        .await?;
+    assert_eq!(*relation.property_num(), 51);
+    let saved = session.get_record(id, old.id()).await?;
+    assert_eq!(cell(&saved, &fields[50]), Some(&Value::Integer(7)));
+    assert_eq!(cell(&saved, &relation), None);
+    for n in 52..256 {
+        fields.push(
+            session
+                .add_property(
+                    id,
+                    &format!("v{n}"),
+                    None,
+                    PropertyType::Integer,
+                )
+                .await?,
+        );
+    }
+    assert!(session
+        .add_property(id, "overflow", None, PropertyType::Integer)
+        .await
+        .is_err());
+    let last = fields.last().unwrap();
+    assert_eq!(*last.property_num(), 255);
+    let new_values = |base: i32| {
+        let mut changes = fields
+            .iter()
+            .map(|f| {
+                Patch::new(
+                    f.id(),
+                    Command::Integer(base + *f.property_num() as i32),
+                )
+            })
+            .collect::<Vec<_>>();
+        changes.push(Patch::new(
+            relation.id(),
+            Command::Relation(vec![target.id().clone()]),
+        ));
+        changes
+    };
+    let created = session
+        .create_record(id, "測定_5% 成功", new_values(0))
+        .await?;
+    let updated = session
+        .update_record(
+            id,
+            created.id(),
+            *created.record_version(),
+            "測定_5% 完了",
+            new_values(1),
+        )
+        .await?;
+    let (rows, page) = session
+        .find_records(id, "_5%", OffsetPage::new(1, 1)?)
+        .await?;
+    assert_eq!(page.total_items, 1);
+    assert_eq!(cell(&rows[0], last), Some(&Value::Integer(256)));
+    assert_eq!(cell(&rows[0], &fields[50]), Some(&Value::Integer(51)));
+    assert_eq!(
+        session
+            .find_records(id, "_6%", OffsetPage::new(1, 1)?)
+            .await?
+            .1
+            .total_items,
+        0
+    );
+    assert!(legacy.get_record(id, created.id()).await.is_err());
+    let reference = RecordReference::new(id, created.id());
+    let archived = session
+        .archived_record(&reference, *created.record_version())
+        .await?;
+    assert_eq!(archived.properties.len(), 256);
+    assert_eq!(
+        archived.properties[last.id()]
+            .value
+            .as_ref()
+            .unwrap()
+            .raw_value,
+        json!(255)
+    );
+    let target_ref = RecordReference::new(assets.id(), target.id());
+    let backlinks = session.backlinks(id, &target_ref, None, 10).await?;
+    assert_eq!(backlinks[0].source.id, *created.id());
+    let ids = std::slice::from_ref(target.id());
+    assert_eq!(
+        session.related_records(assets.id(), ids).await?[0].name,
+        "試験器"
+    );
+    let other = Actor::default();
+    let foreign = manager.session(&other.tenant, &other)?;
+    assert!(foreign.related_records(assets.id(), ids).await?.is_empty());
+    assert!(foreign
+        .find_records(id, "測定", OffsetPage::new(1, 1)?)
+        .await
+        .is_err());
+    assert!(matches!(
+        session
+            .delete_record_at_version(
+                assets.id(),
+                target.id(),
+                *target.record_version()
+            )
+            .await,
+        Err(Error::Conflict { .. })
+    ));
+    assert!(matches!(
+        session
+            .delete_record_at_version(
+                id,
+                created.id(),
+                *created.record_version()
+            )
+            .await,
+        Err(Error::Conflict { .. })
+    ));
+    let cleared = session
+        .update_record(
+            id,
+            created.id(),
+            *updated.record_version(),
+            "完了",
+            vec![Patch::new(relation.id(), Command::Clear)],
+        )
+        .await?;
+    session
+        .delete_record_at_version(
+            assets.id(),
+            target.id(),
+            *target.record_version(),
+        )
+        .await?;
+    session.delete_property(id, last.id()).await?;
+    let replaced = session
+        .add_property(id, "replacement", None, PropertyType::String)
+        .await?;
+    assert_eq!(replaced.property_num(), last.property_num());
+    let saved = session.get_record(id, created.id()).await?;
+    assert_eq!(cell(&saved, &replaced), None);
+    assert_eq!(cell(&saved, &relation), None);
+    assert!(saved.record_version() > cleared.record_version());
+    session
+        .delete_record_at_version(id, saved.id(), *saved.record_version())
+        .await?;
+    session.delete_database(id).await?;
+    session.delete_database(assets.id()).await?;
     Ok(())
 }

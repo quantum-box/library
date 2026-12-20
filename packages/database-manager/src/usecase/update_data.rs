@@ -60,7 +60,7 @@ impl UpdateDataInteractorImpl {
 
 #[async_trait::async_trait]
 impl UpdateDataInputPort for UpdateDataInteractorImpl {
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     async fn execute_with_version(
         &self,
         input: UpdateDataInputData<'_>,

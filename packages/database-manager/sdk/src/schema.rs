@@ -36,6 +36,17 @@ impl Session<'_> {
             .await
     }
 
+    /// Keep the database ID, records and incoming relations intact.
+    pub async fn rename_database(
+        &self,
+        id: &DatabaseId,
+        name: &str,
+    ) -> Result<Database> {
+        let name =
+            value_object::Text::new(name).map_err(crate::Error::invalid)?;
+        self.names.rename(self.tenant, id, &name).await
+    }
+
     /// Return the tenant's databases. Apply any host visibility rules before display.
     pub async fn list_databases(&self) -> Result<Vec<Database>> {
         self.app

@@ -69,6 +69,39 @@ impl Session<'_> {
             .await
     }
 
+    /// Match a literal name fragment. Blank queries list all rows, newest first.
+    pub async fn find_records(
+        &self,
+        database_id: &DatabaseId,
+        query: &str,
+        page: OffsetPage,
+    ) -> Result<(Vec<Data>, OffsetPaginator)> {
+        self.app
+            .search_data()
+            .execute_with_name_fragment(&SearchDataInputData {
+                executor: self.actor,
+                multi_tenancy: &self.tenancy,
+                tenant_id: self.tenant,
+                database_id: Some(database_id.clone()),
+                query,
+                page: Some(page.current_page()),
+                page_size: Some(page.items_per_page()),
+            })
+            .await
+    }
+
+    /// Resolve labels in an authorized target database in batches of at most 256.
+    pub async fn related_records(
+        &self,
+        database_id: &DatabaseId,
+        ids: &[DataId],
+    ) -> Result<Vec<crate::RelatedRecord>> {
+        self.app
+            .record_context()
+            .related_records(self.tenant, database_id, ids)
+            .await
+    }
+
     /// Reject a stale version. Omitted properties keep their current values.
     /// Send [`crate::PropertyValueCommand::Clear`] to remove an individual value.
     pub async fn update_record(
@@ -151,15 +184,38 @@ impl Session<'_> {
         database_id: &DatabaseId,
         data_id: &DataId,
     ) -> Result<Data> {
+        self.delete_at_version(database_id, data_id, None).await
+    }
+
+    /// Delete the reviewed revision only. The engine checks it again under lock.
+    pub async fn delete_record_at_version(
+        &self,
+        database_id: &DatabaseId,
+        data_id: &DataId,
+        expected_version: RecordVersion,
+    ) -> Result<Data> {
+        self.delete_at_version(database_id, data_id, Some(expected_version))
+            .await
+    }
+
+    async fn delete_at_version(
+        &self,
+        database_id: &DatabaseId,
+        data_id: &DataId,
+        version: Option<RecordVersion>,
+    ) -> Result<Data> {
         self.app
             .delete_data_usecase()
-            .execute(&DeleteDataInputData {
-                executor: self.actor,
-                multi_tenancy: &self.tenancy,
-                tenant_id: self.tenant.as_str(),
-                database_id: database_id.as_str(),
-                data_id: data_id.as_str(),
-            })
+            .execute_with_version(
+                &DeleteDataInputData {
+                    executor: self.actor,
+                    multi_tenancy: &self.tenancy,
+                    tenant_id: self.tenant.as_str(),
+                    database_id: database_id.as_str(),
+                    data_id: data_id.as_str(),
+                },
+                version,
+            )
             .await
     }
 

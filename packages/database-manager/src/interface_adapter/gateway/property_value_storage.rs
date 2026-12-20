@@ -315,6 +315,24 @@ pub fn hydrate_data_row(
 
     for field in fields {
         let definition = field.definition(definition_mode)?;
+        if !mode.has_legacy_column(field.field_num)? {
+            let value = match canonical
+                .get(&(data_row.id.clone(), field.id.clone()))
+            {
+                Some(row) => canonical_property_data(&definition, row)?,
+                None => {
+                    let property = definition.to_property()?;
+                    let raw = project_property_value(
+                        &data_row.id,
+                        property.property_type(),
+                        String::new(),
+                    )?;
+                    PropertyData::from_storage(&property, raw)?
+                }
+            };
+            property_data.push(value);
+            continue;
+        }
         let legacy =
             legacy_property_data(&data_row, field, definition_mode);
         if !mode.reads_or_shadows_canonical() {

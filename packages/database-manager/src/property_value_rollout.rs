@@ -1,22 +1,49 @@
 /// Safe rollout states for normalized PropertyValue storage.
 ///
-/// Canonical-only writes are intentionally absent until backfill, parity and
-/// the rollback window are complete.
+/// Existing slots always retain their legacy representation. Extended slots
+/// never had a legacy column and require a dedicated, upgraded deployment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PropertyValueStorageMode {
     #[default]
     LegacyOnly,
     DualWriteLegacyRead,
     DualWriteCanonicalRead,
+    /// Only for an explicit SDK opt-in. Not selectable by a rollout string.
+    ExtendedCanonicalRead,
 }
 
 impl PropertyValueStorageMode {
+    pub const fn capacity(self) -> crate::domain::PropertyCapacity {
+        match self {
+            Self::ExtendedCanonicalRead => {
+                crate::domain::PropertyCapacity::Extended
+            }
+            _ => crate::domain::PropertyCapacity::Legacy,
+        }
+    }
+
+    /// Reject an incompatible schema before constructing a column name.
+    pub(crate) fn has_legacy_column(
+        self,
+        slot: u32,
+    ) -> errors::Result<bool> {
+        if slot as usize >= self.capacity().slots() {
+            return Err(errors::Error::conflict(
+                "unsupported Property slot",
+            ));
+        }
+        Ok(slot <= crate::domain::MAX_PROPERTY_NUM)
+    }
+
     pub const fn writes_canonical(self) -> bool {
         !matches!(self, Self::LegacyOnly)
     }
 
     pub const fn reads_canonical_first(self) -> bool {
-        matches!(self, Self::DualWriteCanonicalRead)
+        matches!(
+            self,
+            Self::DualWriteCanonicalRead | Self::ExtendedCanonicalRead
+        )
     }
 
     pub const fn reads_or_shadows_canonical(self) -> bool {

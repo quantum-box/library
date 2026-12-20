@@ -25,9 +25,10 @@ impl DeleteDataInteractor {
 
 #[async_trait::async_trait]
 impl DeleteDataInputPort for DeleteDataInteractor {
-    async fn execute(
+    async fn execute_with_version(
         &self,
         input: &DeleteDataInputData<'_>,
+        version: Option<crate::domain::RecordVersion>,
     ) -> errors::Result<Data> {
         let tenant_id = input.tenant_id.parse()?;
         let database_id = input.database_id.parse()?;
@@ -40,9 +41,25 @@ impl DeleteDataInputPort for DeleteDataInteractor {
             .require_data(self.data_repository.as_ref(), &data_id)
             .await?;
 
-        self.data_repository
-            .delete(database.tenant_id(), database.id(), data.id())
-            .await?;
+        if let Some(expected) = version {
+            if data.record_version() != &expected {
+                return Err(errors::Error::conflict(
+                    "data was modified concurrently",
+                ));
+            }
+            self.data_repository
+                .delete_at_version(
+                    database.tenant_id(),
+                    database.id(),
+                    data.id(),
+                    expected,
+                )
+                .await?;
+        } else {
+            self.data_repository
+                .delete(database.tenant_id(), database.id(), data.id())
+                .await?;
+        }
         Ok(data)
     }
 }

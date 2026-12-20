@@ -93,6 +93,7 @@ impl PropertyRepositoryImpl {
         .await?
         .into_iter()
         .map(|row| {
+            self.value_mode.has_legacy_column(row.field_num)?;
             let edited = editing.is_some_and(|id| id.as_str() == row.id);
             let relation = matches!(requested, Some(PropertyType::Rollup(config))
                 if config.relation_property_id == row.id);
@@ -147,15 +148,21 @@ impl PropertyRepositoryImpl {
         for definition in removed {
             if definition.tenant_id() != tenant_id
                 || definition.database_id() != database_id
-                || definition.property_num() > MAX_PROPERTY_NUM
             {
                 return Err(errors::Error::conflict(
                     "invalid Property deletion scope or slot",
                 ));
             }
             ids.push(definition.id().clone());
-            assignments
-                .push(format!("value{} = NULL", definition.property_num()));
+            if self
+                .value_mode
+                .has_legacy_column(definition.property_num())?
+            {
+                assignments.push(format!(
+                    "value{} = NULL",
+                    definition.property_num()
+                ));
+            }
         }
         let dependents = sqlx::query_as::<_, FieldRow>(
             r#"
@@ -206,8 +213,9 @@ impl PropertyRepositoryImpl {
                 None,
             )
             .await?;
+        assignments.push("record_version = record_version + 1".to_string());
         sqlx::query(&format!(
-            "UPDATE data SET {}, record_version = record_version + 1
+            "UPDATE data SET {}
              WHERE tenant_id = ? AND object_id = ?",
             assignments.join(", ")
         ))
@@ -313,8 +321,11 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
             )));
         }
 
-        let mutation =
-            PropertySchema::plan_addition(&existing_properties, command)?;
+        let mutation = PropertySchema::plan_addition_with_capacity(
+            &existing_properties,
+            command,
+            self.value_mode.capacity(),
+        )?;
         let (definition, relation_definition) = mutation.into_parts();
         let (property, type_key, type_version, type_config) =
             encoded_definition(&definition)?;
@@ -624,7 +635,7 @@ impl PropertyRepository for PropertyRepositoryImpl {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        if ids.len() > MAX_PROPERTY_NUM as usize + 1 {
+        if ids.len() > self.value_mode.capacity().slots() {
             return Err(errors::Error::invalid(
                 "too many Properties in record patch",
             ));

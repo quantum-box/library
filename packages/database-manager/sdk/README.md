@@ -65,6 +65,7 @@ async fn define(manager: &DatabaseManager, tenant: &TenantId, actor: &dyn Execut
 
 - レコード名は `RecordName` を使い、Unicode の文字単位で最大 191 文字です。
   台帳名は従来の `Text` と同じく UTF-8 で 191 バイトまでです。
+- `rename_database` で台帳の ID と関連を保ったまま名前を変更できます。
 - `definition` は台帳と型付き項目を返します。`PropertyUpdate::metadata` は `None` で維持、
   `Some(None)` で削除、`Some(Some(json))` で置換します。関連や値は表示名が変わっても同じ ID で参照できます。
 - `create_record` と `update_record` は `RecordPropertyPatch` を受け取ります。
@@ -75,10 +76,16 @@ async fn define(manager: &DatabaseManager, tenant: &TenantId, actor: &dyn Execut
   保存済みの判定を返します。`Ok` の中の `Accepted`、`Conflict`、`Rejected` を判別してください。
   内容を変更して再実行するときは新しい操作 ID が必要です。
 - `search_records` は名前の一致で検索し、空文字では ID 順にページを取得します。
+  `find_records` は名前の部分一致で新しい順に返します。空文字では全件が対象です。% と _ も文字として扱います。
+  `related_records` は同じ台帳の最大 256 件の ID を名前と版に解決します。対象の台帳を必ず認可してください。
+  `delete_record_at_version` は取得時の版と一致している場合だけ削除します。参照中の行は削除できません。
   `backlinks` で参照元、`versions` と `archived_record` で過去の版を参照できます。
 - 項目定義と値は既存の互換形式にも書き込み、読み取り時は型付きの保存形式を優先します。
   項目数や型変更の制約には既存エンジンのルールが適用されます。
-  現在の上限は台帳ごとに 51 項目（[項目番号 0〜50](../domain/src/property/mod.rs)）です。
+  `from_pool` では台帳ごとに 51 項目です。専用 DB の全プロセスを対応版にそろえた後、
+  `DatabaseManager::from_pool_with_extended_properties(pool)` で 256 項目まで使えます。
+  先頭 51 項目は互換列も更新し、それ以降の値は `property_values` だけに保存します。DDL は不要です。
+  拡張項目がある台帳を旧版や互換モードで扱わないでください。旧版への切り戻しには拡張前のバックアップが必要です。
 
 ## マイグレーションと検証
 
