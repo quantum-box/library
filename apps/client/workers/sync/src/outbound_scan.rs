@@ -26,12 +26,33 @@ struct AccessToken {
 
 // Cloudflare documents signing failures and invalid binding metadata
 // separately. Pass only our own static labels to the scheduler's log.
-fn issuance_error(error: JsValue) -> &'static str {
+fn issuance_error(error: JsValue, preview: bool) -> &'static str {
     let message = js_sys::Reflect::get(&error, &"message".into())
         .ok()
         .and_then(|s| s.as_string())
         .or_else(|| error.as_string())
         .unwrap_or_default();
+    if preview {
+        // Temporary preview diagnostic. Emit fixed dictionary entries only.
+        let words = "error typeerror invalidstateerror securityerror rangeerror domexception notsupportederror invalidaccesserror networkerror operationerror aborterror referenceerror unauthorized forbidden timedout failed failure fail internal unsupported supported available unavailable disabled enabled missing cannot permitted permission allowed only requires required invalid rejected blocked access authorization authorization_error illegal invocation receiver function call request context scope different behalf scheduled scheduler event handler cron fetch service binding worker workers oidc credentials credential federated token tokens identity subject audience algorithm signing sign keys key metadata configuration deployment deployed version script account environment development runtime local remote mode new compatibility date flag needed limit exceeded timeout deadline network unknown unexpected result status statuscode malformed initialization platform validation operation empty cloudflare type object promise is no not for from in must passed code generate issued issue provided signer processing returning pending resource configured valid parameter data requests active use enterprise feature plan name execution id iam not_allowed error_code unsupported_operation class quota api beta response standard session server trace running connection disconnected time wait i/o io source arguments argument asynchronous async resolved javascript invalid_request other public private gateway deployed_user query bound origin not_found region credentials_only events build currently limited one global task 400 401 403 404 429 500 502 503 504 1101";
+        let kind = js_sys::Reflect::get(&error, &"name".into())
+            .ok()
+            .and_then(|s| s.as_string())
+            .unwrap_or_default();
+        let text = format!("{kind} {message}").to_ascii_lowercase();
+        let tags = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|v| !v.is_empty())
+            .take(48)
+            .map(|v| {
+                words
+                    .split_ascii_whitespace()
+                    .find(|w| *w == v)
+                    .unwrap_or("x")
+            })
+            .collect::<Vec<_>>();
+        console_log!("OIDC diagnostic [{}]", tags.join(" "));
+    }
     if message.starts_with("authorization_error") {
         "Worker OIDC metadata rejected"
     } else if message.starts_with("Internal error") {
@@ -66,7 +87,13 @@ async fn subject_token(env: &Env) -> Result<String> {
     // from a different realm fails the binding code's instanceof check.
     JsFuture::from(js_sys::Promise::resolve(&result))
         .await
-        .map_err(issuance_error)?
+        .map_err(|error| {
+            issuance_error(
+                error,
+                variable(env, "LIBRARY_WIF_PREVIEW_PROBE").as_deref()
+                    == Some("true"),
+            )
+        })?
         .as_string()
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "Worker OIDC response invalid".into())
