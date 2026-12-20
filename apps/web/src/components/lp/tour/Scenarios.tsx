@@ -1,4 +1,4 @@
-import { ArrowRight, RotateCcw, Ship, Telescope } from 'lucide-react'
+import { ArrowRight, History, RotateCcw, Ship, Telescope } from 'lucide-react'
 import { type LpLanguage, pagePath } from '../seo'
 import { ChapterLayout } from './ChapterLayout'
 import { PlanCheck } from './PlanCheck'
@@ -6,15 +6,18 @@ import { tourLabels } from './labels'
 import {
 	type Plan,
 	baseline,
-	currentFerry,
+	budget,
 	evaluate,
 	extraSailing,
 	extraSession,
 	observatory,
 	planSearch,
+	recordDates,
 	sailingCost,
 	sailings,
+	seatsOn,
 	sessions,
+	stargazingDay,
 	target,
 } from './model'
 
@@ -28,13 +31,18 @@ export function Scenarios({
 	onPlanChange: (plan: Plan) => void
 }) {
 	const ja = lang === 'ja'
-	const { guests, boats, shows, price } = tourLabels(lang)
+	const { guests, boats, shows, price, day } = tourLabels(lang)
 	const plan = personal ?? baseline
-	const setPlan = (nextPlan: Plan) => {
+	const knownOn = plan.asOf ?? recordDates[1]
+	const seats = seatsOn(knownOn)
+	const setPlan = (option: Plan, asOf = plan.asOf) => {
+		const nextPlan = { ...option, asOf }
 		onPlanChange(nextPlan)
 		const url = new URL(window.location.href)
 		url.searchParams.set('boats', String(nextPlan.boats))
 		url.searchParams.set('shows', String(nextPlan.shows))
+		if (asOf) url.searchParams.set('asOf', asOf)
+		else url.searchParams.delete('asOf')
 		window.history.replaceState(window.history.state, '', url)
 	}
 	const options = [
@@ -46,27 +54,38 @@ export function Scenarios({
 		{ label: ja ? '船を1便増やす' : 'Add one sailing', plan: extraSailing },
 	]
 	const result = evaluate(plan)
-	const original = evaluate(baseline)
+	const original = evaluate(baseline, seats)
+	const required = {
+		boats: Math.ceil(target / seats),
+		shows: Math.ceil(target / observatory.places),
+	}
+	const minimumCost = evaluate(required, seats).cost
 	const next = `${planSearch(plan)}#experience`
-	const hint = result.passes
-		? ja
-			? `船の座席は${guests(result.ferry)}分。観測枠は${guests(result.venue)}分あるので、予算内で全員を招けます。`
-			: `With ${result.ferry} ferry seats and ${result.venue} observatory places, everyone can come within budget.`
-		: !result.budgetOK
-			? ja
+	function planHint() {
+		if (minimumCost > budget)
+			return ja
+				? `60人を招くには船${boats(required.boats)}と観測会${shows(required.shows)}が必要で、最低でも${price(minimumCost)}かかります。同じ案を${day(recordDates[1])}時点で試してみましょう。`
+				: `At this point, 60 guests need at least ${boats(required.boats)} and ${shows(required.shows)}, costing ${price(minimumCost)}. Try the same plan as of ${day(recordDates[1])}.`
+		if (result.passes)
+			return ja
+				? `船の座席は${guests(result.ferry)}分。観測枠は${guests(result.venue)}分あるので、予算内で全員を招けます。`
+				: `With ${result.ferry} ferry seats and ${result.venue} observatory places, everyone can come within budget.`
+		if (!result.budgetOK)
+			return ja
 				? '予算を超えています。便数か回数を減らしてみてください。'
 				: 'This plan costs too much. Try fewer sailings or sessions.'
-			: result.ferry < target && result.venue < target
-				? ja
-					? '船の席も観測枠も足りません。便数と観測の回数を両方増やしてみましょう。'
-					: 'The ferry and observatory both need more space. Try more sailings and more sessions.'
-				: result.ferry < target
-					? ja
-						? '船の席が足りません。観測枠を増やしても島に渡れる人数は変わりません。船を増やしてみましょう。'
-						: 'More sessions cannot bring more guests to the island. Try adding a sailing.'
-					: ja
-						? '天文台の枠が足りません。観測の回数を増やしてみてください。'
-						: 'Try adding a session to make room at the observatory.'
+		if (result.ferry < target && result.venue < target)
+			return ja
+				? '船の席も観測枠も足りません。便数と観測の回数を両方増やしてみましょう。'
+				: 'The ferry and observatory both need more space. Try more sailings and more sessions.'
+		if (result.ferry < target)
+			return ja
+				? '船の席が足りません。観測枠を増やしても島に渡れる人数は変わりません。船を増やしてみましょう。'
+				: 'More sessions cannot bring more guests to the island. Try adding a sailing.'
+		return ja
+			? '天文台の枠が足りません。観測の回数を増やしてみてください。'
+			: 'Try adding a session to make room at the observatory.'
+	}
 	const controls = [
 		{
 			key: 'boats',
@@ -76,7 +95,7 @@ export function Scenarios({
 			options: sailings,
 			format: boats,
 			rate: sailingCost,
-			places: currentFerry.seats,
+			places: seats,
 			total: result.ferry,
 		},
 		{
@@ -99,7 +118,11 @@ export function Scenarios({
 			visual={
 				<figcaption className='lp-scene-note'>
 					<span>{ja ? '観測会の目標' : 'Attendance goal'}</span>
-					<strong>{ja ? '48人から60人へ' : 'From 48 to 60 guests'}</strong>
+					<strong>
+						{ja
+							? `${guests(original.capacity)}から60人へ`
+							: `From ${original.capacity} to 60 guests`}
+					</strong>
 				</figcaption>
 			}
 			instructions={
@@ -118,8 +141,8 @@ export function Scenarios({
 									: 'Choose “Try another plan”'}
 							</strong>
 							{ja
-								? '承認済みの版を開き、船の便数を2から3に変えます。定員は48人から60人、費用は6万円から8万円。元の計画は変わりません。'
-								: 'Open the approved revision and raise the number of sailings from two to three. Capacity rises from 48 to 60 and cost from ¥60,000 to ¥80,000. The original stays intact.'}
+								? '7月6日時点の承認済みの版を開き、船の便数を2から3に変えます。定員は48人から60人、費用は6万円から8万円。元の計画は変わりません。'
+								: 'Open the revision approved as of July 6 and raise the number of sailings from two to three. Capacity rises from 48 to 60 and cost from ¥60,000 to ¥80,000. The original stays intact.'}
 						</li>
 						<li>
 							<strong>
@@ -141,14 +164,41 @@ export function Scenarios({
 			}
 		>
 			<header className='lp-trip-heading'>
-				<h2 id='experience-heading'>
-					{ja ? '60人を、8万円以内で。' : '60 guests for ¥80,000.'}
-				</h2>
-				<p>
-					{ja
-						? '今の計画は船2便、観測会2回。あと12人を招くには、どちらを増やすとよいでしょう。案を選んで比べてみましょう。'
-						: 'With two sailings and two sessions, 12 guests are left out. Pick a plan to see which change makes room for everyone.'}
-				</p>
+				<div>
+					<h2 id='experience-heading'>
+						{ja ? '60人を、8万円以内で。' : '60 guests for ¥80,000.'}
+					</h2>
+					<p>
+						{ja
+							? `${day(stargazingDay)}の計画は船2便、観測会2回。`
+							: `The original plan for ${day(stargazingDay)} has two sailings and two sessions.`}
+					</p>
+				</div>
+				<fieldset className='lp-plan-cutoff'>
+					<legend>
+						<History size={20} aria-hidden />
+						{ja ? '試算に使う時刻表' : 'Ferry schedule for all plans'}
+					</legend>
+					<div className='lp-toggle'>
+						{recordDates.map(date => (
+							<button
+								type='button'
+								key={date}
+								aria-pressed={date === knownOn}
+								onClick={() => setPlan(plan, date)}
+							>
+								<time dateTime={date}>
+									{ja ? `${day(date)}時点` : `As of ${day(date)}`}
+								</time>
+								<small>
+									{ja
+										? `1便${seatsOn(date)}席`
+										: `${seatsOn(date)} seats / trip`}
+								</small>
+							</button>
+						))}
+					</div>
+				</fieldset>
 			</header>
 			<fieldset
 				className='lp-plan-options'
@@ -159,7 +209,7 @@ export function Scenarios({
 				}
 			>
 				{options.map(({ label, plan: option }) => {
-					const { capacity, cost, passes } = evaluate(option)
+					const { capacity, cost, passes } = evaluate(option, seats)
 					return (
 						<button
 							type='button'
@@ -258,7 +308,7 @@ export function Scenarios({
 								/>
 							))}
 						</div>
-						<p className='lp-plan-message'>{hint}</p>
+						<p className='lp-plan-message'>{planHint()}</p>
 					</div>
 					<a href={pagePath(lang, 'ai') + next} className='lp-link'>
 						{ja ? 'この案とAIの案を比べる' : 'Compare with the AI proposals'}

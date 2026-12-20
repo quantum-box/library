@@ -564,6 +564,22 @@
 }
 
 /* Scenarios and sample AI proposals share the exact same two checks. */
+.lp-trip-heading h2 + p {
+  margin-top: 10px;
+}
+.lp-plan-cutoff small {
+  display: inline-block;
+  font-size: 14px;
+  font-weight: 400;
+  margin-inline: 6px;
+}
+.lp-plan-cutoff time {
+  display: inline-block;
+  margin-inline: 6px;
+}
+.lp-plan-cutoff button {
+  text-wrap: balance;
+}
 .lp-plan-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

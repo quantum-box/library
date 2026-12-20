@@ -1,20 +1,25 @@
 import { ArrowDown, History, RotateCw } from 'lucide-react'
-import { useState } from 'react'
 import { KnowledgeGlobe, type View } from './KnowledgeGlobe'
 import { Timeline } from './Timeline'
 import type { LpLanguage } from './seo'
-import { recordDates } from './tour/model'
+import { type RecordDate, recordDates } from './tour/model'
 
 export function Hero({
 	lang,
 	onChoose,
-}: { lang: LpLanguage; onChoose: (view: View) => void }) {
+	knownOn,
+	onChange,
+}: {
+	lang: LpLanguage
+	onChoose: (view: View) => void
+	knownOn: RecordDate
+	onChange: (date: RecordDate) => void
+}) {
 	const ja = lang === 'ja'
-	const [knownOn, setKnownOn] = useState(recordDates[1])
 	const earlier = knownOn === recordDates[0]
 	function changeDate() {
 		const date = earlier ? recordDates[1] : recordDates[0]
-		setKnownOn(date)
+		onChange(date)
 		const timeline = document.getElementById('timeline')
 		if (!timeline) return
 		document.getElementById(`time-${date}`)?.focus({ preventScroll: true })
@@ -86,7 +91,7 @@ export function Hero({
 					<KnowledgeGlobe lang={lang} onChoose={onChoose} />
 				</div>
 			</section>
-			<Timeline lang={lang} knownOn={knownOn} onChange={setKnownOn} />
+			<Timeline lang={lang} knownOn={knownOn} onChange={onChange} />
 		</>
 	)
 }

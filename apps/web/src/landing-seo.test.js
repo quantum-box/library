@@ -136,6 +136,9 @@ describe('public landing SEO', () => {
     expect(timeline.match(/aria-controls="time-plans"/g)).toHaveLength(2)
     expect(timeline).toContain(ja ? '7月3日時点' : 'As of Jul 3')
     expect(timeline).toContain(ja ? '7月6日時点' : 'As of Jul 6')
+    for (const plan of ['boats=3&amp;shows=2', 'boats=2&amp;shows=3']) {
+      expect(timeline).toContain(`href="${ja ? '/' : '/en/'}scenarios/?${plan}&amp;asOf=2026-07-06#experience"`)
+    }
     expect(timeline).toContain(ja ? '60人' : '60 guests')
     expect(timeline).toContain(ja ? '48人' : '48 guests')
     expect(timeline).toContain(`href="${ja ? '/' : '/en/'}history/?event=2026-07-24&amp;asOf=2026-07-06#experience"`)

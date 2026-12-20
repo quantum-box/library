@@ -20,7 +20,9 @@ import {
 	planSearch,
 	readPlan,
 	readSchedule,
+	recordDates,
 	scheduleSearch,
+	stargazingDay,
 } from '@/components/lp/tour/model'
 import { useEffect, useState } from 'react'
 import '@/components/lp/landing.css'
@@ -32,12 +34,22 @@ import '@/components/lp/tour/tour.css'
 
 export type { LpLanguage } from '@/components/lp/seo'
 
-function Home({ lang }: { lang: LpLanguage }) {
+function Home({
+	lang,
+	schedule,
+	onScheduleChange,
+}: {
+	lang: LpLanguage
+	schedule: ScheduleDates | null
+	onScheduleChange: (dates: ScheduleDates) => void
+}) {
 	const [view, choose] = useState<View>('connections')
 	return (
 		<>
 			<Hero
 				lang={lang}
+				knownOn={schedule?.asOf ?? recordDates[1]}
+				onChange={asOf => onScheduleChange({ event: stargazingDay, asOf })}
 				onChoose={key => {
 					choose(key)
 					document
@@ -77,10 +89,21 @@ export default function LP({
 	useEffect(() => {
 		if (page === 'ai' || page === 'scenarios')
 			setPersonal(readPlan(window.location.search))
-		if (page === 'history') setSchedule(readSchedule(window.location.search))
+		if (page === 'history' || page === 'home') {
+			const dates = readSchedule(window.location.search)
+			if (page === 'history' || dates?.event === stargazingDay)
+				setSchedule(dates)
+		}
 	}, [page])
+	function changeSchedule(dates: ScheduleDates) {
+		setSchedule(dates)
+		const url = new URL(window.location.href)
+		url.searchParams.set('event', dates.event)
+		url.searchParams.set('asOf', dates.asOf)
+		window.history.replaceState(window.history.state, '', url)
+	}
 	const localeSuffix = schedule
-		? `${scheduleSearch(schedule)}#experience`
+		? `${scheduleSearch(schedule)}#${page === 'home' ? 'timeline' : 'experience'}`
 		: personal
 			? `${planSearch(personal)}#experience`
 			: ''
@@ -93,7 +116,7 @@ export default function LP({
 					personal={personal}
 					onPlanChange={setPersonal}
 					schedule={schedule}
-					onScheduleChange={setSchedule}
+					onScheduleChange={changeSchedule}
 				/>
 			</main>
 			<Footer lang={lang} page={page} />

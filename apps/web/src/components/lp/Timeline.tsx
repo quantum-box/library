@@ -1,13 +1,15 @@
-import { ArrowRight, Check, Ship, Telescope } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, Ship, Telescope } from 'lucide-react'
 import { type LpLanguage, pagePath } from './seo'
 import { tourLabels } from './tour/labels'
 import {
+	type RecordDate,
 	evaluate,
 	extraSailing,
 	extraSession,
-	ferryAt,
+	planSearch,
 	recordDates,
 	scheduleSearch,
+	seatsOn,
 	stargazingDay,
 	target,
 } from './tour/model'
@@ -33,13 +35,11 @@ export function Timeline({
 	onChange,
 }: {
 	lang: LpLanguage
-	knownOn: string
-	onChange: (date: string) => void
+	knownOn: RecordDate
+	onChange: (date: RecordDate) => void
 }) {
 	const ja = lang === 'ja'
 	const { day, guests } = tourLabels(lang)
-	const revision = ferryAt(stargazingDay, knownOn)
-	if (!revision) return null
 	const history = scheduleSearch({ event: stargazingDay, asOf: knownOn })
 	const earlier = knownOn === recordDates[0]
 	const start = earlier ? 17 : 58
@@ -121,8 +121,8 @@ export function Timeline({
 								<span aria-hidden='true' />
 								<small>
 									{ja
-										? `1便${ferryAt(stargazingDay, date)?.seats}席`
-										: `${ferryAt(stargazingDay, date)?.seats} seats / trip`}
+										? `1便${seatsOn(date)}席`
+										: `${seatsOn(date)} seats / trip`}
 								</small>
 							</button>
 						))}
@@ -137,19 +137,21 @@ export function Timeline({
 							{ja ? `${day(knownOn)}時点の試算` : `Plans as of ${day(knownOn)}`}
 						</span>
 						{options.map(({ plan: proposal, icon: Icon, ...label }) => {
-							const { capacity, passes, ferry, venue } = evaluate(
-								proposal,
-								revision.seats,
-							)
+							const plan = { ...proposal, asOf: knownOn }
+							const { capacity, passes, ferry, venue } = evaluate(plan)
 							return (
-								<div
+								<a
 									key={label.en}
 									className='lp-time-plan'
 									data-passes={passes}
+									href={`${pagePath(lang, 'scenarios')}${planSearch(plan)}#experience`}
 								>
 									<Icon size={22} aria-hidden />
 									<div>
-										<strong>{label[lang]}</strong>
+										<strong>
+											{label[lang]}
+											<ArrowUpRight size={15} aria-hidden />
+										</strong>
 										<small>
 											{ja
 												? `船${ferry}席・観測枠${venue}人`
@@ -171,7 +173,7 @@ export function Timeline({
 											)}
 										</small>
 									</div>
-								</div>
+								</a>
 							)
 						})}
 					</div>

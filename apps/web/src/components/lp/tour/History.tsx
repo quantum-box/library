@@ -9,7 +9,9 @@ import {
 	eventDates,
 	ferryAt,
 	ferryRevisions,
+	planSearch,
 	recordDates,
+	stargazingDay,
 } from './model'
 
 export function History({
@@ -29,13 +31,6 @@ export function History({
 	}
 	const revision = ferryAt(event, known)
 	if (!revision) return null
-	function change(dates: ScheduleDates) {
-		onScheduleChange(dates)
-		const url = new URL(window.location.href)
-		url.searchParams.set('event', dates.event)
-		url.searchParams.set('asOf', dates.asOf)
-		window.history.replaceState(window.history.state, '', url)
-	}
 	const [, after] = ferryRevisions
 	const reason =
 		event < after.effective
@@ -53,16 +48,20 @@ export function History({
 		{
 			label: ja ? '観測会の日' : 'Event date',
 			Icon: CalendarDays,
-			dates: eventDates,
+			choices: eventDates.map(date => ({
+				date,
+				next: { event: date, asOf: known },
+			})),
 			value: event,
-			set: (date: string) => change({ event: date, asOf: known }),
 		},
 		{
 			label: ja ? 'この日までの承認を反映' : 'Use approvals through',
 			Icon: HistoryIcon,
-			dates: recordDates,
+			choices: recordDates.map(date => ({
+				date,
+				next: { event, asOf: date },
+			})),
 			value: known,
-			set: (date: string) => change({ event, asOf: date }),
 		},
 	]
 	const name = (v: number) => (ja ? `第${v}版` : `Revision ${v}`)
@@ -70,6 +69,11 @@ export function History({
 		<ChapterLayout
 			name='history'
 			lang={lang}
+			nextSearch={
+				event === stargazingDay
+					? planSearch({ ...baseline, asOf: known })
+					: undefined
+			}
 			visual={
 				<figcaption className='lp-scene-note'>
 					<span>{ja ? '時刻表の改訂' : 'Schedule revision'}</span>
@@ -107,19 +111,19 @@ export function History({
 			</header>
 			<div className='lp-archive'>
 				<div className='lp-date-picker'>
-					{controls.map(({ label, dates, value, set, Icon }) => (
+					{controls.map(({ label, choices, value, Icon }) => (
 						<fieldset key={label}>
 							<legend>
 								<Icon size={20} aria-hidden />
 								{label}
 							</legend>
 							<div className='lp-toggle'>
-								{dates.map(date => (
+								{choices.map(({ date, next }) => (
 									<button
 										key={date}
 										type='button'
 										aria-pressed={date === value}
-										onClick={() => set(date)}
+										onClick={() => onScheduleChange(next)}
 									>
 										<time dateTime={date}>{day(date)}</time>
 									</button>

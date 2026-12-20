@@ -11,6 +11,8 @@ import {
 	evaluate,
 	planSearch,
 	proposals,
+	recordDates,
+	seatsOn,
 } from './model'
 
 export function Review({
@@ -23,7 +25,12 @@ export function Review({
 	const [reason, setReason] = useState('')
 	const [decision, setDecision] = useState<Decision | null>(null)
 
-	const options = proposals.map((plan, i) => ({ label: t.name(i), plan }))
+	const knownOn = personal?.asOf ?? recordDates[1]
+	const seats = seatsOn(knownOn)
+	const options: { label: string; plan: Plan }[] = proposals.map((plan, i) => ({
+		label: t.name(i),
+		plan: { ...plan, asOf: personal?.asOf },
+	}))
 	if (personal)
 		options.unshift({ label: ja ? 'あなたの案' : 'Your plan', plan: personal })
 	const selected = options[selection]
@@ -83,8 +90,8 @@ export function Review({
 				</h2>
 				<p>
 					{ja
-						? '船は1便24人で2万円、観測会は1回30人で1万円。定員60人以上、予算8万円が条件です。'
-						: 'The plan must fit 60 guests for ¥80,000 or less. A ferry carries 24 for ¥20,000. A session fits 30 for ¥10,000.'}
+						? `${t.day(knownOn)}時点の時刻表で全案を検証します。船は1便${seats}席で2万円、観測会は1回30人で1万円。条件は定員60人以上、予算8万円以内です。`
+						: `All plans use the schedule as of ${t.day(knownOn)}. Each sailing carries ${seats} for ¥20,000. Each session fits 30 for ¥10,000. The goal is 60 guests for ¥80,000 or less.`}
 				</p>
 			</header>
 			<div className='lp-verdict'>

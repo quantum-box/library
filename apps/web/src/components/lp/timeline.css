@@ -142,6 +142,17 @@
   font-weight: 600;
   font-size: clamp(16px, 1.28vw, 19px);
 }
+.lp-time-plan strong svg {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-left: 3px;
+  color: var(--blue);
+}
+.lp-time-plan:is(:hover, :focus-visible) > div:first-of-type strong {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .lp-time-plan small {
   display: flex;
   align-items: center;
@@ -283,6 +294,10 @@
   }
   .lp-time-plan strong {
     font-size: clamp(14px, 4vw, 18px);
+  }
+  .lp-time-plan strong svg {
+    width: 13px;
+    margin-left: 1px;
   }
   .lp-time-plan small {
     justify-content: center;

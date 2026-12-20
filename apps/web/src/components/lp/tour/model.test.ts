@@ -88,6 +88,26 @@ describe('Hoshimi Island tour', () => {
 		expect(baseline).toEqual({ boats: 2, shows: 2 })
 	})
 
+	it('uses the same approved seats for every branch and decision on a given date', () => {
+		for (const asOf of recordDates) {
+			const places = asOf === recordDates[0] ? 18 : 24
+			const passing = []
+			for (const boats of sailings) {
+				for (const shows of sessions) {
+					const plan = { boats, shows, asOf }
+					const restored = readPlan(`${planSearch(plan)}&seats=999&passes=true`)
+					expect(restored).toEqual(plan)
+					if (!restored) throw new Error('Missing plan')
+					const result = evaluate(restored)
+					expect(result.capacity).toBe(Math.min(boats * places, shows * 30))
+					expect(canDecide(restored, 'accept', 'ok')).toBe(result.passes)
+					if (result.passes) passing.push({ boats, shows })
+				}
+			}
+			expect(passing).toEqual(places === 18 ? [] : [{ boats: 3, shows: 2 }])
+		}
+	})
+
 	it.each([
 		'',
 		'?boats=2',
@@ -97,6 +117,8 @@ describe('Hoshimi Island tour', () => {
 		'?boats=2.5&shows=1',
 		'?boats=1&boats=3&shows=2',
 		'?boats=1&shows=2&shows=2',
+		'?boats=3&shows=2&asOf=2026-07-05',
+		'?boats=3&shows=2&asOf=2026-07-03&asOf=2026-07-06',
 	])('ignores an invalid plan %s', search => {
 		expect(readPlan(search)).toBeNull()
 	})

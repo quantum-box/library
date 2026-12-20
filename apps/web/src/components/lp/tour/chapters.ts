@@ -26,7 +26,7 @@ export const tourCopy = {
 			label: '変更履歴',
 			question: '同じ日の定員が、なぜ変わる？',
 			title: ['あの日の判断を、', '当時の記録で。'],
-			lead: '7月3日の観測会。案内できるのは36人のはずでした。ところが、3日後に同じ日を調べると48人。何が変わったのでしょう。',
+			lead: '7月3日時点では36人。7月6日時点では48人。同じ観測会なのに、いつの記録を使うかで定員が変わるのはなぜでしょう。',
 			action: '日付を変えて確かめる',
 			alt: '夕日に照らされた星見島の港と天文台',
 			description:
@@ -34,9 +34,9 @@ export const tourCopy = {
 		},
 		scenarios: {
 			label: '未来の試算',
-			question: 'あと12人を招くには？',
+			question: '60人を招くには、何を増やす？',
 			title: ['同じ今日から、', 'いくつもの明日へ。'],
-			lead: '星見島の観測会に60人を招きたい。今の定員は48人。予算8万円で、船の便数と観測の回数をどう組み合わせますか。',
+			lead: '星見島の観測会に60人を招きたい。予算は8万円。ある日の時刻表を起点に、船を増やす案と観測会を増やす案を比べてみましょう。',
 			action: '自分の案を試す',
 			alt: '三日月が昇る星見島と明かりのついた船',
 			description:
@@ -66,9 +66,9 @@ export const tourCopy = {
 		},
 		history: {
 			label: 'Version history',
-			question: 'Why did the limit for July 3 change?',
+			question: 'Why did the limit change for the same event?',
 			title: ['See what people', 'knew that day.'],
-			lead: 'On July 3, the island expected room for 36 guests. Three days later, the record for that same night shows 48. Why are both numbers here?',
+			lead: 'On July 3, the organizers could invite 36 guests. On July 6, they could invite 48 to the same event. Which record changed?',
 			action: 'Explore the timeline',
 			alt: 'The sun sets over the ferry port and observatory on Hoshimi Island.',
 			description:
@@ -76,9 +76,9 @@ export const tourCopy = {
 		},
 		scenarios: {
 			label: 'Scenarios',
-			question: 'How could 12 more guests join?',
+			question: 'What would make room for 60 guests?',
 			title: ['One starting point.', 'Many futures.'],
-			lead: 'Hoshimi Island can welcome 48 guests. Can you make room for 60 with a budget of ¥80,000? Try different numbers of sailings and stargazing sessions.',
+			lead: 'Can Hoshimi Island welcome 60 guests for ¥80,000? Pick a date and compare adding a ferry sailing with adding a stargazing session.',
 			action: 'Test your plan',
 			alt: 'A crescent moon rises over Hoshimi Island as lights come on aboard the ferry.',
 			description:
