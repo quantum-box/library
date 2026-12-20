@@ -354,15 +354,15 @@ export function WorkflowView({
   const statusOptions = useMemo(() => statusProperty?.meta?.options ?? [], [statusProperty])
   const changeMaintenance = (patch: Partial<WorkflowMaintenanceSettings>) =>
     changeSettings({ maintenance: { ...maintenance, ...patch } })
-  const relationEdgesFor = useCallback((property: LibraryProperty, overlay: boolean): Edge[] => {
+  const relationEdgesFor = useCallback((property: LibraryProperty, overlay: boolean, canvasNodes = nodes): Edge[] => {
     const nodesByRecord = new Map<string, WorkflowRecordNode[]>()
-    for (const node of nodes) {
+    for (const node of canvasNodes) {
       const matches = nodesByRecord.get(node.data.recordId) ?? []
       matches.push(node)
       nodesByRecord.set(node.data.recordId, matches)
     }
     const label = property.displayName || property.name
-    return nodes.flatMap((node) => {
+    return canvasNodes.flatMap((node) => {
       const item = itemsById.get(node.data.recordId)
       const ids = item && getLibraryDataPropertyValue(item, property.id)?.dataIds
       return [...new Set(ids)].flatMap((id) => nodesByRecord.get(id) ?? []).map((linked) => {
@@ -791,26 +791,24 @@ export function WorkflowView({
     const onCanvas = new Set(nodes.map((node) => node.data.recordId))
     return matchingRecords.filter((record) => !onCanvas.has(record.id))
   }, [matchingRecords, nodes])
-  const arrangeAfterAdd = useRef(false)
+  const applyLayout = (canvasNodes: WorkflowRecordNode[], connections: Edge[]) => {
+    const positions = layoutWorkflowNodes(canvasNodes, connections, 220 + settings.visiblePropertyIds.length * 28)
+    hasLocalCanvasChanges.current = true
+    setNodes(canvasNodes.map((node) => ({ ...node, position: positions.get(node.id)! })))
+    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
+  }
   const addAllRecords = () => {
     if (recordsToAdd.length === 0) return
-    hasLocalCanvasChanges.current = true
     const added = recordsToAdd.map((record) => {
       nodeSequence.current += 1
       return createRecordNode(record, selectedTemplateId, { x: 0, y: 0 }, nodeSequence.current)
     })
-    arrangeAfterAdd.current = true
-    setNodes((current) => [...current, ...added])
+    // Compute relations for the whole batch before either persistence path
+    // sees the nodes. The temporary origin is never a saveable position.
+    const next = [...nodes, ...added]
+    const links = relationProperty ? [...edges, ...relationEdgesFor(relationProperty, false, next)] : edges
+    applyLayout(next, links)
   }
-  // Lay the canvas out once the added nodes and their relation edges exist,
-  // so a bulk add never leaves the nodes stacked at one point.
-  useEffect(() => {
-    if (!arrangeAfterAdd.current) return
-    arrangeAfterAdd.current = false
-    const positions = layoutWorkflowNodes(nodes, allEdges, 220 + settings.visiblePropertyIds.length * 28)
-    setNodes((current) => current.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })))
-    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
-  }, [allEdges, nodes, reactFlowInstance, settings.visiblePropertyIds.length])
 
   const handleDragStart = (event: DragEvent, record: DatabaseRecord) => {
     event.dataTransfer.setData('application/photon-workflow-record', record.id)
@@ -903,12 +901,7 @@ export function WorkflowView({
       setEdges((current) => addEdge({ ...connection, type: 'smoothstep', style: { stroke: 'var(--accent)' } }, current))
     }
   }
-  const arrange = () => {
-    const positions = layoutWorkflowNodes(nodes, allEdges, 220 + settings.visiblePropertyIds.length * 28)
-    hasLocalCanvasChanges.current = true
-    setNodes((current) => current.map((node) => ({ ...node, position: positions.get(node.id)! })))
-    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
-  }
+  const arrange = () => applyLayout(nodes, allEdges)
   const createNode = () => {
     if (!onCreateRecord || !newTitle.trim()) return
     const parent = nodes.find((node) => node.id === parentNodeId)

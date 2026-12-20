@@ -205,6 +205,23 @@ test('shared node views save positions and references without record snapshots',
   }
 })
 
+test('reopens a shared batch of nodes at the positions shown before saving', async ({ page }) => {
+  await page.goto(data)
+  await create(page, 'Reading map', 'workflow')
+  await page.getByTestId('workflow-add-all-records').click()
+  const positions = () => page.locator('.react-flow__node').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const transform = new DOMMatrix(getComputedStyle(node).transform)
+      return [node.getAttribute('data-id'), transform.m41, transform.m42]
+    }).sort())
+  await expect.poll(async () => new Set((await positions()).map(([, x, y]) => `${x},${y}`)).size).toBeGreaterThan(1)
+  const arranged = await positions()
+  await save(page)
+  await page.reload()
+  await expect.poll(positions).toEqual(arranged)
+  await expect(page.getByTestId('save-view')).toHaveCount(0)
+})
+
 test('keeps the chosen name and visibility on a failed write and allows retry', async ({ page }) => {
   await page.goto(data)
   await page.getByTestId('add-view').click()
