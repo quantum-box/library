@@ -1,0 +1,61 @@
+name: Library domain proofs
+
+on:
+  pull_request:
+    paths: &domain-files
+      - .github/workflows/domain-proofs.yml
+      - packages/database-manager/**
+      - packages/value_object/**
+      - packages/blocknote/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+  push:
+    branches: [main]
+    paths: *domain-files
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly-2026-06-04
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Lean toolchain manager
+        run: scripts/ci/apt-install.sh elan
+      - name: Load the pinned Lean toolchain
+        working-directory: packages/database-manager/formal
+        run: lake --version
+      - name: Check proofs and compare the Lean model with Rust
+        run: cargo test --locked -p database_domain --test lean_conformance -- --include-ignored --nocapture
+
+  aeneas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      LEAN_NUM_THREADS: "3"
+      MATHLIB_NO_CACHE_ON_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      # Charon links to a specific nightly rustc. The app keeps its own pin.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly-2026-11-25
+          components: rustc-dev, rust-src, llvm-tools
+      - name: Install Lean toolchain manager
+        run: scripts/ci/apt-install.sh elan
+      - name: Regenerate Rust decisions and verify the Aeneas proofs
+        working-directory: packages/database-manager/formal/aeneas
+        run: ./check.sh

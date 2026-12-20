@@ -1,4 +1,5 @@
 //! Exact numeric contracts. Wire values are decimal strings, never JSON floats.
+use crate::rules;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, str::FromStr};
@@ -18,24 +19,27 @@ impl Default for TypeDecimal {
     }
 }
 impl TypeDecimal {
+    fn invalid_format() -> errors::Error {
+        errors::Error::invalid(
+            "decimal requires 1 <= precision <= 28 and scale <= precision",
+        )
+    }
+
     pub fn validate(&self) -> errors::Result<()> {
-        if self.precision == 0
-            || self.precision > 28
-            || self.scale > self.precision
-        {
-            return Err(errors::Error::invalid(
-                "decimal requires 1 <= precision <= 28 and scale <= precision",
-            ));
+        if !rules::decimal_valid(self.precision, self.scale) {
+            return Err(Self::invalid_format());
         }
         Ok(())
     }
     /// Widening must retain both the integer and fractional digit budgets.
     pub(super) fn can_represent(&self, old: &Self) -> errors::Result<bool> {
-        // Legacy definitions can predate validation of precision and scale.
-        old.validate()?;
-        self.validate()?;
-        Ok(self.scale >= old.scale
-            && self.precision - self.scale >= old.precision - old.scale)
+        rules::decimal_widens(
+            old.precision,
+            old.scale,
+            self.precision,
+            self.scale,
+        )
+        .ok_or_else(Self::invalid_format)
     }
 
     pub fn parse(&self, text: &str) -> errors::Result<Decimal> {
@@ -59,9 +63,12 @@ impl TypeDecimal {
         }
         let fraction = fraction.unwrap_or("");
         let integer_digits = whole.trim_start_matches('0').len() as u32;
-        if fraction.len() as u32 > self.scale
-            || integer_digits > self.precision - self.scale
-        {
+        if !rules::decimal_fits(
+            self.precision,
+            self.scale,
+            integer_digits,
+            fraction.len() as u32,
+        ) {
             return Err(errors::Error::invalid(
                 "decimal exceeds configured precision or scale",
             ));

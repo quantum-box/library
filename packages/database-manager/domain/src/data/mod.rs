@@ -122,31 +122,20 @@ impl Data {
         mut self,
         value: PropertyData,
     ) -> Self {
-        self.set_value(value);
+        rules::put(&mut self.property_data, value);
         self
     }
 
-    /// Keep the order of restored fields, appending only when a validated
-    /// change or a computed projection adds a previously absent field.
-    fn set_value(&mut self, value: PropertyData) {
-        if let Some(current) = self
-            .property_data
-            .iter_mut()
-            .find(|pd| pd.property_id() == value.property_id())
-        {
-            *current = value;
-        } else {
-            self.property_data.push(value);
-        }
+    fn position(&self, id: &PropertyId) -> Option<usize> {
+        rules::position(&self.property_data, id.as_str().as_bytes())
     }
 
     pub fn get_property_data(
         &self,
         property_id: &PropertyId,
     ) -> Option<&PropertyData> {
-        self.property_data
-            .iter()
-            .find(|pd| pd.property_id() == property_id)
+        self.position(property_id)
+            .map(|index| &self.property_data[index])
     }
 
     pub fn add_property_data(
@@ -156,11 +145,7 @@ impl Data {
         if let Some(envelope) = property_data.envelope() {
             envelope.ensure_writable()?;
         }
-        if self
-            .property_data
-            .iter()
-            .any(|pd| pd.property_id() == property_data.property_id())
-        {
+        if self.position(property_data.property_id()).is_some() {
             anyhow::bail!(
                 "PropertyData with property_id {} already exists",
                 property_data.property_id()
@@ -200,60 +185,16 @@ impl Data {
             return Ok(());
         }
         ensure_unique_properties(&data)?;
-        let positions = data
-            .iter()
-            .map(|value| self.replacement_position(value))
-            .collect::<errors::Result<Vec<_>>>()?;
-        for (index, value) in positions.into_iter().zip(data) {
-            self.property_data[index] = value;
-        }
+        rules::replace_many(&mut self.property_data, data)?;
         self.updated_at = Utc::now();
         Ok(())
-    }
-
-    fn replacement_position(
-        &self,
-        next: &PropertyData,
-    ) -> errors::Result<usize> {
-        let id = next.property_id();
-        let index = self
-            .property_data
-            .iter()
-            .position(|pd| pd.property_id() == id)
-            .ok_or_else(|| {
-                errors::Error::invalid(format!(
-                    "PropertyData with property_id {id} does not exist"
-                ))
-            })?;
-        let current = &self.property_data[index];
-        if let Some(value) = current.envelope() {
-            value.ensure_writable()?;
-            if let Some(replacement) = next.envelope()
-                && value.type_ref() != replacement.type_ref()
-            {
-                return Err(errors::Error::conflict(
-                    "Property definition changed during record mutation",
-                ));
-            }
-            if matches!(current.value(), Some(PropertyDataValue::Id(_)))
-                && current.value() != next.value()
-            {
-                return Err(errors::Error::business_logic(
-                    "Id property is immutable",
-                ));
-            }
-        }
-        if let Some(value) = next.envelope() {
-            value.ensure_writable()?;
-        }
-        Ok(index)
     }
 
     pub fn update_property_data(
         &mut self,
         data: &PropertyData,
     ) -> errors::Result<()> {
-        let index = self.replacement_position(data)?;
+        let index = rules::replacement_position(&self.property_data, data)?;
         self.property_data[index] = data.clone();
         self.updated_at = Utc::now();
         Ok(())

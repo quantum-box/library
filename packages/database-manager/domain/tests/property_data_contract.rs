@@ -333,6 +333,66 @@ fn legacy_ids_can_be_resent_but_never_replaced_or_cleared() {
 }
 
 #[test]
+fn resending_an_empty_stored_id_cannot_turn_it_into_a_clear() {
+    for auto in [false, true] {
+        let field = property(PropertyType::Id(TypeId::new(auto)));
+        let stored = PropertyData::from_envelope(
+            &field,
+            EncodedPropertyValue {
+                type_ref: field.property_type().canonical_type_ref(),
+                encoding_version: ValueEncodingVersion::new(1).unwrap(),
+                raw_value: serde_json::json!(""),
+            },
+        )
+        .unwrap();
+        let now = Utc::now();
+        let row = Data::new(
+            &DataId::default(),
+            field.tenant_id(),
+            field.database_id(),
+            "row",
+            vec![stored],
+            now,
+            now,
+        )
+        .unwrap();
+        let fields = std::slice::from_ref(&field);
+        let omitted = PatchRecordCommand::plan(
+            row.clone(),
+            "renamed",
+            fields,
+            vec![],
+            None,
+        )
+        .unwrap();
+        assert!(omitted.changes().is_empty());
+        assert_eq!(
+            omitted
+                .record()
+                .get_property_data(field.id())
+                .unwrap()
+                .value(),
+            Some(&PropertyDataValue::Id(String::new()))
+        );
+        let error = PatchRecordCommand::plan(
+            row,
+            "renamed",
+            fields,
+            vec![RecordPropertyPatch::new(
+                field.id(),
+                PropertyValueCommand::Id(String::new()),
+            )],
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            error.is_bad_request()
+                && error.to_string().contains("immutable")
+        );
+    }
+}
+
+#[test]
 fn only_the_projected_id_can_be_resent_on_a_record_predating_auto_id() {
     let field = property(PropertyType::Id(TypeId::new(true)));
     let id = DataId::default();
