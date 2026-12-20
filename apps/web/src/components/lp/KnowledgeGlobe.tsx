@@ -94,7 +94,11 @@ function Earth({ lang }: { lang: LpLanguage }) {
 						aria-label={label}
 						title={label}
 						aria-describedby={help}
-						onClick={() => controller.current?.toggle()}
+						onClick={event => {
+							// Safari does not focus a clicked button. Keep arrow keys on the globe.
+							event.currentTarget.focus({ preventScroll: true })
+							controller.current?.toggle()
+						}}
 						onKeyDown={event => {
 							if (
 								!event.altKey &&

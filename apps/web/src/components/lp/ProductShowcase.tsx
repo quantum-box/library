@@ -82,17 +82,22 @@ const screens = {
 			label: 'シナリオ',
 			action: 'を比べる',
 			next: '別案を試す',
-			description:
-				'招待したいのは60人。定期船は2便で48人まで。「別案を試す」で船を増やし、8万円の予算で全員が渡れるか確かめられます。',
-			alt: 'シナリオの比較画面。船を2便から3便に増やす案が定員60人と予算8万円の両方の条件を満たしている',
+			description: (
+				<>
+					<span>7月6日の記録から、3つの案が分岐します。</span>
+					<span>1便24席の船を2便から3便に増やせば、</span>
+					<span>予算8万円で60人を招けます。</span>
+				</>
+			),
+			alt: 'シナリオの時間軸。7月6日の版から増便、観測会の追加、定期船2便の3案に分かれ、増便案だけが条件を満たしている',
 		},
 		en: {
 			label: 'Scenarios',
 			action: 'Compare plans',
 			next: 'Try another plan',
 			description:
-				'Two sailings carry 48 of our 60 guests. Select “Try another plan” to add a sailing and check if everyone can get there within ¥80,000.',
-			alt: 'A scenario diff showing that three sailings instead of two meet both the 60-guest target and the ¥80,000 budget',
+				'The July 6 record shows 24 seats per sailing. Three plans branch from that point. Only adding a sailing brings all 60 guests within the ¥80,000 budget.',
+			alt: 'Three plans branch from the July 6 revision. Adding a sailing passes both checks. Adding a session or keeping two sailings falls short.',
 		},
 	},
 }
@@ -154,11 +159,11 @@ export function ProductShowcase({ lang }: { lang: LpLanguage }) {
 							<>
 								<span>企画書や議事録はページに書き、</span>
 								<span>進捗は表やボードで管理します。</span>
-								<span>シナリオでは、元の計画を残して</span>
-								<span>複数の案を同じ条件で比べられます。</span>
+								<span>シナリオでは、時間軸から日付を選び、</span>
+								<span>その時点の条件で案を比べられます。</span>
 							</>
 						) : (
-							'Write briefs and meeting notes on pages. Track progress in a table or on a board. Use scenarios to try a new plan without changing the original.'
+							'Write briefs and meeting notes on pages. Track progress in a table or on a board. In Scenarios, choose a date on the timeline to compare plans under the rules in effect then.'
 						)}
 					</p>
 				</div>
