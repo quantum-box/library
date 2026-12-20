@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, MouseEvent } from 'react'
+import type { SharedViewCanvas } from '../lib/databaseViews/types'
+import { sharedViewCanvas } from '../lib/databaseViews/repositoryViews'
 import {
   Background,
   BackgroundVariant,
@@ -210,6 +212,7 @@ function getNodeSequenceValue(nodeId: string) {
 
 export function WorkflowView({
   databaseId,
+  sharedCanvas, onSharedCanvasChange,
   records,
   onUpdateRecord,
   onDeleteRecord,
@@ -217,6 +220,9 @@ export function WorkflowView({
   itemsComplete = false, onChangeOption,
 }: {
   databaseId: string
+  /** Undefined uses personal sync. Null denotes an empty shared canvas. */
+  sharedCanvas?: SharedViewCanvas | null
+  onSharedCanvasChange?: (canvas: SharedViewCanvas) => void
   /** Every record of the repository is in `items`, not only a first page. */
   itemsComplete?: boolean
   /** Sets one Select property of a record to an option. */
@@ -262,6 +268,9 @@ export function WorkflowView({
   const focusAfterAdd = useRef<string | null>(null)
   const nodeSequence = useRef(0)
   const hasLocalCanvasChanges = useRef(false)
+  const shared = sharedCanvas !== undefined
+  const lastEmittedCanvas = useRef<SharedViewCanvas | null>(null)
+  const lastCanvasRecords = useRef<DatabaseRecord[] | null>(null)
   const skipNextSyncWrite = useRef(false)
   const skipInitialEmptySyncWrite = useRef(false)
   const pendingSync = useRef<PendingWorkflowSync | null>(null)
@@ -345,15 +354,15 @@ export function WorkflowView({
   const statusOptions = useMemo(() => statusProperty?.meta?.options ?? [], [statusProperty])
   const changeMaintenance = (patch: Partial<WorkflowMaintenanceSettings>) =>
     changeSettings({ maintenance: { ...maintenance, ...patch } })
-  const relationEdgesFor = useCallback((property: LibraryProperty, overlay: boolean): Edge[] => {
+  const relationEdgesFor = useCallback((property: LibraryProperty, overlay: boolean, canvasNodes = nodes): Edge[] => {
     const nodesByRecord = new Map<string, WorkflowRecordNode[]>()
-    for (const node of nodes) {
+    for (const node of canvasNodes) {
       const matches = nodesByRecord.get(node.data.recordId) ?? []
       matches.push(node)
       nodesByRecord.set(node.data.recordId, matches)
     }
     const label = property.displayName || property.name
-    return nodes.flatMap((node) => {
+    return canvasNodes.flatMap((node) => {
       const item = itemsById.get(node.data.recordId)
       const ids = item && getLibraryDataPropertyValue(item, property.id)?.dataIds
       return [...new Set(ids)].flatMap((id) => nodesByRecord.get(id) ?? []).map((linked) => {
@@ -542,6 +551,7 @@ export function WorkflowView({
 
   useEffect(() => {
     hasLocalCanvasChanges.current = false
+    lastCanvasRecords.current = null
     setLoadedDatabaseId(null)
     setPreviewRecordId(null)
     setSelectedEdgeId(null)
@@ -555,6 +565,26 @@ export function WorkflowView({
   }, [databaseId])
 
   useEffect(() => {
+    if (sharedCanvas === undefined) return
+    // Creating a record can refresh the rows in the same render that adds
+    // its node. Publish that edit before hydrating the refreshed records.
+    if (sharedCanvas === lastEmittedCanvas.current &&
+        (records === lastCanvasRecords.current || hasLocalCanvasChanges.current)) return
+    lastCanvasRecords.current = records
+    lastEmittedCanvas.current = sharedCanvas
+    hasLocalCanvasChanges.current = false
+    applyWorkflowCanvas({
+      databaseId, updatedAt: '',
+      selectedTemplateId: sharedCanvas?.selectedTemplateId ?? 'business-flow',
+      settings: sharedCanvas?.settings,
+      nodes: sharedCanvas?.nodes ?? [],
+      edges: sharedCanvas?.edges.map((edge) => ({ ...edge, type: 'smoothstep' })) ?? [],
+    })
+    setLoadedDatabaseId(databaseId)
+  }, [applyWorkflowCanvas, databaseId, records, sharedCanvas])
+
+  useEffect(() => {
+    if (shared) return
     let cancelled = false
 
     void idbSynced
@@ -624,9 +654,10 @@ export function WorkflowView({
     return () => {
       cancelled = true
     }
-  }, [applyWorkflowCanvas, databaseId])
+  }, [applyWorkflowCanvas, databaseId, shared])
 
   useEffect(() => {
+    if (shared) return
     function applyCurrentSyncedCanvas() {
       const syncedCanvas = getSyncedWorkflowCanvas(databaseId)
       if (!syncedCanvas) return
@@ -640,10 +671,22 @@ export function WorkflowView({
     // Initial hydration is handled above. Re-subscribing after a record changes
     // must not replace unsaved local placement with the previous canvas.
     return subscribeWorkflowCanvases(applyCurrentSyncedCanvas)
-  }, [applyWorkflowCanvas, databaseId])
+  }, [applyWorkflowCanvas, databaseId, shared])
 
   useEffect(() => {
-    if (loadedDatabaseId !== databaseId) return
+    if (!shared || !workflowLoaded || !hasLocalCanvasChanges.current || localNodeDragActive.current) return
+    // Preserve placements outside the last hydrated page, even if more
+    // records arrived while the user was editing the visible nodes.
+    const loaded = new Set((lastCanvasRecords.current ?? records).map((record) => record.id))
+    const pending = sharedCanvas?.nodes.filter((node) => !loaded.has(node.recordId)) ?? []
+    const next = sharedViewCanvas({ selectedTemplateId, settings, nodes: [...persistedNodes, ...pending], edges })
+    hasLocalCanvasChanges.current = false
+    lastEmittedCanvas.current = next
+    onSharedCanvasChange?.(next)
+  }, [edges, onSharedCanvasChange, persistedNodes, records, selectedTemplateId, settings, shared, sharedCanvas, workflowLoaded])
+
+  useEffect(() => {
+    if (shared || loadedDatabaseId !== databaseId) return
 
     setSaveStatus('saving')
     const nextSignature = canvasSignature
@@ -714,6 +757,7 @@ export function WorkflowView({
     persistedNodes,
     selectedTemplateId,
     settings,
+    shared,
   ])
 
   useEffect(() => {
@@ -750,26 +794,24 @@ export function WorkflowView({
     const onCanvas = new Set(nodes.map((node) => node.data.recordId))
     return matchingRecords.filter((record) => !onCanvas.has(record.id))
   }, [matchingRecords, nodes])
-  const arrangeAfterAdd = useRef(false)
+  const applyLayout = (canvasNodes: WorkflowRecordNode[], connections: Edge[]) => {
+    const positions = layoutWorkflowNodes(canvasNodes, connections, 220 + settings.visiblePropertyIds.length * 28)
+    hasLocalCanvasChanges.current = true
+    setNodes(canvasNodes.map((node) => ({ ...node, position: positions.get(node.id)! })))
+    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
+  }
   const addAllRecords = () => {
     if (recordsToAdd.length === 0) return
-    hasLocalCanvasChanges.current = true
     const added = recordsToAdd.map((record) => {
       nodeSequence.current += 1
       return createRecordNode(record, selectedTemplateId, { x: 0, y: 0 }, nodeSequence.current)
     })
-    arrangeAfterAdd.current = true
-    setNodes((current) => [...current, ...added])
+    // Compute relations for the whole batch before either persistence path
+    // sees the nodes. The temporary origin is never a saveable position.
+    const next = [...nodes, ...added]
+    const links = relationProperty ? [...edges, ...relationEdgesFor(relationProperty, false, next)] : edges
+    applyLayout(next, links)
   }
-  // Lay the canvas out once the added nodes and their relation edges exist,
-  // so a bulk add never leaves the nodes stacked at one point.
-  useEffect(() => {
-    if (!arrangeAfterAdd.current) return
-    arrangeAfterAdd.current = false
-    const positions = layoutWorkflowNodes(nodes, allEdges, 220 + settings.visiblePropertyIds.length * 28)
-    setNodes((current) => current.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })))
-    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
-  }, [allEdges, nodes, reactFlowInstance, settings.visiblePropertyIds.length])
 
   const handleDragStart = (event: DragEvent, record: DatabaseRecord) => {
     event.dataTransfer.setData('application/photon-workflow-record', record.id)
@@ -801,7 +843,9 @@ export function WorkflowView({
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<WorkflowRecordNode>[]) => {
-      hasLocalCanvasChanges.current = true
+      if (changes.some((change) => change.type !== 'select' && change.type !== 'dimensions')) {
+        hasLocalCanvasChanges.current = true
+      }
       localNodeDragActive.current = changes.some(
         (change) =>
           change.type === 'position' &&
@@ -860,12 +904,7 @@ export function WorkflowView({
       setEdges((current) => addEdge({ ...connection, type: 'smoothstep', style: { stroke: 'var(--accent)' } }, current))
     }
   }
-  const arrange = () => {
-    const positions = layoutWorkflowNodes(nodes, allEdges, 220 + settings.visiblePropertyIds.length * 28)
-    hasLocalCanvasChanges.current = true
-    setNodes((current) => current.map((node) => ({ ...node, position: positions.get(node.id)! })))
-    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
-  }
+  const arrange = () => applyLayout(nodes, allEdges)
   const createNode = () => {
     if (!onCreateRecord || !newTitle.trim()) return
     const parent = nodes.find((node) => node.id === parentNodeId)
@@ -1124,7 +1163,7 @@ export function WorkflowView({
               data-saved-signature={savedCountSignature}
               data-testid="workflow-persistence-status"
             >
-              {saveStatus === 'saving' || savedSignature !== canvasSignature
+              {shared ? t('shared.badge') : saveStatus === 'saving' || savedSignature !== canvasSignature
                 ? t('workflow.saving')
                 : t('common.saved')}
             </span>
@@ -1142,6 +1181,7 @@ export function WorkflowView({
                     : 'bg-surface-hover text-muted hover:text-foreground'
                 }`}
                 onClick={() => {
+                  hasLocalCanvasChanges.current = true
                   setSelectedTemplateId(template.id)
                   if (template.id === 'tree' && !relationProperty) {
                     const parent = relationProperties.find((property) => property.typ === 'Parent')

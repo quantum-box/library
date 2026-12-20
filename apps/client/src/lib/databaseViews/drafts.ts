@@ -1,39 +1,24 @@
+import { appKitConfig, namespacedKey } from '../../app/kitConfig'
+import { normalizeDatabaseView } from './databaseViews'
 import type { DatabaseViewDefinition } from './types'
 
-const DRAFT_PREFIX = 'photon-database-view-draft'
-const OWNER_KEY = 'photon-database-view-draft-owner'
-
-interface StoredDraft {
-  ownerId: string
-  view: DatabaseViewDefinition
-}
-
 function getStorageKey(view: Pick<DatabaseViewDefinition, 'databaseId' | 'id'>) {
-  return `${DRAFT_PREFIX}:${view.databaseId}:${view.id}`
+  return namespacedKey(appKitConfig.storage.databaseViewDraftKeyPrefix, `${view.databaseId}:${view.id}`)
 }
 
-function getDraftOwnerId() {
-  if (typeof window === 'undefined') return 'server'
-  const existing = window.sessionStorage?.getItem(OWNER_KEY)
-  if (existing) return existing
-
-  const ownerId =
-    globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  window.sessionStorage?.setItem(OWNER_KEY, ownerId)
-  return ownerId
-}
-
-export function loadDatabaseViewDraft(
-  view: Pick<DatabaseViewDefinition, 'databaseId' | 'id'>
-): DatabaseViewDefinition | null {
+// Drafts belong to this tab. Store only the editable settings so that a rename
+// (also on another device) cannot be undone by saving an older draft.
+export function loadDatabaseViewDraft(view: DatabaseViewDefinition): DatabaseViewDefinition | null {
   if (typeof window === 'undefined') return null
-
   try {
-    const stored = window.localStorage.getItem(getStorageKey(view))
+    const stored = window.sessionStorage.getItem(getStorageKey(view))
     if (!stored) return null
-    const parsed = JSON.parse(stored) as Partial<StoredDraft>
-    if (parsed.ownerId !== getDraftOwnerId()) return null
-    return parsed.view ?? null
+    const { filters, sorting, visibleProperties, board, timeline, shared } = JSON.parse(stored)
+    // A stale tab must keep its original revision for the conditional write.
+    if (view.shared && !Number.isSafeInteger(shared?.revision)) return null
+    if (!filters || !Array.isArray(visibleProperties)) return null
+    return normalizeDatabaseView({ ...view, filters, sorting, visibleProperties, board, timeline,
+      shared: view.shared ? shared : undefined })
   } catch {
     return null
   }
@@ -42,8 +27,9 @@ export function loadDatabaseViewDraft(
 export function saveDatabaseViewDraft(view: DatabaseViewDefinition) {
   if (typeof window === 'undefined') return
   try {
-    const draft: StoredDraft = { ownerId: getDraftOwnerId(), view }
-    window.localStorage.setItem(getStorageKey(view), JSON.stringify(draft))
+    const { filters, sorting, visibleProperties, board, timeline } = view
+    const draft = { filters, sorting, visibleProperties, board, timeline, shared: view.shared }
+    window.sessionStorage.setItem(getStorageKey(view), JSON.stringify(draft))
   } catch {
     // Editing the view remains available in memory in a private window.
   }
@@ -52,7 +38,7 @@ export function saveDatabaseViewDraft(view: DatabaseViewDefinition) {
 export function clearDatabaseViewDraft(view: Pick<DatabaseViewDefinition, 'databaseId' | 'id'>) {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.removeItem(getStorageKey(view))
+    window.sessionStorage.removeItem(getStorageKey(view))
   } catch {
     // Storage may be unavailable in a private window.
   }

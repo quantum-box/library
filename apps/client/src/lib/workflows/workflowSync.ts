@@ -1,4 +1,5 @@
 import { normalizeWorkflowSettings, normalizeWorkflowTemplateId, type WorkflowSettings } from './workflowGraph'
+import { appKitConfig } from '../../app/kitConfig'
 import { setIfChanged } from '../yjs/setIfChanged'
 import { ydoc, workflowCanvasesMap } from '../yjs/yjsProvider'
 import type { PersistedWorkflowCanvasNode, WorkflowCanvas, WorkflowCanvasTemplateId } from './workflowDb'
@@ -20,7 +21,7 @@ function getBroadcastChannel() {
     return null
   }
 
-  broadcastChannel ??= new BroadcastChannel('photon-workflow-canvases')
+  broadcastChannel ??= new BroadcastChannel(`photon-workflow-canvases:${appKitConfig.sync.persistenceKey}`)
   return broadcastChannel
 }
 
