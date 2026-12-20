@@ -6,7 +6,12 @@ import type { LocaleMessages } from '../translate'
  */
 export const ru: LocaleMessages = {
   "scenario.staffing": "Численность команды по месяцам",
-  "scenario.walkthrough": "Выберите «{plan}» и включите «{condition}». Какой план позволит собрать команду вовремя и уложиться в бюджет?",
+  "scenario.timeline": "Шкала времени и варианты",
+  "scenario.origin": "Точка ветвления",
+  "scenario.branches": "Планы от этой даты",
+  "scenario.budgetSet": "Утверждены бюджет и цель найма",
+  "scenario.aprilSet": "Добавлено условие на апрель",
+  "scenario.walkthrough": "Выберите «{plan}» и перейдите к следующей дате. Какие планы по-прежнему подходят с учётом условия «{condition}»?",
   "scenario.startInRepo": "Чтобы проверить свои расчёты, откройте «{tab}» в репозитории с правами на редактирование и выберите «{action}».",
   "scenario.example": "Пример найма · Попробуйте без сохранения",
   "scenario.question": "Когда нанять {count} человек при бюджете {budget}?",

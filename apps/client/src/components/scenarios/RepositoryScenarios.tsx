@@ -14,6 +14,7 @@ import { HiringExample } from './HiringExample'
 import { PlanEditor } from './PlanEditor'
 import { PolicyEditor } from './PolicyEditor'
 import { Revision } from './Revision'
+import { RevisionTimeline } from './RevisionTimeline'
 import { errorMessage, fetchRevision, type RevisionData } from './requests'
 import { Field, Status, Verdict, Warning, card, input, link, muted, primary, quiet } from './shared'
 import { hiringPlans, type HiringChoice, type Template } from './model'
@@ -47,6 +48,7 @@ export function RepositoryScenarios({
   const api = useMemo(() => scenarioApi(target), [target])
   const [history, setHistory] = useState<ScenarioHistory>()
   const [data, setData] = useState<RevisionData>()
+  const [timelineChoice, setTimelineChoice] = useState<{ id: string; origin: string }>()
   const [mode, setMode] = useState<Mode>({ type: 'view' })
   const [choice, setChoice] = useState<HiringChoice>({ plan: hiringPlans[0], early: false })
   const [error, setError] = useState('')
@@ -62,6 +64,13 @@ export function RepositoryScenarios({
   const panel = useRef<HTMLDivElement>(null)
   const id = revision ?? history?.items[0]?.id
   const current = data?.item.summary.id === id ? data : undefined
+  // Keep the focused date/plan mounted during navigation inside this graph.
+  // Details and actions only become available once the new revision is loaded.
+  const node = timelineChoice?.id === id ? timelineChoice : undefined
+  const timeline = current ?? (node ? data : undefined)
+  // An approved plan can be inspected as a branch or chosen as the next origin.
+  const asBranch = node && timeline?.parent?.summary.id === node.origin
+  const source = timeline?.item.summary.version && !asBranch ? timeline.item : timeline?.parent
 
   const load = useCallback(
     async (before?: number) => {
@@ -129,7 +138,8 @@ export function RepositoryScenarios({
     return () => controller.abort()
   }, [api, id, t, authorized])
 
-  const open = (key: string) => {
+  const open = (key: string, origin?: string) => {
+    setTimelineChoice(origin ? { id: key, origin } : undefined)
     setMode({ type: 'view' })
     setError('')
     setLookup('')
@@ -142,6 +152,7 @@ export function RepositoryScenarios({
     setLookup('')
     panel.current?.scrollTo(0, 0)
   }
+  const branch = (base: Scenario, start?: Scenario) => edit({ type: 'plan', base, start })
   const cancel = () =>
     edit({ type: mode.type === 'policy' && mode.choice && history?.items.length ? 'choose' : 'view' })
   const reload = () => {
@@ -291,6 +302,22 @@ export function RepositoryScenarios({
         )}
         <div className="min-w-0 flex-1 px-4 py-5 sm:p-6 lg:overflow-auto" ref={panel}>
           <div className="mx-auto max-w-4xl space-y-5 pb-12">
+            {mode.type === 'view' && timeline && source && (
+              <RevisionTimeline
+                data={timeline}
+                source={source}
+                history={items}
+                filtered={!!dataId}
+                select={open}
+                tryPlan={
+                  current
+                    ? () => branch(source, current.item.summary.kind === 'plan' ? current.item : undefined)
+                    : undefined
+                }
+                loadMore={history?.next ? () => void load(history.next!) : undefined}
+                loading={loading}
+              />
+            )}
             {mode.type === 'policy' ? (
               <PolicyEditor
                 template={mode.template}
@@ -381,7 +408,8 @@ export function RepositoryScenarios({
                   databaseId={`${organization}/${repository}`}
                   onReviewed={update}
                   select={open}
-                  branch={(base, start) => edit({ type: 'plan', base, start })}
+                  branch={branch}
+                  source={source}
                   amend={() =>
                     edit({
                       type: 'policy',

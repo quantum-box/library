@@ -25,7 +25,7 @@ export function PlanEditor({
   submit: (proposal: Proposal) => Promise<void>
   cancel: () => void
 }) {
-  const { t, locale, formatCount } = useI18n()
+  const { t, locale, formatCount, formatDate } = useI18n()
   const { policy, records, result: original } = base.snapshot
   const version = base.summary.version!
   const model = base.summary.model
@@ -80,6 +80,12 @@ export function PlanEditor({
         <h2 className="font-semibold">{policy.name}</h2>
         <span className={muted}>
           {t('scenario.base')} · v{formatCount(version)}
+          {!showOptions && (
+            <time dateTime={base.summary.effectiveOn}>
+              {' · '}
+              {formatDate(base.summary.effectiveOn, { dateStyle: 'medium', timeZone: 'UTC' })}
+            </time>
+          )}
         </span>
         <button className={`${quiet} ml-auto`} onClick={cancel}>
           {t('common.cancel')}
@@ -92,6 +98,14 @@ export function PlanEditor({
       <p className={muted}>{t('scenario.tryStep', { action: t('scenario.propose') })}</p>
       {showOptions && (
         <HiringOptions
+          origin={base.summary.id}
+          points={[
+            {
+              id: base.summary.id,
+              date: base.summary.effectiveOn,
+              caption: `${t('scenario.base')} · v${formatCount(version)}`,
+            },
+          ]}
           active={active}
           select={(index) => edit(hiringPlans[index].values)}
           options={results?.map(

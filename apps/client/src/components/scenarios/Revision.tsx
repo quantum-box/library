@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, GitBranch, Link2, X } from 'lucide-react'
+import { Check, Link2, X } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { shareableUrl } from '../../lib/shareUrl'
 import type { Scenario, ScenarioApi, Summary } from '../../lib/scenariosApi'
@@ -74,6 +74,7 @@ export function Revision({
   select,
   onReviewed,
   branch,
+  source,
   amend,
 }: {
   api: ScenarioApi
@@ -83,6 +84,7 @@ export function Revision({
   select: (id: string) => void
   onReviewed: (result: Scenario) => void
   branch: (base: Scenario, start?: Scenario) => void
+  source?: Scenario
   amend: () => void
 }) {
   const { t, formatDate, formatCount } = useI18n()
@@ -136,7 +138,6 @@ export function Revision({
       })
     return () => controller.abort()
   }, [api, compareId, parent, summary.model, t])
-  const working = summary.version ? item : parent
   const collection = summary.kind === 'records'
   const date = (value: string) => formatDate(value, { dateStyle: 'medium', timeStyle: 'short' })
   const copy = async () => {
@@ -183,16 +184,7 @@ export function Revision({
           <p className="whitespace-pre-wrap border-l-2 border-border pl-3 text-sm">{summary.reviewNote}</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {working && !collection && (
-            <button
-              className={primary}
-              onClick={() => branch(working, summary.kind === 'plan' ? item : undefined)}
-            >
-              <GitBranch className="size-3.5" />
-              {t('scenario.branch')}
-            </button>
-          )}
-          {working && !collection && head?.version && head.id !== working.summary.id && (
+          {source && !collection && head?.version && head.id !== source.summary.id && (
             <button className={quiet} disabled={retrying} onClick={() => void retry()}>
               {t('scenario.retryLatest')} · v{formatCount(head.version)}
             </button>

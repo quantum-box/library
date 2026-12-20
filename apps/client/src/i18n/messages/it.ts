@@ -3,7 +3,12 @@ import type { LocaleMessages } from '../translate'
 /** Italian catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const it: LocaleMessages = {
   "scenario.staffing": "Personale per mese",
-  "scenario.walkthrough": "Scegli «{plan}» e attiva «{condition}». Quale piano permette di avere il personale in tempo senza superare il budget?",
+  "scenario.timeline": "Cronologia e diramazioni",
+  "scenario.origin": "Punto di partenza",
+  "scenario.branches": "Piani da questa data",
+  "scenario.budgetSet": "Budget e obiettivo definiti",
+  "scenario.aprilSet": "Nuovo requisito per aprile",
+  "scenario.walkthrough": "Scegli «{plan}» e passa alla data successiva. Quali piani rispettano anche il requisito «{condition}»?",
   "scenario.startInRepo": "Per provare con i tuoi dati, apri «{tab}» in un repository che puoi modificare e scegli «{action}».",
   "scenario.example": "Esempio di assunzioni · Prova senza salvare",
   "scenario.question": "Quando possiamo assumere {count} persone con un budget di {budget}?",

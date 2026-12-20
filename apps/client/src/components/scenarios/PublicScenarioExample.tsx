@@ -17,17 +17,17 @@ export function PublicScenarioExample() {
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-muted/20 text-foreground">
       <header className="border-b border-border bg-background">
-        <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3 sm:px-8">
+        <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3 sm:gap-3 sm:px-8">
           <Link to="/home" aria-label={t('home.title')}>
             <img src={logo} alt="" className="h-5 w-auto dark:hidden" />
             <img src={darkLogo} alt="" className="hidden h-5 w-auto dark:block" />
           </Link>
-          <h1 className="flex min-w-0 items-center gap-1.5 border-l border-border pl-3 text-sm font-semibold">
+          <h1 className="flex min-w-0 items-center gap-1.5 border-l border-border pl-2 text-sm font-semibold sm:pl-3">
             <GitBranch className="hidden size-4 text-blue-600 sm:block" aria-hidden />
             {t('scenario.title')}
           </h1>
-          <button type="button" className={`${quiet} ml-auto`} onClick={() => setChoice(initial)}>
-            <RotateCcw className="size-3.5" aria-hidden />
+          <button type="button" className={`${quiet} ml-auto shrink-0`} onClick={() => setChoice(initial)}>
+            <RotateCcw className="hidden size-3.5 min-[360px]:block" aria-hidden />
             {t('common.reset')}
           </button>
         </div>

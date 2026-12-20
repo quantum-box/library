@@ -6,7 +6,12 @@ import type { LocaleMessages } from '../translate'
  */
 export const ja: LocaleMessages = {
   "scenario.staffing": "月ごとの在籍人数",
-  "scenario.walkthrough": "「{plan}」を選んでから「{condition}」を追加してみてください。どの案なら、予算内で必要な時期に人がそろいますか？",
+  "scenario.timeline": "時間軸と分岐",
+  "scenario.origin": "分岐の起点",
+  "scenario.branches": "この時点からの案",
+  "scenario.budgetSet": "予算と採用人数を決定",
+  "scenario.aprilSet": "4月の配属条件を追加",
+  "scenario.walkthrough": "「{plan}」を選んで、時間軸を先に進めてみましょう。「{condition}」が加わると、どの案が条件を満たすでしょうか。",
   "scenario.startInRepo": "自分の条件で試すには、編集できるリポジトリで「{tab}」を開き、「{action}」を選びます。",
   "scenario.example": "採用計画の例 · 保存せずに試す",
   "scenario.question": "予算{budget}で{count}人を採用するには？",

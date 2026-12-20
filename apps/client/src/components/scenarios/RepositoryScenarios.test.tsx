@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { t } from '../../i18n'
@@ -91,16 +91,18 @@ const newer = example({
 })
 const select = vi.fn()
 
-function mount(item = example(), head: Scenario | undefined = parent) {
-  const rows = [item, parent, newer]
+function mount(item = example(), head: Scenario | undefined = parent, history: Scenario[] = [item, parent]) {
+  const rows = [item, parent, newer, ...history]
   api.list.mockImplementation(async (query: ScenarioQuery) => ({
     items: query.latest
       ? head
         ? [head.summary]
         : []
-      : query.version || query.asOf
-        ? [parent.summary]
-        : [item.summary, parent.summary],
+      : query.version
+        ? rows.filter((row) => row.summary.version === query.version).map((row) => row.summary)
+        : query.asOf
+          ? [parent.summary]
+          : history.map((row) => row.summary),
     next: null,
   }))
   api.get.mockImplementation(async (id: string) => rows.find((row) => row.summary.id === id))
@@ -127,6 +129,93 @@ describe('repository scenario review', () => {
     api.review.mockResolvedValue(example({ reviewedAt: '2026-12-13T02:00:00Z' }))
     click('Reject')
     await waitFor(() => expect(api.review).toHaveBeenCalledWith('draft', false, 'Over budget'))
+  })
+
+  it('branches from the model and approved base, even when two versions share a date', async () => {
+    const draft = example()
+    const other = example({ id: 'other', model: 'travel', title: 'Other model' })
+    const later = example({ id: 'later', base: 2, title: 'Next generation' })
+    const rejected = example({ id: 'old', title: 'Old option', reviewedAt: '2026-12-15T01:00:00Z' })
+    // Neither the parent nor the latest approved revision is in the loaded page.
+    const view = mount(draft, newer, [draft, other, later, rejected])
+    const track = within(await screen.findByRole('group', { name: t('scenario.origin') }))
+    const plans = within(screen.getByRole('group', { name: t('scenario.branches') }))
+    expect(track.getByRole('button', { name: /v1 · Budget approved/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(track.getByRole('button', { name: /v2 · New plan/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(track.getByRole('button', { name: /v1 ·/ })).toHaveAccessibleName(/Plans from this point 3/)
+    expect(track.getByRole('button', { name: /v2 ·/ })).toHaveAccessibleName(/Plans from this point 1/)
+    expect(plans.getByRole('button', { name: /Draft for April/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(plans.getByRole('button', { name: /Old option/ })).toHaveTextContent(t('scenario.rejected'))
+    expect(plans.queryByText('Other model')).toBeNull()
+    expect(plans.queryByText('Next generation')).toBeNull()
+    fireEvent.click(plans.getByRole('button', { name: /New plan/ }))
+    expect(select).toHaveBeenCalledWith('new')
+    view.rerender(<RepositoryScenarios organization="org" repository="plans" revision="new" select={select} />)
+    await screen.findByRole('heading', { name: 'New plan' })
+    const fromParent = within(screen.getByRole('group', { name: t('scenario.branches') }))
+    expect(fromParent.getByRole('button', { name: /New plan/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(fromParent.getByText('Draft for April')).toBeVisible()
+    click(/v2 · New plan/)
+    const fromNew = within(screen.getByRole('group', { name: t('scenario.branches') }))
+    expect(fromNew.getByText('Next generation')).toBeVisible()
+    expect(fromNew.queryByText('Draft for April')).toBeNull()
+    click(t('scenario.branch'))
+    expect(api.simulate).toHaveBeenCalledWith('hiring', 2, expect.anything(), expect.any(AbortSignal))
+    expect(api.propose).not.toHaveBeenCalled()
+  })
+
+  it('opens the page of the selected plan and pages through sibling plans', async () => {
+    const draft = example()
+    const plans = Array.from({ length: 5 }, (_, i) =>
+      example({ id: `sibling-${i}`, sequenceId: i + 3, title: `Alternative ${i}` }),
+    )
+    mount(draft, parent, [draft, ...plans])
+    const choices = within(await screen.findByRole('group', { name: t('scenario.branches') }))
+    expect(choices.getByText('Draft for April')).toBeVisible()
+    expect(screen.getByRole('button', { name: t('common.next') })).toBeDisabled()
+    click(t('common.previous'))
+    expect(choices.getByText('Alternative 4')).toBeVisible()
+    expect(choices.queryByText('Draft for April')).toBeNull()
+    click(t('common.next'))
+    expect(choices.getByText('Draft for April')).toBeVisible()
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('shows a collection on the timeline without offering a plan', async () => {
+    const collection = example({ kind: 'records', id: 'collection', base: 0, version: 1 })
+    mount(collection, collection, [collection])
+    await screen.findByRole('group', { name: t('scenario.origin') })
+    expect(screen.queryByRole('group', { name: t('scenario.branches') })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('scenario.branch') })).toBeNull()
+  })
+
+  it('only reports plan counts after loading the remaining history and can jump to an older point', async () => {
+    const draft = example()
+    const policies = [3, 4].map((version) =>
+      example({
+        kind: 'policy',
+        id: `policy-${version}`,
+        title: `Budget ${version}`,
+        version,
+        base: version - 1,
+      }),
+    )
+    mount(draft, policies[1])
+    api.list.mockImplementation(async (query: ScenarioQuery) => {
+      if (query.latest) return { items: [policies[1].summary], next: null }
+      if (query.version) return { items: [parent.summary], next: null }
+      if (query.before) return { items: [policies[0].summary, newer.summary, parent.summary], next: null }
+      return { items: [draft.summary], next: 5 }
+    })
+    const track = within(await screen.findByRole('group', { name: t('scenario.origin') }))
+    expect(track.getByRole('button', { name: /v1 ·/ })).not.toHaveAccessibleName(/Plans from this point/)
+    fireEvent.click(screen.getAllByRole('button', { name: t('libraryTable.loadMore') }).at(-1)!)
+    const menu = await screen.findByRole('combobox', { name: t('scenario.origin') })
+    expect(within(menu).getAllByRole('option')).toHaveLength(4)
+    expect(track.getAllByRole('button')).toHaveLength(3)
+    expect(track.getByRole('button', { name: /v1 ·/ })).toHaveAccessibleName(/Plans from this point 2/)
+    fireEvent.change(menu, { target: { value: 'policy-4' } })
+    expect(select).toHaveBeenCalledWith('policy-4')
   })
 
   it('follows references in both directions and shows earlier cell values as inert text', async () => {

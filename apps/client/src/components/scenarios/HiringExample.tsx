@@ -1,4 +1,4 @@
-import { ArrowRight, FlaskConical } from 'lucide-react'
+import { ArrowRight, FlaskConical, GitBranch } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { dateTimeFormatter, numberFormatter } from '../../i18n/format'
 import { hiringPlans, hiringTerms, type HiringChoice } from './model'
@@ -69,11 +69,33 @@ export function HiringExample({
         </h2>
         <p className={muted}>{t('scenario.exampleHelp', { salary: money(salary) })}</p>
       </header>
-      <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
-        <input type="checkbox" checked={early} onChange={(e) => onChange({ plan, early: e.target.checked })} />
-        {t('scenario.early')}
-      </label>
-      <HiringOptions active={active} select={(i) => onChange({ plan: hiringPlans[i], early })} options={options} />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+          <GitBranch className="size-4 text-blue-600 dark:text-blue-400" aria-hidden />
+          {t('scenario.timeline')}
+        </h3>
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-blue-600"
+            checked={early}
+            onChange={(e) => onChange({ plan, early: e.target.checked })}
+          />
+          {t('scenario.early')}
+        </label>
+      </div>
+      <HiringOptions
+        points={[
+          { id: 'budget', date: '2026-02-01', caption: t('scenario.budgetSet') },
+          { id: 'april', date: '2026-03-01', caption: t('scenario.aprilSet') },
+        ]}
+        showYear={false}
+        origin={early ? 'april' : 'budget'}
+        choosePoint={(id) => onChange({ plan, early: id === 'april' })}
+        active={active}
+        select={(i) => onChange({ plan: hiringPlans[i], early })}
+        options={options}
+      />
       <figure className="space-y-2">
         <figcaption className={muted}>{t('scenario.staffing')}</figcaption>
         <ol className="grid grid-cols-12 gap-1 text-center text-[10px] tabular-nums sm:gap-2 sm:text-xs">

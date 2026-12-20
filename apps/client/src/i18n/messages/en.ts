@@ -14,7 +14,12 @@
  */
 export const en = {
   "scenario.staffing": "Staff per month",
-  "scenario.walkthrough": "Choose “{plan}”, then switch on “{condition}”. Which plan gets people in place on time and stays within budget?",
+  "scenario.timeline": "Timeline and branches",
+  "scenario.origin": "Branch point",
+  "scenario.branches": "Plans from this point",
+  "scenario.budgetSet": "Budget and hiring target set",
+  "scenario.aprilSet": "April staffing requirement added",
+  "scenario.walkthrough": "Select “{plan}”, then move to the later date. Which plans still work when “{condition}” takes effect?",
   "scenario.startInRepo": "To try your own numbers, open “{tab}” in a repository you can edit and choose “{action}”.",
   "scenario.example": "Sample hiring plans · Try without saving",
   "scenario.question": "When can we hire {count} people on a {budget} budget?",

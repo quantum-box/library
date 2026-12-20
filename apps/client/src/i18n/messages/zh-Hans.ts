@@ -3,7 +3,12 @@ import type { LocaleMessages } from '../translate'
 /** Simplified Chinese catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const zhHans: LocaleMessages = {
   "scenario.staffing": "每月在职人数",
-  "scenario.walkthrough": "先选择“{plan}”，再勾选“{condition}”。哪个方案既能按时配齐人员，又不超出预算？",
+  "scenario.timeline": "时间轴与分支",
+  "scenario.origin": "分支起点",
+  "scenario.branches": "从此时点出发的方案",
+  "scenario.budgetSet": "确定预算和招聘人数",
+  "scenario.aprilSet": "增加四月到岗要求",
+  "scenario.walkthrough": "选择“{plan}”，再切换到后一个日期。加上“{condition}”后，哪些方案仍满足条件？",
   "scenario.startInRepo": "要按自己的条件试算，请在有编辑权限的仓库中打开“{tab}”，选择“{action}”。",
   "scenario.example": "招聘计划示例 · 试算不会保存",
   "scenario.question": "如何在 {budget} 的预算内招聘 {count} 人？",

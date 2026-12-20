@@ -3,7 +3,12 @@ import type { LocaleMessages } from '../translate'
 /** Korean catalog. Keys and `{placeholders}` mirror `en.ts`. */
 export const ko: LocaleMessages = {
   "scenario.staffing": "월별 재직 인원",
-  "scenario.walkthrough": "‘{plan}’을 선택한 후 ‘{condition}’을 켜 보세요. 예산 내에서 필요한 시기에 인원을 확보할 수 있는 안은 무엇인가요?",
+  "scenario.timeline": "시간축과 분기",
+  "scenario.origin": "분기 기준 시점",
+  "scenario.branches": "이 시점에서 나뉜 계획",
+  "scenario.budgetSet": "예산과 채용 인원 확정",
+  "scenario.aprilSet": "4월 배치 조건 추가",
+  "scenario.walkthrough": "‘{plan}’을 선택하고 다음 날짜로 이동해 보세요. ‘{condition}’ 조건이 추가되어도 어떤 계획이 조건을 충족하나요?",
   "scenario.startInRepo": "직접 조건을 설정하려면 편집 권한이 있는 저장소에서 ‘{tab}’를 열고 ‘{action}’을 선택하세요.",
   "scenario.example": "채용 계획 예시 · 저장 없이 체험",
   "scenario.question": "예산 {budget}으로 {count}명을 언제 채용할 수 있을까요?",
