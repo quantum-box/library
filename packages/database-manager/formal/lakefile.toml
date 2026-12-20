@@ -1,0 +1,9 @@
+name = "library-domain"
+defaultTargets = ["LibraryDomain"]
+
+[leanOptions]
+autoImplicit = false
+warningAsError = true
+
+[[lean_lib]]
+name = "LibraryDomain"

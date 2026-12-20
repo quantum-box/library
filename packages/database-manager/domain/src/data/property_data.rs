@@ -8,6 +8,47 @@ pub struct PropertyData {
     envelope: Option<PropertyValue>,
 }
 
+impl rules::RecordField for PropertyData {
+    fn key(&self) -> &[u8] {
+        self.property_id.as_str().as_bytes()
+    }
+}
+
+impl rules::Replacement for PropertyData {
+    type Error = errors::Error;
+
+    fn missing(&self) -> Self::Error {
+        errors::Error::invalid(format!(
+            "PropertyData with property_id {} does not exist",
+            self.property_id
+        ))
+    }
+
+    fn check_replacement(&self, next: &Self) -> errors::Result<()> {
+        if let Some(value) = self.envelope() {
+            value.ensure_writable()?;
+            if let Some(replacement) = next.envelope()
+                && value.type_ref() != replacement.type_ref()
+            {
+                return Err(errors::Error::conflict(
+                    "Property definition changed during record mutation",
+                ));
+            }
+            if matches!(self.value(), Some(PropertyDataValue::Id(_)))
+                && self.value() != next.value()
+            {
+                return Err(errors::Error::business_logic(
+                    "Id property is immutable",
+                ));
+            }
+        }
+        if let Some(value) = next.envelope() {
+            value.ensure_writable()?;
+        }
+        Ok(())
+    }
+}
+
 // Keep the public record shape independent of the internal storage envelope.
 impl Serialize for PropertyData {
     fn serialize<S: serde::Serializer>(

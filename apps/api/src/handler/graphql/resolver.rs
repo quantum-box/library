@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use super::input::{GetMarkdownPreviewsInput, ListGitHubDirectoryInput};
+use super::input::{
+    DataListFilterInput, GetMarkdownPreviewsInput, ListGitHubDirectoryInput,
+};
 use super::model::*;
 use crate::app::LibraryApp;
 use crate::sdk_auth::SdkAuthApp;
@@ -18,6 +20,49 @@ use inbound_sync::providers::linear::LinearClient;
 use tachyon_sdk::auth::ExecutorAction;
 use tachyon_sdk::auth::MultiTenancyAction;
 use value_object::{self, TenantId};
+
+async fn resolve_data_list(
+    ctx: &Context<'_>,
+    org_username: String,
+    repo_username: String,
+    page_size: Option<u32>,
+    page: Option<u32>,
+    filters: Option<Vec<DataListFilterInput>>,
+) -> Result<DataList> {
+    let input = usecase::ViewDataListInputData {
+        executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+        multi_tenancy: ctx.data::<tachyon_sdk::auth::MultiTenancy>()?,
+        org_username,
+        repo_username,
+        page_size,
+        page,
+    };
+    let app = ctx.data::<Arc<LibraryApp>>()?;
+    let filters = filters.unwrap_or_default();
+    let (items, paginator) = if filters.is_empty() {
+        app.view_data_list
+            .execute(&input)
+            .await
+            .map(|(rows, _, paginator)| (rows, paginator))
+    } else {
+        let filters = filters
+            .into_iter()
+            .map(|filter| usecase::data_search::ListOptionFilter {
+                property_id: filter.property_id,
+                value: filter.value,
+            })
+            .collect::<Vec<_>>();
+        app.data_search.list_filtered_rows(&input, &filters).await
+    }
+    .map_err(|e| {
+        super::log_graphql_operation_error("library_query", &e);
+        e.extend()
+    })?;
+    Ok(DataList {
+        items: items.into_iter().map(Into::into).collect(),
+        paginator: paginator.into(),
+    })
+}
 
 #[derive(Default)]
 pub struct LibraryQuery;
@@ -456,7 +501,10 @@ impl LibraryQuery {
         Ok(output.0.into())
     }
 
-    #[tracing::instrument(name = "library_data_list", skip(self, ctx))]
+    #[tracing::instrument(
+        name = "library_data_list",
+        skip(self, ctx, filters)
+    )]
     async fn data_list(
         &self,
         ctx: &Context<'_>,
@@ -464,30 +512,17 @@ impl LibraryQuery {
         repo_username: String,
         page_size: Option<u32>,
         page: Option<u32>,
+        filters: Option<Vec<DataListFilterInput>>,
     ) -> Result<DataList> {
-        let executor = ctx.data::<tachyon_sdk::auth::Executor>()?;
-        let multi_tenancy =
-            ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
-        let ctx = ctx.data::<Arc<LibraryApp>>()?;
-        let output = ctx
-            .view_data_list
-            .execute(&crate::usecase::ViewDataListInputData {
-                executor,
-                multi_tenancy,
-                org_username,
-                repo_username,
-                page_size,
-                page,
-            })
-            .await
-            .map_err(|e| {
-                super::log_graphql_operation_error("library_query", &e);
-                e.extend()
-            })?;
-        Ok(DataList {
-            items: output.0.into_iter().map(|d| d.into()).collect(),
-            paginator: output.2.into(),
-        })
+        resolve_data_list(
+            ctx,
+            org_username,
+            repo_username,
+            page_size,
+            page,
+            filters,
+        )
+        .await
     }
 
     #[tracing::instrument(name = "library_properties", skip(self, ctx))]
@@ -1276,32 +1311,17 @@ impl Repo {
         ctx: &Context<'_>,
         page_size: Option<u32>,
         page: Option<u32>,
+        filters: Option<Vec<DataListFilterInput>>,
     ) -> Result<DataList> {
-        let org_username = self.org_username.clone();
-        let repo_username = self.username.clone();
-        let executor = ctx.data::<tachyon_sdk::auth::Executor>()?;
-        let multi_tenancy =
-            ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
-        let ctx = ctx.data::<Arc<LibraryApp>>()?;
-        let output = ctx
-            .view_data_list
-            .execute(&crate::usecase::ViewDataListInputData {
-                executor,
-                multi_tenancy,
-                org_username,
-                repo_username,
-                page_size,
-                page,
-            })
-            .await
-            .map_err(|e| {
-                super::log_graphql_operation_error("library_query", &e);
-                e.extend()
-            })?;
-        Ok(DataList {
-            items: output.0.into_iter().map(|d| d.into()).collect(),
-            paginator: output.2.into(),
-        })
+        resolve_data_list(
+            ctx,
+            self.org_username.clone(),
+            self.username.clone(),
+            page_size,
+            page,
+            filters,
+        )
+        .await
     }
 
     /// The repository's top-level records or one page's immediate children.

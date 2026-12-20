@@ -223,9 +223,7 @@ fn first_free_slot(
             *used = true;
         }
     }
-    occupied
-        .iter()
-        .position(|used| !used)
+    rules::first_free(&occupied)
         .map(|slot| slot as u32)
         .ok_or_else(|| {
             errors::Error::business_logic(format!(

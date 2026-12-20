@@ -35,6 +35,11 @@ impl DataCollection {
         Self { value }
     }
 
+    /// Move a snapshot into its reader without cloning record bodies.
+    pub fn into_vec(self) -> Vec<Data> {
+        self.value
+    }
+
     pub fn delete_property_data(&self, property_id: &PropertyId) -> Self {
         let value = self
             .value
@@ -45,12 +50,46 @@ impl DataCollection {
     }
 }
 
+/// A record title is stored in a character column. Count Unicode scalar
+/// values so the existing 191-character limit applies to every language.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct RecordName(String);
+
+impl RecordName {
+    pub const MAX_CHARS: usize = 191;
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::str::FromStr for RecordName {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        anyhow::ensure!(!value.trim().is_empty(), "record name is empty");
+        anyhow::ensure!(
+            value.chars().nth(Self::MAX_CHARS).is_none(),
+            "record name must be at most {} characters",
+            Self::MAX_CHARS
+        );
+        Ok(Self(value.to_owned()))
+    }
+}
+
+impl std::fmt::Display for RecordName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Getters, Debug, Clone, Serialize)]
 pub struct Data {
     id: DataId,
     tenant_id: TenantId,
     database_id: DatabaseId,
-    name: Text,
+    name: RecordName,
     record_version: RecordVersion,
     property_data: Vec<PropertyData>,
     created_at: DateTime<Utc>,
@@ -122,31 +161,20 @@ impl Data {
         mut self,
         value: PropertyData,
     ) -> Self {
-        self.set_value(value);
+        rules::put(&mut self.property_data, value);
         self
     }
 
-    /// Keep the order of restored fields, appending only when a validated
-    /// change or a computed projection adds a previously absent field.
-    fn set_value(&mut self, value: PropertyData) {
-        if let Some(current) = self
-            .property_data
-            .iter_mut()
-            .find(|pd| pd.property_id() == value.property_id())
-        {
-            *current = value;
-        } else {
-            self.property_data.push(value);
-        }
+    fn position(&self, id: &PropertyId) -> Option<usize> {
+        rules::position(&self.property_data, id.as_str().as_bytes())
     }
 
     pub fn get_property_data(
         &self,
         property_id: &PropertyId,
     ) -> Option<&PropertyData> {
-        self.property_data
-            .iter()
-            .find(|pd| pd.property_id() == property_id)
+        self.position(property_id)
+            .map(|index| &self.property_data[index])
     }
 
     pub fn add_property_data(
@@ -156,11 +184,7 @@ impl Data {
         if let Some(envelope) = property_data.envelope() {
             envelope.ensure_writable()?;
         }
-        if self
-            .property_data
-            .iter()
-            .any(|pd| pd.property_id() == property_data.property_id())
-        {
+        if self.position(property_data.property_id()).is_some() {
             anyhow::bail!(
                 "PropertyData with property_id {} already exists",
                 property_data.property_id()
@@ -185,7 +209,7 @@ impl Data {
         self.record_version = record_version;
     }
 
-    pub fn update_name(&mut self, name: &Text) {
+    pub fn update_name(&mut self, name: &RecordName) {
         self.name = name.clone();
         self.updated_at = Utc::now();
     }
@@ -200,60 +224,16 @@ impl Data {
             return Ok(());
         }
         ensure_unique_properties(&data)?;
-        let positions = data
-            .iter()
-            .map(|value| self.replacement_position(value))
-            .collect::<errors::Result<Vec<_>>>()?;
-        for (index, value) in positions.into_iter().zip(data) {
-            self.property_data[index] = value;
-        }
+        rules::replace_many(&mut self.property_data, data)?;
         self.updated_at = Utc::now();
         Ok(())
-    }
-
-    fn replacement_position(
-        &self,
-        next: &PropertyData,
-    ) -> errors::Result<usize> {
-        let id = next.property_id();
-        let index = self
-            .property_data
-            .iter()
-            .position(|pd| pd.property_id() == id)
-            .ok_or_else(|| {
-                errors::Error::invalid(format!(
-                    "PropertyData with property_id {id} does not exist"
-                ))
-            })?;
-        let current = &self.property_data[index];
-        if let Some(value) = current.envelope() {
-            value.ensure_writable()?;
-            if let Some(replacement) = next.envelope()
-                && value.type_ref() != replacement.type_ref()
-            {
-                return Err(errors::Error::conflict(
-                    "Property definition changed during record mutation",
-                ));
-            }
-            if matches!(current.value(), Some(PropertyDataValue::Id(_)))
-                && current.value() != next.value()
-            {
-                return Err(errors::Error::business_logic(
-                    "Id property is immutable",
-                ));
-            }
-        }
-        if let Some(value) = next.envelope() {
-            value.ensure_writable()?;
-        }
-        Ok(index)
     }
 
     pub fn update_property_data(
         &mut self,
         data: &PropertyData,
     ) -> errors::Result<()> {
-        let index = self.replacement_position(data)?;
+        let index = rules::replacement_position(&self.property_data, data)?;
         self.property_data[index] = data.clone();
         self.updated_at = Utc::now();
         Ok(())
@@ -422,6 +402,79 @@ mod tests {
                 .string_value(),
             "keep"
         );
+    }
+
+    #[test]
+    fn record_names_use_character_limits_for_writes_and_reads() {
+        let tenant = TenantId::default();
+        let database =
+            Database::new(&DatabaseId::default(), &tenant, "records");
+        let id = DataId::default();
+        let title = "議".repeat(191);
+        let created =
+            CreateRecordCommand::plan(&database, &id, &title, &[], vec![])
+                .unwrap()
+                .into_record();
+        assert_eq!(created.name().as_str(), title);
+        assert_eq!(serde_json::to_value(&created).unwrap()["name"], title);
+        // Other text fields retain their existing byte limits.
+        assert!(title.parse::<value_object::Text>().is_err());
+        let renamed = format!("{}📝", "あ".repeat(190));
+        let command =
+            PatchRecordCommand::plan(created, &renamed, &[], vec![], None)
+                .unwrap();
+        let stored = command.record();
+        let restored = Data::restore(
+            &id,
+            &tenant,
+            database.id(),
+            stored.name().as_str(),
+            *stored.record_version(),
+            vec![],
+            *stored.created_at(),
+            *stored.updated_at(),
+        )
+        .unwrap();
+        assert_eq!(restored.name().as_str(), renamed);
+        let patch =
+            RecordPatch::new(Some(renamed.parse().unwrap()), vec![]);
+        assert_eq!(patch.name().as_ref().unwrap(), restored.name());
+        for invalid in [" ".to_owned(), "a".repeat(192), "議".repeat(192)]
+        {
+            assert!(
+                CreateRecordCommand::plan(
+                    &database,
+                    &id,
+                    &invalid,
+                    &[],
+                    vec![]
+                )
+                .is_err()
+            );
+            assert!(
+                PatchRecordCommand::plan(
+                    restored.clone(),
+                    &invalid,
+                    &[],
+                    vec![],
+                    None
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn consuming_a_collection_reuses_the_record_buffer() {
+        let rows = vec![data(
+            &TenantId::default(),
+            &DatabaseId::default(),
+            vec![],
+        )];
+        let buffer = rows.as_ptr();
+        let snapshot = DataCollection::new(rows).into_vec();
+        assert_eq!(snapshot.as_ptr(), buffer);
+        assert_eq!(snapshot.len(), 1);
     }
 
     #[test]

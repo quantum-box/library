@@ -28,7 +28,7 @@ impl RecordVersion {
     }
 
     pub fn checked_increment(self) -> errors::Result<Self> {
-        self.0.checked_add(1).map(Self).ok_or_else(|| {
+        crate::rules::next_version(self.0).map(Self).ok_or_else(|| {
             errors::Error::conflict(
                 "record version cannot be incremented beyond u64::MAX",
             )
