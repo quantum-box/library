@@ -64,6 +64,13 @@ pub struct DataSearchOutput {
     pub publicly_cacheable: bool,
 }
 
+/// An exact, ID-based option chosen in a saved table or list view.
+#[derive(Debug, Clone)]
+pub struct ListOptionFilter {
+    pub property_id: String,
+    pub value: String,
+}
+
 #[derive(Debug)]
 pub struct DataTreeInputData<'a> {
     pub executor: &'a dyn ExecutorAction,
@@ -96,6 +103,12 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
         &self,
         input: &DataSearchInputData,
     ) -> errors::Result<DataSearchOutput>;
+
+    async fn list_filtered_rows(
+        &self,
+        input: &super::ViewDataListInputData<'_>,
+        filters: &[ListOptionFilter],
+    ) -> errors::Result<(Vec<Data>, OffsetPaginator)>;
 
     async fn list_data_tree(
         &self,
@@ -250,6 +263,48 @@ impl DataSearch {
 
 #[async_trait::async_trait]
 impl DataSearchInputPort for DataSearch {
+    #[tracing::instrument(
+        name = "DataSearch::list_filtered_rows",
+        skip_all
+    )]
+    async fn list_filtered_rows(
+        &self,
+        input: &super::ViewDataListInputData<'_>,
+        filters: &[ListOptionFilter],
+    ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
+        let page = OffsetPage::from_options(input.page, input.page_size)?;
+        if filters.is_empty()
+            || filters.len()
+                > database_manager::domain::MAX_PROPERTY_NUM as usize + 1
+            || filters
+                .iter()
+                .any(|f| f.property_id.len() > 128 || f.value.len() > 256)
+        {
+            return Err(errors::Error::invalid("Invalid list filters"));
+        }
+        let (tenant_id, repo) = self
+            .readable_repo(
+                input.executor,
+                input.multi_tenancy,
+                &input.org_username,
+                &input.repo_username,
+            )
+            .await?;
+        let (index, _) = self.load_index(&tenant_id, &repo).await?;
+        let (rows, paginator) = index.filtered_page(filters, page)?;
+        let items = super::computed_properties::evaluate(
+            &self.database,
+            self.get_repo_by_username.as_ref(),
+            self.auth_app.as_ref(),
+            (input.executor, input.multi_tenancy),
+            &tenant_id,
+            rows,
+            index.properties(),
+        )
+        .await?;
+        Ok((items, paginator))
+    }
+
     #[tracing::instrument(name = "DataSearch::execute", skip_all)]
     async fn execute(
         &self,

@@ -60,3 +60,51 @@ test('adds an organization member column and filters assigned and empty rows', a
   await expect(properties.getByRole('button', { name: 'Edit Reviewer' })).toBeVisible()
   await expect(properties.getByText('Jamie Chen')).toHaveCount(0)
 })
+
+test('finds a member beyond the first page and combines a status filter', async ({ page }) => {
+  const person = 'us_jamie'
+  const seen: Array<Record<string, string>> = []
+  await page.route('**/v1/graphql', async (route) => {
+    const { query, variables } = route.request().postDataJSON()
+    if (query.includes('LibraryClientOrganizationMembers')) {
+      return route.fulfill({ json: { data: { organization: { users: [
+        { id: person, name: 'Jamie Chen', email: 'jamie@example.test', image: null, role: 'GENERAL' },
+      ] } } } })
+    }
+    if (!query.includes('LibraryClientRepoData')) return route.continue()
+    const filters: Record<string, string> = Object.fromEntries(
+      (variables.filters ?? []).map((v: { propertyId: string; value: string }) => [v.propertyId, v.value]),
+    )
+    seen.push(filters)
+    const response = await route.fetch()
+    const payload = await response.json()
+    const repo = payload.data.repo
+    repo.properties.push({ id: 'owner', name: 'Reviewer', typ: 'Member', meta: null })
+    const [first, second] = repo.dataList.items
+    const other = Array.from({ length: 100 }, (_, n) => ({ ...first, id: `unassigned-${n}`, name: `Unassigned item ${n}` }))
+    const assigned = [first, second].map((item) => ({
+      ...item, propertyData: [...item.propertyData, { propertyId: 'owner', value: { member: person } }],
+    }))
+    const rows = filters.owner === person ? filters['prop-status'] === 'status-todo' ? assigned.slice(0, 1) : assigned : other
+    repo.dataList.items = rows
+    repo.dataList.paginator.totalItems = filters.owner ? rows.length : 102
+    repo.dataList.paginator.totalPages = filters.owner ? 1 : 2
+    await route.fulfill({ json: payload })
+  })
+  await page.goto(data)
+  await expect(page.getByTestId('library-table-row-unassigned-0')).toBeVisible()
+  const row = page.getByTestId(`library-table-row-${id}`)
+  const second = page.getByTestId('library-table-row-seed-data-202')
+  await expect(row).toHaveCount(0)
+  await page.getByTestId('repository-filter').click()
+  await page.getByRole('combobox', { name: 'Reviewer' }).click()
+  await page.getByRole('option', { name: 'Jamie Chen' }).click()
+  await expect(row).toBeVisible()
+  await expect(second).toBeVisible()
+  await page.getByRole('combobox', { name: 'Status', exact: true }).click()
+  await page.getByRole('option', { name: 'Todo', exact: true }).click()
+  await expect.poll(() => seen.at(-1)).toEqual({ owner: person, 'prop-status': 'status-todo' })
+  await expect(row).toBeVisible()
+  await expect(second).toHaveCount(0)
+  await expect(page.getByTestId('library-table-load-more')).toHaveCount(0)
+})

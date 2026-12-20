@@ -463,7 +463,14 @@ interface LibraryRestPropertyResponse {
   time_format?: TimeFormat
 }
 
+export interface LibraryListFilter {
+  propertyId: string
+  value: string
+}
+
 export interface LibraryRepoTableData {
+  /** Older servers return unfiltered pages. Keep paging with the same scope. */
+  localFiltersOnly?: boolean
   items: LibraryDataItem[]
   properties: LibraryProperty[]
   repoName: string
@@ -606,13 +613,13 @@ const libraryListingPropertyFields = `
   }
 `
 
-const libraryRepoDataQuery = `
-  query LibraryClientRepoData($org: String!, $repo: String!, $pageSize: Int, $page: Int) {
+const libraryRepoDataQuery = (filtered: boolean) => `
+  query LibraryClientRepoData($org: String!, $repo: String!, $pageSize: Int, $page: Int${filtered ? ', $filters: [DataListFilterInput!]' : ''}) {
     repo(orgUsername: $org, repoUsername: $repo) {
       id
       databases
       name
-      dataList(pageSize: $pageSize, page: $page) {
+      dataList(pageSize: $pageSize, page: $page${filtered ? ', filters: $filters' : ''}) {
         items {
           ${libraryListingItemFields}
         }
@@ -1646,6 +1653,7 @@ async function fetchLibraryGraphqlRepoTableData(
   target: LibraryRepoTarget,
   page: number,
   query: string,
+  filters?: readonly LibraryListFilter[],
 ): Promise<LibraryRepoTableData> {
   const repoName = target.repoName ?? target.repo
   const payload = await requestLibraryGraphQL<LibraryRepoDataResponse>(
@@ -1655,6 +1663,7 @@ async function fetchLibraryGraphqlRepoTableData(
       repo: target.repo,
       pageSize: configuredLibraryPageSize(),
       page,
+      ...(filters?.length ? { filters } : {}),
     },
     { operatorId: target.operatorId, anonymous: target.anonymous }
   )
@@ -1704,13 +1713,28 @@ function paginationTail(
 export async function fetchLibraryRepoTableData(
   target: LibraryRepoTarget,
   page = 1,
-  { navigationOnly = false }: { navigationOnly?: boolean } = {},
+  { navigationOnly = false, filters }: {
+    navigationOnly?: boolean
+    filters?: readonly LibraryListFilter[]
+  } = {},
 ): Promise<LibraryRepoTableData> {
+  const filtered = !navigationOnly && Boolean(filters?.length)
   try {
     return await fetchLibraryGraphqlRepoTableData(
-      target, page, navigationOnly ? libraryPublicDocsNavigationQuery : libraryRepoDataQuery,
+      target, page, navigationOnly ? libraryPublicDocsNavigationQuery : libraryRepoDataQuery(filtered),
+      filtered ? filters : undefined,
     )
   } catch (error: unknown) {
+    if (filtered) {
+      // An unfiltered page 2 has different offsets. Only pick the legacy
+      // path on page 1, and never interpret a denial as missing support.
+      if (page !== 1 || !(error instanceof RecordApiError)) throw error
+      if (error.kind === 'graphql' && /unknown (?:argument [`"']?filters\b|type [`"']?DataListFilterInput\b)/i.test(error.message)) {
+        return { ...await fetchLibraryRepoTableData(target, page), localFiltersOnly: true }
+      }
+      if (error.kind !== 'endpoint-unavailable') throw error
+      return { ...await fetchLibraryRestRepoTableData(target, page), localFiltersOnly: true }
+    }
     if (!shouldFallbackLibraryRequest(error, 'read')) throw error
     return fetchLibraryRestRepoTableData(target, page)
   }

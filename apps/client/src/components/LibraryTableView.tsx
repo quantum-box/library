@@ -59,6 +59,7 @@ import {
   normalizeLibraryPropertyType,
   RecordApiError,
   type LibraryDataItem,
+  type LibraryListFilter,
   type LibraryProperty,
 } from '../lib/recordsApi'
 import {
@@ -450,6 +451,13 @@ function RepositoryTable({
   const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
   const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
   const optionFilters = view?.filters.options
+  // View objects may be reconstructed on each render. Only a different set
+  // of conditions starts another listing. Page offsets belong to that set.
+  const filterKey = JSON.stringify(Object.entries(optionFilters ?? {})
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([propertyId, value]) => ({ propertyId, value })))
+  const filters = useMemo<LibraryListFilter[]>(() => JSON.parse(filterKey), [filterKey])
+  const [pageScope, setPageScope] = useState({ key: '[]', localOnly: false })
   const hasRecordFilters = Boolean(view && recordFilterCount(view.filters))
   const searching = Boolean(globalFilter.trim() || hasRecordFilters || optionFilters && Object.keys(optionFilters).length)
   const repoTarget = useMemo(
@@ -466,6 +474,8 @@ function RepositoryTable({
   // has drawn before is on screen in the first frame rather than the second.
   const [cachedTable] = useState<CachedRepoTable | null>(() => peekRepoTable(cacheTarget))
   const [items, setItems] = useState<LibraryDataItem[]>(() => cachedTable?.items ?? [])
+  // A filtered slice cannot seed or persist the unfiltered tree root.
+  const treeFallback = useMemo(() => pageScope.key === '[]' ? items : [], [items, pageScope.key])
   const itemsRef = useRef(items)
   itemsRef.current = items
   const [properties, setProperties] = useState<LibraryProperty[]>(
@@ -486,7 +496,7 @@ function RepositoryTable({
     replaceItem: replaceTreeItem,
     removeItem: removeTreeItem,
     restoreItem: restoreTreeItem,
-  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, items, properties, positions.get(viewKey)?.opened, viewKey)
+  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, treeFallback, properties, positions.get(viewKey)?.opened, viewKey)
   const rootBranch = branches.get(null)
   const [source, setSourceState] = useState<TableSource>(cachedTable ? 'cached' : 'none')
   /** Read where a callback needs the source as of now, not as of its render. */
@@ -509,9 +519,10 @@ function RepositoryTable({
     ? rootBranch?.failedPage === 1 ? t('libraryTable.loadFailed') : null
     : error
   /** Nothing to show yet, and nothing has gone wrong. */
-  const loading = treeEnabled ? !rootBranch : source === 'none' && error === null
+  const changingFilters = !treeEnabled && filterKey !== pageScope.key
+  const loading = treeEnabled ? !rootBranch : (changingFilters || source === 'none') && error === null
   /** Rows on screen that the listing has not confirmed. */
-  const stale = !treeEnabled && source === 'cached'
+  const stale = changingFilters || (!treeEnabled && source === 'cached')
   /**
    * The listing failed with nothing to show in its place.
    *
@@ -519,7 +530,7 @@ function RepositoryTable({
    * screen stays there with the error above it: rows that may be out of date
    * are more use than none.
    */
-  const listingFailed = listingError !== null && (treeEnabled || source === 'none')
+  const listingFailed = listingError !== null && (treeEnabled || changingFilters || source === 'none')
   const viewRefreshing = treeEnabled ? loading || Boolean(rootBranch?.cached) : refreshing
   /**
    * A later page's failure, kept apart from `error`.
@@ -629,8 +640,11 @@ function RepositoryTable({
     setError(null)
     setLoadMoreError(null)
     try {
-      const payload = await fetchLibraryRepoTableData(repoTarget)
+      const payload = filters.length
+        ? await fetchLibraryRepoTableData(repoTarget, 1, { filters })
+        : await fetchLibraryRepoTableData(repoTarget)
       if (token !== listing.current) return
+      setPageScope({ key: filterKey, localOnly: Boolean(payload.localFiltersOnly) })
       // A creation can finish while an older refresh is still in flight.
       // Retain its row once, whether the response already lists it or not.
       for (const item of payload.items) added.delete(item.id)
@@ -663,7 +677,7 @@ function RepositoryTable({
       if (duringListing.current?.saved === saved) duringListing.current = null
       if (token === listing.current) setRefreshing(false)
     }
-  }, [repoTarget, setSource])
+  }, [filterKey, filters, repoTarget, setSource])
 
   const reload = useCallback(() => {
     if (treeEnabled) resetTree()
@@ -708,7 +722,9 @@ function RepositoryTable({
    * signed-in repository session and never leak into the read cache.
    */
   useEffect(() => {
-    if (source === 'none') return
+    // A filtered page must never replace the repository's unfiltered cache,
+    // including while returning to the all-rows view.
+    if (source === 'none' || filters.length || pageScope.key !== '[]') return
     const pageSize = libraryPageSize()
     const persistedItems = items.filter((item) => !isPendingLibraryDataId(item.id))
     rememberRepoTable(
@@ -727,17 +743,16 @@ function RepositoryTable({
         ...(cachedRepoName ? { repoName: cachedRepoName } : {}),
       }
     )
-  }, [backingDatabaseId, cacheTarget, cachedRepoId, cachedRepoName, items, nextPage, properties, source, totalItems])
+  }, [backingDatabaseId, cacheTarget, cachedRepoId, cachedRepoName, filters, items, nextPage, pageScope.key, properties, source, totalItems])
 
   /**
    * Append the next page.
    *
-   * Sorting and filtering run over the rows in hand, so what is loaded is
-   * what they see -- which is why this is a button the reader presses
-   * rather than something that happens behind them.
+   * Property choices apply before pagination. Free text and local sorting
+   * still run on the rows in hand.
    */
   const loadMoreFlat = useCallback(async () => {
-    if (nextPage === null) return
+    if (nextPage === null || changingFilters) return
     const listingToken = listing.current
     const pageToken = ++pageRequest.current
     const isCurrent = () => listingToken === listing.current && pageToken === pageRequest.current
@@ -746,7 +761,9 @@ function RepositoryTable({
     try {
       // A new record above this page can make pages overlap. Follow the
       // server's next page even when fewer unique rows were appended.
-      const payload = await fetchLibraryRepoTableData(repoTarget, nextPage)
+      const payload = filters.length && !pageScope.localOnly
+        ? await fetchLibraryRepoTableData(repoTarget, nextPage, { filters })
+        : await fetchLibraryRepoTableData(repoTarget, nextPage)
       if (!isCurrent()) return
       setItems((current) => {
         const seen = new Set(current.map((row) => row.id))
@@ -772,7 +789,7 @@ function RepositoryTable({
     } finally {
       if (isCurrent()) setLoadingMore(false)
     }
-  }, [nextPage, repoTarget])
+  }, [changingFilters, filters, nextPage, pageScope.localOnly, repoTarget])
 
   useEffect(() => {
     if (treeEnabled) return
@@ -895,7 +912,12 @@ function RepositoryTable({
     if (parentChanged) resetTree()
     else updateTreeItem(saved)
     publishRecord(saved)
-  }), [edits, properties, publishRecord, resetTree, updateTreeItem])
+    // A row can leave the result set after an edit. Recompute the total
+    // and the next offset so the first row on the next page isn't skipped.
+    if (filters.some(({ propertyId }) =>
+      JSON.stringify(getLibraryDataPropertyValue(previous, propertyId)) !==
+      JSON.stringify(getLibraryDataPropertyValue(saved, propertyId)))) void reloadFlat()
+  }), [edits, filters, properties, publishRecord, reloadFlat, resetTree, updateTreeItem])
 
   const handlePropertyCommit = useCallback(
     (previous: LibraryDataItem, next: LibraryDataItem, baseVersion?: string) => {
@@ -1543,7 +1565,7 @@ function RepositoryTable({
       const draft = pending.get(row.id)?.draft
       return { ...row, ...draft, children: row.children?.map(overlay), hasChildren: row.hasChildren }
     }
-    const source = treeEnabled ? treeRows : items
+    const source = treeEnabled ? treeRows : changingFilters ? [] : items
     // TanStack caches accessor values by data reference. A label change
     // affects sorting and search even though the option IDs did not change.
     const visible = pending.size ? source.map(overlay) : source.slice()
@@ -1566,7 +1588,7 @@ function RepositoryTable({
     const sorted = sorting.length ? filtered : sortRecordsForDatabaseView(filtered, view, locale)
     const byId = new Map(matches.map((item) => [item.id, item]))
     return sorted.map((record) => byId.get(record.id)!)
-  }, [asRecord, hasRecordFilters, items, locale, optionFilters, pending, properties, sorting, treeEnabled, treeRows, view])
+  }, [asRecord, changingFilters, hasRecordFilters, items, locale, optionFilters, pending, properties, sorting, treeEnabled, treeRows, view])
   const table = useReactTable<LibraryTableRow>({
     data: tableData,
     columns,
@@ -1632,7 +1654,7 @@ function RepositoryTable({
     }
   }, [isMobileViewport, loading, mode, opened, positionKey, positions])
 
-  const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : nextPage
+  const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : changingFilters ? null : nextPage
   const pageLoading = treeEnabled ? Boolean(rootBranch?.loadingMore) : loadingMore
   const pageError = treeEnabled ? rootBranch?.failedPage ? t('libraryTable.loadFailed') : null : loadMoreError
 
@@ -1781,7 +1803,7 @@ function RepositoryTable({
           )}
           <span className="hidden items-center gap-1.5 whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground sm:flex">
             {loading ? t('common.loading') : tPlural('table.rowCount', rows.length)}
-            {!treeEnabled && !loading && totalItems !== null && (totalItems > items.length || searching)
+            {!treeEnabled && !changingFilters && !loading && totalItems !== null && (totalItems > items.length || searching)
               ? ` / ${totalItems}` : ''}
           </span>
           {undo && (

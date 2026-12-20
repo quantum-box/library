@@ -8,6 +8,14 @@ pub use global_id_mapping::{
 };
 pub use source::{CreateSourceInput, UpdateSourceInput};
 
+/// Equality on a saved view's Member, Select or Boolean column.
+#[derive(InputObject, Debug)]
+pub struct DataListFilterInput {
+    pub property_id: String,
+    /// User ID or "unassigned", option ID, or "true"/"false".
+    pub value: String,
+}
+
 #[derive(async_graphql::InputObject, Debug)]
 pub struct UpdateOrganizationInput {
     pub username: String,

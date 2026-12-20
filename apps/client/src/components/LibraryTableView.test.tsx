@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryTableView } from './LibraryTableView'
+import { createNewDatabaseView } from '../lib/databaseViews/databaseViews'
 import { RepositorySession } from '../lib/libraryTable/repositorySession'
 import { RecordApiError } from '../lib/recordsApi'
 import type { CachedRepoTable } from '../lib/libraryReadCache'
@@ -140,6 +141,73 @@ describe('LibraryTableView', () => {
       { propertyId: 'person', value: { member: 'us_sam' } },
     ])
     expect(mocks.updateRepositoryProperty).not.toHaveBeenCalled()
+  })
+
+  it('pages only through the active filter and keeps filtered rows out of the repository cache', async () => {
+    const base = createNewDatabaseView('db', 'table', 0, 'People')
+    const filtered = {
+      ...base, filters: { ...base.filters, options: { person: 'us_ada', archived: 'false' } },
+    }
+    const props = { org: 'acme', repo: 'docs', onSelectData: () => undefined }
+    const page = (name: string, more = false) => ({
+      items: [{
+        id: name, name, propertyData: [{ propertyId: 'person', value: { member: 'us_ada' } }],
+      }],
+      properties: [{ id: 'person', name: 'Owner', typ: 'Member' }, { id: 'archived', name: 'Archived', typ: 'Boolean' }],
+      repoName: 'docs', totalItems: 2, nextPage: more ? 2 : undefined,
+    })
+    mocks.fetchOrganizationMembers.mockResolvedValue([{ id: 'us_ada', name: 'Ada' }])
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce(page('Beyond 100', true))
+      .mockResolvedValueOnce(page('Beyond 200')).mockResolvedValueOnce(page('All rows'))
+    const { rerender } = render(<LibraryTableView {...props} view={filtered} />)
+    expect(await screen.findByText('Beyond 100')).toBeInTheDocument()
+    const options = { filters: [
+      { propertyId: 'archived', value: 'false' }, { propertyId: 'person', value: 'us_ada' },
+    ] }
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.anything(), 1, options)
+    rerender(<LibraryTableView {...props} view={{ ...filtered, filters: {
+      ...filtered.filters, options: { archived: 'false', person: 'us_ada' },
+    } }} />)
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('library-table-load-more'))
+    expect(await screen.findByText('Beyond 200')).toBeInTheDocument()
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.anything(), 2, options)
+    expect(cache.rememberRepoTable).not.toHaveBeenCalled()
+    rerender(<LibraryTableView {...props} view={base} />)
+    expect(await screen.findByText('All rows')).toBeInTheDocument()
+    expect(screen.queryByText('Beyond 200')).not.toBeInTheDocument()
+    expect(cache.rememberRepoTable).toHaveBeenCalled()
+    expect(JSON.stringify(cache.rememberRepoTable.mock.calls)).not.toContain('Beyond')
+  })
+
+  it('discards a late page when a list switches to unassigned members', async () => {
+    const view = createNewDatabaseView('db', 'list', 0, 'People')
+    const list = (person: string) => <LibraryTableView org="acme" repo="docs" onSelectData={() => undefined}
+      view={{ ...view, filters: { ...view.filters, options: { person } } }} />
+    const properties = [{ id: 'person', name: 'Owner', typ: 'Member' }]
+    let finish!: (value: unknown) => void
+    const late = new Promise((resolve) => { finish = resolve })
+    mocks.fetchOrganizationMembers.mockResolvedValue([{ id: 'us_ada', name: 'Ada' }])
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce({
+      items: [{ id: 'a', name: 'Assigned', propertyData: [{ propertyId: 'person', value: { member: 'us_ada' } }] }],
+      properties, repoName: 'docs', totalItems: 2, nextPage: 2,
+    }).mockReturnValueOnce(late).mockResolvedValueOnce({
+      items: [{ id: 'b', name: 'Waiting', propertyData: [] }], properties, repoName: 'docs', totalItems: 1,
+    })
+    const { rerender } = render(list('us_ada'))
+    fireEvent.click(await screen.findByTestId('library-table-load-more'))
+    rerender(list('unassigned'))
+    expect(await screen.findByText('Waiting')).toBeInTheDocument()
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.anything(), 1, {
+      filters: [{ propertyId: 'person', value: 'unassigned' }],
+    })
+    await act(async () => {
+      finish({ items: [{ id: 'c', name: 'Outdated', propertyData: [] }], properties, nextPage: 3 })
+      await late
+    })
+    expect(screen.queryByText('Outdated')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('library-table-load-more')).not.toBeInTheDocument()
+    expect(cache.rememberRepoTable).not.toHaveBeenCalled()
   })
 
   it('loads data-list rows and renders dynamic property columns', async () => {

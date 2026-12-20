@@ -149,7 +149,7 @@ impl DataSnapshotInputPort for DataSnapshot {
             .data_repo
             .find_all(database.id(), database.tenant_id())
             .await?;
-        Ok(data.value().to_vec())
+        Ok(data.into_vec())
     }
 }
 
