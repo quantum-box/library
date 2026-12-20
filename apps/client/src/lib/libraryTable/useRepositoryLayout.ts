@@ -4,7 +4,7 @@ import type { DatabaseViewDefinition } from '../databaseViews/types'
 import type { LibraryProperty } from '../recordsApi'
 import { useLocalPreference } from '../ui/useLocalPreference'
 import { getBodyProperty } from './bodyProperty'
-import { defaultListLayout, emptyTableLayout, loadTableLayout, saveTableLayout, tableLayoutStorageKey, type LibraryTableLayout } from './tableLayout'
+import { defaultListLayout, emptyTableLayout, loadTableLayout, NAME_COLUMN_ID, readPinnedColumns, saveTableLayout, tableLayoutStorageKey, type LibraryTableLayout } from './tableLayout'
 
 export function useRepositoryLayout(
   org: string, repo: string, view: DatabaseViewDefinition | undefined, properties: LibraryProperty[],
@@ -14,9 +14,16 @@ export function useRepositoryLayout(
   const shared = view?.shared
   const key = tableLayoutStorageKey(org, repo, viewId)
   // Pinning depends on the reader's screen, even in a shared view.
-  const [pin, updatePin] = useLocalPreference(`${key}:pin-name`)
-  const namePinned = pin !== 'false'
-  const setNamePinned = (pinned: boolean) => updatePin(() => String(pinned))
+  const [legacyNamePin] = useLocalPreference(`${key}:pin-name`)
+  const [pins, updatePins] = useLocalPreference(`${key}:pinned-columns`)
+  const pinnedColumns = useMemo(() => readPinnedColumns(pins, legacyNamePin), [pins, legacyNamePin])
+  const toggleColumnPin = (id: string) => updatePins((current) => {
+    const next = readPinnedColumns(current, legacyNamePin)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return JSON.stringify([...next])
+  })
+  const resetColumnPins = () => updatePins(() => JSON.stringify([NAME_COLUMN_ID]))
   const [local, setLocal] = useState<Record<string, LibraryTableLayout>>({})
   const initial = useMemo(() => shared
     ? shared.layout ?? emptyTableLayout
@@ -68,5 +75,5 @@ export function useRepositoryLayout(
     updateLayout({ ...layout, sort: order[0] })
   }, [layout, sorting, updateLayout])
 
-  return { layout, setLayout, updateLayout, sorting, setSorting, namePinned, setNamePinned }
+  return { layout, setLayout, updateLayout, sorting, setSorting, pinnedColumns, toggleColumnPin, resetColumnPins }
 }
