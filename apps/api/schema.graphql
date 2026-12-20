@@ -308,6 +308,17 @@ type DataList {
 	paginator: Paginator!
 }
 
+"""
+Equality on a saved view's Member, Select or Boolean column.
+"""
+input DataListFilterInput {
+	propertyId: String!
+	"""
+	User ID or "unassigned", option ID, or "true"/"false".
+	"""
+	value: String!
+}
+
 type DataTreeItem {
 	item: Data!
 	hasChildren: Boolean!
@@ -2076,7 +2087,7 @@ type Query {
 	"""
 	canViewRepo(orgUsername: String!, repoUsername: String!): Boolean!
 	data(orgUsername: String!, repoUsername: String!, dataId: String!): Data!
-	dataList(orgUsername: String!, repoUsername: String!, pageSize: Int, page: Int): DataList!
+	dataList(orgUsername: String!, repoUsername: String!, pageSize: Int, page: Int, filters: [DataListFilterInput!]): DataList!
 	properties(orgUsername: String!, repoUsername: String!): [Property!]!
 	source(orgUsername: String!, repoUsername: String!, sourceId: String!): Source!
 	"""
@@ -2230,7 +2241,7 @@ type Repo {
 	publicDocsNavigationPropertyId: String
 	sidebarPageOrder: String
 	tags: [String!]!
-	dataList(pageSize: Int, page: Int): DataList!
+	dataList(pageSize: Int, page: Int, filters: [DataListFilterInput!]): DataList!
 	"""
 	The repository's top-level records or one page's immediate children.
 	"""
