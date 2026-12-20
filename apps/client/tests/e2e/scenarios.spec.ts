@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test'
-import type { Scenario } from '../../src/lib/scenariosApi'
+import type { NewScenarioBranch, Scenario, ScenarioBranch } from '../../src/lib/scenariosApi'
 import { expect, test } from './test-fixtures'
 
 test.use({ locale: 'ja-JP' })
@@ -163,10 +163,204 @@ test.describe('public hiring example', () => {
   }
 })
 
+test.describe('counterfactual hiring example', () => {
+  test.use({ storageState: { cookies: [], origins: [] } })
+  test('opens a direct comparison, then goes back to the unchanged example', async ({ page }) => {
+    await page.goto('/scenarios?compare=split')
+    const view = page.getByRole('region', { name: 'もし採用していたら' })
+    await expect(view.getByRole('row').filter({ hasText: '4月入社' }).getByRole('cell').last()).toHaveText('+8')
+    await view.getByRole('button', { name: '履歴に戻る' }).click()
+    await expect(page).toHaveURL(/\/scenarios$/)
+    await expect(page.getByRole('button', { name: /v2 · 6月に12人 · 採用/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+  for (const width of [390, 1440]) {
+    test(`follows a missed choice into a second and third alternative at ${width}px`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 960 })
+      const calls: string[] = []
+      await page.route(/\/(v1beta|v1\/graphql)\b/, async (route) => {
+        calls.push(route.request().url())
+        await route.abort()
+      })
+      await page.goto('/scenarios')
+      const explore = page.getByRole('button', { name: 'もし採用していたら' })
+      await explore.click()
+      const view = page.getByRole('region', { name: 'もし採用していたら' })
+      const timeline = view.getByRole('group', { name: '時間軸と分岐' })
+      const march = timeline.getByRole('button', { name: /3月1日/ })
+      const feb = timeline.getByRole('button', { name: /2月15日/ })
+      await expect(feb).toContainText(/2\/2.*2\/2/)
+      await expect(march).toContainText(/2\/3.*3\/3/)
+      await expect(march).toHaveAttribute('aria-pressed', 'true')
+      const row = (name: string) => view.getByRole('row').filter({ hasText: name })
+      await expect(row('4月入社').getByRole('cell').last()).toHaveText('+8')
+      await expect(row('年間費用').getByRole('cell').last()).toHaveText('0')
+      await expect(view).toBeFocused()
+      expect(await view.evaluate((root) => root.scrollWidth - root.clientWidth)).toBeLessThanOrEqual(2)
+      await page.screenshot({ path: info.outputPath('what-if.png'), fullPage: true, animations: 'disabled' })
+      const measure = view.getByLabel('項目', { exact: true })
+      await measure.selectOption({ label: '4月入社 · 人' })
+      await expect(feb).toContainText(/0 人.*8 人/)
+      await expect(march).toContainText(/0 人.*8 人/)
+      await measure.selectOption({ label: '満たした条件の数' })
+      await expect(march).toContainText(/2\/3.*3\/3/)
+      const fork = view.getByRole('button', { name: 'ここから分岐' })
+      const add = view.getByRole('button', { name: '分岐を追加' })
+      const tree = view.getByRole('group', { name: '仮の案の分岐' })
+      await fork.press('Enter')
+      await expect(add).toBeDisabled()
+      await view.getByRole('button', { name: '4月に9人、10月に3人', exact: true }).click()
+      await expect(row('年間費用').getByRole('cell').last()).toHaveText('+3,000,000')
+      await add.click()
+      await expect(tree.getByRole('button')).toHaveCount(2)
+      await fork.click()
+      await view.getByRole('button', { name: '4月に8人、10月に3人', exact: true }).click()
+      await add.click()
+      await expect(tree.getByRole('button')).toHaveCount(3)
+      await expect(row('年間費用').getByRole('cell').last()).toHaveText('-3,000,000')
+      await expect(row('採用人数').getByRole('cell').last()).toHaveText('-1')
+      await page.screenshot({ path: info.outputPath('what-if-tree.png'), fullPage: true, animations: 'disabled' })
+      await feb.press('Space')
+      await expect(row('年間費用').getByRole('cell').last()).toHaveText('0')
+      await expect(row('4月入社').getByRole('cell').last()).toHaveText('+8')
+      await tree.getByRole('button', { name: /4月に9人/ }).click()
+      await expect(march).toHaveAttribute('aria-pressed', 'true')
+      await expect(row('年間費用').getByRole('cell').last()).toHaveText('+3,000,000')
+      await view.getByRole('button', { name: '履歴に戻る' }).click()
+      await expect(page.getByRole('button', { name: /v2 · 6月に12人 · 採用/ })).toBeVisible()
+      await explore.click()
+      await expect(tree.getByRole('button')).toHaveCount(3)
+      await page.getByRole('button', { name: 'リセット' }).click()
+      await explore.click()
+      await expect(row('4月入社').getByRole('cell').last()).toHaveText('+8')
+      await expect(tree).toHaveCount(0)
+      expect(calls).toEqual([])
+    })
+  }
+})
+
+for (const width of [390, 1440]) {
+  test(`stores alternative paths separately from approvals and reloads them at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 960 })
+    const rejected = voyage('2', '定期船の2便で運航', 1, 2)
+    rejected.summary.reviewedAt = '2026-07-05T03:00:00Z'
+    rejected.summary.reviewedBy = 'umi'
+    rejected.summary.reviewNote = '60人分の座席が足りません。'
+    const rows = [
+      voyage('6', '予備の1便を確保', 2, 4, 3),
+      voyage('4', '夕方に1便を追加', 1, 3, 2),
+      rejected,
+      voyage('1', '60人で観測会を計画', 0, 2, 1),
+    ]
+    const branches: ScenarioBranch[] = []
+    const writes: NewScenarioBranch[] = []
+    const unexpected: string[] = []
+    await page.route('**/v1beta/repos/quantum-box/photon-core/scenarios**', async (route) => {
+      const request = route.request()
+      const { pathname, searchParams } = new URL(request.url())
+      if (pathname.endsWith('/trip-2/branches')) {
+        if (request.method() === 'GET') return route.fulfill({ json: { items: branches, next: null } })
+        const input: NewScenarioBranch = request.postDataJSON()
+        writes.push(input)
+        const { values, ...meta } = input
+        const branch = { ...meta, id: 'fork-' + writes.length, variables: { boats: { value: values.boats, unit: '便' } } }
+        branches.push(branch)
+        return route.fulfill({ json: branch })
+      }
+      if (pathname.endsWith('/simulate')) {
+        const { base, values } = request.postDataJSON()
+        if (!/^\d+$/.test(values.boats)) return route.fulfill({ status: 422 })
+        return route.fulfill({ json: voyage('7', '試算', base, Number(values.boats)).snapshot.result })
+      }
+      if (request.method() !== 'GET') unexpected.push(pathname)
+      const detail = rows.find((row) => pathname.endsWith('/' + row.summary.id))
+      if (detail) return route.fulfill({ json: detail })
+      const version = searchParams.has('latest') ? rows[0].summary.version : Number(searchParams.get('version'))
+      const items = rows.map((row) => row.summary).filter((row) => !version || row.version === version)
+      await route.fulfill({ json: { items, next: null } })
+    })
+    await page.goto('/quantum-box/photon-core/scenarios?revision=trip-2')
+    const open = page.getByRole('button', { name: 'もし採用していたら' })
+    const view = page.getByRole('region', { name: 'もし採用していたら' })
+    const table = view.getByRole('table')
+    const tree = view.getByRole('group', { name: '仮の案の分岐' })
+    const add = view.getByRole('button', { name: 'ここから分岐' })
+    const save = view.getByRole('button', { name: '分岐を保存' })
+    const boats = view.getByLabel('船の便数 · 便')
+    const title = view.getByLabel('分岐の名前')
+    await open.click()
+    await expect(table.getByRole('cell').last()).toHaveText('-2')
+    await expect(page.getByRole('button', { name: '承認', exact: true })).toHaveCount(0)
+    await view.getByRole('button', { name: /7月6日/ }).click()
+    await expect(table.getByRole('cell').last()).toHaveText('-1')
+    await add.click()
+    await expect(boats).toHaveValue('2')
+    await title.fill('昼に1便を追加')
+    await boats.fill('-1')
+    await expect(view.getByRole('alert')).toBeVisible()
+    await expect(save).toBeDisabled()
+    await boats.fill('3')
+    await expect(table.getByRole('cell').last()).toHaveText('0')
+    expect(writes).toEqual([])
+    await save.click()
+    await expect(tree.getByRole('button')).toHaveCount(2)
+    await view.getByRole('button', { name: /7月9日/ }).click()
+    await expect(table.getByRole('cell').last()).toHaveText('-1')
+    await add.click()
+    await expect(boats).toHaveValue('3')
+    await title.fill('朝夕にも1便ずつ追加')
+    await boats.fill('5')
+    await save.click()
+    await expect(table.getByRole('cell').last()).toHaveText('+1')
+    expect(writes).toEqual([
+      { title: '昼に1便を追加', forkVersion: 2, parentId: null, values: { boats: '3' } },
+      { title: '朝夕にも1便ずつ追加', forkVersion: 3, parentId: 'fork-1', values: { boats: '5' } },
+    ])
+    await expect(page).toHaveURL(/compare=fork-2/)
+    await page.reload()
+    await expect(tree.getByRole('button')).toHaveCount(3)
+    await expect(tree.getByRole('button', { name: /朝夕/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(table.getByRole('cell').last()).toHaveText('+1')
+    await expect(view.getByRole('group', { name: '時間軸と分岐' })).toContainText('昼に1便を追加')
+    await view.getByLabel('項目', { exact: true }).selectOption({ label: '船の便数 · 便' })
+    await expect(view.getByRole('button', { name: /7月9日/ })).toContainText(/4 便.*5 便/)
+    expect(await view.evaluate((root) => root.scrollWidth - root.clientWidth)).toBeLessThanOrEqual(2)
+    await page.screenshot({ path: info.outputPath('alternative-history.png'), animations: 'disabled' })
+
+    // The real timeline keeps advancing even after the alternatives were saved.
+    rows.unshift(voyage('10', '最終便を増便', 4, 6, 5), voyage('8', '臨時便を追加', 3, 5, 4))
+    await page.reload()
+    const last = view.getByRole('button', { name: /7月15日/ })
+    await expect(last).toHaveAttribute('aria-pressed', 'true')
+    await expect(table.getByRole('cell').last()).toHaveText('-1')
+    await view.getByRole('button', { name: /7月6日/ }).click()
+    await expect(last).toBeVisible()
+    await expect(table.getByRole('cell').last()).toHaveText('0')
+    expect(await view.evaluate((root) => root.scrollWidth - root.clientWidth)).toBeLessThanOrEqual(2)
+    // Fork at the earlier point while a later descendant is selected.
+    // This is a sibling of that descendant, not a change to its past.
+    await add.click()
+    await expect(boats).toHaveValue('3')
+    await title.fill('昼と夜を増便')
+    await boats.fill('4')
+    await save.click()
+    await expect(page).toHaveURL(/compare=fork-3/)
+    expect(writes[2]).toEqual({ title: '昼と夜を増便', forkVersion: 2, parentId: 'fork-1', values: { boats: '4' } })
+    await expect(tree.getByRole('button')).toHaveCount(4)
+    await last.click()
+    await expect(table.getByRole('cell').last()).toHaveText('-2')
+    await tree.getByRole('button', { name: /朝夕/ }).click()
+    await expect(table.getByRole('cell').last()).toHaveText('-1')
+    await view.getByRole('button', { name: '履歴に戻る' }).click()
+    await expect(page.getByRole('button', { name: /v3 · 予備の1便を確保 · 採用/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '定期船の2便で運航' })).toBeVisible()
+    expect(unexpected).toEqual([])
+  })
+}
+
 function voyage(id: string, title: string, base: number, boats: number, version: number | null = null): Scenario {
   const minimum = 3
   const passed = boats >= minimum
-  const effectiveOn = ['2026-07-18', '2026-07-03', '2026-07-06', '2026-07-09'][version ?? 0]
+  const effectiveOn = ['2026-07-18', '2026-07-03', '2026-07-06', '2026-07-09', '2026-07-12', '2026-07-15'][version ?? 0]
   const submitted = version ? effectiveOn : (['', '2026-07-04', '2026-07-07', '2026-07-10'][base] ?? effectiveOn)
   const values = { boats: String(boats) }
   return {

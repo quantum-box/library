@@ -12,8 +12,9 @@ use crate::{
     app::LibraryApp,
     handler::library_executor_extractor::{CallerAuthApp, LibraryExecutor},
     scenarios::{
-        Evaluation, History, Proposal, Review, Scenario, ScenarioHistory,
-        Scope, Simulation, Store,
+        BranchPage, Evaluation, History, NewScenarioBranch, Proposal,
+        Review, Scenario, ScenarioBranch, ScenarioBranches,
+        ScenarioHistory, Scope, Simulation, Store,
     },
     sdk_auth::SdkAuthApp,
     usecase::{authorization_scope_for_org, LibraryOrg, ViewRepoInputData},
@@ -126,6 +127,30 @@ pub(crate) async fn get_scenario(
     Path((_, _, id)): Path<(String, String, String)>,
 ) -> Result<Private<Scenario>> {
     Ok(private(store.get(&scope, &id).await?))
+}
+
+/// The alternative tree never enters the approval queue or public history.
+#[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/scenarios/{id}/branches",
+    params(("org" = String, Path), ("repo" = String, Path), ("id" = String, Path), BranchPage),
+    responses((status = 200, body = ScenarioBranches)))]
+pub(crate) async fn list_scenario_branches(
+    Access(store, scope): Access,
+    Path((_, _, id)): Path<(String, String, String)>,
+    Query(page): Query<BranchPage>,
+) -> Result<Private<ScenarioBranches>> {
+    Ok(private(store.list_branches(&scope, &id, page).await?))
+}
+
+#[utoipa::path(post, path = "/v1beta/repos/{org}/{repo}/scenarios/{id}/branches",
+    params(("org" = String, Path), ("repo" = String, Path), ("id" = String, Path)),
+    request_body = NewScenarioBranch,
+    responses((status = 200, body = ScenarioBranch), (status = 409, description = "Still open")))]
+pub(crate) async fn create_scenario_branch(
+    Access(store, scope): Access,
+    Path((_, _, id)): Path<(String, String, String)>,
+    Json(input): Json<NewScenarioBranch>,
+) -> Result<Private<ScenarioBranch>> {
+    Ok(private(store.create_branch(&scope, &id, input).await?))
 }
 
 #[utoipa::path(post, path = "/v1beta/repos/{org}/{repo}/scenarios/simulate",

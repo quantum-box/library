@@ -5,7 +5,9 @@ mod store;
 
 pub use engine::*;
 pub use evidence::Evidence;
-pub use store::Store;
+pub use store::{
+    BranchPage, NewScenarioBranch, ScenarioBranch, ScenarioBranches, Store,
+};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use errors::{Error, Result};

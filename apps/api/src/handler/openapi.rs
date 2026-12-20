@@ -42,6 +42,8 @@ use crate::handler::{
         preview_dataset,
         list_scenarios,
         get_scenario,
+        list_scenario_branches,
+        create_scenario_branch,
         simulate_scenario,
         propose_scenario,
         review_scenario,
@@ -223,6 +225,7 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(preview_dataset))
         .routes(routes!(list_scenarios))
         .routes(routes!(get_scenario))
+        .routes(routes!(list_scenario_branches, create_scenario_branch))
         .routes(routes!(simulate_scenario))
         .routes(routes!(propose_scenario))
         .routes(routes!(review_scenario))

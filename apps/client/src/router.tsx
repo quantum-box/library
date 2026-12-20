@@ -1001,16 +1001,17 @@ function RepositoryPage() {
 const repositoryScenariosRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '$organization/$repository/scenarios',
-  validateSearch: (search: Record<string, unknown>): { revision?: string; dataId?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { revision?: string; dataId?: string; compare?: string } => ({
     revision: typeof search.revision === 'string' && search.revision ? search.revision : undefined,
     dataId: typeof search.dataId === 'string' && search.dataId ? search.dataId : undefined,
+    compare: typeof search.compare === 'string' && search.compare ? search.compare : undefined,
   }),
   component: RepositoryScenariosPage,
 })
 
 function RepositoryScenariosPage() {
   const { organization, repository } = repositoryScenariosRoute.useParams()
-  const { revision, dataId } = repositoryScenariosRoute.useSearch()
+  const { revision, dataId, compare } = repositoryScenariosRoute.useSearch()
   const navigate = repositoryScenariosRoute.useNavigate()
   const { databases } = useWorkspaceDatabases()
   const operatorId = databases.find(database => database.orgUsername === organization && database.repoUsername === repository)?.operatorId
@@ -1022,7 +1023,10 @@ function RepositoryScenariosPage() {
       operatorId={operatorId}
       dataId={dataId}
       revision={revision}
-      select={id => { void navigate({ search: { revision: id, dataId } }) }}
+      compare={compare}
+      select={(id, branchId) => {
+        void navigate({ search: { revision: id, dataId, compare: branchId }, replace: !!compare })
+      }}
       clearRecord={() => { void navigate({ search: {} }) }}
     />
   )
@@ -2309,8 +2313,22 @@ const legacyKanbanRoute = createRoute({
 const publicScenarioExampleRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'scenarios',
-  component: PublicScenarioExample,
+  validateSearch: (search: Record<string, unknown>): { compare?: string } => ({
+    compare: search.compare === 'split' ? 'split' : undefined,
+  }),
+  component: PublicScenarioPage,
 })
+
+function PublicScenarioPage() {
+  const { compare } = publicScenarioExampleRoute.useSearch()
+  const navigate = publicScenarioExampleRoute.useNavigate()
+  return (
+    <PublicScenarioExample
+      startWithComparison={compare === 'split'}
+      clearComparisonLink={() => { if (compare) void navigate({ search: {}, replace: true }) }}
+    />
+  )
+}
 
 const publicRepositoryRoute = createRoute({
   getParentRoute: () => rootRoute,

@@ -1,9 +1,13 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { GitBranch, RotateCcw } from 'lucide-react'
+import { GitBranch, GitFork, RotateCcw } from 'lucide-react'
 import logo from '../../assets/brand/library-logo/library-logo-appbar.png'
 import darkLogo from '../../assets/brand/library-logo/library-logo-appbar-dark.png'
 import { useI18n } from '../../i18n'
+import type { ScenarioBranch } from '../../lib/scenariosApi'
+import type { Comparison } from './comparison'
+import { ComparisonView } from './ComparisonView'
+import { hiringComparison } from './hiringComparison'
 import { HiringExample } from './HiringExample'
 import { hiringPlans, type HiringChoice } from './model'
 import { quiet } from './shared'
@@ -11,11 +15,41 @@ import { quiet } from './shared'
 const initial: HiringChoice = { plan: hiringPlans[2], early: false }
 
 // The public example uses only the built-in choices. It never opens a workspace.
-export function PublicScenarioExample() {
+export function PublicScenarioExample({
+  startWithComparison,
+  clearComparisonLink,
+}: {
+  startWithComparison?: boolean
+  clearComparisonLink?: () => void
+}) {
   const { t } = useI18n()
   const [choice, setChoice] = useState(initial)
   const [adopted, setAdopted] = useState(false)
+  const [session, setSession] = useState<Record<string, ScenarioBranch[]>>({})
+  // The default invitation highlights the viable February option. Selecting
+  // another unchosen plan compares that specific decision, even if it failed.
+  const rejected =
+    (!choice.early && choice.plan !== hiringPlans[2]) ||
+    (adopted && choice.early && hiringPlans.slice(0, 3).some((plan) => plan === choice.plan))
+      ? choice
+      : { plan: hiringPlans[3], early: false }
+  function compare() {
+    const key = [rejected.early, rejected.plan.labelKey].join('/')
+    const branches = session[key] ?? []
+    return hiringComparison(t, rejected, adopted, branches, (node) => {
+      setSession((previous) => ({ ...previous, [key]: [...(previous[key] ?? []), node] }))
+    })
+  }
+  const [comparison, setComparison] = useState<Comparison | undefined>(() =>
+    startWithComparison ? compare() : undefined,
+  )
+  const back = () => {
+    setComparison(undefined)
+    clearComparisonLink?.()
+  }
   const reset = () => {
+    setSession({})
+    back()
     setAdopted(false)
     setChoice(initial)
   }
@@ -38,16 +72,42 @@ export function PublicScenarioExample() {
         </div>
       </header>
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-8 sm:py-10">
-        <p className="text-sm leading-6">
-          {adopted ? t('scenario.intro') : t('scenario.walkthrough', {
-            plan: t('scenario.planC'), condition: t('scenario.early'), action: t('scenario.adoptPlan'),
-          })}
-        </p>
-        <HiringExample choice={choice} onChange={setChoice} adopted={adopted} onAdopt={() => setAdopted(true)} />
-        <p className="text-sm leading-6 text-muted-foreground">
-          {t('scenario.startInRepo', { tab: t('scenario.title'), action: t('scenario.new') })}{' '}
-          {t('scenario.ruleStep', { action: t('scenario.branch') })}
-        </p>
+        {comparison ? (
+          <ComparisonView comparison={comparison} close={back} />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-medium">
+                {t('scenario.revisit', { title: t(rejected.plan.labelKey) })}
+              </p>
+              <button type="button" className="if-action" onClick={() => setComparison(compare())}>
+                <GitFork size={14} aria-hidden />
+                {t('scenario.whatIf')}
+              </button>
+            </div>
+            <p className="text-sm leading-6">
+              {adopted
+                ? t('scenario.intro')
+                : t('scenario.walkthrough', {
+                    plan: t('scenario.planC'),
+                    condition: t('scenario.early'),
+                    action: t('scenario.adoptPlan'),
+                  })}
+            </p>
+            <HiringExample
+              choice={choice}
+              onChange={setChoice}
+              adopted={adopted}
+              onAdopt={() => setAdopted(true)}
+            />
+          </>
+        )}
+        {!comparison && (
+          <p className="text-sm leading-6 text-muted-foreground">
+            {t('scenario.startInRepo', { tab: t('scenario.title'), action: t('scenario.new') })}{' '}
+            {t('scenario.ruleStep', { action: t('scenario.branch') })}
+          </p>
+        )}
       </div>
     </main>
   )

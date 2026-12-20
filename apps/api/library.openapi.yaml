@@ -350,6 +350,16 @@ components:
       - createdAt
       - updatedAt
       type: object
+    BranchVariable:
+      properties:
+        unit:
+          type: string
+        value:
+          type: string
+      required:
+      - value
+      - unit
+      type: object
     Calculation:
       additionalProperties: false
       properties:
@@ -1411,6 +1421,27 @@ components:
       required:
       - paths
       type: object
+    NewScenarioBranch:
+      additionalProperties: false
+      properties:
+        forkVersion:
+          description: Revision whose frozen rules and units apply to this choice.
+          format: int64
+          minimum: 0
+          type: integer
+        parentId:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+        values:
+          $ref: '#/components/schemas/BTreeMap'
+      required:
+      - forkVersion
+      - title
+      - values
+      type: object
     NutrientResponse:
       properties:
         basis:
@@ -2215,6 +2246,59 @@ components:
       required:
       - summary
       - snapshot
+      type: object
+    ScenarioBranch:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        forkVersion:
+          format: int64
+          minimum: 0
+          type: integer
+        id:
+          type: string
+        parentId:
+          type:
+          - string
+          - 'null'
+        sequenceId:
+          format: int64
+          minimum: 0
+          type: integer
+        title:
+          type: string
+        variables:
+          additionalProperties:
+            $ref: '#/components/schemas/BranchVariable'
+          propertyNames:
+            type: string
+          type: object
+      required:
+      - sequenceId
+      - id
+      - forkVersion
+      - title
+      - variables
+      - createdBy
+      - createdAt
+      type: object
+    ScenarioBranches:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ScenarioBranch'
+          type: array
+        next:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - items
       type: object
     ScenarioHistory:
       properties:
@@ -5712,6 +5796,75 @@ paths:
               schema:
                 $ref: '#/components/schemas/Scenario'
           description: ''
+      tags: []
+  /v1beta/repos/{org}/{repo}/scenarios/{id}/branches:
+    get:
+      operationId: list_scenario_branches
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: after
+        required: false
+        schema:
+          format: int64
+          minimum: 0
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioBranches'
+          description: ''
+      summary: The alternative tree never enters the approval queue or public history.
+      tags: []
+    post:
+      operationId: create_scenario_branch
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewScenarioBranch'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioBranch'
+          description: ''
+        '409':
+          description: Still open
       tags: []
   /v1beta/repos/{org}/{repo}/share-links/{share_link_id}:
     delete:

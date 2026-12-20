@@ -4,6 +4,11 @@ use sqlx::{MySql, MySqlPool, QueryBuilder};
 use std::sync::Arc;
 use verified_scenario::next_version;
 
+mod branches;
+pub use branches::{
+    BranchPage, NewScenarioBranch, ScenarioBranch, ScenarioBranches,
+};
+
 const PAGE: usize = 50;
 const MAX_SNAPSHOT: usize = 2 * 1024 * 1024;
 

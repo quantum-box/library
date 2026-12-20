@@ -88,6 +88,16 @@ export interface ScenarioHistory {
   items: Summary[]
   next: number | null
 }
+export interface ScenarioBranch {
+  id: string
+  parentId: string | null
+  forkVersion: number
+  title: string
+  variables: Record<string, { value: string; unit: string }>
+}
+export interface NewScenarioBranch extends Omit<ScenarioBranch, 'id' | 'variables'> {
+  values: Values
+}
 export interface Proposal {
   model: string
   base: number
@@ -150,6 +160,13 @@ export function scenarioApi(target: ScenarioTarget) {
   return {
     list,
     get,
+    branches: (id: string, after?: number, signal?: AbortSignal) =>
+      request<{ items: ScenarioBranch[]; next: number | null }>(
+        '/' + encodeURIComponent(id) + '/branches' + (after ? '?after=' + after : ''),
+        signal,
+      ),
+    createBranch: (id: string, input: NewScenarioBranch) =>
+      request<ScenarioBranch>('/' + encodeURIComponent(id) + '/branches', undefined, input),
     simulate: (model: string, base: number, values: Values, signal?: AbortSignal) =>
       request<Evaluation>('/simulate', signal, { model, base, values }),
     propose: (proposal: Proposal) => request<Scenario>('/propose', undefined, proposal),

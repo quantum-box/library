@@ -1,4 +1,4 @@
-import { GitBranch, Plus } from 'lucide-react'
+import { GitBranch, GitFork, Plus } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import type { Scenario, Summary } from '../../lib/scenariosApi'
 import { DecisionTimeline, type DecisionPoint } from './DecisionTimeline'
@@ -11,6 +11,7 @@ interface RevisionTimelineProps {
   history: Summary[]
   select: (id: string) => void
   tryPlan?: () => void
+  compare?: () => void
   loadMore?: () => void
   loading: boolean
 }
@@ -22,6 +23,7 @@ export function RevisionTimeline({
   history,
   select,
   tryPlan,
+  compare,
   loadMore,
   loading,
 }: RevisionTimelineProps) {
@@ -119,6 +121,12 @@ export function RevisionTimeline({
           <span className={`${muted} min-w-0 flex-1 basis-36 truncate`} title={source.summary.title}>
             {t('scenario.base')} · v{formatCount(version)} · {source.summary.title}
           </span>
+          {compare && (
+            <button type="button" className="if-action" onClick={compare}>
+              <GitFork size={14} aria-hidden />
+              {t('scenario.whatIf')}
+            </button>
+          )}
           <button
             type="button"
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-dashed border-blue-400 px-3 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-500/10 disabled:opacity-50 dark:text-blue-300"

@@ -39,6 +39,29 @@ current records. It has no shared, reviewable plan based on frozen facts.
   immutable IDs. A new plan must not predate its base. Changes to real
   records remain distinct from suggestions and accepted plans.
 
+## Replaying a decision that was passed over
+
+An editor can explore a rejected plan or one superseded by a different
+winner of the same version slot. A separate append-only table stores named
+alternatives under that proposal using a scoped origin, optional parent,
+approved fork version, actor, timestamp and a full set of normalized variable
+values with units. The server derives the model from the root and validates
+the parent, fork order, variable domain and calculation against the approved
+revision. An alternative can fail a constraint. It has no review or promotion
+path. The ordinary history, as-of queries and approval kernel never read it.
+
+At each comparison point both paths use that revision's frozen evidence,
+constants, expressions and checks. The actual path follows adopted plans.
+At policy changes, the client simulates the last adopted choices against
+the new rules, identifying initial test values when no plan existed yet.
+The alternative keeps its choices until the chosen path forks again.
+Earlier points use the corresponding ancestor. Matching keys and units
+carry over, other inputs use the checkpoint's defaults, and unmatched or
+out-of-domain choices are marked when comparison is unavailable. The
+client displays exact decimal differences and uses the existing authenticated
+simulation endpoint. This is a conditional model evaluation. It makes no
+claim about consequences outside the recorded rules or observed outcomes.
+
 ## Verification boundary and ledger
 
 The production kernel in `verified_scenario` must prove both directions

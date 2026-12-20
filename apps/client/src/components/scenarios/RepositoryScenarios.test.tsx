@@ -16,6 +16,8 @@ import { hiring, toPolicy } from './model'
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   get: vi.fn(),
+  branches: vi.fn(),
+  createBranch: vi.fn(),
   simulate: vi.fn(),
   propose: vi.fn(),
   review: vi.fn(),
@@ -130,6 +132,26 @@ describe('repository scenario review', () => {
     api.review.mockResolvedValue(example({ reviewedAt: '2026-12-13T02:00:00Z' }))
     click('Reject')
     await waitFor(() => expect(api.review).toHaveBeenCalledWith('draft', false, 'Over budget'))
+  })
+
+  it('clears private history once if access to a comparison is revoked during simulation', async () => {
+    const declined = example({ reviewedAt: '2026-12-13T12:00:00Z', reviewedBy: 'reviewer' })
+    api.list.mockImplementation(async (query: ScenarioQuery) => ({
+      items: query.version || query.latest ? [parent.summary] : [declined.summary, parent.summary],
+      next: null,
+    }))
+    api.get.mockImplementation(async (id: string) => id === 'draft' ? declined : parent)
+    api.branches.mockResolvedValue({ items: [], next: null })
+    api.simulate.mockRejectedValue(new ScenarioError(403, 'Denied'))
+    render(<RepositoryScenarios organization="org" repository="plans" select={select}
+      revision="draft" compare="draft" />)
+    await screen.findByText('Only repository editors can access scenarios.')
+    expect(screen.queryByText('Draft for April')).toBeNull()
+    expect(screen.queryByText('Budget approved')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'What if we had chosen it?' })).toBeNull()
+    expect(api.branches).toHaveBeenCalledTimes(1)
+    expect(api.createBranch).not.toHaveBeenCalled()
+    expect(api.review).not.toHaveBeenCalled()
   })
 
   it('keeps the adopted path and alternatives together, including versions effective on the same day', async () => {

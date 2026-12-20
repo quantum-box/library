@@ -11,6 +11,8 @@ import {
   type Summary,
 } from '../../lib/scenariosApi'
 import { RepositoryTabs } from '../RepositoryTabs'
+import { RepositoryComparison } from './ComparisonView'
+import { canReplay } from './comparison'
 import { HiringExample } from './HiringExample'
 import { PlanEditor } from './PlanEditor'
 import { PolicyEditor } from './PolicyEditor'
@@ -37,12 +39,14 @@ export function RepositoryScenarios({
   dataId,
   clearRecord,
   revision,
+  compare,
   select,
 }: ScenarioTarget & {
   revision?: string
+  compare?: string
   dataId?: string
   clearRecord?: () => void
-  select: (revision: string) => void
+  select: (revision: string, branchId?: string) => void
 }) {
   const { t, formatDate } = useI18n()
   const target = useMemo(() => ({ organization, repository, operatorId }), [organization, repository, operatorId])
@@ -72,6 +76,16 @@ export function RepositoryScenarios({
   const timeline = current ?? (timelineChoice && timelineChoice === id ? data : undefined)
   const source = timeline?.item.summary.version ? timeline.item : timeline?.parent
 
+  const clearHistory = useCallback((err: unknown) => {
+    requests.current?.abort()
+    oldestLoaded.current = undefined
+    setLoading(false)
+    setError(errorMessage(err, t))
+    setHistory(undefined)
+    setData(undefined)
+    setRecordName(undefined)
+  }, [t])
+
   const load = useCallback(
     async (before?: number) => {
       requests.current?.abort()
@@ -93,17 +107,12 @@ export function RepositoryScenarios({
         oldestLoaded.current = page.items.at(-1)?.sequenceId
         setHistory((old) => (before && old ? { items: [...old.items, ...page.items], next: page.next } : page))
       } catch (err) {
-        if (!controller.signal.aborted) {
-          oldestLoaded.current = undefined
-          setError(errorMessage(err, t))
-          setHistory(undefined)
-          setData(undefined)
-        }
+        if (!controller.signal.aborted) clearHistory(err)
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
     },
-    [api, dataId, t],
+    [api, dataId, clearHistory],
   )
 
   const authorized = !!history
@@ -219,6 +228,7 @@ export function RepositoryScenarios({
     [row.model, row.title, row.reason].some((value) => value.toLowerCase().includes(filter.toLowerCase())),
   )
   const editing = mode.type === 'plan' || mode.type === 'policy'
+  const comparing = mode.type === 'view' && current && revision && compare && canReplay(current.item.summary, current.head)
   const empty = history && !items.length && !id
   const example = !dataId && (
     <HiringExample
@@ -330,13 +340,18 @@ export function RepositoryScenarios({
         )}
         <div className="min-w-0 flex-1 px-4 py-5 sm:p-6 lg:overflow-auto" ref={panel}>
           <div className="mx-auto max-w-4xl space-y-5 pb-12">
-            {mode.type === 'view' && timeline && source && (
+            {mode.type === 'view' && !comparing && timeline && source && (
               <RevisionTimeline
                 item={timeline.item}
                 source={source}
                 adoptedId={adoptedId}
                 history={[...items, ...timeline.visited]}
                 select={(key) => open(key, true)}
+                compare={
+                  current && canReplay(current.item.summary, current.head)
+                    ? () => select(current.item.summary.id, current.item.summary.id)
+                    : undefined
+                }
                 tryPlan={
                   current
                     ? () => branch(source, current.item.summary.kind === 'plan' ? current.item : undefined)
@@ -346,7 +361,17 @@ export function RepositoryScenarios({
                 loading={loading}
               />
             )}
-            {mode.type === 'policy' ? (
+            {comparing && current && compare ? (
+              <RepositoryComparison
+                key={current.item.summary.id}
+                api={api}
+                item={current.item}
+                selected={compare}
+                choose={(branchId) => select(current.item.summary.id, branchId)}
+                close={() => open(current.item.summary.id)}
+                deny={clearHistory}
+              />
+            ) : mode.type === 'policy' ? (
               <PolicyEditor
                 template={mode.template}
                 choice={mode.choice}

@@ -249,6 +249,11 @@ async fn mysql_competing_approvals_preserve_history() -> anyhow::Result<()>
     ))
     .execute(pool.as_ref())
     .await?;
+    sqlx::raw_sql(include_str!(
+        "../../migrations/20261220140000_scenario_branches.up.sql"
+    ))
+    .execute(pool.as_ref())
+    .await?;
     let store = Store::new(
         pool.clone(),
         Arc::new(database_manager::factory_client(url).await?),
@@ -311,6 +316,10 @@ async fn mysql_competing_approvals_preserve_history() -> anyhow::Result<()>
     assert!(rejected.summary.reviewed_at.is_some());
     let a = store.propose(&agent, plan(hires("8", "0", "4"))).await?;
     let b = store.propose(&agent, plan(hires("0", "12", "0"))).await?;
+    assert!(store
+        .list_branches(&editor, &a.summary.id, BranchPage::default())
+        .await
+        .is_err());
     let (x, y) = tokio::join!(
         store.review(&editor, decision(&a.summary.id)),
         store.review(&editor, decision(&b.summary.id))
@@ -320,6 +329,15 @@ async fn mysql_competing_approvals_preserve_history() -> anyhow::Result<()>
     assert_eq!(winner.summary.version, Some(2));
     assert_eq!(winner.summary.created_by, "agent");
     assert_eq!(winner.summary.reviewed_by.as_deref(), Some("user1"));
+    let unchosen = if winner.summary.id == a.summary.id {
+        &b
+    } else {
+        &a
+    };
+    check_scenario_branches(
+        &store, &editor, id, &winner, &rejected, unchosen,
+    )
+    .await?;
     assert!(store
         .propose(&editor, plan(hires("8", "0", "4")))
         .await
@@ -340,5 +358,188 @@ async fn mysql_competing_approvals_preserve_history() -> anyhow::Result<()>
         let row = store.list(&editor, at(date, cutoff)).await?;
         assert_eq!(row.items.first().and_then(|s| s.version), expected);
     }
+    Ok(())
+}
+
+async fn check_scenario_branches(
+    store: &Store,
+    editor: &Scope,
+    policy_id: &str,
+    winner: &Scenario,
+    rejected: &Scenario,
+    unchosen: &Scenario,
+) -> anyhow::Result<()> {
+    let origin = &rejected.summary.id;
+    let draft =
+        |parent_id: Option<String>, fork_version| NewScenarioBranch {
+            title: "April cohort".into(),
+            parent_id,
+            fork_version,
+            values: hires("9.0", "0", "3"),
+        };
+    let before = store.list(editor, History::default()).await?;
+    let other = scope();
+    for (target, id) in [
+        (&other, origin.as_str()),
+        (editor, winner.summary.id.as_str()),
+        (editor, policy_id),
+    ] {
+        assert!(store
+            .list_branches(target, id, BranchPage::default())
+            .await
+            .is_err());
+        assert!(store
+            .create_branch(target, id, draft(None, 2))
+            .await
+            .is_err());
+    }
+    for invalid in [0, 3] {
+        assert!(store
+            .create_branch(editor, origin, draft(None, invalid))
+            .await
+            .is_err());
+    }
+    for bad in [
+        hires("0.5", "0", "3"),
+        [("apr".into(), "1".into())].into(),
+        [
+            ("apr".into(), "1".into()),
+            ("jun".into(), "1".into()),
+            ("salary".into(), "1".into()),
+        ]
+        .into(),
+    ] {
+        assert!(store
+            .create_branch(
+                editor,
+                origin,
+                NewScenarioBranch {
+                    values: bad,
+                    ..draft(None, 2)
+                }
+            )
+            .await
+            .is_err());
+    }
+    // Over budget, but safe to explore. Canonicalize the chosen variables
+    // without ever adding constants or accepting this as an approved plan.
+    let fork = store.create_branch(editor, origin, draft(None, 2)).await?;
+    assert_eq!(fork.variables["apr"].value, "9");
+    assert!(!fork.variables.contains_key("salary"));
+    assert_eq!(fork.created_by, editor.actor);
+    let below = |version| draft(Some(fork.id.clone()), version);
+    assert!(store.create_branch(editor, origin, below(1)).await.is_err());
+    assert!(store
+        .create_branch(editor, &unchosen.summary.id, below(2))
+        .await
+        .is_err());
+    store
+        .create_branch(editor, &unchosen.summary.id, draft(None, 1))
+        .await?;
+    let child = store
+        .create_branch(
+            editor,
+            origin,
+            NewScenarioBranch {
+                values: hires("8", "0", "4"),
+                ..below(2)
+            },
+        )
+        .await?;
+    store.create_branch(editor, origin, draft(None, 1)).await?;
+    let page = store
+        .list_branches(
+            editor,
+            origin,
+            BranchPage {
+                after: Some(fork.sequence_id),
+            },
+        )
+        .await?;
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].id, child.id);
+    assert_eq!(page.items[0].parent_id.as_ref(), Some(&fork.id));
+    assert!(page.items[1].parent_id.is_none());
+    assert!(page.next.is_none());
+    assert!(store.review(editor, decision(&fork.id)).await.is_err());
+    assert_eq!(
+        store.get(editor, origin).await?.snapshot,
+        rejected.snapshot
+    );
+    assert_eq!(
+        serde_json::to_value(
+            store.list(editor, History::default()).await?
+        )?,
+        serde_json::to_value(before)?
+    );
+
+    // A real policy change must neither overwrite the tree nor change the
+    // inputs that were chosen on it. Both the old and new versions remain
+    // available to the same simulation endpoint.
+    let mut change = Proposal {
+        base: 2,
+        effective_on: "2027-07-01".parse().unwrap(),
+        ..hiring()
+    };
+    change
+        .policy
+        .as_mut()
+        .unwrap()
+        .constraints
+        .push(Constraint {
+            label: "Staffed in April".into(),
+            metric: "apr".into(),
+            operator: Operator::Gte,
+            limit: "8".into(),
+        });
+    let amendment = store.propose(editor, change).await?;
+    let updated = store
+        .review(editor, decision(&amendment.summary.id))
+        .await?;
+    assert_eq!(updated.summary.version, Some(3));
+    let history = store
+        .list_branches(editor, origin, BranchPage::default())
+        .await?;
+    assert_eq!(history.items.len(), 3);
+    assert_eq!(history.items[1].id, child.id);
+    let missed = store
+        .list_branches(editor, &unchosen.summary.id, BranchPage::default())
+        .await?;
+    assert_eq!(missed.items.len(), 1);
+    let next = store
+        .create_branch(
+            editor,
+            origin,
+            NewScenarioBranch {
+                parent_id: Some(child.id),
+                values: hires("0", "12", "0"),
+                ..draft(None, 3)
+            },
+        )
+        .await?;
+    for version in [2, 3] {
+        let result = store
+            .simulate(
+                editor,
+                Simulation {
+                    model: "hiring".into(),
+                    base: version,
+                    values: next
+                        .variables
+                        .iter()
+                        .map(|(key, choice)| {
+                            (key.clone(), choice.value.clone())
+                        })
+                        .collect(),
+                },
+            )
+            .await?;
+        assert_eq!(result.values["cost"], "60000000");
+        assert_eq!(result.passed, version == 2);
+    }
+    assert_eq!(
+        store.get(editor, &winner.summary.id).await?.snapshot,
+        winner.snapshot
+    );
     Ok(())
 }

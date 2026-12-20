@@ -903,7 +903,7 @@ async fn scenarios_share_pinned_evidence_and_checks_with_mcp(
     let created = post_json(
         &client,
         &format!("{url}/propose"),
-        proposal,
+        proposal.clone(),
         StatusCode::OK,
     )
     .await?;
@@ -1082,6 +1082,86 @@ async fn scenarios_share_pinned_evidence_and_checks_with_mcp(
             .find(|r| r["id"] == *data_id)
             .unwrap();
         assert_eq!(record["numbers"][price.as_str().unwrap()], value);
+    }
+    // The proposed trip still uses the original rate. Only an explicit
+    // policy revision below may bind it to the edited record.
+    let declined = post_json(
+        &client,
+        &format!("{url}/propose"),
+        json!({"model":"trip","base":2,"title":"Two days","reason":"Shorter visit",
+            "effectiveOn":"2027-05-01","values":{"days":"2"}}),
+        StatusCode::OK,
+    )
+    .await?;
+    let origin = string_field(&declined["summary"], "id")?;
+    let paths = format!("{url}/{origin}/branches");
+    post_json(
+        &client,
+        &format!("{url}/review"),
+        json!({"id":origin,"approve":false,"note":"Keep the current plan"}),
+        StatusCode::OK,
+    )
+    .await?;
+    let fork = json!({"parentId":null,"forkVersion":2,"title":"Longer visit","values":{"days":"4"}});
+    for request in [client.get(&paths), client.post(&paths).json(&fork)] {
+        let response = request
+            .bearer_auth(DENIED_TOKEN)
+            .header("x-platform-id", LIBRARY_TENANT_ID)
+            .send()
+            .await?;
+        assert!(matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ));
+    }
+    let saved = post_json(&client, &paths, fork, StatusCode::OK).await?;
+    assert_eq!(saved["variables"]["days"]["value"], "4");
+    assert!(saved["variables"].get("price").is_none());
+    let head = get_json(
+        &client,
+        &format!("{url}?model=trip&latest=true"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(head["items"][0]["id"], plan_id);
+    let mut update = proposal;
+    update["base"] = json!(2);
+    update["effectiveOn"] = json!("2027-06-01");
+    let policy = post_json(
+        &client,
+        &format!("{url}/propose"),
+        update,
+        StatusCode::OK,
+    )
+    .await?;
+    let current = post_json(
+        &client,
+        &format!("{url}/review"),
+        json!({"id":policy["summary"]["id"],"approve":true,"note":"Use new rate"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(current["summary"]["version"], 3);
+    let follow_up = post_json(
+        &client,
+        &paths,
+        json!({"parentId":saved["id"],"forkVersion":3,"title":"Day trip","values":{"days":"1"}}),
+        StatusCode::OK,
+    )
+    .await?;
+    let tree = get_json(&client, &paths, StatusCode::OK).await?;
+    assert_eq!(tree["items"], json!([saved, follow_up]));
+    assert_eq!(tree["items"][1]["parentId"], saved["id"]);
+    for (revision, cost) in [(2, "120"), (3, "400")] {
+        let result = post_json(
+            &client,
+            &format!("{url}/simulate"),
+            json!({"model":"trip","base":revision,
+                "values":{"days":tree["items"][0]["variables"]["days"]["value"]}}),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(result["values"]["cost"], cost);
     }
     let _ = shutdown.send(());
     Ok(())

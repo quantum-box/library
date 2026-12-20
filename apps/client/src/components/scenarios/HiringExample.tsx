@@ -2,6 +2,7 @@ import { ArrowRight, Check, FlaskConical, GitBranch } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { dateTimeFormatter, numberFormatter } from '../../i18n/format'
 import { hiringFollowUps, hiringPlans, hiringTerms, type HiringChoice } from './model'
+import { evaluateHiring, staffing } from './hiringComparison'
 import { DecisionTimeline, type DecisionPoint } from './DecisionTimeline'
 import { Verdict, card, muted, primary } from './shared'
 
@@ -39,12 +40,9 @@ export function HiringExample({
   const month = dateTimeFormatter(locale, { month: 'numeric', timeZone: 'UTC' })
   const options = examples.map(({ values }) => {
     const april = Number(values.apr)
-    const june = Number(values.jun)
-    const october = Number(values.oct)
-    const hired = april + june + october
-    // The fiscal year starts in April. Each cohort stays through March.
-    const staffing = Array.from({ length: 12 }, (_, i) => april + (i >= 2 ? june : 0) + (i >= 6 ? october : 0))
-    const cost = staffing.reduce((sum, people) => sum + people, 0) * salary
+    const totals = evaluateHiring(values, early).values
+    const cost = Number(totals.cost)
+    const hired = Number(totals.hired)
     const failure =
       cost > budget
         ? t('scenario.overBy', { amount: money(cost - budget) })
@@ -52,7 +50,7 @@ export function HiringExample({
           ? t('scenario.shortBy', { count: formatCount(target - hired) })
           : ''
     const check = (requireApril: boolean) => failure || (requireApril && april < minimumApril ? t('scenario.noApril') : '')
-    return { check, passed: !check(early), cost: money(cost), hired, total: cost, staffing }
+    return { check, passed: !check(early), cost: money(cost), hired, total: cost, staffing: staffing(values) }
   })
   const result = options[active]
   const explanation =
