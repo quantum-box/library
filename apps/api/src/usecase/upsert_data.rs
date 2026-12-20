@@ -2,9 +2,10 @@ use database_manager::usecase::{
     FindAllPropertiesInputData, UpsertOutcome,
 };
 
+use super::record_context::RecordAuth;
 use crate::usecase::{UpsertDataInputData, UpsertDataInputPort};
 use std::sync::Arc;
-use tachyon_sdk::auth::{AuthApp, CheckPolicyInput};
+use tachyon_sdk::auth::CheckPolicyInput;
 
 use super::property_value_adapter::property_value_command;
 
@@ -21,7 +22,7 @@ pub struct UpsertData {
     get_org_by_username:
         Arc<dyn crate::usecase::GetOrganizationByUsernameQuery>,
     get_repo_by_username: Arc<dyn crate::usecase::GetRepoByUsernameQuery>,
-    auth: Arc<dyn AuthApp>,
+    auth: Arc<dyn RecordAuth>,
     database: Arc<database_manager::App>,
 }
 
@@ -39,7 +40,7 @@ impl UpsertData {
         get_repo_by_username: Arc<
             dyn crate::usecase::GetRepoByUsernameQuery,
         >,
-        auth: Arc<dyn AuthApp>,
+        auth: Arc<dyn RecordAuth>,
         database: Arc<database_manager::App>,
     ) -> Arc<Self> {
         Arc::new(Self {
