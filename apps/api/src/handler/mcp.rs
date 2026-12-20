@@ -2678,32 +2678,31 @@ fn data_to_mcp(
 }
 
 fn property_value_to_mcp(value: &PropertyDataValue) -> (String, Value) {
-    let (typ, value) = match value {
-        PropertyDataValue::String(v) => ("string", json!(v)),
-        PropertyDataValue::Integer(v) => ("integer", json!(v)),
-        PropertyDataValue::Html(v) => ("html", json!(v)),
-        PropertyDataValue::Markdown(v) => ("markdown", json!(v)),
-        PropertyDataValue::Relation(_, ids) => (
-            "relation",
-            json!(ids.iter().map(ToString::to_string).collect::<Vec<_>>()),
-        ),
-        PropertyDataValue::Id(v) => ("id", json!(v)),
-        PropertyDataValue::Location(v) => ("location", json!(v)),
-        PropertyDataValue::Select(v) => ("select", json!(v.to_string())),
-        PropertyDataValue::MultiSelect(v) => (
-            "multi_select",
-            json!(v.iter().map(ToString::to_string).collect::<Vec<_>>()),
-        ),
-        PropertyDataValue::Date(v) => ("date", json!(v)),
-        PropertyDataValue::Image(v) => ("image", json!(v)),
-        PropertyDataValue::RichText(v) => ("rich_text", v.clone()),
-        PropertyDataValue::Boolean(v) => ("boolean", json!(v)),
-        PropertyDataValue::Decimal(v) => ("decimal", json!(v)),
-        PropertyDataValue::Quantity(v) => ("quantity", json!(v)),
-        PropertyDataValue::Formula(v) => ("formula", json!(v)),
-        PropertyDataValue::Rollup(v) => ("rollup", json!(v)),
+    let payload = match value {
+        PropertyDataValue::String(v)
+        | PropertyDataValue::Html(v)
+        | PropertyDataValue::Markdown(v)
+        | PropertyDataValue::Id(v)
+        | PropertyDataValue::Date(v)
+        | PropertyDataValue::Image(v)
+        | PropertyDataValue::Decimal(v) => json!(v),
+        PropertyDataValue::Integer(v) => json!(v),
+        PropertyDataValue::Relation(_, ids) => {
+            json!(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
+        }
+        PropertyDataValue::Location(v) => json!(v),
+        PropertyDataValue::Select(v) => json!(v.to_string()),
+        PropertyDataValue::MultiSelect(v) => {
+            json!(v.iter().map(ToString::to_string).collect::<Vec<_>>())
+        }
+        PropertyDataValue::RichText(v) => v.clone(),
+        PropertyDataValue::Boolean(v) => json!(v),
+        PropertyDataValue::Quantity(v) => json!(v),
+        PropertyDataValue::Formula(v) | PropertyDataValue::Rollup(v) => {
+            json!(v)
+        }
     };
-    (typ.to_string(), value)
+    (value.kind().key().to_owned(), payload)
 }
 
 fn property_type_from_value(
@@ -2711,14 +2710,7 @@ fn property_type_from_value(
     meta: Value,
 ) -> Result<PropertyType, Value> {
     let typ = typ.trim().replace('-', "_").to_ascii_uppercase();
-    let property = PropertyType::from_meta(&typ, meta)
-        .map_err(tool_execution_error)?;
-    let config = property.canonical_config();
-    config
-        .handler()
-        .validate_config(&config)
-        .map_err(tool_execution_error)?;
-    Ok(property)
+    PropertyType::from_input(&typ, meta).map_err(tool_execution_error)
 }
 
 fn parse_optional<T>(value: Option<String>) -> Result<Option<T>, Value>

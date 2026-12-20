@@ -1,11 +1,15 @@
 use std::{sync::Arc, time::Duration};
 
 use database_manager::domain::{
-    AddPropertyCommand, DatabaseId, Property, PropertySchemaMutationPort,
-    PropertyType, TypeId, TypeRelation,
+    AddPropertyCommand, DatabaseId, Property, PropertyRepository,
+    PropertySchemaMutationPort, PropertyType, PropertyValueCommand,
+    RollupFunction, TypeId, TypeRelation, TypeRollup,
 };
 use database_manager::interface_adapter::gateway::PropertyRepositoryImpl;
-use database_manager::{AddPropertyInputData, CreateDatabaseInputData};
+use database_manager::{
+    AddDataInputData, AddPropertyInputData, CreateDatabaseInputData,
+    GetDataInputData, PropertyDataInputData,
+};
 use sqlx::Row;
 use tachyon_sdk::auth;
 use tokio::sync::Barrier;
@@ -103,6 +107,92 @@ async fn scoped_counts(
         field_row.try_get("slot_count")?,
         relation_count,
     ))
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn removing_all_properties_leaves_no_values_in_reusable_slots(
+) -> anyhow::Result<()> {
+    let (db, app, tenant_id, database) =
+        mysql_fixture("reusable-slots").await?;
+    let executor = &auth::Executor::SystemUser;
+    let multi_tenancy =
+        &auth::MultiTenancy::new_operator(tenant_id.clone());
+    let repo = PropertyRepositoryImpl::new(db.clone());
+    let field = |name| {
+        AddPropertyCommand::new(
+            &tenant_id,
+            database.id(),
+            name,
+            &PropertyType::String,
+        )
+    };
+    let first = repo.add_property_atomically(&field("first")).await?;
+    let second = repo.add_property_atomically(&field("second")).await?;
+    let row = app
+        .add_data_usecase()
+        .execute(AddDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: database.id(),
+            name: "kept",
+            property_data: [&first, &second]
+                .into_iter()
+                .map(|property| {
+                    PropertyDataInputData::new(
+                        property.id(),
+                        PropertyValueCommand::String(
+                            property.name().clone(),
+                        ),
+                    )
+                })
+                .collect(),
+        })
+        .await?;
+    repo.delete_all(&tenant_id, database.id()).await?;
+    repo.delete_all(&tenant_id, database.id()).await?;
+    let new_first = repo
+        .add_property_atomically(&field("replacement_a"))
+        .await?;
+    let new_second = repo
+        .add_property_atomically(&field("replacement_b"))
+        .await?;
+    let current = app
+        .get_data_usecase()
+        .execute(&GetDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: database.id(),
+            data_id: row.id(),
+        })
+        .await?;
+    for (old, new) in [(&first, &new_first), (&second, &new_second)] {
+        assert_eq!(old.property_num(), new.property_num());
+        assert!(current
+            .get_property_data(new.id())
+            .unwrap()
+            .value()
+            .is_none());
+    }
+    assert_eq!(
+        current.record_version().get(),
+        row.record_version().get() + 1
+    );
+    assert_eq!(current.name(), row.name());
+    let archived: i64 = sqlx::query_scalar(
+        "SELECT CAST(COUNT(*) AS SIGNED) FROM record_version_properties
+         WHERE tenant_id = ? AND database_id = ? AND data_id = ? AND record_version = ?",
+    )
+    .bind(tenant_id.as_str())
+    .bind(database.id().as_str())
+    .bind(row.id().as_str())
+    .bind(row.record_version().get())
+    .fetch_one(db.pool().as_ref())
+    .await?;
+    assert_eq!(archived, 2);
+    Ok(())
 }
 
 #[tokio::test]
@@ -246,6 +336,88 @@ async fn opposite_relation_additions_lock_endpoints_without_deadlock(
         scoped_counts(db.as_ref(), &tenant_id, database_b.id()).await?,
         (1, 1, 1)
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn rollup_creation_and_target_deletion_have_one_winner(
+) -> anyhow::Result<()> {
+    let (db, app, tenant, source) = mysql_fixture("rollup-source").await?;
+    let tenancy = auth::MultiTenancy::new_operator(tenant.clone());
+    let target = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor: &auth::Executor::SystemUser,
+            multi_tenancy: &tenancy,
+            database_id: None,
+            tenant_id: &tenant,
+            name: "rollup-target",
+        })
+        .await?;
+    let repo = PropertyRepositoryImpl::new(db.clone());
+    let amount = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            target.id(),
+            "amount",
+            &PropertyType::Integer,
+        ))
+        .await?;
+    let relation = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            source.id(),
+            "lines",
+            &PropertyType::Relation(TypeRelation::new(target.id().clone())),
+        ))
+        .await?;
+    let add = AddPropertyCommand::new(
+        &tenant,
+        source.id(),
+        "total",
+        &PropertyType::Rollup(TypeRollup {
+            relation_property_id: relation.id().to_string(),
+            target_property_id: amount.id().to_string(),
+            function: RollupFunction::Sum,
+            decimal: Default::default(),
+        }),
+    );
+    let (created, deleted) =
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                repo.add_property_atomically(&add),
+                repo.delete_property_atomically(
+                    &tenant,
+                    target.id(),
+                    amount.id()
+                ),
+            )
+        })
+        .await?;
+    match (created, deleted) {
+        (Ok(_), Err(errors::Error::Conflict { .. })) => {
+            assert_eq!(
+                scoped_counts(&db, &tenant, source.id()).await?,
+                (2, 2, 1)
+            );
+            assert_eq!(
+                scoped_counts(&db, &tenant, target.id()).await?,
+                (1, 1, 0)
+            );
+        }
+        (Err(errors::Error::BadRequest { .. }), Ok(_)) => {
+            assert_eq!(
+                scoped_counts(&db, &tenant, source.id()).await?,
+                (1, 1, 1)
+            );
+            assert_eq!(
+                scoped_counts(&db, &tenant, target.id()).await?,
+                (0, 0, 0)
+            );
+        }
+        result => panic!("unexpected concurrent schema result: {result:?}"),
+    }
     Ok(())
 }
 

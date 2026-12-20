@@ -3,7 +3,6 @@ use chrono::{DateTime, Utc};
 use derive_getters::Getters;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 use value_object::{TenantId, Text, Ulid};
 
@@ -179,8 +178,8 @@ impl RecordSnapshot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordPropertyPatch {
-    property_id: PropertyId,
-    value: PropertyValueCommand,
+    pub property_id: PropertyId,
+    pub value: PropertyValueCommand,
 }
 
 impl RecordPropertyPatch {
@@ -229,10 +228,10 @@ impl RecordPatch {
     }
 
     pub fn has_duplicate_properties(&self) -> bool {
-        let mut ids = HashSet::with_capacity(self.properties.len());
+        // The constructor sorts by PropertyId before fingerprinting.
         self.properties
-            .iter()
-            .any(|patch| !ids.insert(patch.property_id().to_string()))
+            .windows(2)
+            .any(|pair| pair[0].property_id == pair[1].property_id)
     }
 }
 
@@ -267,10 +266,10 @@ impl RecordCreate {
     }
 
     pub fn has_duplicate_properties(&self) -> bool {
-        let mut ids = HashSet::with_capacity(self.properties.len());
+        // The constructor sorts by PropertyId before fingerprinting.
         self.properties
-            .iter()
-            .any(|property| !ids.insert(property.property_id().to_string()))
+            .windows(2)
+            .any(|pair| pair[0].property_id == pair[1].property_id)
     }
 }
 

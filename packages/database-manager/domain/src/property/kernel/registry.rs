@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::PropertyDataValue;
@@ -18,7 +20,8 @@ use super::{
 pub struct KnownPropertyValue {
     type_ref: PropertyTypeRef,
     encoding_version: ValueEncodingVersion,
-    value: PropertyDataValue,
+    // The read model and the write plan can share a large, immutable document.
+    value: Arc<PropertyDataValue>,
 }
 
 impl KnownPropertyValue {
@@ -30,7 +33,7 @@ impl KnownPropertyValue {
         Self {
             type_ref,
             encoding_version,
-            value,
+            value: Arc::new(value),
         }
     }
 
@@ -47,14 +50,11 @@ impl KnownPropertyValue {
     }
 
     pub fn into_value(self) -> PropertyDataValue {
-        self.value
+        Arc::unwrap_or_clone(self.value)
     }
 
     pub fn ensure_writable(&self) -> errors::Result<()> {
-        if matches!(
-            self.value,
-            PropertyDataValue::Formula(_) | PropertyDataValue::Rollup(_)
-        ) {
+        if self.value().kind().is_computed() {
             return Err(errors::Error::invalid(
                 "computed properties are read-only",
             ));
@@ -71,8 +71,7 @@ impl KnownPropertyValue {
             ));
         }
 
-        let value_type_ref =
-            self.value.property_type().canonical_type_ref();
+        let value_type_ref = self.value.kind().type_ref();
         if value_type_ref != self.type_ref {
             return Err(errors::Error::invalid(format!(
                 "property value {value_type_ref} does not match envelope {}",
@@ -92,29 +91,24 @@ pub(super) fn forge_known_property_value_for_test(
     KnownPropertyValue {
         type_ref,
         encoding_version,
-        value,
+        value: Arc::new(value),
     }
 }
 
-static BUILTIN_HANDLERS: [BuiltinPropertyTypeHandler; 17] = [
-    BuiltinPropertyTypeHandler::new(PropertyKind::String),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Integer),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Html),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Markdown),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Relation),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Select),
-    BuiltinPropertyTypeHandler::new(PropertyKind::MultiSelect),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Id),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Location),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Date),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Image),
-    BuiltinPropertyTypeHandler::new(PropertyKind::RichText),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Boolean),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Decimal),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Quantity),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Formula),
-    BuiltinPropertyTypeHandler::new(PropertyKind::Rollup),
-];
+// PropertyKind is generated from PropertyType. Build one handler per
+// variant at compile time so a new type cannot be omitted from the registry.
+static BUILTIN_HANDLERS: [BuiltinPropertyTypeHandler;
+    PropertyKind::ALL.len()] = {
+    let kinds = PropertyKind::ALL;
+    let mut handlers = [BuiltinPropertyTypeHandler::new(kinds[0]);
+        PropertyKind::ALL.len()];
+    let mut index = 0;
+    while index < kinds.len() {
+        handlers[index] = BuiltinPropertyTypeHandler::new(kinds[index]);
+        index += 1;
+    }
+    handlers
+};
 
 /// The single compile-time registry for built-in Property Type handlers.
 ///
@@ -125,6 +119,16 @@ pub struct BuiltinPropertyTypeRegistry;
 
 pub const BUILTIN_PROPERTY_TYPE_REGISTRY: BuiltinPropertyTypeRegistry =
     BuiltinPropertyTypeRegistry;
+
+impl EncodedPropertyValue {
+    fn into_opaque(self) -> PropertyValue {
+        PropertyValue::Opaque(OpaquePropertyValue {
+            type_ref: self.type_ref,
+            encoding_version: self.encoding_version,
+            raw_value: self.raw_value,
+        })
+    }
+}
 
 impl BuiltinPropertyTypeRegistry {
     pub fn handlers(&self) -> &'static [BuiltinPropertyTypeHandler] {
@@ -174,44 +178,14 @@ impl BuiltinPropertyTypeRegistry {
         config: &ResolvedPropertyConfig,
         raw_value: Value,
     ) -> errors::Result<PropertyValue> {
-        let Some(handler) = self.resolve(&type_ref) else {
-            return Ok(PropertyValue::Opaque(OpaquePropertyValue {
+        self.decode_envelope(
+            config,
+            EncodedPropertyValue {
                 type_ref,
                 encoding_version,
                 raw_value,
-            }));
-        };
-
-        if encoding_version != handler.value_encoding_version() {
-            return Ok(PropertyValue::Opaque(OpaquePropertyValue {
-                type_ref,
-                encoding_version,
-                raw_value,
-            }));
-        }
-
-        let ResolvedPropertyConfig::Known(config) = config else {
-            return Ok(PropertyValue::Opaque(OpaquePropertyValue {
-                type_ref,
-                encoding_version,
-                raw_value,
-            }));
-        };
-        if config.type_ref() != type_ref {
-            return Err(errors::Error::invalid(format!(
-                "property config {} does not match value envelope {type_ref}",
-                config.type_ref()
-            )));
-        }
-
-        let value = handler.decode_value(config, raw_value)?;
-        Ok(PropertyValue::Known(
-            KnownPropertyValue::from_validated_parts(
-                type_ref,
-                encoding_version,
-                value,
-            ),
-        ))
+            },
+        )
     }
 
     pub fn decode_envelope(
@@ -219,12 +193,44 @@ impl BuiltinPropertyTypeRegistry {
         config: &ResolvedPropertyConfig,
         envelope: EncodedPropertyValue,
     ) -> errors::Result<PropertyValue> {
-        self.decode_value(
-            envelope.type_ref,
-            envelope.encoding_version,
-            config,
-            envelope.raw_value,
-        )
+        match config {
+            ResolvedPropertyConfig::Known(config) => {
+                self.decode_for_type(config, envelope)
+            }
+            ResolvedPropertyConfig::Opaque(_) => Ok(envelope.into_opaque()),
+        }
+    }
+
+    /// A caller that already has a built-in definition can borrow its config
+    /// directly, including large option lists and formula expressions.
+    pub fn decode_for_type(
+        &self,
+        config: &PropertyConfig,
+        envelope: EncodedPropertyValue,
+    ) -> errors::Result<PropertyValue> {
+        let Some(handler) =
+            self.resolve(&envelope.type_ref).filter(|handler| {
+                handler.value_encoding_version()
+                    == envelope.encoding_version
+            })
+        else {
+            return Ok(envelope.into_opaque());
+        };
+        if config.kind() != handler.kind() {
+            return Err(errors::Error::invalid(format!(
+                "property config {} does not match value envelope {}",
+                config.type_ref(),
+                envelope.type_ref
+            )));
+        }
+        let value = handler.decode_value(config, envelope.raw_value)?;
+        Ok(PropertyValue::Known(
+            KnownPropertyValue::from_validated_parts(
+                envelope.type_ref,
+                envelope.encoding_version,
+                value,
+            ),
+        ))
     }
 
     pub fn normalize_value(
@@ -232,12 +238,20 @@ impl BuiltinPropertyTypeRegistry {
         config: &PropertyConfig,
         value: &PropertyDataValue,
     ) -> errors::Result<KnownPropertyValue> {
+        self.normalize_owned(config, value.clone())
+    }
+
+    pub(crate) fn normalize_owned(
+        &self,
+        config: &PropertyConfig,
+        value: PropertyDataValue,
+    ) -> errors::Result<KnownPropertyValue> {
         let handler = config.handler();
-        handler.validate_value(config, value)?;
+        handler.validate_value(config, &value)?;
         Ok(KnownPropertyValue::from_validated_parts(
             config.type_ref(),
             handler.value_encoding_version(),
-            value.clone(),
+            value,
         ))
     }
 
@@ -254,11 +268,11 @@ impl BuiltinPropertyTypeRegistry {
         config: &PropertyConfig,
         value: &PropertyDataValue,
     ) -> errors::Result<EncodedPropertyValue> {
-        let normalized = self.normalize_value(config, value)?;
+        let handler = config.handler();
         Ok(EncodedPropertyValue {
-            type_ref: normalized.type_ref().clone(),
-            encoding_version: normalized.encoding_version(),
-            raw_value: self.encode_value(config, normalized.value())?,
+            type_ref: config.type_ref(),
+            encoding_version: handler.value_encoding_version(),
+            raw_value: handler.encode_value(config, value)?,
         })
     }
 }

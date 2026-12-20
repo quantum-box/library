@@ -21,7 +21,6 @@ fn snapshot(data: &Data, schema: &[Property]) -> Result<ArchivedRecord> {
         let type_ref = typ.canonical_type_ref();
         let value = stored
             .value()
-            .as_ref()
             .map(|v| v.encode_canonical(typ))
             .transpose()?
             .map(|raw_value| EncodedPropertyValue {

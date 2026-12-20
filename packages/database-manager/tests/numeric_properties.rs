@@ -1,6 +1,7 @@
 //! Live MySQL coverage. Run against an isolated disposable database only.
 use database_manager::{
-    domain::*, property_definition_rollout::PropertyDefinitionStorageMode,
+    domain::*, interface_adapter::gateway::PropertyRepositoryImpl,
+    property_definition_rollout::PropertyDefinitionStorageMode,
     property_value_rollout::PropertyValueStorageMode, usecase::*,
 };
 use std::collections::BTreeMap;
@@ -190,7 +191,7 @@ async fn numeric_recipe_round_trips_in_each_storage_mode(
                     .map(|row| {
                         match row
                             .get_property_data(cost.id())
-                            .and_then(|p| p.value().as_ref())
+                            .and_then(|p| p.value())
                         {
                             Some(PropertyDataValue::Decimal(value)) => {
                                 ComputedValue::Ready {
@@ -217,7 +218,7 @@ async fn numeric_recipe_round_trips_in_each_storage_mode(
         )?;
         assert_eq!(
             output.get_property_data(portion.id()).unwrap().value(),
-            &Some(PropertyDataValue::Formula(ComputedValue::Ready {
+            Some(&PropertyDataValue::Formula(ComputedValue::Ready {
                 value: "125".into()
             }))
         );
@@ -269,6 +270,72 @@ async fn numeric_recipe_round_trips_in_each_storage_mode(
                 value: "249.6".into()
             }
         );
+
+        let schema = PropertyRepositoryImpl::new_with_storage_modes(
+            db.clone(),
+            mode,
+            PropertyDefinitionStorageMode::DualWriteCanonicalRead,
+        );
+        let invalid_target = PropertyType::Rollup(TypeRollup {
+            target_property_id: amount.id().to_string(),
+            ..rollup_config.clone()
+        });
+        assert!(schema
+            .update_property_atomically(&UpdatePropertyCommand::new(
+                &tenant,
+                recipes.id(),
+                total.id(),
+                None,
+                Some(&invalid_target),
+                None,
+            ))
+            .await
+            .is_err());
+        assert!(matches!(
+            schema.delete_all(&tenant, lines.id()).await,
+            Err(errors::Error::Conflict { .. })
+        ));
+        // Neither local inputs nor a target in a related database may
+        // disappear while the computed property still depends on them.
+        for input in [&servings, &total, &relation, &cost] {
+            let result = schema
+                .delete_property_atomically(
+                    &tenant,
+                    input.database_id(),
+                    input.id(),
+                )
+                .await;
+            assert!(
+                matches!(result, Err(errors::Error::Conflict { .. })),
+                "deleting {} returned {result:?}",
+                input.name(),
+            );
+        }
+        assert_eq!(load_costs().await?.len(), 2);
+        let unchanged = app
+            .get_data_usecase()
+            .execute(&GetDataInputData {
+                executor: &actor,
+                multi_tenancy: &tenancy,
+                tenant_id: &tenant,
+                database_id: recipes.id(),
+                data_id: recipe.id(),
+            })
+            .await?;
+        assert_eq!(unchanged.record_version(), stored.record_version());
+        assert_eq!(
+            unchanged.get_property_data(relation.id()).unwrap().value(),
+            stored.get_property_data(relation.id()).unwrap().value()
+        );
+        for property in [&portion, &total, &relation, &cost, &servings] {
+            schema
+                .delete_property_atomically(
+                    &tenant,
+                    property.database_id(),
+                    property.id(),
+                )
+                .await?;
+        }
     }
     Ok(())
 }

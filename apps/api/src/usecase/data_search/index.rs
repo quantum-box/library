@@ -296,21 +296,20 @@ impl SearchIndex {
                         "property does not support numeric sorting",
                     ));
                 }
-                let config = property.property_type().canonical_config();
+                let config = property.property_type();
                 let mut ordered = Vec::with_capacity(hits.len());
                 for hit in hits {
-                    let value =
-                        value_of(&hit.0.data, property.id()).cloned();
-                    if let Some(value) = &value {
-                        config.handler().validate_value(&config, value)?;
+                    let value = value_of(&hit.0.data, property.id());
+                    if let Some(value) = value {
+                        config.handler().validate_value(config, value)?;
                     }
                     ordered.push((hit, value));
                 }
                 ordered.sort_by(|(a, av), (b, bv)| {
-                    let order = match (av, bv) {
+                    let order = match (*av, *bv) {
                         (Some(a), Some(b)) => config
                             .handler()
-                            .compare(&config, a, b)
+                            .compare(config, a, b)
                             .unwrap_or(std::cmp::Ordering::Equal),
                         (None, None) => std::cmp::Ordering::Equal,
                         (None, _) => std::cmp::Ordering::Greater,
@@ -675,9 +674,9 @@ impl Predicate {
                 let Some(value) = value_of(data, property.id()) else {
                     return false;
                 };
-                let config = property.property_type().canonical_config();
+                let config = property.property_type();
                 let compare = |other: &PropertyDataValue| {
-                    config.handler().compare(&config, value, other).ok()
+                    config.handler().compare(config, value, other).ok()
                 };
                 allowed.as_ref().is_none_or(|values| {
                     values.iter().any(|v| {
@@ -783,7 +782,7 @@ fn value_of<'a>(
     data.property_data()
         .iter()
         .find(|p| p.property_id() == property_id)
-        .and_then(|p| p.value().as_ref())
+        .and_then(|p| p.value())
 }
 
 fn location_of(

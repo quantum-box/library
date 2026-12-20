@@ -444,7 +444,7 @@ fn current_body(
 ) -> errors::Result<String> {
     let value = data
         .get_property_data(property.id())
-        .and_then(|property_data| property_data.value().as_ref());
+        .and_then(|property_data| property_data.value());
 
     match (format, value) {
         (_, None) => Ok(String::new()),

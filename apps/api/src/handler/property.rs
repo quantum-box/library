@@ -60,14 +60,10 @@ fn property_type_from_request(
                 .config
                 .clone()
                 .unwrap_or_else(|| serde_json::json!({}));
-            let typ = PropertyType::from_meta(
+            PropertyType::from_input(
                 &payload.property_type.to_ascii_uppercase(),
                 config,
-            )?;
-            typ.canonical_config()
-                .handler()
-                .validate_config(&typ.canonical_config())?;
-            Ok(typ)
+            )
         }
         "string" => Ok(PropertyType::String),
         "integer" => Ok(PropertyType::Integer),

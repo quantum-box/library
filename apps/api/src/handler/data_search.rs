@@ -344,7 +344,7 @@ fn data_response(
                 Some(PropertyDataResponse {
                     property_id: p.property_id().to_string(),
                     key: property.name().to_string(),
-                    value: p.value().clone().map(|v| {
+                    value: p.value().cloned().map(|v| {
                         if include_body {
                             v.into()
                         } else {

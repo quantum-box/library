@@ -1,6 +1,5 @@
-use chrono::Utc;
 use database_manager::domain::{
-    CreateRecordCommand, Data, DataId, DataRepository, PropertyType,
+    CreateRecordCommand, DataId, DataRepository, Database, PropertyType,
     PropertyValueCommand, RecordUnitOfWork, RelationDefinitionRepository,
     TypeRelation,
 };
@@ -113,7 +112,7 @@ async fn parent_page_moves_and_deletion_keep_the_hierarchy_consistent(
         .unwrap();
     assert!(child_after
         .get_property_data(parent.id())
-        .and_then(|value| value.value().as_ref())
+        .and_then(|value| value.value())
         .is_none());
     let first = create("First", vec![]).await?;
     let second = create("Second", vec![]).await?;
@@ -131,9 +130,9 @@ async fn parent_page_moves_and_deletion_keep_the_hierarchy_consistent(
         .execute(&DeleteDataInputData {
             executor,
             multi_tenancy,
-            tenant_id: &tenant_id.to_string(),
-            database_id: &database.id().to_string(),
-            data_id: &child.id().to_string(),
+            tenant_id: tenant_id.as_str(),
+            database_id: database.id().as_str(),
+            data_id: child.id().as_str(),
         })
         .await?;
     assert!(data_repo
@@ -146,7 +145,7 @@ async fn parent_page_moves_and_deletion_keep_the_hierarchy_consistent(
         .unwrap();
     assert!(leaf_after
         .get_property_data(parent.id())
-        .and_then(|value| value.value().as_ref())
+        .and_then(|value| value.value())
         .is_none());
     assert_eq!(
         *leaf_after.record_version(),
@@ -476,54 +475,38 @@ async fn two_tenants_cannot_cross_database_or_record_boundaries(
         );
     assert_generic_not_found(wrong_database_error);
 
-    let unowned_data = Data::new(
+    let unowned = Database::new(database_a.id(), &tenant_b, "unowned");
+    let unowned_data = CreateRecordCommand::plan(
+        &unowned,
         &DataId::default(),
-        &tenant_b,
-        database_a.id(),
         "unowned",
+        &[],
         vec![],
-        Utc::now(),
-        Utc::now(),
     )?;
     let repository_scope_error = data_repository
-        .create_atomically(&CreateRecordCommand {
-            record: unowned_data,
-            changes: vec![],
-        })
+        .create_atomically(&unowned_data)
         .await
         .expect_err("the scoped insert must reject an unowned database");
     assert_generic_not_found(repository_scope_error);
 
     let collision_id = DataId::default();
-    let first = Data::new(
+    let first = CreateRecordCommand::plan(
+        &database_a,
         &collision_id,
-        &tenant_a,
-        database_a.id(),
         "first",
+        &[],
         vec![],
-        Utc::now(),
-        Utc::now(),
     )?;
-    let collision = Data::new(
+    let collision = CreateRecordCommand::plan(
+        &database_a,
         &collision_id,
-        &tenant_a,
-        database_a.id(),
         "collision",
+        &[],
         vec![],
-        Utc::now(),
-        Utc::now(),
     )?;
-    data_repository
-        .create_atomically(&CreateRecordCommand {
-            record: first,
-            changes: vec![],
-        })
-        .await?;
+    data_repository.create_atomically(&first).await?;
     let collision_error = data_repository
-        .create_atomically(&CreateRecordCommand {
-            record: collision,
-            changes: vec![],
-        })
+        .create_atomically(&collision)
         .await
         .expect_err("create must not overwrite an existing data id");
     assert!(matches!(collision_error, errors::Error::Conflict { .. }));

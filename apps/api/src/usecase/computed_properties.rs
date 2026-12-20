@@ -21,12 +21,7 @@ pub(super) async fn evaluate(
     properties: &[Property],
 ) -> errors::Result<Vec<Data>> {
     let (executor, tenancy) = actor;
-    if !properties.iter().any(|p| {
-        matches!(
-            p.property_type(),
-            PropertyType::Formula(_) | PropertyType::Rollup(_)
-        )
-    }) {
+    if !properties.iter().any(|p| p.property_type().is_computed()) {
         return Ok(records);
     }
     let mut definitions = BTreeMap::new();
@@ -133,9 +128,7 @@ pub(super) async fn evaluate(
                 database_id: target_db.clone(),
             })
             .await?;
-        if before != after
-            || format!("{:?}", props) != format!("{:?}", current_props)
-        {
+        if before != after || props != current_props {
             failures.insert(target_db.clone(), ComputedValue::Pending);
         }
         definitions.insert(target_db.clone(), props);
@@ -166,19 +159,14 @@ pub(super) async fn evaluate(
                     let target = props.iter().find(|p| {
                         p.id().as_str() == config.target_property_id
                     })?;
-                    if !matches!(
-                        target.property_type(),
-                        PropertyType::Decimal(_)
-                            | PropertyType::Integer
-                            | PropertyType::Formula(_)
-                    ) {
+                    if !target.property_type().is_rollup_target() {
                         return Some(ComputedValue::Error {
                             code: "type_mismatch".into(),
                         });
                     };
                     let ids = match record
                         .get_property_data(relation.id())
-                        .and_then(|p| p.value().as_ref())
+                        .and_then(|p| p.value())
                     {
                         Some(PropertyDataValue::Relation(
                             stored_db,
@@ -217,7 +205,7 @@ pub(super) async fn evaluate(
                             };
                             match row
                                 .get_property_data(target.id())
-                                .and_then(|p| p.value().as_ref())
+                                .and_then(|p| p.value())
                             {
                                 Some(PropertyDataValue::Decimal(value)) => {
                                     ComputedValue::Ready {

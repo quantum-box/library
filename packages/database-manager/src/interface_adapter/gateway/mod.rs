@@ -100,8 +100,7 @@ impl FieldRow {
             PropertyType::from_meta(
                 &self.datatype,
                 self.datatype_meta.clone(),
-            )?
-            .canonical_config(),
+            )?,
         ))
     }
 
@@ -551,10 +550,7 @@ pub(super) fn project_property_value(
     property_type: &PropertyType,
     stored_value: String,
 ) -> errors::Result<String> {
-    if let PropertyType::Id(TypeId {
-        auto_generate: true,
-    }) = property_type
-    {
+    if property_type.is_auto_generated_id() {
         if stored_value.is_empty() || stored_value == data_id {
             return Ok(data_id.to_string());
         }

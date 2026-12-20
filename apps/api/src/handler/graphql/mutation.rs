@@ -3128,6 +3128,13 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
     type Error = errors::Error;
     fn try_from(value: PropertyInput) -> Result<Self, Self::Error> {
         use database_manager::domain as db;
+        let numeric = |name, config: &str| {
+            db::PropertyType::from_input(
+                name,
+                serde_json::from_str(config)
+                    .map_err(errors::Error::invalid)?,
+            )
+        };
         match value {
             PropertyInput {
                 property_type: PropertyType::String,
@@ -3237,62 +3244,22 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
                 property_type: PropertyType::Decimal,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "DECIMAL",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("DECIMAL", &config),
             PropertyInput {
                 property_type: PropertyType::Quantity,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "QUANTITY",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("QUANTITY", &config),
             PropertyInput {
                 property_type: PropertyType::Formula,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "FORMULA",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("FORMULA", &config),
             PropertyInput {
                 property_type: PropertyType::Rollup,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "ROLLUP",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("ROLLUP", &config),
             _ => Err(errors::Error::invalid("invalid property type")),
         }
     }

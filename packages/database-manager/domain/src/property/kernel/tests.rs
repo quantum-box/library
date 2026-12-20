@@ -5,9 +5,9 @@ use serde_json::json;
 use value_object::Location;
 
 use crate::{
-    DataId, DatabaseId, PropertyDataValue, PropertyType, SelectItem,
-    SelectItemId, TypeId, TypeLocation, TypeMultiSelect, TypeRelation,
-    TypeSelect,
+    ComputedValue, DataId, DatabaseId, PropertyDataValue, PropertyType,
+    QuantityValue, SelectItem, SelectItemId, TypeId, TypeLocation,
+    TypeMultiSelect, TypeRelation, TypeRollup, TypeSelect,
 };
 
 use super::*;
@@ -41,6 +41,14 @@ fn fixtures() -> Vec<ContractFixture> {
         RELATION_DATA.parse().expect("valid relation DataId");
     let red = option("op_red", "red", "Red");
     let blue = option("op_blue", "blue", "Blue");
+    let no_indexes = IndexCapabilities {
+        exact: false,
+        range: false,
+        full_text: false,
+        sortable: false,
+        unique: false,
+        multi_value: false,
+    };
 
     vec![
         ContractFixture {
@@ -258,16 +266,69 @@ fn fixtures() -> Vec<ContractFixture> {
             config: PropertyConfig::Boolean,
             value: PropertyDataValue::Boolean(true),
         },
+        ContractFixture {
+            expected_key: "decimal",
+            expected_legacy_key: "DECIMAL",
+            expected_storage: StorageClass::Text,
+            expected_indexes: no_indexes,
+            expected_references: vec![],
+            config: PropertyConfig::Decimal(Default::default()),
+            value: PropertyDataValue::Decimal("0.125".into()),
+        },
+        ContractFixture {
+            expected_key: "quantity",
+            expected_legacy_key: "QUANTITY",
+            expected_storage: StorageClass::Text,
+            expected_indexes: no_indexes,
+            expected_references: vec![],
+            config: PropertyConfig::Quantity(Default::default()),
+            value: PropertyDataValue::Quantity(QuantityValue {
+                value: "1.5".into(),
+                unit: "kg".into(),
+            }),
+        },
+        ContractFixture {
+            expected_key: "formula",
+            expected_legacy_key: "FORMULA",
+            expected_storage: StorageClass::Text,
+            expected_indexes: no_indexes,
+            expected_references: vec![],
+            config: PropertyConfig::Formula(Default::default()),
+            value: PropertyDataValue::Formula(ComputedValue::Ready {
+                value: "0".into(),
+            }),
+        },
+        ContractFixture {
+            expected_key: "rollup",
+            expected_legacy_key: "ROLLUP",
+            expected_storage: StorageClass::Text,
+            expected_indexes: no_indexes,
+            expected_references: vec![],
+            config: PropertyConfig::Rollup(TypeRollup {
+                relation_property_id: "prop_lines".into(),
+                target_property_id: "prop_price".into(),
+                ..Default::default()
+            }),
+            value: PropertyDataValue::Rollup(ComputedValue::Pending),
+        },
     ]
 }
 
 #[test]
 fn all_builtin_v1_types_satisfy_the_same_contract() {
     let fixtures = fixtures();
-    assert_eq!(fixtures.len(), 13);
+    let covered = fixtures
+        .iter()
+        .map(|fixture| fixture.config.kind())
+        .collect::<HashSet<_>>();
+    assert_eq!(covered, PropertyKind::ALL.iter().copied().collect());
+    assert_eq!(fixtures.len(), covered.len());
 
     for fixture in fixtures {
         let handler = fixture.config.handler();
+        assert_eq!(handler.kind(), fixture.config.kind());
+        assert_eq!(fixture.value.kind(), fixture.config.kind());
+        assert_eq!(fixture.config.to_string(), fixture.expected_legacy_key);
         let type_ref = handler.type_ref();
         assert_eq!(type_ref.key.as_str(), fixture.expected_key);
         assert_eq!(type_ref.version, PROPERTY_TYPE_VERSION_V1);
@@ -306,6 +367,14 @@ fn all_builtin_v1_types_satisfy_the_same_contract() {
         .expect("legacy facade must decode every built-in type");
         assert_eq!(facade.canonical_type_ref(), type_ref);
         assert_eq!(
+            PropertyType::from_input(
+                fixture.expected_legacy_key,
+                encoded_config.clone()
+            )
+            .unwrap(),
+            fixture.config,
+        );
+        assert_eq!(
             facade.get_meta().expect("legacy facade config must encode"),
             encoded_config
         );
@@ -313,6 +382,31 @@ fn all_builtin_v1_types_satisfy_the_same_contract() {
         let encoded_value = handler
             .encode_value(&fixture.config, &fixture.value)
             .expect("value must encode");
+        // The storage envelope is internal. The record serializer continues
+        // to expose the original property_id and typed value fields only.
+        let property = crate::Property::new(
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            "test",
+            &facade,
+            false,
+            0,
+        );
+        let field = crate::PropertyData::from_envelope(
+            &property,
+            EncodedPropertyValue {
+                type_ref: type_ref.clone(),
+                encoding_version: VALUE_ENCODING_VERSION_V1,
+                raw_value: encoded_value.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(field.value(), Some(&fixture.value));
+        assert_eq!(
+            json!(field),
+            json!({"property_id": property.id(), "value": fixture.value})
+        );
         assert_eq!(
             fixture
                 .value
@@ -338,23 +432,25 @@ fn all_builtin_v1_types_satisfy_the_same_contract() {
                 encoded_value,
             )
             .expect("value must decode");
-        decoded_value
-            .ensure_writable()
-            .expect("a registry-decoded built-in value must be writable");
+        let computed = matches!(fixture.expected_key, "formula" | "rollup");
+        assert_eq!(decoded_value.ensure_writable().is_ok(), !computed);
         let PropertyValue::Known(decoded_value) = decoded_value else {
             panic!("a built-in v1 value must not become opaque");
         };
         assert_eq!(decoded_value.value(), &fixture.value);
-        assert_eq!(
-            handler
-                .compare(
-                    &fixture.config,
-                    decoded_value.value(),
-                    &fixture.value,
-                )
-                .expect("values must compare"),
-            Ordering::Equal
+        let ordering = handler.compare(
+            &fixture.config,
+            decoded_value.value(),
+            &fixture.value,
         );
+        if computed {
+            assert!(ordering.is_err(), "derived values are not indexed");
+        } else {
+            assert_eq!(
+                ordering.expect("values must compare"),
+                Ordering::Equal
+            );
+        }
         let references = handler
             .extract_references(&fixture.config, &fixture.value)
             .expect("reference extraction must be defined for every type");
@@ -524,6 +620,10 @@ fn legacy_invalid_config_is_readable_but_not_canonically_writable() {
     ]))
     .expect("legacy Select metadata must serialize");
 
+    assert!(
+        PropertyType::from_input("SELECT", legacy_select_meta.clone())
+            .is_err()
+    );
     let legacy_select =
         PropertyType::from_meta("SELECT", legacy_select_meta).expect(
             "historically accepted Select metadata must remain readable",
