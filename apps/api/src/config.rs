@@ -81,6 +81,7 @@ impl Config {
         let is_production =
             environment == "prod" || environment == "production";
         let is_lambda = std::env::var("AWS_LAMBDA_FUNCTION_NAME").is_ok();
+        let workload = self.service_workload()?;
 
         if is_lambda && !is_production {
             return Err(std::io::Error::new(
@@ -106,12 +107,13 @@ impl Config {
                 "TACHYON_API_URL must be configured in production",
             )?;
 
-            if self.service_auth_token.trim().is_empty()
-                || is_dangerous_secret(&self.service_auth_token)
+            if workload.is_none()
+                && (self.service_auth_token.trim().is_empty()
+                    || is_dangerous_secret(&self.service_auth_token))
             {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "SERVICE_AUTH_TOKEN must be configured in production",
+                    "SERVICE_AUTH_TOKEN or Tachyon workload identity must be configured in production",
                 ));
             }
 
@@ -284,13 +286,24 @@ mod tests {
         }
     }
 
-    fn with_env_lock(test: impl FnOnce()) {
+    fn with_env_lock<T>(test: impl FnOnce() -> T) -> T {
         let _guard = ENV_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()
             .expect("env lock poisoned");
-        for name in [
+        // Resolve the shared tenant before temporarily clearing test settings.
+        once_cell::sync::Lazy::force(&crate::LIBRARY_TENANT);
+        let names = [
             "AWS_LAMBDA_FUNCTION_NAME",
+            "AWS_REGION",
+            "LIBRARY_TENANT_ID",
+            "TACHYON_WORKLOAD_IDENTITY_APP_ID",
+            "TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT",
+            "TACHYON_WORKLOAD_IDENTITY_SUBJECT_TOKEN_FILE",
+            "TACHYON_WORKLOAD_IDENTITY_SUBJECT_TOKEN_ENV",
+            "TACHYON_WORKLOAD_IDENTITY_AUDIENCE",
+            "TACHYON_WORKLOAD_IDENTITY_ACTION",
+            "TACHYON_WORKLOAD_IDENTITY_TTL",
             "LIBRARY_PARQUET_BUCKET",
             "MINIO_ENDPOINT",
             "MINIO_PUBLIC_ENDPOINT",
@@ -299,23 +312,20 @@ mod tests {
             "SKIP_MINIO_SETUP",
             "DB_POOL_MAX_CONNECTIONS",
             "DB_POOL_ACQUIRE_TIMEOUT_SECS",
-        ] {
+        ];
+        let saved = names.map(|name| (name, std::env::var_os(name)));
+        for name in names {
             std::env::remove_var(name);
         }
-        test();
-        for name in [
-            "AWS_LAMBDA_FUNCTION_NAME",
-            "LIBRARY_PARQUET_BUCKET",
-            "MINIO_ENDPOINT",
-            "MINIO_PUBLIC_ENDPOINT",
-            "MINIO_ROOT_USER",
-            "MINIO_ROOT_PASSWORD",
-            "SKIP_MINIO_SETUP",
-            "DB_POOL_MAX_CONNECTIONS",
-            "DB_POOL_ACQUIRE_TIMEOUT_SECS",
-        ] {
-            std::env::remove_var(name);
+        let result = test();
+        for (name, value) in saved {
+            if let Some(value) = value {
+                std::env::set_var(name, value);
+            } else {
+                std::env::remove_var(name);
+            }
         }
+        result
     }
 
     fn set_valid_production_env() {
@@ -335,6 +345,104 @@ mod tests {
 
             assert!(config.validate_for_server_startup().is_ok());
         });
+    }
+
+    #[test]
+    fn lambda_accepts_keyless_identity_and_rejects_partial_configuration() {
+        let tenant = crate::LIBRARY_TENANT.as_str();
+        with_env_lock(|| {
+            set_valid_production_env();
+            let mut config = valid_production_config();
+            std::env::set_var("AWS_LAMBDA_FUNCTION_NAME", "library-api");
+            std::env::set_var(
+                "TACHYON_WORKLOAD_IDENTITY_APP_ID",
+                "library-api",
+            );
+            std::env::set_var("AWS_REGION", "ap-northeast-1");
+            // Even a valid static key must not mask a configuration error.
+            assert!(config.validate_for_server_startup().is_err());
+            std::env::set_var(
+                "TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT",
+                "production",
+            );
+            config.service_auth_token.clear();
+            assert!(config.validate_for_server_startup().is_err());
+            std::env::set_var("LIBRARY_TENANT_ID", tenant);
+            config.validate_for_server_startup().unwrap();
+            std::env::remove_var("AWS_REGION");
+            assert!(config.validate_for_server_startup().is_err());
+            std::env::set_var(
+                "TACHYON_WORKLOAD_IDENTITY_SUBJECT_TOKEN_FILE",
+                "/run/identity/token",
+            );
+            config.validate_for_server_startup().unwrap();
+        });
+    }
+
+    #[tokio::test]
+    async fn workload_service_is_lazy_and_never_falls_back_to_a_key() {
+        use crate::sdk_auth::SdkAuthApp;
+        use axum::{http::HeaderMap, routing::post, Json, Router};
+        use serde_json::{json, Value};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "role-identity").unwrap();
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let exchanges = Arc::new(AtomicUsize::new(0));
+        let count = exchanges.clone();
+        let server = Router::new().route("/v1/auth/workload-identities/token/exchange",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert!(!headers.contains_key("authorization"));
+                assert_eq!(body["operatorId"], crate::LIBRARY_TENANT.as_str());
+                assert_eq!(body["subjectToken"], "role-identity");
+                count.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"tokenType":"Bearer", "accessToken":"temporary", "expiresIn":300}))
+            }));
+        tokio::spawn(async move {
+            axum::serve(listener, server).await.unwrap()
+        });
+        let tenant = crate::LIBRARY_TENANT.as_str();
+        let build = || {
+            with_env_lock(|| {
+                let mut config = valid_production_config();
+                config.tachyon_api_url = url.clone();
+                std::env::set_var("LIBRARY_TENANT_ID", tenant);
+                std::env::set_var(
+                    "TACHYON_WORKLOAD_IDENTITY_APP_ID",
+                    "library-api",
+                );
+                std::env::set_var(
+                    "TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT",
+                    "ci",
+                );
+                std::env::set_var(
+                    "TACHYON_WORKLOAD_IDENTITY_SUBJECT_TOKEN_FILE",
+                    file.path(),
+                );
+                SdkAuthApp::from_config(&config).unwrap()
+            })
+        };
+        let sdk = build();
+        let scoped = sdk.with_caller_token("private-caller");
+        assert_eq!(exchanges.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            scoped.service_endpoint().token().await.unwrap(),
+            "temporary"
+        );
+        assert_eq!(
+            sdk.service_endpoint().token().await.unwrap(),
+            "temporary"
+        );
+        assert_eq!(exchanges.load(Ordering::SeqCst), 1);
+        std::fs::write(file.path(), "").unwrap();
+        assert!(build().service_endpoint().token().await.is_err());
+        assert_eq!(exchanges.load(Ordering::SeqCst), 1);
     }
 
     #[test]

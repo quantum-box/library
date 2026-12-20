@@ -12,6 +12,250 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use value_object::DatabaseUrl;
 
+#[tokio::test]
+async fn workload_identity_checks_scope_and_revocation(
+) -> anyhow::Result<()> {
+    let (server, shutdown, auth) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = ga_server::create_organization(&client, &server).await?;
+    let org_url = format!("{server}/v1beta/orgs/{org}");
+    let repo = "private-docs";
+    let created = post_json(
+        &client,
+        &format!("{server}/v1beta/repos/{org}"),
+        json!({"name":"Private docs","username":repo,"is_public":false}),
+        StatusCode::OK,
+    )
+    .await?;
+    let tenant = string_field(&created, "organization_id")?;
+    let repo_url = format!("{server}/v1beta/repos/{org}/{repo}");
+    let bind = |actions: &[&str]| {
+        *auth.workload.lock().unwrap() = Some(ga_server::WorkloadBinding {
+            tenant: tenant.to_string(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+        });
+    };
+    let token = ga_server::workload_token();
+    let read = || client.get(&repo_url).bearer_auth(&token);
+    let write = || {
+        let body = json!({
+            "name": "Published by CI",
+            "description": "updated",
+            "is_public": false,
+            "tags": []
+        });
+        client.put(&repo_url).bearer_auth(&token).json(&body)
+    };
+    bind(&["library:ViewRepo"]);
+    auth.policy_checks.lock().unwrap().clear();
+
+    // REST resolves the target tenant from the organization in the path.
+    let private: Value =
+        read().send().await?.error_for_status()?.json().await?;
+    assert_eq!(private["id"], created["id"]);
+    assert_eq!(
+        read()
+            .header("x-operator-id", LIBRARY_TENANT_ID)
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        read()
+            .header("x-operator-id", &tenant)
+            .header("x-operator-id", &tenant)
+            .send()
+            .await?
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    // A valid account policy cannot broaden the binding's action ceiling.
+    assert_eq!(write().send().await?.status(), StatusCode::FORBIDDEN);
+
+    let graphql = || {
+        let query = r#"query($org:String!, $repo:String!) {
+            repo(orgUsername:$org, repoUsername:$repo) { id username }
+        }"#;
+        client
+            .post(format!("{server}/v1/graphql"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "query":query, "variables":{"org":org,"repo":repo}
+            }))
+    };
+    assert_eq!(graphql().send().await?.status(), StatusCode::UNAUTHORIZED);
+    let data: Value = graphql()
+        .header("x-operator-id", &tenant)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(data["data"]["repo"]["id"], created["id"], "{data}");
+
+    let mcp = |tool: &str, arguments: Value| {
+        client
+            .post(format!("{server}/mcp"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": tool, "arguments": arguments}
+            }))
+    };
+    let content = |response: Value| -> anyhow::Result<Value> {
+        Ok(serde_json::from_str(
+            response["result"]["content"][0]["text"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("MCP failed: {response}"))?,
+        )?)
+    };
+    let me = content(
+        mcp("get_me", json!({}))
+            .header("x-operator-id", &tenant)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?,
+    )?;
+    assert_eq!(me["type"], "workload_identity");
+    assert_eq!(me["id"], ga_server::WORKLOAD_ID);
+    assert_eq!(me["tenantId"], tenant);
+    let list = content(
+        mcp("list_repos", json!({"org":org}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?,
+    )?;
+    assert_eq!(list["repos"][0]["id"], created["id"], "{list}");
+    {
+        let checks = auth.policy_checks.lock().unwrap();
+        assert!(checks.len() >= 3, "{checks:?}");
+        for check in checks.iter() {
+            assert_eq!(
+                check.authorization,
+                Some(format!("Bearer {token}"))
+            );
+            assert_eq!(check.operator_id.as_deref(), Some(tenant.as_str()));
+            assert_eq!(check.actions, ["library:ViewRepo"]);
+        }
+    }
+
+    // Shared views require the same grant as their repository. A read-only
+    // workload must neither see editing controls nor be able to save a view.
+    let views = format!("{repo_url}/views");
+    let get_views = || client.get(&views).bearer_auth(&token);
+    let save_view = || {
+        client
+            .post(&views)
+            .bearer_auth(&token)
+            .json(&json!({"type":"list","name":"Published by CI"}))
+    };
+    let listed: Value =
+        get_views().send().await?.error_for_status()?.json().await?;
+    assert_eq!(listed["canEdit"], false);
+    assert_eq!(save_view().send().await?.status(), StatusCode::FORBIDDEN);
+
+    // An actual resource denial also removes private metadata from lists.
+    *auth.denied_resource.lock().unwrap() = Some(format!(
+        "trn:library:repo:{}",
+        string_field(&created, "id")?
+    ));
+    let hidden: Value = client
+        .get(&org_url)
+        .bearer_auth(&token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(hidden["repos"], json!([]));
+    let search = content(
+        mcp("search_repos", json!({"org":org,"query":"Private"}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?,
+    )?;
+    assert_eq!(search["repos"], json!([]));
+    assert_eq!(read().send().await?.status(), StatusCode::FORBIDDEN);
+    *auth.denied_resource.lock().unwrap() = None;
+
+    let args = json!({
+        "org": org, "repo": repo, "name": "CI output", "property_data": []
+    });
+    let refused: Value = mcp("create_data", args.clone())
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        refused["error"].is_object()
+            || refused["result"]["isError"] == true,
+        "{refused}"
+    );
+    bind(&["library:UpdateRepo", "library:ViewRepo"]);
+    assert_eq!(save_view().send().await?.status(), StatusCode::OK);
+    let updated: Value =
+        write().send().await?.error_for_status()?.json().await?;
+    assert_eq!(updated["name"], "Published by CI");
+    let record = content(
+        mcp("create_data", args)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?,
+    )?;
+    assert_eq!(record["data"]["title"], "CI output", "{record}");
+    let id = string_field(&record["data"], "id")?;
+    let args = json!({"org": org, "repo": repo, "data_id": id});
+    let saved = content(
+        mcp("get_data", args)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?,
+    )?;
+    assert_eq!(saved["data"]["id"], id);
+    assert_eq!(saved["data"]["title"], "CI output");
+    assert!(auth
+        .policy_checks
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|check| check.actions == ["library:UpdateRepo"]
+            && check.authorization == Some(format!("Bearer {token}"))));
+
+    // Simulate binding revocation without waiting for the JWT to expire.
+    *auth.workload.lock().unwrap() = None;
+    assert_eq!(read().send().await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get_views().send().await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        graphql()
+            .header("x-operator-id", &tenant)
+            .send()
+            .await?
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        mcp("list_repos", json!({"org":org})).send().await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    shutdown.send(()).ok();
+    Ok(())
+}
+
 /// Exercise the same HTTP transport a plugin uses, including authentication,
 /// tenant discovery, private reads, structured patches and retries.
 #[tokio::test]

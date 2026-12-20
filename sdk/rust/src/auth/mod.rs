@@ -33,6 +33,7 @@ pub use domain::{
 // Executor / Multi-tenancy
 pub use executor::{
     Executor, ExecutorAction, MultiTenancy, MultiTenancyAction,
+    WorkloadIdentity,
 };
 
 // Input types

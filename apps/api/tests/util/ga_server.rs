@@ -27,6 +27,17 @@ pub const DENIED_TOKEN: &str = "mcp-denied-token";
 pub const OUTSIDER_TOKEN: &str = "mcp-outsider-token";
 pub const USER_ID: &str = "us_01hs2yepy5hw4rz8pdq2wywnwt";
 pub const LIBRARY_TENANT_ID: &str = "tn_01j702qf86pc2j35s0kv0gv3gy";
+pub const WORKLOAD_ID: &str = "sa_01hs2yepy5hw4rz8pdq2wywnwt";
+
+pub fn workload_token() -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    // Deliberately disagree with the trusted caller response.
+    let claims = json!({
+        "token_use":"workload_identity", "tenant_id":LIBRARY_TENANT_ID,
+        "sub":"sa_unverified", "allowed_actions":["*"]
+    });
+    format!("test.{}.test", URL_SAFE_NO_PAD.encode(claims.to_string()))
+}
 
 #[derive(Clone)]
 pub struct FakeAuthState {
@@ -34,6 +45,12 @@ pub struct FakeAuthState {
     operators: Arc<Mutex<HashMap<String, String>>>,
     pub policy_checks: Arc<Mutex<Vec<PolicyCheck>>>,
     pub denied_resource: Arc<Mutex<Option<String>>>,
+    pub workload: Arc<Mutex<Option<WorkloadBinding>>>,
+}
+
+pub struct WorkloadBinding {
+    pub tenant: String,
+    pub actions: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -130,9 +147,11 @@ async fn spawn_fake_auth_server() -> anyhow::Result<(String, FakeAuthState)>
         operators: Arc::new(Mutex::new(HashMap::new())),
         policy_checks: Arc::new(Mutex::new(Vec::new())),
         denied_resource: Arc::new(Mutex::new(None)),
+        workload: Arc::default(),
     };
     let app = Router::new()
         .route("/auth/v1beta/verify", post(fake_verify))
+        .route("/v1/auth/caller", get(fake_caller))
         .route("/v1/auth/policies/check", post(fake_check_policy))
         .route(
             "/v1/auth/policies/check-for-resource",
@@ -155,6 +174,37 @@ async fn spawn_fake_auth_server() -> anyhow::Result<(String, FakeAuthState)>
         axum::serve(listener, app).await.unwrap();
     });
     Ok((format!("http://{addr}"), state))
+}
+
+async fn fake_caller(
+    State(state): State<FakeAuthState>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    let workload = state.workload.lock().unwrap();
+    if let Some(WorkloadBinding { tenant, actions }) = workload.as_ref() {
+        if headers.get("authorization").and_then(|v| v.to_str().ok())
+            == Some(format!("Bearer {}", workload_token()).as_str())
+            && headers.get("x-operator-id").and_then(|v| v.to_str().ok())
+                == Some(tenant)
+            && !headers.contains_key("x-user-id")
+        {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "operatorId": tenant, "platformId": null,
+                    "executor": {
+                        "kind": "workload_identity", "id": WORKLOAD_ID,
+                        "tenantIds": [tenant],
+                        "workloadAllowedActions": actions
+                    }
+                })),
+            );
+        }
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({"error":"invalid workload"})),
+    )
 }
 
 async fn fake_check_policy(

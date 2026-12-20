@@ -27,6 +27,7 @@ pub trait AllRepoQuery: Debug + Send + Sync {
 pub struct SearchRepo {
     all_repo_query: Arc<dyn AllRepoQuery>,
     get_organization_by_username: Arc<dyn GetOrganizationByUsernameQuery>,
+    auth_app: Arc<dyn tachyon_sdk::auth::AuthApp>,
 }
 
 impl SearchRepo {
@@ -35,10 +36,12 @@ impl SearchRepo {
         get_organization_by_username: Arc<
             dyn GetOrganizationByUsernameQuery,
         >,
+        auth_app: Arc<dyn tachyon_sdk::auth::AuthApp>,
     ) -> Arc<Self> {
         Arc::new(Self {
             all_repo_query,
             get_organization_by_username,
+            auth_app,
         })
     }
 
@@ -83,7 +86,8 @@ impl SearchRepoInputPort for SearchRepo {
             return Ok(vec![]);
         };
 
-        self.all_repo_query
+        let repos = self
+            .all_repo_query
             .search_in_organization(
                 &AllRepoQuerySearchInOrganizationQueryData {
                     organization_id: organization_id.to_string(),
@@ -91,7 +95,15 @@ impl SearchRepoInputPort for SearchRepo {
                     limit: input.limit,
                 },
             )
-            .await
+            .await?;
+        super::delegated_visibility::filter_workload_repos(
+            self.auth_app.as_ref(),
+            input.executor,
+            input.multi_tenancy,
+            &organization_id,
+            repos,
+        )
+        .await
     }
 }
 
@@ -196,6 +208,7 @@ mod tests {
         SearchRepo::new(
             query,
             Arc::new(StubOrganizationQuery { organization }),
+            Arc::new(tachyon_sdk::auth::MockAuthApp::new()),
         )
     }
 

@@ -1,0 +1,98 @@
+{
+  "operatorId": "tn_01j91h09tpj5ehwbwfwfxpak2b",
+  "audience": "https://api.n1.tachy.one",
+  "workloads": [
+    {
+      "appId": "app_01kshpeg8ppzemk6cypbws3q3j",
+      "environment": "production",
+      "serviceAccountId": "sa_01ma8zzajzdrfjayfxyz2fhbyk",
+      "issuer": "https://a18ea64d-436f-43c7-9365-a8c052146c6f.tokens.sts.global.api.aws",
+      "subjectPattern": "arn:aws:iam::418272779906:role/tachyon-library-api-lambda-execution",
+      "claimConditions": {},
+      "allowedActions": [
+        "auth:AttachUserPolicy",
+        "auth:CreateOperator",
+        "auth:CreatePublicApiKey",
+        "auth:CreateServiceAccount",
+        "auth:DeleteOAuthToken",
+        "auth:DeletePublicApiKey",
+        "auth:EvaluatePoliciesForUser",
+        "auth:EvaluatePoliciesForUserInTenant",
+        "auth:FindAllOperatorsByUserId",
+        "auth:FindAllPublicApiKeys",
+        "auth:FindAllServiceAccounts",
+        "auth:FindAllUsers",
+        "auth:GetOAuthToken",
+        "auth:GetOperatorByAlias",
+        "auth:GetOperatorById",
+        "auth:GetOwnGmailToken",
+        "auth:GetPolicyById",
+        "auth:GetUserById",
+        "auth:SaveOAuthToken",
+        "database:AddProperty",
+        "database:DeleteProperty",
+        "database:UpdateProperty",
+        "iac:GetOAuthProviderCredentials",
+        "library:AddProperty",
+        "library:CreateApiKey",
+        "library:CreateData",
+        "library:CreateGlobalIdMapping",
+        "library:CreateOrganization",
+        "library:CreateRepo",
+        "library:CreateSource",
+        "library:DatabaseAddProperty",
+        "library:DatabaseDeleteProperty",
+        "library:DatabaseUpdateProperty",
+        "library:DeleteData",
+        "library:DeleteGlobalIdMapping",
+        "library:DeleteProperty",
+        "library:DeleteRepo",
+        "library:DeleteSource",
+        "library:FindSources",
+        "library:GetSource",
+        "library:ListApiKeys",
+        "library:ManageRepoPolicy",
+        "library:ReadGlobalIdMapping",
+        "library:RevokeApiKey",
+        "library:UpdateGlobalIdMapping",
+        "library:UpdateOrganization",
+        "library:UpdateProperty",
+        "library:UpdateRepo",
+        "library:UpdateSource",
+        "library:ViewData",
+        "library:ViewPrivateRepo",
+        "storage:ConfirmObject",
+        "storage:GeneratePresignedGetUrl",
+        "storage:GeneratePresignedPutUrl"
+      ]
+    },
+    {
+      "appId": "app_01kshpeg8ppzemk6cypbws3q3j",
+      "environment": "preview",
+      "serviceAccountId": "sa_01ma8zzbay06a0m8yxg9xycxv7",
+      "issuer": "https://a18ea64d-436f-43c7-9365-a8c052146c6f.tokens.sts.global.api.aws",
+      "subjectPattern": "arn:aws:iam::418272779906:role/tachyon-library-api-lambda-preview-execution",
+      "claimConditions": {},
+      "allowedActions": [
+        "auth:EvaluatePoliciesForUser",
+        "auth:GetOperatorByAlias",
+        "auth:GetOperatorById"
+      ]
+    },
+    {
+      "appId": "app_01m20mz9jhs3ddwhendw3f37ye",
+      "environment": "production",
+      "serviceAccountId": "sa_01ma8zzc3dsem1s8g0nksd3gby",
+      "issuer": "https://oidc.cloudflare.com/accounts/fef3f6ef891ab3e121deb43eeb57318a",
+      "subjectPattern": "worker:fdaec1624c1c45fb9a4135887310f275",
+      "claimConditions": {
+        "execution": [
+          "deployed"
+        ]
+      },
+      "allowedActions": [
+        "library_sync:ScanOutbound"
+      ]
+    }
+  ]
+}

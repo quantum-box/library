@@ -21,6 +21,13 @@ pub async fn authorize_private_repo_read(
     organization_id: &value_object::TenantId,
     repo_id: &str,
 ) -> errors::Result<()> {
+    // The legacy platform grant below must not widen a workload's tenant.
+    if executor
+        .workload_identity()
+        .is_some_and(|w| &w.tenant_id != organization_id)
+    {
+        return Err(errors::Error::forbidden("Workload tenant mismatch"));
+    }
     let org_scope =
         super::authorization_scope_for_org(multi_tenancy, organization_id)?;
     let resource_trn = format!("trn:library:repo:{repo_id}");
@@ -457,6 +464,31 @@ mod tests {
             "ViewRepo and ViewPrivateRepo in the organization, then only \
              the repository grant in the platform tenant"
         );
+    }
+
+    #[tokio::test]
+    async fn platform_workload_cannot_read_through_a_legacy_grant_in_another_org(
+    ) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let auth =
+            mock_auth_with_platform_grant(calls.clone(), true, true, true);
+        let executor = tachyon_sdk::auth::Executor::WorkloadIdentity(
+            Arc::new(tachyon_sdk::auth::WorkloadIdentity {
+                tenant_id: LIBRARY_TENANT.clone(),
+                service_account_id: Default::default(),
+                allowed_actions: vec!["*".into()],
+            }),
+        );
+        let result = authorize_private_repo_read(
+            &auth,
+            &executor,
+            &platform_header(),
+            &org(),
+            "rp_01test",
+        )
+        .await;
+        assert!(matches!(result, Err(errors::Error::Forbidden { .. })));
+        assert!(calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

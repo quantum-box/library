@@ -1,6 +1,9 @@
 use super::domain::{ServiceAccount, User};
-use super::types::{OperatorId, PlatformId, TenantId, UserId};
+use super::types::{
+    OperatorId, PlatformId, ServiceAccountId, TenantId, UserId,
+};
 use std::fmt::Debug;
+use std::sync::Arc;
 
 // ─────────────── ExecutorAction trait ──────────────────
 
@@ -14,6 +17,9 @@ pub trait ExecutorAction: Debug + Send + Sync + 'static {
     fn is_user(&self) -> bool;
     fn is_service_account(&self) -> bool;
     fn is_none(&self) -> bool;
+    fn workload_identity(&self) -> Option<Arc<WorkloadIdentity>> {
+        None
+    }
     fn get_user_id(&self) -> errors::Result<UserId> {
         if self.get_id().is_empty() {
             Err(errors::Error::business_logic("User id is empty"))
@@ -36,12 +42,29 @@ pub trait MultiTenancyAction: Debug + Send + Sync + 'static {
 
 // ───────────────── Executor enum ───────────────────────
 
+/// The principal resolved by Tachyon's caller endpoint. Keep the action
+/// ceiling when moving from an HTTP request into GraphQL or a use case.
+#[derive(Debug, Clone)]
+pub struct WorkloadIdentity {
+    pub service_account_id: ServiceAccountId,
+    pub tenant_id: TenantId,
+    pub allowed_actions: Vec<String>,
+}
+
+impl WorkloadIdentity {
+    /// Only a ceiling. An action still needs a positive IAM decision.
+    pub fn permits(&self, action: &str) -> bool {
+        self.allowed_actions.iter().any(|a| a == "*" || a == action)
+    }
+}
+
 /// Concrete executor types.
 #[derive(Debug, Clone)]
 pub enum Executor {
     SystemUser,
     User(Box<User>),
     ServiceAccount(Box<ServiceAccount>),
+    WorkloadIdentity(Arc<WorkloadIdentity>),
     None,
 }
 
@@ -51,6 +74,9 @@ impl ExecutorAction for Executor {
             Self::SystemUser => "system",
             Self::User(u) => u.id.as_str(),
             Self::ServiceAccount(sa) => sa.id.as_str(),
+            Self::WorkloadIdentity(identity) => {
+                identity.service_account_id.as_str()
+            }
             Self::None => "",
         }
     }
@@ -60,6 +86,9 @@ impl ExecutorAction for Executor {
             Self::SystemUser => true,
             Self::User(u) => u.tenants.iter().any(|t| t == tenant_id),
             Self::ServiceAccount(sa) => sa.tenant_id == *tenant_id,
+            Self::WorkloadIdentity(identity) => {
+                identity.tenant_id == *tenant_id
+            }
             Self::None => false,
         }
     }
@@ -73,7 +102,14 @@ impl ExecutorAction for Executor {
     }
 
     fn is_service_account(&self) -> bool {
-        matches!(self, Self::ServiceAccount(_))
+        matches!(self, Self::ServiceAccount(_) | Self::WorkloadIdentity(_))
+    }
+
+    fn workload_identity(&self) -> Option<Arc<WorkloadIdentity>> {
+        match self {
+            Self::WorkloadIdentity(identity) => Some(identity.clone()),
+            _ => None,
+        }
     }
 
     fn is_none(&self) -> bool {

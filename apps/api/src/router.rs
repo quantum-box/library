@@ -554,6 +554,7 @@ pub async fn router(
     let external_sync_scanner_router =
         crate::handler::external_sync_scanner::create_router(
             external_outbox.clone(),
+            sdk.clone(),
         )?;
 
     let provision_github_webhook = Arc::new(
@@ -622,7 +623,7 @@ pub async fn router(
     );
 
     let parquet_storage = build_parquet_storage().await?;
-    let image_store = build_image_store().await?;
+    let image_store = build_image_store(&sdk).await?;
 
     let schema: graphql::AppSchema = graphql::limits::apply(Schema::build(
         graphql::Query::default(),
@@ -901,6 +902,7 @@ async fn build_parquet_storage(
 /// the API already runs against, so development needs no Tachyon account.
 /// `LIBRARY_IMAGE_STORAGE=tachyon|bucket` overrides the default choice.
 async fn build_image_store(
+    sdk: &SdkAuthApp,
 ) -> Result<Arc<dyn ImageObjectStore>, Box<dyn std::error::Error>> {
     let environment = std::env::var("ENVIRONMENT")
         .unwrap_or_else(|_| "dev".to_string())
@@ -917,15 +919,8 @@ async fn build_image_store(
     };
 
     if use_tachyon {
-        let base_url = std::env::var("TACHYON_API_URL")
-            .unwrap_or_else(|_| "https://api.n1.tachy.one".to_string());
-        let auth_token = std::env::var("SERVICE_AUTH_TOKEN").map_err(
-            |_| "SERVICE_AUTH_TOKEN must be set to store images in Tachyon storage",
-        )?;
         return Ok(Arc::new(TachyonImageStore::new(
-            base_url,
-            auth_token,
-            crate::domain::LIBRARY_TENANT.to_string(),
+            sdk.service_endpoint(),
             std::env::var("LIBRARY_TACHYON_IMAGE_PREFIX")
                 .unwrap_or_else(|_| "library/images".to_string()),
         )));

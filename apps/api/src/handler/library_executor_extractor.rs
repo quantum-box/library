@@ -9,7 +9,9 @@ use axum_extra::{
     TypedHeader,
 };
 use inbound_sync::sdk::SystemExecutor;
-use tachyon_sdk::auth::{AuthApp, ExecutorAction, ServiceAccount, User};
+use tachyon_sdk::auth::{
+    AuthApp, ExecutorAction, ServiceAccount, User, WorkloadIdentity,
+};
 use value_object::TenantId;
 
 use crate::sdk_auth::SdkAuthApp;
@@ -36,6 +38,9 @@ impl From<LibraryExecutor> for tachyon_sdk::auth::Executor {
             }
             LibraryExecutorKind::ServiceAccount(sa) => {
                 tachyon_sdk::auth::Executor::ServiceAccount(sa)
+            }
+            LibraryExecutorKind::WorkloadIdentity(identity) => {
+                tachyon_sdk::auth::Executor::WorkloadIdentity(identity)
             }
             LibraryExecutorKind::None => tachyon_sdk::auth::Executor::None,
         }
@@ -171,13 +176,21 @@ fn token_access(
 /// Authorization header. Optionally carries the original
 /// Bearer token so it can be forwarded to tachyon-api for
 /// user-scoped operations.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LibraryExecutor {
     pub inner: LibraryExecutorKind,
     /// The raw Bearer token from the request, if available.
     /// Used by graphql_handler to create a request-scoped
     /// SdkAuthApp that forwards the user's JWT.
     pub original_token: Option<String>,
+}
+
+impl std::fmt::Debug for LibraryExecutor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LibraryExecutor")
+            .field("inner", &self.inner)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Auth client that is guaranteed to carry the current request's caller
@@ -202,6 +215,60 @@ impl CallerAuthApp {
 }
 
 impl LibraryExecutor {
+    /// REST paths and MCP tool arguments can name an organization. A
+    /// header cannot replace it or switch the principal to another tenant.
+    pub(super) async fn from_workload(
+        sdk: &SdkAuthApp,
+        organizations: &dyn crate::domain::OrganizationRepository,
+        headers: &axum::http::HeaderMap,
+        org_username: Option<&str>,
+        token: String,
+    ) -> errors::Result<Self> {
+        let invalid = || {
+            errors::Error::unauthenticated(
+                "Workload requires one organization or x-operator-id",
+            )
+        };
+        if headers.get_all("x-operator-id").iter().count() > 1
+            || headers.get_all("authorization").iter().count() > 1
+        {
+            return Err(invalid());
+        }
+        let header = headers
+            .get("x-operator-id")
+            .map(|value| value.to_str().map_err(|_| invalid()))
+            .transpose()?;
+        let operator = match org_username {
+            Some(name) => {
+                let username =
+                    super::library_org_extractor::parse_org_segment(name)?;
+                let org = organizations
+                    .get_by_username(&username)
+                    .await?
+                    .ok_or_else(invalid)?;
+                if header.is_some_and(|h| h != org.id().as_str()) {
+                    return Err(errors::Error::forbidden(
+                        "Workload operator and organization do not match",
+                    ));
+                }
+                org.id().clone()
+            }
+            None => header
+                .filter(|h| h.starts_with("tn_") && h.len() > 3)
+                .ok_or_else(invalid)?
+                .parse::<TenantId>()
+                .map_err(|_| invalid())?,
+        };
+        let identity =
+            sdk.verify_workload_identity(&operator, &token).await?;
+        Ok(Self {
+            inner: LibraryExecutorKind::WorkloadIdentity(Arc::new(
+                identity,
+            )),
+            original_token: Some(token),
+        })
+    }
+
     /// Build an Auth client from the credential verified for this request.
     pub fn caller_auth_app(
         &self,
@@ -220,6 +287,7 @@ impl LibraryExecutor {
 pub enum LibraryExecutorKind {
     User(Box<User>),
     ServiceAccount(Box<ServiceAccount>),
+    WorkloadIdentity(Arc<WorkloadIdentity>),
     None,
 }
 
@@ -245,6 +313,10 @@ impl ExecutorAction for LibraryExecutor {
         self.inner.is_service_account()
     }
 
+    fn workload_identity(&self) -> Option<Arc<WorkloadIdentity>> {
+        self.inner.workload_identity()
+    }
+
     fn is_none(&self) -> bool {
         self.inner.is_none()
     }
@@ -256,6 +328,9 @@ impl ExecutorAction for LibraryExecutorKind {
         match self {
             LibraryExecutorKind::User(user) => user.id().as_str(),
             LibraryExecutorKind::ServiceAccount(sa) => sa.id().as_str(),
+            LibraryExecutorKind::WorkloadIdentity(identity) => {
+                identity.service_account_id.as_str()
+            }
             LibraryExecutorKind::None => "",
         }
     }
@@ -267,6 +342,9 @@ impl ExecutorAction for LibraryExecutorKind {
             }
             LibraryExecutorKind::ServiceAccount(sa) => {
                 sa.tenant_id() == tenant_id
+            }
+            LibraryExecutorKind::WorkloadIdentity(identity) => {
+                &identity.tenant_id == tenant_id
             }
             LibraryExecutorKind::None => false,
         }
@@ -283,7 +361,14 @@ impl ExecutorAction for LibraryExecutorKind {
     }
 
     fn is_service_account(&self) -> bool {
-        matches!(self, LibraryExecutorKind::ServiceAccount(_))
+        matches!(self, Self::ServiceAccount(_) | Self::WorkloadIdentity(_))
+    }
+
+    fn workload_identity(&self) -> Option<Arc<WorkloadIdentity>> {
+        match self {
+            Self::WorkloadIdentity(identity) => Some(identity.clone()),
+            _ => None,
+        }
     }
 
     fn is_none(&self) -> bool {
@@ -301,7 +386,7 @@ where
     #[tracing::instrument(
         name = "library_executor_from_request_parts",
         level = "trace",
-        skip(state)
+        skip_all
     )]
     async fn from_request_parts(
         parts: &mut Parts,
@@ -489,6 +574,22 @@ where
                 );
                 return Ok(executor);
             }
+        }
+
+        if crate::sdk_auth::is_workload_token(&token) {
+            let executor = Self::from_workload(
+                &sdk,
+                library_app.organization_repo.as_ref(),
+                &parts.headers,
+                extract_org_username(parts).as_deref(),
+                token,
+            )
+            .await?;
+            crate::sentry_context::configure_executor_scope(
+                &executor,
+                sentry_request_context(parts),
+            );
+            return Ok(executor);
         }
 
         // JWT token: verify and store for forwarding.
