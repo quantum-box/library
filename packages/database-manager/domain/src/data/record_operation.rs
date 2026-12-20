@@ -4,7 +4,7 @@ use derive_getters::Getters;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
-use value_object::{TenantId, Text, Ulid};
+use value_object::{TenantId, Ulid};
 
 pub const RECORD_REQUEST_FINGERPRINT_VERSION_V1: u16 = 1;
 pub const RECORD_DECISION_VERSION_V1: u16 = 1;
@@ -208,13 +208,13 @@ impl RecordPropertyPatch {
 
 #[derive(Debug, Clone, PartialEq, Getters)]
 pub struct RecordPatch {
-    name: Option<Text>,
+    name: Option<RecordName>,
     properties: Vec<RecordPropertyPatch>,
 }
 
 impl RecordPatch {
     pub fn new(
-        name: Option<Text>,
+        name: Option<RecordName>,
         mut properties: Vec<RecordPropertyPatch>,
     ) -> Self {
         properties.sort_by(|left, right| {
@@ -242,13 +242,13 @@ impl RecordPatch {
 /// fingerprinting, and the eventual created-event snapshot deterministic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordCreate {
-    name: Text,
+    name: RecordName,
     properties: Vec<RecordPropertyPatch>,
 }
 
 impl RecordCreate {
     pub fn new(
-        name: Text,
+        name: RecordName,
         mut properties: Vec<RecordPropertyPatch>,
     ) -> Self {
         properties.sort_by(|left, right| {
@@ -257,7 +257,7 @@ impl RecordCreate {
         Self { name, properties }
     }
 
-    pub fn name(&self) -> &Text {
+    pub fn name(&self) -> &RecordName {
         &self.name
     }
 
