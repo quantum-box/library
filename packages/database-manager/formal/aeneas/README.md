@@ -58,6 +58,6 @@ git diff -- LibraryRust/Generated.lean
 - [PropertyData](../../domain/src/data/property_data.rs) の `RecordField::key` は項目 ID のバイト列を返す。`Replacement` の実装は、値の書き込み可否、型と ID の一致を [replaceCheck](../LibraryDomain/Record.lean) に従って判定し、項目がない場合はエラーを構築できる。
 - [パッチの作成処理](../../domain/src/data/record_mutation.rs) が渡す `PropertyValueChange::property_data` は、検証済みの項目 ID と設定・消去の内容を保つ。行の長さと変更件数の和は `usize` に収まる。ID 保持の定理は、重複のない行と仕様の検査に通ったパッチに適用する。
 - [Data::update_many_property_data](../../domain/src/data/mod.rs) は、一括置換に入る前に重複した項目 ID を拒否する。重複検査と更新日時の変更は抽出の外にある。
-- [PropertyRemoval](../../domain/src/property/schema_mutation.rs) は同じ時点の項目定義と削除対象を使う。参照先の存在を証明する `removal_correct` は、SQL が仕様と同じ集合の項目を取得し、項目の所属と削除対象かどうかを正しく読み、同じテナントに残る項目の依存先を取得できることを仮定する。取得順や行の重複は問わない。`removal_scan` と `approval_iff` は、数式の解析などでエラーが返る場合にも成り立つ。
+- [PropertyRemoval](../../domain/src/property/schema_mutation.rs) は同じ時点の項目定義と削除対象を使う。`removal_correct` は [本番 SQL から抽出した検索条件の証明](../LibraryDomain/DependencySql.lean) を使う。SQLx がその結果を正しく渡し、項目の所属と削除対象かどうかを正しく読み、同じテナントに残る項目の依存先を取得できることを仮定する。取得順や行の重複は問わない。使われていない側の型情報が原因で余分な行を拾う場合も含む。`removal_scan` と `approval_iff` は、数式の解析などでエラーが返る場合にも成り立つ。
 
-変換に使う rustc、Charon、Aeneas とその標準ライブラリのモデルを信頼する。メモリ確保の失敗やアプリのバイナリ全体は検証対象外。上記のアダプター、文字列の構文解析、空き枠の使用状況の構築、削除対象や依存先の取得、トランザクションについては、[ドメイン API の差分テストと MySQL テスト](../README.md#rust-と-sql-の確認) で補う。
+変換に使う rustc、Charon、Aeneas とその標準ライブラリのモデルを信頼する。メモリ確保の失敗やアプリのバイナリ全体は検証対象外。[SQL とトランザクション](../sql-extract/README.md) の検証には別の抽出ツールを使い、`sql_increment` で Rust の版の増分と接続する。上記のアダプター、文字列の構文解析、空き枠の使用状況の構築や実際の DB 動作は、[ドメイン API の差分テストと MySQL テスト](../README.md#rust-と-sql-の確認) で補う。

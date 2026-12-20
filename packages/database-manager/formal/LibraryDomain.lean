@@ -1,6 +1,9 @@
 import Lean.Elab.BuiltinEvalCommand
 import Lean.Util.CollectAxioms
+import LibraryDomain.Concurrency
 import LibraryDomain.Decimal
+import LibraryDomain.DependencySql
+import LibraryDomain.HistorySql
 import LibraryDomain.Record
 import LibraryDomain.Schema
 import LibraryDomain.Slots
