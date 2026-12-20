@@ -41,6 +41,13 @@ The separate preview and Live E2E configs still load
 `workers/sync/build/index.js` and its Wasm module. Their Durable Object
 migration histories are independent from production.
 
+The production sync cron calls the native `TACHYON_WIF.getToken()` binding
+and exchanges the assertion for a scanner-only Tachyon bearer. Local and
+preview scripts cannot assume the production Worker identity. With scanning
+disabled, the first five minutes of a production version use an authenticated
+HEAD request to verify the binding without dispatching work. See the
+[rollout checks](../../../docs/specs/integrations/workload-identity.md).
+
 `build:cloud` resolves the same Vite environment for the browser and the
 public-docs Rust build, including the preview overrides. It emits the Pages
 advanced-mode directory `dist/_worker.js/` (`index.js`, `index_bg.wasm`) and

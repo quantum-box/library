@@ -450,6 +450,14 @@ spec:
         services:
           - binding: TXCLOUD_PROXY
             service: txcloud-proxy
+        # Only the deployed production script's immutable Worker ID is
+        # authorized by Tachyon. Preview has no scanner workload settings.
+        oidcTokens:
+          - binding: TACHYON_WIF
+            audience: "https://api.n1.tachy.one"
+            alg: RS256
+        versionMetadata:
+          binding: LIBRARY_WORKER_VERSION
         triggers:
           crons:
             - "* * * * *"
@@ -474,6 +482,10 @@ spec:
       environments:
         production:
           envVars:
+            - name: TACHYON_WORKLOAD_IDENTITY_APP_ID
+              value: "app_01m20mz9jhs3ddwhendw3f37ye"
+            - name: LIBRARY_TENANT_ID
+              value: "tn_01j91h09tpj5ehwbwfwfxpak2b"
             - name: PHOTON_CLOUD_ENGINE_BASE_URL
               value: "https://library-api.txcloud.app"
             - name: PHOTON_LIVE_ENABLED
@@ -505,9 +517,6 @@ spec:
               value: "https://preview-disabled.invalid"
             - name: EXTERNAL_SYNC_SCANNER_ENABLED
               value: "false"
-            # Plain sentinel removes the previously stored preview secret binding.
-            - name: EXTERNAL_SYNC_SCANNER_TOKEN
-              value: "disabled"
 ---
 # Library MCP を RFC 8707 の resource indicator の宛先として Tachyon に登録する
 # (PLT-4373 / ADR-0104)。resource は Library の Protected Resource Metadata が
