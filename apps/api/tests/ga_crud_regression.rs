@@ -144,6 +144,21 @@ async fn workload_identity_checks_scope_and_revocation(
         }
     }
 
+    // Shared views require the same grant as their repository. A read-only
+    // workload must neither see editing controls nor be able to save a view.
+    let views = format!("{repo_url}/views");
+    let get_views = || client.get(&views).bearer_auth(&token);
+    let save_view = || {
+        client
+            .post(&views)
+            .bearer_auth(&token)
+            .json(&json!({"type":"list","name":"Published by CI"}))
+    };
+    let listed: Value =
+        get_views().send().await?.error_for_status()?.json().await?;
+    assert_eq!(listed["canEdit"], false);
+    assert_eq!(save_view().send().await?.status(), StatusCode::FORBIDDEN);
+
     // An actual resource denial also removes private metadata from lists.
     *auth.denied_resource.lock().unwrap() = Some(format!(
         "trn:library:repo:{}",
@@ -185,6 +200,7 @@ async fn workload_identity_checks_scope_and_revocation(
         "{refused}"
     );
     bind(&["library:UpdateRepo", "library:ViewRepo"]);
+    assert_eq!(save_view().send().await?.status(), StatusCode::OK);
     let updated: Value =
         write().send().await?.error_for_status()?.json().await?;
     assert_eq!(updated["name"], "Published by CI");
@@ -220,6 +236,10 @@ async fn workload_identity_checks_scope_and_revocation(
     // Simulate binding revocation without waiting for the JWT to expire.
     *auth.workload.lock().unwrap() = None;
     assert_eq!(read().send().await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get_views().send().await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         graphql()
             .header("x-operator-id", &tenant)
