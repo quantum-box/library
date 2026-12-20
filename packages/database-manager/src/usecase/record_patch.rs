@@ -4,7 +4,7 @@ use tachyon_sdk::auth::ExecutorAction;
 
 use crate::domain::{
     DecideRecordPatchCommand, RecordActor, RecordActorKind, RecordPatch,
-    RecordPropertyPatch, VersionedRecordMutationUnitOfWork,
+    VersionedRecordMutationUnitOfWork,
 };
 use crate::usecase::{PatchRecordInputData, PatchRecordInputPort};
 
@@ -52,17 +52,11 @@ impl PatchRecordInputPort for PatchRecordInteractor {
         }
 
         let actor = Self::actor(input.executor)?;
-        let name = input.name.map(str::parse).transpose()?;
-        let properties = input
-            .properties
-            .into_iter()
-            .map(|property| {
-                RecordPropertyPatch::new(
-                    &property.property_id,
-                    property.value,
-                )
-            })
-            .collect();
+        let name = input
+            .name
+            .map(str::parse)
+            .transpose()
+            .map_err(errors::Error::invalid)?;
         let command = DecideRecordPatchCommand::new(
             input.tenant_id,
             input.database_id,
@@ -70,7 +64,7 @@ impl PatchRecordInputPort for PatchRecordInteractor {
             input.operation_id,
             input.expected_version,
             actor,
-            RecordPatch::new(name, properties),
+            RecordPatch::new(name, input.properties),
         )?;
         self.mutation.decide_patch_atomically(&command).await
     }

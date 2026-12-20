@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type SetStateAction } from 'react'
 import type { SortingState } from '@tanstack/react-table'
 import type { DatabaseViewDefinition } from '../databaseViews/types'
 import type { LibraryProperty } from '../recordsApi'
+import { useLocalPreference } from '../ui/useLocalPreference'
 import { getBodyProperty } from './bodyProperty'
 import { defaultListLayout, emptyTableLayout, loadTableLayout, saveTableLayout, tableLayoutStorageKey, type LibraryTableLayout } from './tableLayout'
 
@@ -12,6 +13,10 @@ export function useRepositoryLayout(
   const viewId = view?.id
   const shared = view?.shared
   const key = tableLayoutStorageKey(org, repo, viewId)
+  // Pinning depends on the reader's screen, even in a shared view.
+  const [pin, updatePin] = useLocalPreference(`${key}:pin-name`)
+  const namePinned = pin !== 'false'
+  const setNamePinned = (pinned: boolean) => updatePin(() => String(pinned))
   const [local, setLocal] = useState<Record<string, LibraryTableLayout>>({})
   const initial = useMemo(() => shared
     ? shared.layout ?? emptyTableLayout
@@ -63,5 +68,5 @@ export function useRepositoryLayout(
     updateLayout({ ...layout, sort: order[0] })
   }, [layout, sorting, updateLayout])
 
-  return { layout, setLayout, updateLayout, sorting, setSorting }
+  return { layout, setLayout, updateLayout, sorting, setSorting, namePinned, setNamePinned }
 }

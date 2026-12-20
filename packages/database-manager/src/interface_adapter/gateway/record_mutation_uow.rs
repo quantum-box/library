@@ -135,10 +135,15 @@ impl<'a> OperationRequest<'a> {
 
 #[derive(Debug)]
 struct PlannedPropertyChange {
-    property: Property,
-    data: PropertyData,
     change: PropertyValueChange,
     delta: RecordPropertyDelta,
+}
+
+impl PlannedPropertyChange {
+    fn new(change: PropertyValueChange) -> errors::Result<Self> {
+        let delta = change.delta()?;
+        Ok(Self { change, delta })
+    }
 }
 
 enum CreatePropertyPlanError {
@@ -1486,7 +1491,7 @@ impl DataRepositoryImpl {
                 };
                 let envelope = BUILTIN_PROPERTY_TYPE_REGISTRY
                     .encode_envelope(
-                        &scope.property.property_type().canonical_config(),
+                        scope.property.property_type(),
                         value.value(),
                     )?;
                 let rewrite = SourceRelationRewrite {
@@ -1543,7 +1548,7 @@ impl DataRepositoryImpl {
             ));
         };
         let envelope = BUILTIN_PROPERTY_TYPE_REGISTRY.encode_envelope(
-            &rewrite.property.property_type().canonical_config(),
+            rewrite.property.property_type(),
             value.value(),
         )?;
         sqlx::query(
@@ -2140,44 +2145,6 @@ impl DataRepositoryImpl {
         ))
     }
 
-    fn planned_create_change(
-        property: Property,
-        value_command: PropertyValueCommand,
-    ) -> errors::Result<PlannedPropertyChange> {
-        let value_command = match value_command {
-            PropertyValueCommand::Relation(mut targets) => {
-                targets.sort();
-                PropertyValueCommand::Relation(targets)
-            }
-            value => value,
-        };
-        let data = PropertyData::from_command(&property, value_command)?;
-        let change =
-            PropertyValueChange::from_property_data(&property, &data)?;
-        let delta = match &change {
-            PropertyValueChange::Set { value, .. } => {
-                RecordPropertyDelta::Set {
-                    property_id: property.id().clone(),
-                    value: BUILTIN_PROPERTY_TYPE_REGISTRY.encode_envelope(
-                        &property.property_type().canonical_config(),
-                        value.value(),
-                    )?,
-                }
-            }
-            PropertyValueChange::Clear { .. } => {
-                RecordPropertyDelta::Clear {
-                    property_id: property.id().clone(),
-                }
-            }
-        };
-        Ok(PlannedPropertyChange {
-            property,
-            data,
-            change,
-            delta,
-        })
-    }
-
     fn plan_create_property_changes(
         &self,
         command: &DecideRecordCreateCommand,
@@ -2226,20 +2193,14 @@ impl DataRepositoryImpl {
                 .legacy_definition()
                 .and_then(|definition| definition.to_property())
                 .map_err(CreatePropertyPlanError::Infrastructure)?;
-            if !matches!(
-                legacy.property_type(),
-                PropertyType::Id(type_id) if type_id.auto_generate
-            ) {
+            if !legacy.property_type().is_auto_generated_id() {
                 continue;
             }
             let property = field
                 .definition_for_schema_write(self.property_definition_mode)
                 .and_then(|definition| definition.to_property())
                 .map_err(CreatePropertyPlanError::Infrastructure)?;
-            if !matches!(
-                property.property_type(),
-                PropertyType::Id(type_id) if type_id.auto_generate
-            ) {
+            if !property.property_type().is_auto_generated_id() {
                 return Err(CreatePropertyPlanError::Infrastructure(
                     errors::Error::conflict(
                         "Property definition changed during record creation",
@@ -2247,10 +2208,12 @@ impl DataRepositoryImpl {
                 ));
             }
             planned.push(
-                Self::planned_create_change(
-                    property,
-                    PropertyValueCommand::Id(command.data_id().to_string()),
+                PropertyValueChange::for_create(
+                    &property,
+                    command.data_id(),
+                    PropertyValueCommand::Clear,
                 )
+                .and_then(PlannedPropertyChange::new)
                 .map_err(CreatePropertyPlanError::Infrastructure)?,
             );
         }
@@ -2263,19 +2226,13 @@ impl DataRepositoryImpl {
 
         let mut invalid_property_value = false;
         for (input, property) in resolved {
-            let value = if matches!(
-                property.property_type(),
-                PropertyType::Id(type_id) if type_id.auto_generate
-            ) {
-                if !matches!(input.value(), PropertyValueCommand::Clear) {
-                    invalid_property_value = true;
-                    continue;
-                }
-                PropertyValueCommand::Id(command.data_id().to_string())
-            } else {
-                input.value().clone()
-            };
-            match Self::planned_create_change(property, value) {
+            match PropertyValueChange::for_create(
+                &property,
+                command.data_id(),
+                input.value().clone(),
+            )
+            .and_then(PlannedPropertyChange::new)
+            {
                 Ok(change) => planned.push(change),
                 Err(_) => invalid_property_value = true,
             }
@@ -2287,7 +2244,10 @@ impl DataRepositoryImpl {
         }
 
         planned.sort_by(|left, right| {
-            left.property.id().cmp(right.property.id())
+            left.change
+                .property()
+                .id()
+                .cmp(right.change.property().id())
         });
         Ok(planned)
     }
@@ -2313,50 +2273,12 @@ impl DataRepositoryImpl {
                 let property = field
                     .definition(self.property_definition_mode)?
                     .to_property()?;
-                let value_command = match patch.value() {
-                    PropertyValueCommand::Relation(targets) => {
-                        let mut targets = targets.clone();
-                        targets.sort();
-                        PropertyValueCommand::Relation(targets)
-                    }
-                    value => value.clone(),
-                };
-                crate::usecase::update_data::validate_id_update(
+                let change = PropertyValueChange::for_update(
                     &property,
-                    current.id(),
-                    current.get_property_data(property.id()),
-                    &value_command,
+                    current,
+                    patch.value().clone(),
                 )?;
-                let data =
-                    PropertyData::from_command(&property, value_command)?;
-                let change = PropertyValueChange::from_property_data(
-                    &property, &data,
-                )?;
-                let delta = match &change {
-                    PropertyValueChange::Set { value, .. } => {
-                        RecordPropertyDelta::Set {
-                            property_id: property.id().clone(),
-                            value: BUILTIN_PROPERTY_TYPE_REGISTRY
-                                .encode_envelope(
-                                    &property
-                                        .property_type()
-                                        .canonical_config(),
-                                    value.value(),
-                                )?,
-                        }
-                    }
-                    PropertyValueChange::Clear { .. } => {
-                        RecordPropertyDelta::Clear {
-                            property_id: property.id().clone(),
-                        }
-                    }
-                };
-                Ok(PlannedPropertyChange {
-                    property,
-                    data,
-                    change,
-                    delta,
-                })
+                PlannedPropertyChange::new(change)
             })
             .collect()
     }
@@ -2686,7 +2608,10 @@ impl VersionedRecordCreationUnitOfWork for DataRepositoryImpl {
             command.tenant_id(),
             command.database_id(),
             &command.create().name().to_string(),
-            planned.iter().map(|change| change.data.clone()).collect(),
+            planned
+                .iter()
+                .map(|item| item.change.property_data())
+                .collect(),
             occurred_at,
             occurred_at,
         )?;
@@ -3210,7 +3135,7 @@ impl DataRepositoryImpl {
             if let Err(error) = Self::ensure_existing_canonical_is_writable(
                 &mut transaction,
                 current.id(),
-                &planned.property,
+                planned.change.property(),
             )
             .await
             {
@@ -3241,9 +3166,12 @@ impl DataRepositoryImpl {
         if let Some(name) = command.patch().name() {
             updated.update_name(name);
         }
-        for planned in &planned {
-            updated.update_property_data(&planned.data)?;
-        }
+        updated.update_many_property_data(
+            planned
+                .iter()
+                .map(|item| item.change.property_data())
+                .collect(),
+        )?;
         for planned in &planned {
             self.apply_change(
                 &mut transaction,

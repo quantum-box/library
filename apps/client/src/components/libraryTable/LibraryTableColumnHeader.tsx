@@ -10,6 +10,8 @@ import {
   EyeOff,
   GripVertical,
   Pencil,
+  Pin,
+  PinOff,
   Trash2,
   XCircle,
 } from 'lucide-react'
@@ -25,6 +27,7 @@ interface ColumnHeaderProps {
   label: string
   width: number
   pinnedLeft?: string
+  onTogglePin?: () => void
   sorted: ColumnSortState
   canSort: boolean
   onSort: (direction: 'asc' | 'desc' | null) => void
@@ -50,6 +53,7 @@ export function LibraryTableColumnHeader({
   label,
   width,
   pinnedLeft,
+  onTogglePin,
   sorted,
   canSort,
   onSort,
@@ -95,6 +99,8 @@ export function LibraryTableColumnHeader({
     onRename?.(next)
   }
 
+  const pinAction = t(pinnedLeft ? 'libraryTable.unpinName' : 'libraryTable.pinName')
+  const PinIcon = pinnedLeft ? PinOff : Pin
   const menuItemClass =
     'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground'
 
@@ -167,6 +173,17 @@ export function LibraryTableColumnHeader({
             ))}
         </button>
 
+        {onTogglePin && (
+          <button
+            type="button"
+            aria-label={pinAction}
+            title={pinAction}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-subtle-foreground hover:bg-surface-hover hover:text-foreground pointer-fine:opacity-0 focus-visible:opacity-100 group-hover/th:opacity-100"
+            onClick={onTogglePin}
+          >
+            <PinIcon className="size-3.5" aria-hidden />
+          </button>
+        )}
         {property && !readOnly && (
           <div className="relative shrink-0">
             <button

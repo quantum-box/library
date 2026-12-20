@@ -28,8 +28,9 @@ export function defaultListLayout(properties: LibraryProperty[]): LibraryTableLa
   const fields = properties.filter((p) => p.id !== body?.id && p.typ !== 'Parent')
   const compact = new Set(['Select', 'MultiSelect', 'Date', 'Boolean'])
   const visible = new Set([
+    ...fields.filter((p) => p.typ === 'Member'),
     ...fields.filter((p) => compact.has(p.typ)),
-    ...fields.filter((p) => !compact.has(p.typ)),
+    ...fields.filter((p) => p.typ !== 'Member' && !compact.has(p.typ)),
   ].slice(0, 5))
   const hidden = properties.filter((p) => p !== body && !visible.has(p)).map((p) => p.id)
   return { ...emptyTableLayout, hidden }
@@ -101,7 +102,9 @@ export function copyTableLayout(org: string, repo: string, fromId: string, toId:
 export function clearTableLayout(org: string, repo: string, viewId: string) {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.removeItem(tableLayoutStorageKey(org, repo, viewId))
+    const key = tableLayoutStorageKey(org, repo, viewId)
+    window.localStorage.removeItem(key)
+    window.localStorage.removeItem(`${key}:pin-name`)
   } catch {
     // Deleting a view still works without access to local storage.
   }

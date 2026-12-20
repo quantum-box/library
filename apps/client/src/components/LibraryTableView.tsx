@@ -134,6 +134,7 @@ import { Kbd } from './Kbd'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 import { useLibraryTableTree, type LibraryTableRow } from '../lib/libraryTable/useLibraryTableTree'
+import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
 import { useI18n, t as translate, collator } from '../i18n'
 
 const ROW_HEIGHT = 42
@@ -149,6 +150,7 @@ function defaultColumnWidth(property: LibraryProperty): number {
   if (property.typ === 'Id') return 128
   if (property.typ === 'Date') return property.meta?.includeTime ? 196 : 144
   if (property.typ === 'Select') return 136
+  if (property.typ === 'Member') return 176
   return 140
 }
 /* A card is taller than a table row and its height varies with how many
@@ -337,7 +339,7 @@ function LibraryDataCard({
             <div key={property.id} className="flex min-w-0 items-center justify-between gap-3 text-xs">
               <dt className="max-w-1/2 shrink-0 truncate text-muted-foreground">{property.displayName ?? property.name}</dt>
               <dd className="min-w-0 truncate text-right text-foreground">
-                {property.typ === 'Select' || property.typ === 'MultiSelect' || property.typ === 'Id'
+                {property.typ === 'Member' || property.typ === 'Select' || property.typ === 'MultiSelect' || property.typ === 'Id'
                   ? <LibraryPropertyCell property={property} item={item} compact />
                   : text}
               </dd>
@@ -469,7 +471,10 @@ function RepositoryTable({
   const [properties, setProperties] = useState<LibraryProperty[]>(
     () => cachedTable?.properties ?? []
   )
-  const { layout, setLayout, updateLayout, sorting, setSorting } = useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
+  const displayProperties = useMemberProperties(properties, org, operatorId)
+  const { layout, setLayout, updateLayout, sorting, setSorting, namePinned, setNamePinned } =
+    useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
+  const toggleNamePin = () => setNamePinned(!namePinned)
   const treeEnabled = (mode === 'list' || (mode === 'table' && layout.hierarchy === true)) && !searching
   const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
   const [backingDatabaseId, setBackingDatabaseId] = useState(() => cachedTable?.databaseId)
@@ -831,8 +836,8 @@ function RepositoryTable({
   }, [reloadFlat, resetTree, treeEnabled])
 
   const asRecord = useCallback((item: LibraryDataItem) => libraryDataToRecord(
-    item, properties, repoLabel ?? repo, { orgUsername: org, repoUsername: repo, operatorId },
-  ), [operatorId, org, properties, repo, repoLabel])
+    item, displayProperties, repoLabel ?? repo, { orgUsername: org, repoUsername: repo, operatorId },
+  ), [displayProperties, operatorId, org, repo, repoLabel])
 
   const writeEdit = useCallback(async (patch: LibraryDataItem, nameChanged: boolean) => {
     const saved = await updateLibraryData(repoTarget, properties, patch, {
@@ -1109,12 +1114,12 @@ function RepositoryTable({
 
   /** Every Property in the reader's order, hidden ones included. */
   const arrangedProperties = useMemo(
-    () => orderedProperties(properties, layout),
-    [layout, properties]
+    () => orderedProperties(displayProperties, layout),
+    [layout, displayProperties]
   )
   const shownProperties = useMemo(
-    () => visibleProperties(properties, layout),
-    [layout, properties]
+    () => visibleProperties(displayProperties, layout),
+    [layout, displayProperties]
   )
 
   // An unlabeled second date in a list is easy to mistake for a property's
@@ -1237,7 +1242,9 @@ function RepositoryTable({
       } catch (renameError: unknown) {
         if (isRepositoryPermissionError(renameError)) setPropertyWritesDenied(true)
         setProperties((current) =>
-          current.map((entry) => (entry.id === property.id ? property : entry))
+          current.map((entry) => (
+            entry.id === property.id ? { ...entry, displayName: property.displayName } : entry
+          ))
         )
         setMutationError(repositoryLoadErrorMessage(renameError))
       } finally {
@@ -1540,9 +1547,15 @@ function RepositoryTable({
     // TanStack caches accessor values by data reference. A label change
     // affects sorting and search even though the option IDs did not change.
     const visible = pending.size ? source.map(overlay) : source.slice()
-    const active = Object.entries(optionFilters ?? {})
-    const matches = active.length ? visible.filter((item) => active.every(([id, value]) =>
-      getLibraryDataPropertyValue(item, id)?.optionId === value)) : visible
+    const active = Object.entries(optionFilters ?? {}).map(([id, expected]) => ({
+      id, expected, type: properties.find((property) => property.id === id)?.typ,
+    }))
+    const matches = active.length ? visible.filter((item) => active.every(({ id, expected, type }) => {
+      const value = getLibraryDataPropertyValue(item, id)
+      if (type === 'Member') return expected === 'unassigned' ? !value?.member : value?.member === expected
+      if (type === 'Boolean') return String(value?.boolean === true) === expected
+      return value?.optionId === expected
+    })) : visible
     // Older saved views and incoming links may still carry record-level
     // constraints. Evaluate them once for all repository presentations.
     if (!view || (!hasRecordFilters && (!view.sorting || sorting.length || treeEnabled))) return matches
@@ -1553,7 +1566,7 @@ function RepositoryTable({
     const sorted = sorting.length ? filtered : sortRecordsForDatabaseView(filtered, view, locale)
     const byId = new Map(matches.map((item) => [item.id, item]))
     return sorted.map((record) => byId.get(record.id)!)
-  }, [asRecord, hasRecordFilters, items, locale, optionFilters, pending, sorting, treeEnabled, treeRows, view])
+  }, [asRecord, hasRecordFilters, items, locale, optionFilters, pending, properties, sorting, treeEnabled, treeRows, view])
   const table = useReactTable<LibraryTableRow>({
     data: tableData,
     columns,
@@ -1565,7 +1578,7 @@ function RepositoryTable({
     onGlobalFilterChange: setGlobalFilter,
     globalFilterFn: (row, _columnId, filterValue: string) => {
       if (!filterValue.trim()) return true
-      return libraryRowSearchText(row.original, properties).includes(filterValue.trim().toLowerCase())
+      return libraryRowSearchText(row.original, displayProperties).includes(filterValue.trim().toLowerCase())
     },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -1587,7 +1600,7 @@ function RepositoryTable({
     }))
   }, [asRecord, mode, view, visibleItems])
   const schedule = useMemo(() => ({
-    items: visibleItems, properties, pending: savingIds, adding: creatingRow,
+    items: visibleItems, properties: displayProperties, pending: savingIds, adding: creatingRow,
     creating: isPendingLibraryDataId,
     addField: {
       busy: propertyBusy, error: propertyError,
@@ -1596,7 +1609,7 @@ function RepositoryTable({
     onEdit: rowWritesLocked ? undefined : move,
     onAdd: rowWritesLocked || searching ? undefined
       : (name: string, values: LibraryDataItem['propertyData']) => createRow(undefined, values, name),
-  }), [createRow, creatingRow, handleCreateProperty, move, properties, propertyBusy, propertyError, propertyWritesOpen,
+  }), [createRow, creatingRow, handleCreateProperty, move, displayProperties, propertyBusy, propertyError, propertyWritesOpen,
     rowWritesLocked, savingIds, searching, visibleItems])
 
   // The workspace is kept while the editor is open. Restore the view's
@@ -1679,8 +1692,8 @@ function RepositoryTable({
   // wider than the pane. The two leading cells then slide together.
   const actionsWidth = canDeleteData ? ACTIONS_COLUMN_WIDTH : 0
   const leadingWidth = actionsWidth + columnWidth('name', NAME_COLUMN_WIDTH)
-  const leadingStart = `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))`
-  const nameStart = `calc(${leadingStart} + ${actionsWidth}px)`
+  const leadingStart = namePinned ? `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))` : undefined
+  const nameStart = leadingStart && `calc(${leadingStart} + ${actionsWidth}px)`
   const visibleColumnCount = table.getVisibleLeafColumns().length
   const lastRow = virtualRows.at(-1)
   const remainingHeight = lastRow ? (rows.length - lastRow.index - 1) * ROW_HEIGHT : 0
@@ -1755,12 +1768,16 @@ function RepositoryTable({
           {tabular && (
             <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
               list={isList} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
+              namePinned={namePinned} onToggleNamePin={mode === 'table' && !isMobileViewport ? toggleNamePin : undefined}
               showUpdatedAt={showUpdatedAt} onToggleUpdatedAt={() => updateLayout({ ...layout, showUpdatedAt: !showUpdatedAt })}
               onReorder={(id, overId) => updateLayout(reorderProperties(properties, layout, id, overId))}
               onToggle={(propertyId) => updateLayout(togglePropertyHidden(layout, propertyId))}
-              onReset={() => updateLayout(isList
-                ? { ...defaultListLayout(properties), sort: layout.sort }
-                : resetTableLayout(layout))} />
+              onReset={() => {
+                if (!isList && !isMobileViewport) setNamePinned(true)
+                updateLayout(isList
+                  ? { ...defaultListLayout(properties), sort: layout.sort }
+                  : resetTableLayout(layout))
+              }} />
           )}
           <span className="hidden items-center gap-1.5 whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground sm:flex">
             {loading ? t('common.loading') : tPlural('table.rowCount', rows.length)}
@@ -1900,7 +1917,7 @@ function RepositoryTable({
       )}
       {!loading && !listingFailed && view && mode === 'board' && (
         <div className="min-h-0 flex-1">
-          <RepositoryBoard key={view.id} items={visibleItems} properties={properties} settings={view.board}
+          <RepositoryBoard key={view.id} items={visibleItems} properties={displayProperties} settings={view.board}
             positions={boards} viewKey={positionKey} allItems={items} repoName={repoLabel || repo} saving={savingIds} visibleProperties={view.visibleProperties}
             onSettingsChange={(board) => onChangeView?.({ ...view, board })}
             onSelect={onSelectData} onMove={rowWritesLocked ? undefined : move}
@@ -1962,7 +1979,7 @@ function RepositoryTable({
           onDragEnd={handleColumnDragEnd}
         >
         <div ref={parentRef} className="@container isolate mx-4 min-h-0 flex-1 overflow-auto"
-          style={{ scrollPaddingInlineStart: `min(${leadingWidth}px, calc(100% - 14rem))` }}>
+          style={{ scrollPaddingInlineStart: namePinned ? `min(${leadingWidth}px, calc(100% - 14rem))` : undefined }}>
           {/* Fixed layout, so one long body value cannot squeeze every other
               column out of the table: each column keeps the width its
               definition asks for and cuts its own text. */}
@@ -2008,7 +2025,7 @@ function RepositoryTable({
                           return (
                             <th
                               key={header.id}
-                              className="sticky z-10 border-b border-border bg-surface px-2 py-2"
+                              className={`${namePinned ? 'sticky z-10' : ''} border-b border-border bg-surface px-2 py-2`}
                               style={{ width, left: leadingStart }}
                             />
                           )
@@ -2025,6 +2042,7 @@ function RepositoryTable({
                             }
                             width={width}
                             pinnedLeft={columnId === 'name' ? nameStart : undefined}
+                            onTogglePin={columnId === 'name' ? toggleNamePin : undefined}
                             sorted={header.column.getIsSorted()}
                             canSort={header.column.getCanSort()}
                             onSort={(direction) => {
@@ -2090,8 +2108,8 @@ function RepositoryTable({
                       <td
                         key={cell.id}
                         className={`border-b border-border/65 py-1 align-middle [&:not(:last-child)]:border-r [&:not(:last-child)]:border-r-border/40
-                          ${cell.column.id === 'actions' ? 'sticky z-1 bg-inherit px-2'
-                            : cell.column.id === 'name' ? 'sticky z-1 bg-inherit px-3 shadow-[1px_0_var(--color-border)]'
+                          ${cell.column.id === 'actions' ? (namePinned ? 'sticky z-1 bg-inherit px-2' : 'relative px-2')
+                            : cell.column.id === 'name' && namePinned ? 'sticky z-1 bg-inherit px-3 shadow-[1px_0_var(--color-border)]'
                               : 'relative px-3 focus-within:bg-selected/40'}`}
                         style={cell.column.id === 'name' ? { left: nameStart }
                           : cell.column.id === 'actions' ? { left: leadingStart } : undefined}

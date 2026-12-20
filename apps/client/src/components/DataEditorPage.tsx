@@ -72,6 +72,7 @@ import { BranchDialog } from './branches/BranchDialog'
 import type { BranchSource } from '../lib/recordBranches'
 import { PageTitle } from './PageTitle'
 import { ShareLinkDialog } from './ShareLinkDialog'
+import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
 import { useI18n, t as translate } from '../i18n'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
@@ -161,6 +162,7 @@ function RecordPage({
     opening?.merge(cached?.item ?? null) ?? cached?.item ?? null,
   )
   const [properties, setProperties] = useState<LibraryProperty[]>(() => cached?.properties ?? [])
+  const displayProperties = useMemberProperties(properties, org, operatorId)
   /** Nothing on screen yet, and a request out for it. */
   const [loading, setLoading] = useState(() => !item)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -661,7 +663,7 @@ function RecordPage({
   const bodyValue = bodyProperty && bodyKnown
     ? propertyValueEditText(bodyProperty, getLibraryDataPropertyValue(item, bodyProperty.id) ?? {}) ?? ''
     : ''
-  const pageProperties = properties.filter((property) => property.id !== bodyProperty?.id)
+  const pageProperties = displayProperties.filter((property) => property.id !== bodyProperty?.id)
   const attachments = attachmentsForSurface({ surfaceType: 'record', surfaceId: item.id }).map(toFileAttachment)
   // An HTML artifact is a page in its own right, so it gets the whole
   // region rather than a fixed box inside the article column. What used

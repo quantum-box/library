@@ -75,10 +75,10 @@ pub(crate) fn restore_changes(
                 let decoded =
                     PropertyData::from_envelope(property, envelope)
                         .map_err(|_| incompatible())?;
-                Some(decoded.value().clone().ok_or_else(incompatible)?)
+                Some(decoded.value().cloned().ok_or_else(incompatible)?)
             }
         };
-        if &value == now.value() {
+        if value.as_ref() == now.value() {
             continue;
         }
         // The external sync writer needs a complete RelationEdge projection
@@ -90,7 +90,9 @@ pub(crate) fn restore_changes(
             return Err(incompatible());
         }
         let command = value
-            .map(PropertyValueCommand::from_value)
+            .map(PropertyValueCommand::try_from)
+            .transpose()
+            .map_err(|_| incompatible())?
             .unwrap_or(PropertyValueCommand::Clear);
         // Validate even when the versioned writer will perform validation again.
         PropertyData::from_command(property, command.clone())
@@ -297,6 +299,13 @@ impl UpdateDataInputPort for UpdateData {
                 )
             }
         };
+        super::record_context::authorize_members(
+            self.auth.as_ref(),
+            input.executor,
+            &org,
+            &property_data,
+        )
+        .await?;
         super::record_context::authorize_links(
             self.get_repo_by_username.as_ref(),
             self.auth.as_ref(),

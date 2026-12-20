@@ -1,34 +1,145 @@
 use crate::auth;
 use library_worker_common::{
-    api_request, fetch_timeout, response_json, variable,
+    api_request, fetch_timeout, now, response_json, variable,
 };
+use serde::Deserialize;
 use serde_json::json;
+use wasm_bindgen::{JsCast, JsValue};
+use worker::wasm_bindgen_futures::JsFuture;
 use worker::*;
 
 const ENABLED: &str = "EXTERNAL_SYNC_SCANNER_ENABLED";
-const TOKEN: &str = "EXTERNAL_SYNC_SCANNER_TOKEN";
+const TOKEN_URL: &str =
+    "https://api.n1.tachy.one/v1/auth/workload-identities/token/exchange";
+const API: &str = "https://library-api.txcloud.app";
+const ACTION: &str = "library_sync:ScanOutbound";
+const PATH: &str = "/internal/external-sync/outbound-scan";
+const TOKEN_TTL_SECONDS: u64 = 60;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessToken {
+    access_token: String,
+    token_type: String,
+    expires_in: u64,
+}
+
+// workers-rs 0.8 predates the native getToken() binding. Preserve the
+// receiver and never propagate JS exceptions containing upstream data.
+async fn subject_token(env: &Env) -> Result<String> {
+    let unavailable =
+        || Error::RustError("Worker OIDC binding unavailable".into());
+    let binding =
+        js_sys::Reflect::get(env, &JsValue::from_str("TACHYON_WIF"))
+            .map_err(|_| unavailable())?;
+    let issue =
+        js_sys::Reflect::get(&binding, &JsValue::from_str("getToken"))
+            .map_err(|_| unavailable())?
+            .dyn_into::<js_sys::Function>()
+            .map_err(|_| unavailable())?;
+    let promise = issue
+        .call0(&binding)
+        .map_err(|_| unavailable())?
+        .dyn_into::<js_sys::Promise>()
+        .map_err(|_| unavailable())?;
+    JsFuture::from(promise)
+        .await
+        .map_err(|_| unavailable())?
+        .as_string()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(unavailable)
+}
+
+async fn scanner_token(env: &Env) -> Result<String> {
+    let app = variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID")
+        .ok_or("Missing scanner workload app")?;
+    let tenant = variable(env, "LIBRARY_TENANT_ID")
+        .ok_or("Missing scanner workload tenant")?;
+    let headers = Headers::new();
+    headers.set("content-type", "application/json")?;
+    // One fresh subject per exchange. The token only lives for this tick.
+    let request = api_request(
+        TOKEN_URL,
+        Method::Post,
+        headers,
+        Some(&json!({
+            "appId": app, "operatorId": tenant, "environment": "production",
+            "action": ACTION, "ttlSeconds": TOKEN_TTL_SECONDS,
+            "subjectToken": subject_token(env).await?,
+        })),
+    )?;
+    let mut response = fetch_timeout(request, 10_000)
+        .await
+        .map_err(|_| "Tachyon WIF exchange unavailable")?;
+    if response.status_code() != 200 {
+        return Err(format!(
+            "Tachyon WIF exchange returned HTTP {}",
+            response.status_code()
+        )
+        .into());
+    }
+    let token: AccessToken = response_json(&mut response, 16 * 1024)
+        .await
+        .map_err(|_| "Invalid Tachyon WIF response")?;
+    if !token.token_type.eq_ignore_ascii_case("Bearer")
+        || !(1..=TOKEN_TTL_SECONDS).contains(&token.expires_in)
+        || token.access_token.is_empty()
+        || !token.access_token.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err("Invalid Tachyon WIF response".into());
+    }
+    Ok(token.access_token)
+}
+
+#[derive(Deserialize)]
+struct Version {
+    timestamp: String,
+}
+
+/// Verify a new production deployment for its first few cron ticks.
+/// No public route can trigger a token exchange. HEAD never scans records.
+fn deployment_probe(env: &Env) -> bool {
+    if variable(env, "TACHYON_WORKLOAD_IDENTITY_APP_ID").is_none() {
+        return false;
+    }
+    let Ok(version) = env.object_var::<Version>("LIBRARY_WORKER_VERSION")
+    else {
+        return false;
+    };
+    let age = now() as f64 - js_sys::Date::parse(&version.timestamp);
+    (0.0..300_000.0).contains(&age)
+}
 
 pub async fn run(env: &Env) -> Result<()> {
     let enabled = variable(env, ENABLED)
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-    if !enabled {
+    if !enabled && !deployment_probe(env) {
         return Ok(());
     }
-    let token = env.secret(TOKEN)?.to_string();
+    // A preview or a local dev server must never receive the production bearer.
+    if auth::api_base(env) != API {
+        return Err("Unexpected scanner API origin".into());
+    }
+    let token = scanner_token(env).await?;
     let headers = Headers::new();
-    headers.set("authorization", &format!("Bearer {token}"))?;
-    headers.set("content-type", "application/json")?;
-    let request = api_request(
-        &format!(
-            "{}/internal/external-sync/outbound-scan",
-            auth::api_base(env)
-        ),
-        Method::Post,
-        headers,
-        Some(&json!({})),
-    )?;
-    let mut response = fetch_timeout(request, 55_000).await?;
-    if !(200..300).contains(&response.status_code()) {
+    headers
+        .set("authorization", &format!("Bearer {token}"))
+        .map_err(|_| "Invalid scanner bearer")?;
+    let url = format!("{API}{PATH}");
+    let request = if enabled {
+        headers.set("content-type", "application/json")?;
+        api_request(&url, Method::Post, headers, Some(&json!({})))?
+    } else {
+        api_request(&url, Method::Head, headers, None)?
+    };
+    let mut response = fetch_timeout(request, 55_000)
+        .await
+        .map_err(|_| "Scanner API unavailable")?;
+    if !enabled && response.status_code() == 204 {
+        console_log!("Library sync Worker identity verified");
+        return Ok(());
+    }
+    if !enabled || !(200..300).contains(&response.status_code()) {
         return Err(format!(
             "scanner API returned HTTP {}",
             response.status_code()

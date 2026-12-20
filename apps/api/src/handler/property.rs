@@ -60,14 +60,10 @@ fn property_type_from_request(
                 .config
                 .clone()
                 .unwrap_or_else(|| serde_json::json!({}));
-            let typ = PropertyType::from_meta(
+            PropertyType::from_input(
                 &payload.property_type.to_ascii_uppercase(),
                 config,
-            )?;
-            typ.canonical_config()
-                .handler()
-                .validate_config(&typ.canonical_config())?;
-            Ok(typ)
+            )
         }
         "string" => Ok(PropertyType::String),
         "integer" => Ok(PropertyType::Integer),
@@ -116,6 +112,7 @@ fn property_type_from_request(
         "image" => Ok(PropertyType::Image),
         "rich_text" => Ok(PropertyType::RichText),
         "boolean" => Ok(PropertyType::Boolean),
+        "member" => Ok(PropertyType::Member),
         _ => Err(errors::Error::invalid("Invalid property type")),
     }
     .map(AddPropertyType::Defined)

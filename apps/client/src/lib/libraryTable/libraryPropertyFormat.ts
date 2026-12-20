@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import type {
   LibraryDataItem,
   LibraryProperty,
@@ -68,6 +69,10 @@ export function propertyValueText(
   if (typeof value.date === 'string') return value.date
   if (typeof value.url === 'string') return value.url
   if (typeof value.id === 'string') return value.id
+  if (value.member) {
+    return property.meta?.options?.find((option) => option.id === value.member)?.name
+      ?? t(property.meta?.memberDirectory === 'loading' ? 'orgMembers.loading' : 'propertyType.member.unavailable')
+  }
   if (typeof value.optionId === 'string') return optionLabel(value.optionId)
   if (Array.isArray(value.optionIds)) {
     return value.optionIds.map(optionLabel).filter(Boolean).join(', ')

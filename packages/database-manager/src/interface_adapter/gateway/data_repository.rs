@@ -160,8 +160,8 @@ impl DataRepositoryImpl {
             .to_property()?;
         if persisted.tenant_id() != requested.tenant_id()
             || persisted.database_id() != requested.database_id()
-            || persisted.property_type().canonical_type_ref()
-                != requested.property_type().canonical_type_ref()
+            || persisted.property_type().kind()
+                != requested.property_type().kind()
         {
             return Err(errors::Error::conflict(
                 "Property definition changed during record mutation",
@@ -193,11 +193,8 @@ impl DataRepositoryImpl {
         .await?;
 
         if let Some(row) = row {
-            let config = ResolvedPropertyConfig::Known(
-                property.property_type().canonical_config(),
-            );
             BUILTIN_PROPERTY_TYPE_REGISTRY
-                .decode_envelope(&config, row.envelope()?)?
+                .decode_for_type(property.property_type(), row.envelope()?)?
                 .ensure_writable()?;
         }
         Ok(())
@@ -362,11 +359,12 @@ impl DataRepositoryImpl {
                         "PropertyValue type does not match Property",
                     ));
                 }
-                let config = property.property_type().canonical_config();
-                let envelope = BUILTIN_PROPERTY_TYPE_REGISTRY
-                    .encode_envelope(&config, value.value())?;
-
                 if self.property_value_mode.writes_canonical() {
+                    let envelope = BUILTIN_PROPERTY_TYPE_REGISTRY
+                        .encode_envelope(
+                            property.property_type(),
+                            value.value(),
+                        )?;
                     sqlx::query(
                         r#"
                         INSERT INTO property_values
@@ -530,7 +528,7 @@ impl DataRepositoryImpl {
     ) -> errors::Result<()> {
         let mut property_ids = HashSet::with_capacity(changes.len());
         for change in changes {
-            if !property_ids.insert(change.property().id().to_string()) {
+            if !property_ids.insert(change.property().id()) {
                 return Err(errors::Error::invalid(
                     "record mutation contains a duplicate Property",
                 ));
@@ -662,13 +660,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         &self,
         command: &CreateRecordCommand,
     ) -> errors::Result<()> {
-        Self::validate_changes(&command.changes)?;
-        let record = &command.record;
+        Self::validate_changes(command.changes())?;
+        let record = command.record();
         let mut transaction = self.db.pool().begin().await?;
         self.lock_relation_targets(
             &mut transaction,
             record,
-            &command.changes,
+            command.changes(),
         )
         .await?;
         let fields = self
@@ -679,7 +677,7 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             )
             .await?;
         Self::insert_record_header(&mut transaction, record).await?;
-        for change in &command.changes {
+        for change in command.changes() {
             self.validate_parent_change(
                 &mut transaction,
                 record.id(),
@@ -711,13 +709,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         &self,
         command: &PatchRecordCommand,
     ) -> errors::Result<RecordVersion> {
-        Self::validate_changes(&command.changes)?;
-        let record = &command.record;
+        Self::validate_changes(command.changes())?;
+        let record = command.record();
         let mut transaction = self.db.pool().begin().await?;
         self.lock_relation_targets(
             &mut transaction,
             record,
-            &command.changes,
+            command.changes(),
         )
         .await?;
         let fields = self
@@ -731,12 +729,12 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             .patch_before_parent_validation(
                 &mut transaction,
                 record,
-                &command.changes,
-                command.expected_version,
+                command.changes(),
+                *command.expected_version(),
                 &fields,
             )
             .await?;
-        for change in &command.changes {
+        for change in command.changes() {
             self.validate_parent_change(
                 &mut transaction,
                 record.id(),
