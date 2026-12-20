@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryTableView } from './LibraryTableView'
+import { QuickRow } from './libraryTable/QuickRow'
 import { createNewDatabaseView } from '../lib/databaseViews/databaseViews'
 import { RepositorySession } from '../lib/libraryTable/repositorySession'
 import { RecordApiError } from '../lib/recordsApi'
@@ -312,6 +313,29 @@ describe('LibraryTableView', () => {
     })
     // Nothing asks for a name first; the editor does that.
     expect(screen.queryByTestId('library-table-new-row-name')).not.toBeInTheDocument()
+  })
+
+  it.each([true, false])('focuses the enabled quick row after a delayed busy update (created %s)', async (created) => {
+    const session = new RepositorySession()
+    let resolve!: (ok: boolean) => void
+    const onCreate = vi.fn(() => new Promise<boolean>((finish) => { resolve = finish }))
+    const row = (busy: boolean) => <QuickRow view="table" session={session} busy={busy} onCreate={onCreate} />
+    const { rerender } = render(row(false))
+    fireEvent.click(screen.getByTestId('quick-add-row'))
+    const title = screen.getByTestId('quick-row-name')
+    fireEvent.change(title, { target: { value: 'Follow up' } })
+    fireEvent.submit(title.closest('form')!)
+    // Browsers blur when disabling the input. JSDOM ignores blur once disabled.
+    title.blur()
+    rerender(row(true))
+    await act(async () => { resolve(created) })
+    const next = screen.getByTestId(created ? 'quick-add-row' : 'quick-row-name')
+    expect(next).toBeDisabled()
+    expect(next).not.toHaveFocus()
+    rerender(row(false))
+    expect(next).toHaveFocus()
+    if (!created) expect(next).toHaveValue('Follow up')
+    expect(onCreate).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the inline draft on a rejected create and adds exactly one confirmed row in place', async () => {
