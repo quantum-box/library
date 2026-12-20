@@ -6,6 +6,117 @@ use database_manager::{
 use tachyon_sdk::auth;
 use value_object::{DatabaseUrl, TenantId};
 
+/// A listing reads the same values and record versions as the detail view,
+/// but only the chosen columns. Exercise both legacy and canonical storage.
+#[tokio::test]
+#[ignore]
+async fn listing_reads_only_selected_columns() -> anyhow::Result<()> {
+    use database_manager::property_value_rollout::PropertyValueStorageMode;
+    dotenvy::dotenv().ok();
+    let dsn = std::env::var("DEV_DATABASE_URL")
+        .unwrap_or_else(|_| "mysql://root:@localhost:15000".to_string())
+        .parse::<DatabaseUrl>()?
+        .use_database("tachyon_apps_database_manager");
+    for mode in [
+        PropertyValueStorageMode::LegacyOnly,
+        PropertyValueStorageMode::DualWriteLegacyRead,
+        PropertyValueStorageMode::DualWriteCanonicalRead,
+    ] {
+        let app =
+            database_manager::factory_client_with_property_value_mode(
+                &dsn, mode,
+            )
+            .await?;
+        let tenant = TenantId::default();
+        let executor = &auth::Executor::SystemUser;
+        let multi_tenancy =
+            &auth::MultiTenancy::new_operator(tenant.clone());
+        let database = app
+            .create_database()
+            .execute(CreateDatabaseInputData {
+                executor,
+                multi_tenancy,
+                tenant_id: &tenant,
+                database_id: None,
+                name: "listing",
+            })
+            .await?;
+        let add = |name: &'static str, property_type| {
+            app.add_property().execute(AddPropertyInputData {
+                executor,
+                multi_tenancy,
+                tenant_id: &tenant,
+                database_id: database.id(),
+                display_name: None,
+                name,
+                property_type,
+            })
+        };
+        let body = add("body", PropertyType::Markdown).await?;
+        let owner = add("owner", PropertyType::Member).await?;
+        let row = app
+            .add_data_usecase()
+            .execute(AddDataInputData {
+                executor,
+                multi_tenancy,
+                tenant_id: &tenant,
+                database_id: database.id(),
+                name: &"一覧".repeat(85),
+                property_data: vec![
+                    PropertyDataInputData {
+                        property_id: body.id().clone(),
+                        value: PropertyValueCommand::Markdown(
+                            "long document ".repeat(2000),
+                        ),
+                    },
+                    PropertyDataInputData {
+                        property_id: owner.id().clone(),
+                        value: PropertyValueCommand::Member(
+                            "us_listing".parse()?,
+                        ),
+                    },
+                ],
+            })
+            .await?;
+        let snapshot = app.data_snapshot();
+        let columns = std::slice::from_ref(owner.id());
+        let rows = snapshot
+            .load_columns(&tenant, database.id(), columns)
+            .await?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id(), row.id());
+        assert_eq!(rows[0].record_version(), row.record_version());
+        assert_eq!(rows[0].name(), row.name());
+        assert_eq!(rows[0].property_data().len(), 1);
+        assert_eq!(
+            rows[0].get_property_data(owner.id()).unwrap().value(),
+            row.get_property_data(owner.id()).unwrap().value()
+        );
+        assert!(rows[0].get_property_data(body.id()).is_none());
+        let names =
+            snapshot.load_columns(&tenant, database.id(), &[]).await?;
+        assert_eq!(names[0].id(), row.id());
+        assert!(names[0].property_data().is_empty());
+        let full = snapshot
+            .load_ids(
+                &tenant,
+                database.id(),
+                std::slice::from_ref(row.id()),
+            )
+            .await?;
+        assert!(full[0]
+            .get_property_data(body.id())
+            .unwrap()
+            .value()
+            .is_some());
+        assert!(snapshot
+            .load_columns(&TenantId::default(), database.id(), columns)
+            .await
+            .is_err());
+    }
+    Ok(())
+}
+
 /// Every kind of record write must move the revision a search index keys
 /// on, and a read with no write in between must not.
 #[tokio::test]

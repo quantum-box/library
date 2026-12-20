@@ -16,7 +16,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use database_manager::{
-    domain::{Data, DataId, Property},
+    domain::{Data, DataId, Property, PropertyId, PropertyType},
     usecase::FindAllPropertiesInputData,
 };
 use sha2::{Digest, Sha256};
@@ -121,6 +121,54 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
     ) -> errors::Result<(Vec<DataTreeRow>, OffsetPaginator)>;
 }
 
+/// A listing only needs identity, order, parent edges and view options.
+/// Never let a projected entry serve full-text or location search.
+#[derive(Debug, Clone, Copy)]
+enum IndexKind {
+    Search,
+    Listing,
+}
+
+fn listing_columns(properties: &[Property]) -> Vec<PropertyId> {
+    properties
+        .iter()
+        .filter(|property| {
+            let kind = property.property_type();
+            kind.is_parent()
+                || matches!(
+                    kind,
+                    PropertyType::Member
+                        | PropertyType::Select(_)
+                        | PropertyType::Boolean
+                )
+        })
+        .map(|property| property.id().clone())
+        .collect()
+}
+
+/// A batched IN query has no defined order. Do not attach a page's child
+/// flags or filters to the wrong row when a record moved or disappeared.
+fn ordered_page(selection: &[&Data], rows: Vec<Data>) -> Option<Vec<Data>> {
+    if rows.len() != selection.len() {
+        return None;
+    }
+    let mut by_id = rows
+        .into_iter()
+        .map(|row| (row.id().clone(), row))
+        .collect::<std::collections::HashMap<_, _>>();
+    selection
+        .iter()
+        .map(|selected| {
+            let row = by_id.remove(selected.id())?;
+            (row.tenant_id() == selected.tenant_id()
+                && row.database_id() == selected.database_id()
+                && row.record_version() == selected.record_version()
+                && row.updated_at() == selected.updated_at())
+            .then_some(row)
+        })
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct DataSearch {
     database: Arc<database_manager::App>,
@@ -185,6 +233,7 @@ impl DataSearch {
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
+        kind: IndexKind,
     ) -> errors::Result<(Arc<SearchIndex>, String)> {
         let database_id = repo
             .databases()
@@ -217,16 +266,23 @@ impl DataSearch {
             revision.token(),
             properties_digest(&properties)
         );
-        let cache_key = format!("{tenant_id}/{database_id}");
+        let cache_key = format!("{tenant_id}/{database_id}/{kind:?}");
 
         let index = match self.cache.get(&cache_key, &data_fingerprint) {
             Some(index) => index,
             None => {
-                let data = self
-                    .database
-                    .data_snapshot()
-                    .load_all(tenant_id, &database_id)
-                    .await?;
+                let snapshot = self.database.data_snapshot();
+                let data = match kind {
+                    IndexKind::Search => {
+                        snapshot.load_all(tenant_id, &database_id).await?
+                    }
+                    IndexKind::Listing => {
+                        let columns = listing_columns(&properties);
+                        snapshot
+                            .load_columns(tenant_id, &database_id, &columns)
+                            .await?
+                    }
+                };
                 let index = Arc::new(SearchIndex::build(data, properties));
                 tracing::info!(
                     records = index.record_count(),
@@ -244,20 +300,53 @@ impl DataSearch {
         Ok((index, data_fingerprint))
     }
 
-    async fn read_tree_index(
+    async fn tree_repo(
         &self,
         input: &DataTreeInputData<'_>,
-    ) -> errors::Result<(TenantId, Arc<SearchIndex>)> {
-        let (tenant_id, repo) = self
-            .readable_repo(
-                input.executor,
-                input.multi_tenancy,
-                input.org_username,
-                input.repo_username,
-            )
-            .await?;
-        let (index, _) = self.load_index(&tenant_id, &repo).await?;
-        Ok((tenant_id, index))
+    ) -> errors::Result<(TenantId, Repo)> {
+        self.readable_repo(
+            input.executor,
+            input.multi_tenancy,
+            input.org_username,
+            input.repo_username,
+        )
+        .await
+    }
+
+    /// Select from the small projection, then load complete values for at
+    /// most one page. Retry once on a concurrent edit, including a deletion.
+    async fn load_listing_page<T>(
+        &self,
+        tenant_id: &TenantId,
+        repo: &Repo,
+        select: impl for<'a> Fn(
+            &'a SearchIndex,
+        ) -> errors::Result<(Vec<&'a Data>, T)>,
+    ) -> errors::Result<(Vec<Data>, T, Arc<SearchIndex>)> {
+        for _ in 0..2 {
+            let (index, _) = self
+                .load_index(tenant_id, repo, IndexKind::Listing)
+                .await?;
+            let (selection, meta) = select(&index)?;
+            let Some(first) = selection.first() else {
+                return Ok((vec![], meta, index));
+            };
+            let ids = selection
+                .iter()
+                .map(|row| row.id().clone())
+                .collect::<Vec<_>>();
+            let rows = self
+                .database
+                .data_snapshot()
+                .load_ids(tenant_id, first.database_id(), &ids)
+                .await?;
+            if let Some(page) = ordered_page(&selection, rows) {
+                return Ok((page, meta, index));
+            }
+        }
+        Err(errors::Error::conflict(
+            "Records changed while loading this page",
+        ))
     }
 }
 
@@ -290,8 +379,11 @@ impl DataSearchInputPort for DataSearch {
                 &input.repo_username,
             )
             .await?;
-        let (index, _) = self.load_index(&tenant_id, &repo).await?;
-        let (rows, paginator) = index.filtered_page(filters, page)?;
+        let (rows, paginator, index) = self
+            .load_listing_page(&tenant_id, &repo, |index| {
+                index.filtered_page(filters, page)
+            })
+            .await?;
         let items = super::computed_properties::evaluate(
             &self.database,
             self.get_repo_by_username.as_ref(),
@@ -341,8 +433,9 @@ impl DataSearchInputPort for DataSearch {
         } else {
             Visibility::PublishedOnly
         };
-        let (index, data_fingerprint) =
-            self.load_index(&tenant_id, &repo).await?;
+        let (index, data_fingerprint) = self
+            .load_index(&tenant_id, &repo, IndexKind::Search)
+            .await?;
 
         let matches = index.search(&input.query, visibility)?;
         let total = u32::try_from(matches.len()).map_err(|_| {
@@ -408,7 +501,10 @@ impl DataSearchInputPort for DataSearch {
         input: &DataTreeInputData<'_>,
     ) -> errors::Result<(Vec<DataTreeEntry>, OffsetPaginator)> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
-        let (_, index) = self.read_tree_index(input).await?;
+        let (tenant_id, repo) = self.tree_repo(input).await?;
+        let (index, _) = self
+            .load_index(&tenant_id, &repo, IndexKind::Listing)
+            .await?;
         let branch = index.tree_page(input.parent_id, page)?;
         let items = branch
             .rows
@@ -432,31 +528,31 @@ impl DataSearchInputPort for DataSearch {
         input: &DataTreeInputData<'_>,
     ) -> errors::Result<(Vec<DataTreeRow>, OffsetPaginator)> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
-        let (tenant_id, index) = self.read_tree_index(input).await?;
-        let branch = index.tree_page(input.parent_id, page)?;
+        let (tenant_id, repo) = self.tree_repo(input).await?;
+        let (rows, (children, paginator), index) = self
+            .load_listing_page(&tenant_id, &repo, |index| {
+                let branch = index.tree_page(input.parent_id, page)?;
+                let (rows, flags): (Vec<_>, Vec<_>) =
+                    branch.rows.into_iter().unzip();
+                Ok((rows, (flags, branch.paginator)))
+            })
+            .await?;
         let data = super::computed_properties::evaluate(
             &self.database,
             self.get_repo_by_username.as_ref(),
             self.auth_app.as_ref(),
             (input.executor, input.multi_tenancy),
             &tenant_id,
-            branch
-                .rows
-                .iter()
-                .map(|(item, _)| (*item).clone())
-                .collect(),
+            rows,
             index.properties(),
         )
         .await?;
         let items = data
             .into_iter()
-            .zip(branch.rows)
-            .map(|(item, (_, has_children))| DataTreeRow {
-                item,
-                has_children,
-            })
+            .zip(children)
+            .map(|(item, has_children)| DataTreeRow { item, has_children })
             .collect();
-        Ok((items, branch.paginator))
+        Ok((items, paginator))
     }
 }
 
