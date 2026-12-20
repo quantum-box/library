@@ -1,0 +1,16 @@
+{"archived":[[1,[10,11,12,null]]],"base":1,"canonical":[null,null,null,null],"dual":false,"expected":1,"interrupt":false,"kept_time":false,"legacy":[30,null,12,33],"name":21,"returned":2,"stored":2}
+{"archived":[[7,[10,11,12,null]]],"base":7,"canonical":[null,null,null,null],"dual":false,"expected":null,"interrupt":false,"kept_time":false,"legacy":[30,null,12,33],"name":21,"returned":8,"stored":8}
+{"archived":[],"base":7,"canonical":[null,null,null,null],"dual":false,"expected":6,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":7}
+{"archived":[],"base":7,"canonical":[null,null,null,null],"dual":false,"expected":8,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":7}
+{"archived":[],"base":7,"canonical":[null,null,null,null],"dual":false,"expected":7,"interrupt":true,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":7}
+{"archived":[[18446744073709551614,[10,11,12,null]]],"base":18446744073709551614,"canonical":[null,null,null,null],"dual":false,"expected":18446744073709551614,"interrupt":false,"kept_time":false,"legacy":[30,null,12,33],"name":21,"returned":18446744073709551615,"stored":18446744073709551615}
+{"archived":[],"base":18446744073709551615,"canonical":[null,null,null,null],"dual":false,"expected":18446744073709551615,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":18446744073709551615}
+{"archived":[],"base":18446744073709551615,"canonical":[null,null,null,null],"dual":false,"expected":null,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":18446744073709551615}
+{"archived":[[1,[10,11,12,null]]],"base":1,"canonical":[30,null,12,33],"dual":true,"expected":1,"interrupt":false,"kept_time":false,"legacy":[30,null,12,33],"name":21,"returned":2,"stored":2}
+{"archived":[[7,[10,11,12,null]]],"base":7,"canonical":[30,null,12,33],"dual":true,"expected":null,"interrupt":false,"kept_time":false,"legacy":[30,null,12,33],"name":21,"returned":8,"stored":8}
+{"archived":[],"base":7,"canonical":[10,11,12,null],"dual":true,"expected":6,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":7}
+{"archived":[],"base":7,"canonical":[10,11,12,null],"dual":true,"expected":8,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":7}
+{"archived":[],"base":7,"canonical":[10,11,12,null],"dual":true,"expected":7,"interrupt":true,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":7}
+{"archived":[[18446744073709551614,[10,11,12,null]]],"base":18446744073709551614,"canonical":[30,null,12,33],"dual":true,"expected":18446744073709551614,"interrupt":false,"kept_time":false,"legacy":[30,null,12,33],"name":21,"returned":18446744073709551615,"stored":18446744073709551615}
+{"archived":[],"base":18446744073709551615,"canonical":[10,11,12,null],"dual":true,"expected":18446744073709551615,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":18446744073709551615}
+{"archived":[],"base":18446744073709551615,"canonical":[10,11,12,null],"dual":true,"expected":null,"interrupt":false,"kept_time":true,"legacy":[10,11,12,null],"name":20,"returned":null,"stored":18446744073709551615}

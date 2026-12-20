@@ -38,8 +38,15 @@ jobs:
       - name: Load the pinned Lean toolchain
         working-directory: packages/database-manager/formal
         run: lake --version
+      - name: Check the SQLx statements, bindings and transaction against Rust
+        run: cargo test --locked -p library-sql-extract
       - name: Check proofs and compare the Lean model with Rust
         run: cargo test --locked -p database_domain --test lean_conformance -- --include-ignored --nocapture
+      - name: Regenerate the expectations used by the MySQL patch tests
+        working-directory: packages/database-manager/formal
+        shell: bash
+        run: |
+          lake env lean -DwarningAsError=true -DautoImplicit=false --run PatchCases.lean | diff -u PatchCases.jsonl -
 
   aeneas:
     runs-on: ubuntu-latest

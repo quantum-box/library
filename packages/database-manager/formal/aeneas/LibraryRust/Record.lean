@@ -1,5 +1,6 @@
 import LibraryRust.Generated
 import LibraryDomain.Record
+import LibraryDomain.Isolation
 
 open Aeneas Aeneas.Std Aeneas.Std.WP Result
 open LibraryDomain.Record library_rules
@@ -75,5 +76,20 @@ theorem increment_correct (v : U64) :
   simp only [next_version, spec_ok]
   cases he : U64.checked_add v 1#u64 <;> rw [he] at h <;>
     simp [U64.max, U64.numBits] at h <;> omega
+
+/-- The increment used to bind the new SQL version agrees with the
+production Rust implementation, including the exhausted case. -/
+theorem sql_increment (v : U64) :
+    next_version v ⦃ out =>
+      out.map (·.val) = LibraryDomain.Transaction.checkedIncrement v.val ⦄ := by
+  apply spec_mono (increment_correct v)
+  intro out h
+  unfold LibraryDomain.Transaction.checkedIncrement LibraryDomain.Transaction.maxVersion
+  cases out with
+  | none => simp at h; simp [h]
+  | some n =>
+    have bound : n.val < 2 ^ 64 := n.hBounds
+    simp at h
+    split <;> simp <;> omega
 
 end LibraryRust.Record

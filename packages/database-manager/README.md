@@ -76,6 +76,8 @@ user --> update_data
 
 ### Lean による形式検証
 
+[SQL とトランザクションの検証](formal/sql-extract/README.md) では、通常のレコード更新と項目削除時の参照元検索から SQL とバインド順を抽出する。テナント・DB の境界、二重書き込み、コミット前の失敗、同じ版に対する競合を検証する。抽出結果の照合は `cargo test --locked -p library-sql-extract` で実行できる。
+
 [本番の Rust コード](domain/src/rules.rs) を Charon と Aeneas で Lean に変換する。項目の検索、パッチの適用、一括置換のループに加え、小数、ID、レコードのバージョン、空き枠、項目削除の判定を検証する。[導入手順と証明範囲](formal/aeneas/README.md) を参照。
 
 ```sh
