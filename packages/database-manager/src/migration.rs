@@ -1,15 +1,15 @@
 //! Keep the original SQLx history for Library. An embedded schema has its own
 //! history and must never issue DDL against Library's database.
 use anyhow::Context;
-use database_manager::migration_preflight::ensure_check_constraints_enforced;
 use futures_core::future::BoxFuture;
+use migration_preflight::ensure_check_constraints_enforced;
 use sqlx::{
     error::BoxDynError,
     migrate::{Migration, MigrationSource, Migrator},
     MySqlPool,
 };
 
-static ORIGINAL: Migrator = sqlx::migrate!("../migrations");
+static ORIGINAL: Migrator = sqlx::migrate!("./migrations");
 const LIBRARY_SCHEMA: &str = "tachyon_apps_database_manager";
 const QUALIFIED_VERSION: i64 = 20241003055720;
 const QUALIFIED_FIELDS: &str = "tachyon_apps_database_manager.fields";
@@ -26,8 +26,8 @@ pub async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
         sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)")
             .fetch_one(&mut *conn)
             .await?;
-    let database =
-        database.context("select a dedicated database for the SDK")?;
+    let database = database
+        .context("select a dedicated database for database-manager")?;
     if database == LIBRARY_SCHEMA {
         ORIGINAL.run_direct(&mut *conn).await?;
     } else {

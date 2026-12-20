@@ -12,10 +12,9 @@ errors = { path = "../../errors" }
 persistence = { path = "../../persistence", default-features = false }
 tachyon-sdk = { path = "../../../sdk/rust", default-features = false, features = ["auth"] }
 value_object = { path = "../../value_object", default-features = false, features = ["sqlx"] }
-anyhow.workspace = true
-futures-core.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

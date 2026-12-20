@@ -29,15 +29,13 @@
 //! }
 //! ```
 
-mod migration;
 mod records;
 mod schema;
 
-pub use database_manager::domain;
 pub use database_manager::usecase::{
     ArchivedProperty, ArchivedRecord, Backlink, VersionSummary,
 };
-pub use database_manager::UpsertOutcome;
+pub use database_manager::{domain, migrate, UpsertOutcome};
 pub use domain::{
     Data, DataId, Database, DatabaseId, Property, PropertyData,
     PropertyDataValue, PropertyId, PropertyType, PropertyValueCommand,
@@ -45,7 +43,6 @@ pub use domain::{
     RecordReference, RecordRejectionCode, RecordVersion, TypeRelation,
 };
 pub use errors::{Error, Result};
-pub use migration::migrate;
 pub use schema::PropertyUpdate;
 pub use sqlx::MySqlPool;
 pub use tachyon_sdk::auth::{Executor, ExecutorAction};

@@ -2,6 +2,8 @@ pub extern crate database_domain as domain;
 
 pub mod database_app;
 pub mod interface_adapter;
+mod migration;
+pub use migration::migrate;
 // The preflight lives in its own tiny crate so the preview-migrate deploy
 // hook can build it without database-manager's gRPC/web dependency tree.
 pub use migration_preflight;
@@ -53,14 +55,7 @@ impl App {
     }
 
     pub async fn migrate(db: Arc<persistence::Db>) -> anyhow::Result<()> {
-        migration_preflight::ensure_check_constraints_enforced(
-            db.pool().as_ref(),
-        )
-        .await?;
-        sqlx::migrate!("./migrations")
-            .run(db.pool().as_ref())
-            .await?;
-        Ok(())
+        migrate(db.pool().as_ref()).await
     }
 }
 
@@ -192,10 +187,6 @@ pub fn factory_client_with_db(
     property_value_mode: property_value_rollout::PropertyValueStorageMode,
     property_definition_mode: property_definition_rollout::PropertyDefinitionStorageMode,
 ) -> anyhow::Result<App> {
-    // sqlx::migrate!("./migrations")
-    //     .run(db.pool().as_ref())
-    //     .await?;
-
     let database_repo = DatabaseRepositoryImpl::new(db.clone());
     let property_repo = PropertyRepositoryImpl::new_with_storage_modes(
         db.clone(),

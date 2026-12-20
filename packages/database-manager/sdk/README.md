@@ -7,6 +7,9 @@ Library API の起動、gRPC・GraphQL サーバー、`protoc`、オブジェク
 
 ## 組み込み方
 
+ホストも [Library と同じ Rust nightly](../../../rust-toolchain.toml) と SQLx 0.8 系を使います。
+現在の共通エラー型は nightly が必要です。SDK は `sqlx::MySqlPool` を再公開しています。
+
 同じリポジトリ内では `path` で参照できます。別のリポジトリから利用するときは
 Library の Git リビジョンを固定してください。ホストにも同名のローカルクレートがある場合は、
 Git 依存にすると Cargo がソースを区別できます。crates.io には公開していません。
@@ -70,13 +73,14 @@ async fn define(manager: &DatabaseManager, tenant: &TenantId, actor: &dyn Execut
   `backlinks` で参照元、`versions` と `archived_record` で過去の版を参照できます。
 - 項目定義と値は既存の互換形式にも書き込み、読み取り時は型付きの保存形式を優先します。
   項目数や型変更の制約には既存エンジンのルールが適用されます。
+  現在の上限は台帳ごとに 51 項目（[項目番号 0〜50](../domain/src/property/mod.rs)）です。
 
 ## マイグレーションと検証
 
 専用 DB は独自の `_sqlx_migrations` を持ちます。別アプリの移行履歴がある DB と共有しないでください。
 Library 標準の `tachyon_apps_database_manager` では元の SQL とチェックサムを使用します。
 別名の DB では、過去の移行 `20241003055720` にある固定の DB 名だけを外してチェックサムを計算します。
-元の移行ファイルは変更しません。
+元の移行ファイルは変更しません。SDK の `migrate` と既存の `database_manager::App::migrate` は同じ処理を使います。
 
 ```sh
 cargo check --locked -p database-manager-sdk --all-targets
