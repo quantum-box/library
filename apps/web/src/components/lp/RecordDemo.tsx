@@ -120,7 +120,8 @@ export function RecordDemo({ lang }: { lang: LpLanguage }) {
 					<h2 id='demo-heading'>
 						{ja ? (
 							<>
-								表の一行が、<span>ひとつのページ。</span>
+								<span>表の一行が、</span>
+								<span>ひとつのページ。</span>
 							</>
 						) : (
 							'Every row is a page.'

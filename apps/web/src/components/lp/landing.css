@@ -1231,9 +1231,6 @@
   }
 }
 @media (max-width: 380px) {
-  .lp-intro .lp-lead span {
-    display: inline;
-  }
   .lp .lp-btn:not(.lp-header .lp-btn) {
     font-size: 14px;
     padding-inline: 12px;
