@@ -16,6 +16,7 @@ use util::macros::*;
 
 use super::*;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fmt::Debug;
 
 #[derive(Debug, Clone, Copy)]
@@ -37,8 +38,7 @@ impl DataCollection {
     pub fn delete_property_data(&self, property_id: &PropertyId) -> Self {
         let value = self
             .value
-            .clone()
-            .into_iter()
+            .iter()
             .map(|v| v.delete_property_data(property_id))
             .collect::<Vec<Data>>();
         Self { value }
@@ -55,6 +55,19 @@ pub struct Data {
     property_data: Vec<PropertyData>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+}
+
+fn ensure_unique_properties(values: &[PropertyData]) -> errors::Result<()> {
+    let mut ids = HashSet::with_capacity(values.len());
+    for value in values {
+        if !ids.insert(value.property_id()) {
+            return Err(errors::Error::invalid(format!(
+                "duplicate Property {}",
+                value.property_id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl Data {
@@ -91,30 +104,40 @@ impl Data {
         created_at: DateTime<Utc>,
         updated_at: DateTime<Utc>,
     ) -> anyhow::Result<Self> {
-        let mut new_entity = Self {
+        ensure_unique_properties(&property_data)?;
+        Ok(Self {
             id: id.clone(),
             tenant_id: tenant_id.clone(),
             database_id: database_id.clone(),
             name: name.parse()?,
             record_version,
-            property_data: vec![],
+            property_data,
             created_at,
             updated_at,
-        };
-        for pd in property_data {
-            new_entity.add_property_data(pd)?;
-        }
-        // Entity validation must not replace the persisted timestamp.
-        new_entity.updated_at = updated_at;
-        Ok(new_entity)
+        })
     }
 
     /// Overlay derived values without changing the persisted record revision.
-    pub fn with_derived_value(mut self, value: PropertyData) -> Self {
-        self.property_data
-            .retain(|pd| pd.property_id() != value.property_id());
-        self.property_data.push(value);
+    pub(crate) fn with_derived_value(
+        mut self,
+        value: PropertyData,
+    ) -> Self {
+        self.set_value(value);
         self
+    }
+
+    /// Keep the order of restored fields, appending only when a validated
+    /// change or a computed projection adds a previously absent field.
+    fn set_value(&mut self, value: PropertyData) {
+        if let Some(current) = self
+            .property_data
+            .iter_mut()
+            .find(|pd| pd.property_id() == value.property_id())
+        {
+            *current = value;
+        } else {
+            self.property_data.push(value);
+        }
     }
 
     pub fn get_property_data(
@@ -130,7 +153,9 @@ impl Data {
         &mut self,
         property_data: PropertyData,
     ) -> anyhow::Result<()> {
-        // block duplicates
+        if let Some(envelope) = property_data.envelope() {
+            envelope.ensure_writable()?;
+        }
         if self
             .property_data
             .iter()
@@ -165,46 +190,84 @@ impl Data {
         self.updated_at = Utc::now();
     }
 
+    /// Resolve every slot before replacing any of them. A failed batch must
+    /// leave both the contents and the original timestamp intact.
     pub fn update_many_property_data(
         &mut self,
         data: Vec<PropertyData>,
-    ) -> anyhow::Result<()> {
-        for pd in data {
-            self.update_property_data(&pd)?;
+    ) -> errors::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        ensure_unique_properties(&data)?;
+        let positions = data
+            .iter()
+            .map(|value| self.replacement_position(value))
+            .collect::<errors::Result<Vec<_>>>()?;
+        for (index, value) in positions.into_iter().zip(data) {
+            self.property_data[index] = value;
         }
         self.updated_at = Utc::now();
         Ok(())
     }
 
-    pub fn update_property_data(
-        &mut self,
-        data: &PropertyData,
-    ) -> anyhow::Result<()> {
+    fn replacement_position(
+        &self,
+        next: &PropertyData,
+    ) -> errors::Result<usize> {
+        let id = next.property_id();
         let index = self
             .property_data
             .iter()
-            .position(|pd| pd.property_id() == data.property_id())
-            .ok_or(anyhow::anyhow!(
-                "PropertyData with property_id {} does not exist",
-                data.property_id()
-            ))?;
+            .position(|pd| pd.property_id() == id)
+            .ok_or_else(|| {
+                errors::Error::invalid(format!(
+                    "PropertyData with property_id {id} does not exist"
+                ))
+            })?;
+        let current = &self.property_data[index];
+        if let Some(value) = current.envelope() {
+            value.ensure_writable()?;
+            if let Some(replacement) = next.envelope()
+                && value.type_ref() != replacement.type_ref()
+            {
+                return Err(errors::Error::conflict(
+                    "Property definition changed during record mutation",
+                ));
+            }
+            if matches!(current.value(), Some(PropertyDataValue::Id(_)))
+                && current.value() != next.value()
+            {
+                return Err(errors::Error::business_logic(
+                    "Id property is immutable",
+                ));
+            }
+        }
+        if let Some(value) = next.envelope() {
+            value.ensure_writable()?;
+        }
+        Ok(index)
+    }
+
+    pub fn update_property_data(
+        &mut self,
+        data: &PropertyData,
+    ) -> errors::Result<()> {
+        let index = self.replacement_position(data)?;
         self.property_data[index] = data.clone();
         self.updated_at = Utc::now();
         Ok(())
     }
 
     pub fn delete_property_data(&self, property_id: &PropertyId) -> Self {
-        let property_data = self
-            .clone()
+        let mut record = self.clone();
+        record
             .property_data
-            .into_iter()
-            .filter(|v| !v.property_id().eq(property_id))
-            .collect::<Vec<PropertyData>>();
-        Self {
-            property_data,
-            updated_at: Utc::now(),
-            ..self.clone()
+            .retain(|value| value.property_id() != property_id);
+        if record.property_data.len() != self.property_data.len() {
+            record.updated_at = Utc::now();
         }
+        record
     }
 }
 

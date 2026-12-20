@@ -243,7 +243,7 @@ pub(super) async fn compare_version(
         };
         let current = data
             .get_property_data(property.id())
-            .and_then(|v| v.value().as_ref());
+            .and_then(|v| v.value());
         if let Some(PropertyDataValue::Relation(db, ids)) = current {
             if db == &config.database_id {
                 targets
@@ -270,7 +270,7 @@ pub(super) async fn compare_version(
                 .entry(db.clone())
                 .or_default()
                 .extend(ids.iter().cloned());
-            if previous.value().as_ref() != current {
+            if previous.value() != current {
                 required
                     .extend(ids.iter().map(|id| (db.clone(), id.clone())));
             }
@@ -473,7 +473,7 @@ pub(super) async fn relations(
         };
         let Some(PropertyDataValue::Relation(db, ids)) = data
             .get_property_data(property.id())
-            .and_then(|v| v.value().as_ref())
+            .and_then(|v| v.value())
         else {
             continue;
         };

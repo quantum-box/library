@@ -1,11 +1,12 @@
 use database_manager::domain::{
-    PropertyData, PropertyType, PropertyValue, PropertyValueCommand,
+    DataId, PropertyData, PropertyType, PropertyValue,
+    PropertyValueCommand, TypeId,
 };
 use database_manager::property_value_rollout::PropertyValueStorageMode;
 use database_manager::{
     AddDataInputData, AddPropertyInputData, CreateDatabaseInputData,
     DeletePropertyInputData, GetDataInputData, PropertyDataInputData,
-    UpdateDataInputData,
+    UpdateDataInputData, UpsertDataInputData, UpsertOutcome,
 };
 use tachyon_sdk::auth;
 use value_object::{DatabaseUrl, TenantId};
@@ -16,6 +17,116 @@ fn value_for<'a>(
 ) -> &'a PropertyData {
     data.get_property_data(property.id())
         .expect("record must contain the Property projection")
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn upsert_plans_the_same_id_and_patch_as_regular_writes(
+) -> anyhow::Result<()> {
+    let dsn = std::env::var("DEV_DATABASE_URL")?
+        .parse::<DatabaseUrl>()?
+        .use_database("tachyon_apps_database_manager");
+    let db = persistence::Db::new(dsn.to_string()).await;
+    sqlx::migrate!("./migrations")
+        .run(db.pool().as_ref())
+        .await?;
+    let app = database_manager::factory_client_with_property_value_mode(
+        dsn,
+        PropertyValueStorageMode::DualWriteCanonicalRead,
+    )
+    .await?;
+    let tenant_id = &TenantId::default();
+    let executor = &auth::Executor::SystemUser;
+    let multi_tenancy =
+        &auth::MultiTenancy::new_operator(tenant_id.clone());
+    let database = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor,
+            multi_tenancy,
+            tenant_id,
+            database_id: None,
+            name: "Upserts",
+        })
+        .await?;
+    let database_id = database.id();
+    let field = |name, property_type| AddPropertyInputData {
+        executor,
+        multi_tenancy,
+        tenant_id,
+        database_id,
+        name,
+        display_name: None,
+        property_type,
+    };
+    let id = app
+        .add_property()
+        .execute(field("record_id", PropertyType::Id(TypeId::new(true))))
+        .await?;
+    let flag = app
+        .add_property()
+        .execute(field("flag", PropertyType::Boolean))
+        .await?;
+    let data_id = &DataId::default();
+    let upsert = |name, data| UpsertDataInputData {
+        executor,
+        multi_tenancy,
+        tenant_id,
+        database_id,
+        data_id,
+        name,
+        data,
+    };
+    let flag_input = |value| {
+        PropertyDataInputData::new(
+            flag.id(),
+            PropertyValueCommand::Boolean(value),
+        )
+    };
+    let id_input = |value| PropertyDataInputData::new(id.id(), value);
+    let writer = app.upsert_data_usecase();
+    let (created, outcome) = writer
+        .execute(upsert("first", vec![flag_input(true)]))
+        .await?;
+    assert_eq!(outcome, UpsertOutcome::Created);
+    assert_eq!(value_for(&created, &id).string_value(), data_id.as_str());
+
+    let (updated, outcome) = writer
+        .execute(upsert(
+            "second",
+            vec![
+                flag_input(false),
+                id_input(PropertyValueCommand::Id(data_id.to_string())),
+            ],
+        ))
+        .await?;
+    assert_eq!(outcome, UpsertOutcome::Updated);
+    assert_eq!(updated.record_version().get(), 2);
+    for invalid in [
+        vec![flag_input(true), id_input(PropertyValueCommand::Clear)],
+        vec![flag_input(true), flag_input(false)],
+    ] {
+        assert!(writer
+            .execute(upsert("invalid", invalid))
+            .await
+            .unwrap_err()
+            .is_bad_request());
+    }
+    let stored = app
+        .get_data_usecase()
+        .execute(&GetDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id,
+            database_id,
+            data_id,
+        })
+        .await?;
+    assert_eq!(stored.name().as_str(), "second");
+    assert_eq!(stored.record_version(), updated.record_version());
+    assert_eq!(value_for(&stored, &id).string_value(), data_id.as_str());
+    assert_eq!(value_for(&stored, &flag).string_value(), "false");
+    Ok(())
 }
 
 #[tokio::test]
@@ -516,7 +627,7 @@ async fn dual_write_is_atomic_patch_safe_and_mode_aware(
         let value = value_for(&record_read, &body);
         assert_eq!(
             value.value(),
-            &Some(database_manager::domain::PropertyDataValue::RichText(
+            Some(&database_manager::domain::PropertyDataValue::RichText(
                 document.clone()
             )),
             "every storage mode must return the identical document"

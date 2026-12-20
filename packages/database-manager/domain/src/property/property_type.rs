@@ -8,10 +8,24 @@ use util::def_id;
 use util::macros::*;
 use value_object::{Identifier, Text};
 
-use super::{LegacyPropertyTypeReader, PropertyConfig, PropertyTypeRef};
+use super::{LegacyPropertyTypeReader, PropertyTypeRef};
 use super::{TypeDecimal, TypeFormula, TypeQuantity, TypeRollup};
 
-#[derive(Debug, Clone, Default, EnumString, Display)]
+/// A known built-in type and its configuration. The kernel also exports this
+/// enum as `PropertyConfig`. Unknown versions stay in `ResolvedPropertyConfig`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    EnumString,
+    Display,
+    strum::EnumDiscriminants,
+)]
+#[strum_discriminants(
+    name(PropertyKind),
+    derive(Hash, strum::VariantArray)
+)]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum PropertyType {
     #[default]
@@ -26,7 +40,9 @@ pub enum PropertyType {
     Location(TypeLocation),
     Date(TypeDate),
     Image,
+    /// A block document. Its value encoding is versioned independently.
     RichText,
+    /// A two-state flag stored canonically as a JSON boolean.
     Boolean,
     /// A user in the organization that owns this database.
     Member,
@@ -37,10 +53,31 @@ pub enum PropertyType {
 }
 
 impl PropertyType {
+    /// The kind is derived from the configured type, with no default
+    /// configuration needed to identify a variant.
+    pub fn kind(&self) -> PropertyKind {
+        PropertyKind::from(self)
+    }
+
+    pub fn is_computed(&self) -> bool {
+        self.kind().is_computed()
+    }
+
+    /// Rollups can aggregate numeric inputs, including local formulas.
+    pub fn is_rollup_target(&self) -> bool {
+        matches!(self, Self::Integer | Self::Decimal(_) | Self::Formula(_))
+    }
+
+    pub fn is_auto_generated_id(&self) -> bool {
+        matches!(self, Self::Id(id) if id.auto_generate)
+    }
+
     pub fn is_parent(&self) -> bool {
         matches!(self, Self::Relation(relation) if relation.parent)
     }
 
+    /// Decode a stored definition, including rows written before current
+    /// configuration checks. Clients supplying a new config use from_input.
     pub fn from_meta(
         typ: &str,
         meta: serde_json::Value,
@@ -48,92 +85,52 @@ impl PropertyType {
         LegacyPropertyTypeReader::decode_type(typ, meta)
     }
 
+    /// Decode the existing wire names and enforce current write rules.
+    pub fn from_input(
+        typ: &str,
+        meta: serde_json::Value,
+    ) -> errors::Result<Self> {
+        let config = Self::from_meta(typ, meta)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn validate(&self) -> errors::Result<()> {
+        self.handler().validate_config(self)
+    }
+
     pub fn get_meta(&self) -> errors::Result<serde_json::Value> {
-        let config = self.canonical_config();
-        config.handler().encode_config(&config)
+        self.handler().encode_config(self)
     }
 
     /// The stable type identity for new storage and API envelopes.
     pub fn canonical_type_ref(&self) -> PropertyTypeRef {
-        self.canonical_config().type_ref()
+        self.type_ref()
     }
 
-    /// The typed kernel config represented by this compatibility enum.
-    pub fn canonical_config(&self) -> PropertyConfig {
-        self.into()
+    /// Return an owned config for a definition that outlives this Property.
+    pub fn canonical_config(&self) -> Self {
+        self.clone()
     }
 }
 
-impl From<&PropertyType> for PropertyConfig {
+// Preserve conversions between the compatibility and kernel names.
+impl From<&PropertyType> for PropertyType {
     fn from(value: &PropertyType) -> Self {
-        match value {
-            PropertyType::String => Self::String,
-            PropertyType::Integer => Self::Integer,
-            PropertyType::Html => Self::Html,
-            PropertyType::Markdown => Self::Markdown,
-            PropertyType::Relation(value) => Self::Relation(value.clone()),
-            PropertyType::Select(value) => Self::Select(value.clone()),
-            PropertyType::MultiSelect(value) => {
-                Self::MultiSelect(value.clone())
-            }
-            PropertyType::Id(value) => Self::Id(value.clone()),
-            PropertyType::Location(value) => Self::Location(value.clone()),
-            PropertyType::Date(value) => Self::Date(value.clone()),
-            PropertyType::Image => Self::Image,
-            PropertyType::RichText => Self::RichText,
-            PropertyType::Boolean => Self::Boolean,
-            PropertyType::Member => Self::Member,
-            PropertyType::Decimal(value) => Self::Decimal(value.clone()),
-            PropertyType::Quantity(value) => Self::Quantity(value.clone()),
-            PropertyType::Formula(value) => Self::Formula(value.clone()),
-            PropertyType::Rollup(value) => Self::Rollup(value.clone()),
-        }
-    }
-}
-
-impl From<&PropertyConfig> for PropertyType {
-    fn from(value: &PropertyConfig) -> Self {
-        match value {
-            PropertyConfig::String => Self::String,
-            PropertyConfig::Integer => Self::Integer,
-            PropertyConfig::Html => Self::Html,
-            PropertyConfig::Markdown => Self::Markdown,
-            PropertyConfig::Relation(value) => {
-                Self::Relation(value.clone())
-            }
-            PropertyConfig::Select(value) => Self::Select(value.clone()),
-            PropertyConfig::MultiSelect(value) => {
-                Self::MultiSelect(value.clone())
-            }
-            PropertyConfig::Id(value) => Self::Id(value.clone()),
-            PropertyConfig::Location(value) => {
-                Self::Location(value.clone())
-            }
-            PropertyConfig::Date(value) => Self::Date(value.clone()),
-            PropertyConfig::Image => Self::Image,
-            PropertyConfig::RichText => Self::RichText,
-            PropertyConfig::Boolean => Self::Boolean,
-            PropertyConfig::Member => Self::Member,
-            PropertyConfig::Decimal(value) => Self::Decimal(value.clone()),
-            PropertyConfig::Quantity(value) => {
-                Self::Quantity(value.clone())
-            }
-            PropertyConfig::Formula(value) => Self::Formula(value.clone()),
-            PropertyConfig::Rollup(value) => Self::Rollup(value.clone()),
-        }
+        value.clone()
     }
 }
 
 def_id!(SelectItemId, "op_");
 
-#[derive(Debug, Clone, Getters, Serialize, Deserialize, new)]
+#[derive(Debug, Clone, PartialEq, Getters, Serialize, Deserialize, new)]
 pub struct SelectItem {
     id: SelectItemId,
     key: Identifier,
     name: Text,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TypeRelation {
     pub database_id: DatabaseId,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -156,17 +153,23 @@ impl TypeRelation {
     }
 }
 
-#[derive(Debug, Clone, Getters, Default, Serialize, Deserialize, new)]
+#[derive(
+    Debug, Clone, PartialEq, Getters, Default, Serialize, Deserialize, new,
+)]
 pub struct TypeSelect {
     pub items: Vec<SelectItem>,
 }
 
-#[derive(Debug, Clone, Getters, Default, Serialize, Deserialize, new)]
+#[derive(
+    Debug, Clone, PartialEq, Getters, Default, Serialize, Deserialize, new,
+)]
 pub struct TypeMultiSelect {
     pub items: Vec<SelectItem>,
 }
 
-#[derive(Debug, Clone, Getters, Default, Serialize, Deserialize, new)]
+#[derive(
+    Debug, Clone, PartialEq, Getters, Default, Serialize, Deserialize, new,
+)]
 pub struct TypeId {
     /// Generate the canonical DataId when AddData accepts a new record. The
     /// caller may omit the value or send an empty value, but cannot override
@@ -174,7 +177,9 @@ pub struct TypeId {
     pub auto_generate: bool,
 }
 
-#[derive(Debug, Clone, Getters, Default, Serialize, Deserialize, new)]
+#[derive(
+    Debug, Clone, PartialEq, Getters, Default, Serialize, Deserialize, new,
+)]
 pub struct TypeLocation {
     /// Default latitude value (optional)
     pub default_latitude: Option<f64>,

@@ -18,6 +18,7 @@ pub mod index_definition;
 mod property_value_backfill;
 mod record_context;
 mod record_patch;
+mod record_writer;
 mod relation_definition_mutation;
 pub mod relation_target_policy;
 mod search_data;

@@ -175,8 +175,9 @@ impl LegacyPropertyValueCodec {
         value: &PropertyDataValue,
         property_type: &PropertyType,
     ) -> errors::Result<String> {
-        let config = property_type.canonical_config();
-        config.handler().validate_value(&config, value)?;
+        property_type
+            .handler()
+            .validate_value(property_type, value)?;
 
         Ok(match value {
             PropertyDataValue::String(value)

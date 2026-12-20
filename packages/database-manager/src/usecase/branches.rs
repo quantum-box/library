@@ -115,7 +115,6 @@ impl BranchValue {
         let value = result.decode(property)?;
         result.raw = value
             .value()
-            .as_ref()
             .map(|v| v.encode_canonical(property.property_type()))
             .transpose()?;
         Ok(result)
@@ -146,18 +145,9 @@ impl BranchValue {
                         raw_value: raw_value.clone(),
                     },
                 )?;
-                let value = decoded.value().clone().ok_or_else(|| {
+                decoded.into_command().map_err(|_| {
                     Error::conflict("unsupported branch value")
-                })?;
-                if let PropertyDataValue::Relation(db, _) = &value {
-                    if !matches!(property.property_type(), PropertyType::Relation(config) if db == &config.database_id)
-                    {
-                        return Err(Error::conflict(
-                            "branch relation was redirected",
-                        ));
-                    }
-                }
-                PropertyValueCommand::from_value(value)
+                })?
             }
         };
         PropertyData::from_command(property, command)

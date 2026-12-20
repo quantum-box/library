@@ -92,7 +92,7 @@ impl PropertyValueBackfillGateway {
         )?;
         Ok(PropertyData::from_storage(property, projected)?
             .value()
-            .clone())
+            .cloned())
     }
 
     fn add_checksum_entry(checksum: &mut [u8; 32], components: &[&[u8]]) {
@@ -226,7 +226,7 @@ impl PropertyValueBackfillGateway {
                     .as_ref()
                     .map(|value| {
                         BUILTIN_PROPERTY_TYPE_REGISTRY.encode_envelope(
-                            &property.property_type().canonical_config(),
+                            property.property_type(),
                             value,
                         )
                     })
@@ -239,10 +239,8 @@ impl PropertyValueBackfillGateway {
                 if let Some(row) = canonical.get(&key) {
                     let envelope = row.envelope()?;
                     let decoded = BUILTIN_PROPERTY_TYPE_REGISTRY
-                        .decode_envelope(
-                            &ResolvedPropertyConfig::Known(
-                                property.property_type().canonical_config(),
-                            ),
+                        .decode_for_type(
+                            property.property_type(),
                             envelope,
                         )?;
                     match decoded {

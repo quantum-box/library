@@ -233,7 +233,14 @@ fn typed_values_round_trip_without_markdown_or_csv_loss() {
                     ids.iter().map(item).collect(),
                 ))
             }
-            _ => value.property_type(),
+            PropertyDataValue::Relation(database_id, _) => {
+                PropertyType::Relation(
+                    database_manager::domain::TypeRelation::new(
+                        database_id.clone(),
+                    ),
+                )
+            }
+            _ => value.kind().key().to_ascii_uppercase().parse().unwrap(),
         };
         let property = Property::new(
             &Default::default(),
@@ -256,11 +263,7 @@ fn typed_values_round_trip_without_markdown_or_csv_loss() {
                 &property, command,
             )
             .unwrap();
-        assert_eq!(
-            restored.value().as_ref(),
-            Some(&value),
-            "round-trip {typ}"
-        );
+        assert_eq!(restored.value(), Some(&value), "round-trip {typ}");
     }
 }
 
