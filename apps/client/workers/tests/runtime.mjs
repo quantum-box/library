@@ -1,12 +1,25 @@
 // Test-only subclasses expose storage fixtures. Production imports build/index.js
 // directly and never includes these routes or the fixture codec.
-import worker, {
+import SyncWorker, {
   PhotonSyncRoom as Sync,
   PhotonLiveRoom as Live,
   PhotonLiveTicketStore as Tickets,
   ExternalSyncDispatcher as ExternalDispatch,
 } from '../sync/build/index.js'
-export default worker
+// Emulate only the production binding's getToken method. No test token
+// source or fallback is compiled into the Rust worker.
+let issued = 0
+export default class TestWorker extends SyncWorker {
+  constructor(ctx, env) {
+    const binding = {
+      async getToken() {
+        if (this !== binding || env.TEST_OIDC === 'fail') throw new Error('test binding error')
+        return 'single-use-subject-' + (++issued)
+      },
+    }
+    super(ctx, env.TEST_OIDC ? { ...env, TACHYON_WIF: binding } : env)
+  }
+}
 // Test-only transport faults. The Rust Worker calls the global fetch, so this
 // wrapper can make one checkpoint request reject the way an abort timeout or a
 // dropped connection does, without waiting out the Worker's 15s timeout.

@@ -15,6 +15,8 @@ const productionManifest = clientManifest.split(/^        preview:\s*$/m)[0]
 const productionOrigins = productionManifest.match(/^\s+- name: PHOTON_LIVE_ALLOWED_ORIGINS\s*\n\s+value:\s*"([^"]+)"\s*$/m)?.[1]
 assert.ok(productionOrigins, 'production PHOTON_LIVE_ALLOWED_ORIGINS must be declared in tachyon.yaml')
 const api = 'https://api.example.test'
+const scannerApi = 'https://library-api.txcloud.app'
+const exchangeUrl = 'https://api.n1.tachy.one/v1/auth/workload-identities/token/exchange'
 // The relay admits each Library user only to their own records room.
 const users = { 'Bearer test-only': 'us_test', 'Bearer other-user': 'us_other' }
 const roomOf = (name, user = 'us_test') => `tenant:test:workspace:${name}:user:${user}:records`
@@ -81,9 +83,22 @@ async function scenario(t, overrides = {}) {
     durableObjectsPersist: persist,
     bindings: { PHOTON_LIVE_ENABLED: 'true', PHOTON_LIVE_ALLOWED_ORIGINS: origin, PHOTON_LIVE_API_BASE_URL: api, PHOTON_CLOUD_ENGINE_BASE_URL: api, EXTERNAL_SYNC_SCANNER_ENABLED: 'false', ...overrides.bindings },
     outboundService: async (request) => {
+      const body = ['GET', 'HEAD'].includes(request.method) ? undefined : await request.json()
+      state.calls.push({ path: new URL(request.url).pathname, method: request.method, body, headers: Object.fromEntries(request.headers) })
+      if (request.url === exchangeUrl) {
+        assert.equal(request.method, 'POST')
+        assert.equal(request.headers.get('authorization'), null)
+        if (state.redirectExchange) return Response.redirect('https://redirect.example.test/subject', 307)
+        if (state.exchangeStatus) return new Response(null, { status: state.exchangeStatus })
+        return Response.json({ accessToken: 'short-lived-wif', tokenType: 'Bearer', expiresIn: 60, ...state.exchangeResponse })
+      }
+      if (request.url === scannerApi + '/internal/external-sync/outbound-scan') {
+        assert.equal(request.headers.get('authorization'), 'Bearer short-lived-wif')
+        if (state.redirectScanner) return Response.redirect('https://redirect.example.test/bearer', 307)
+        if (request.method === 'HEAD') return new Response(null, { status: 204 })
+        return Response.json({ ok: true })
+      }
       assert.equal(new URL(request.url).origin, api)
-      const body = request.method === 'GET' ? undefined : await request.json()
-      state.calls.push({ path: new URL(request.url).pathname, body, headers: Object.fromEntries(request.headers) })
       if (new URL(request.url).pathname === '/v1/graphql') {
         if (state.meStatus) return Response.json({ error: 'test failure' }, { status: state.meStatus })
         const user = users[request.headers.get('authorization')]
@@ -141,24 +156,87 @@ async function scenario(t, overrides = {}) {
   // Rejects the next checkpoint request like a timeout; see workers/tests/runtime.mjs.
   const fault = async (mode) => { const r = await (await stub()).fetch('https://fixture/__test/transport-fault', { method: 'POST', body: JSON.stringify({ mode }) }); assert.equal(r.status, 200) }
   return { state, fetch, issue, connect, live, sync, ticketFor, openRoom, storage, seed, stub, pointer, fault, joinDirect,
-    scheduled: async () => (await mf.getWorker()).scheduled(),
+    scheduled: async () => {
+      const result = await (await mf.getWorker()).scheduled()
+      assert.equal(result.outcome, 'ok')
+    },
     restart: async () => { for (const ws of sockets) ws.close(); await mf.dispose(); mf = start() },
     initialize: async () => { const ws = await live(); ws.seed(state.body); await ws.take('live-ready', (m) => m.initialized); return ws },
     checkpoints: () => state.calls.filter((c) => c.path.endsWith('/live/checkpoint')),
   }
 }
 
-test('scheduled external-sync scan is gated and carries only its secret bearer', async (t) => {
+const scannerBindings = {
+  PHOTON_LIVE_API_BASE_URL: scannerApi,
+  TACHYON_WORKLOAD_IDENTITY_APP_ID: 'app_test',
+  LIBRARY_TENANT_ID: 'tn_test',
+  TEST_OIDC: 'ok',
+}
+
+test('scheduled scanner exchanges a fresh Cloudflare subject and sends only its Tachyon bearer to Library', async (t) => {
   const off = await scenario(t)
   await off.scheduled()
-  assert.equal(off.state.calls.some((call) => call.path.endsWith('/internal/external-sync/outbound-scan')), false)
+  assert.deepEqual(off.state.calls, [])
 
-  const on = await scenario(t, { bindings: { EXTERNAL_SYNC_SCANNER_ENABLED: 'true', EXTERNAL_SYNC_SCANNER_TOKEN: 'scanner-test-secret-at-least-32-bytes' } })
+  const on = await scenario(t, { bindings: { ...scannerBindings, EXTERNAL_SYNC_SCANNER_ENABLED: 'true' } })
   await on.scheduled()
-  const scan = on.state.calls.find((call) => call.path.endsWith('/internal/external-sync/outbound-scan'))
-  assert.ok(scan)
-  assert.equal(scan.headers.authorization, 'Bearer scanner-test-secret-at-least-32-bytes')
+  await on.scheduled()
+  const [exchange, scan, renewal] = on.state.calls
+  assert.equal(on.state.calls.length, 4)
+  assert.equal(exchange.path, new URL(exchangeUrl).pathname)
+  assert.deepEqual(exchange.body, {
+    appId: 'app_test', operatorId: 'tn_test', environment: 'production',
+    action: 'library_sync:ScanOutbound', ttlSeconds: 60, subjectToken: 'single-use-subject-1',
+  })
+  assert.notEqual(renewal.body.subjectToken, exchange.body.subjectToken)
+  assert.equal(scan.method, 'POST')
+  assert.equal(scan.headers.authorization, 'Bearer short-lived-wif')
   assert.deepEqual(scan.body, {})
+})
+
+test('a new deployment checks scanner authorization without scanning while disabled', async (t) => {
+  const version = (age) => ({ timestamp: new Date(Date.now() - age).toISOString() })
+  const fresh = await scenario(t, { bindings: { ...scannerBindings, LIBRARY_WORKER_VERSION: version(1000) } })
+  await fresh.scheduled()
+  assert.deepEqual(fresh.state.calls.map(({ method }) => method), ['POST', 'HEAD'])
+  const old = await scenario(t, { bindings: { ...scannerBindings, LIBRARY_WORKER_VERSION: version(360_000) } })
+  await old.scheduled()
+  assert.deepEqual(old.state.calls, [])
+})
+
+test('an unavailable identity or denied exchange never falls back to an old scanner secret', async (t) => {
+  for (const [overrides, exchangeStatus] of [
+    [{ TEST_OIDC: '' }], [{ TEST_OIDC: 'fail' }], [{ PHOTON_LIVE_API_BASE_URL: 'https://preview.example.test' }], [{}, 403],
+  ]) {
+    const test = await scenario(t, { exchangeStatus, bindings: {
+      ...scannerBindings, EXTERNAL_SYNC_SCANNER_ENABLED: 'true', EXTERNAL_SYNC_SCANNER_TOKEN: 'obsolete-test-secret',
+      ...overrides,
+    } })
+    await test.scheduled()
+    assert.equal(test.state.calls.length, exchangeStatus ? 1 : 0)
+    assert.ok(test.state.calls.every(({ path }) => path === new URL(exchangeUrl).pathname))
+  }
+})
+
+test('the scanner rejects malformed and overlong credentials before contacting Library', async (t) => {
+  for (const exchangeResponse of [
+    { expiresIn: 0 }, { expiresIn: 61 }, { tokenType: 'Basic' }, { accessToken: '' }, { accessToken: 'bad\r\nheader' },
+  ]) {
+    const s = await scenario(t, { exchangeResponse, bindings: { ...scannerBindings, EXTERNAL_SYNC_SCANNER_ENABLED: 'true' } })
+    await s.scheduled()
+    assert.deepEqual(s.state.calls.map(({ path }) => path), [new URL(exchangeUrl).pathname])
+  }
+})
+
+test('neither the exchange nor the scanner forwards credentials on redirect', async (t) => {
+  const bindings = { ...scannerBindings, EXTERNAL_SYNC_SCANNER_ENABLED: 'true' }
+  const exchange = await scenario(t, { bindings, redirectExchange: true })
+  await exchange.scheduled()
+  const endpoint = new URL(exchangeUrl).pathname
+  assert.deepEqual(exchange.state.calls.map(({ path }) => path), [endpoint])
+  const scan = await scenario(t, { bindings, redirectScanner: true })
+  await scan.scheduled()
+  assert.deepEqual(scan.state.calls.map(({ path }) => path), [endpoint, '/internal/external-sync/outbound-scan'])
 })
 
 test('root, health, feature gate, exact origins and protected internal routes', async (t) => {
