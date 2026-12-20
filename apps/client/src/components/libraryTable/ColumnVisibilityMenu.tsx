@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@tachyon-sdk/native-ui'
-import { ChevronDown, ChevronUp, Clock3, Columns3, Eye, EyeOff, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Clock3, Columns3, Eye, EyeOff, Pin, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { LibraryProperty } from '../../lib/recordsApi'
 import { retainNewFocus } from '../../lib/ui/retainNewFocus'
 import { PropertyTypeIcon } from './propertyTypeIcon'
@@ -18,6 +18,8 @@ export function ColumnVisibilityMenu({
   previewId,
   showUpdatedAt,
   onToggleUpdatedAt,
+  namePinned,
+  onToggleNamePin,
 }: {
   /** In display order, hidden ones included. */
   properties: LibraryProperty[]
@@ -30,6 +32,8 @@ export function ColumnVisibilityMenu({
   previewId?: string
   showUpdatedAt: boolean
   onToggleUpdatedAt: () => void
+  namePinned: boolean
+  onToggleNamePin?: () => void
 }) {
   const { t, formatCount } = useI18n()
   const [open, setOpen] = useState(false)
@@ -68,6 +72,18 @@ export function ColumnVisibilityMenu({
           <p className="px-2 py-1 text-2xs font-semibold uppercase tracking-wide text-subtle-foreground">
             {title}
           </p>
+          {onToggleNamePin && (
+            <button
+              type="button"
+              aria-pressed={namePinned}
+              onClick={onToggleNamePin}
+              className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            >
+              <Pin className="size-3.5 shrink-0" aria-hidden />
+              {t('libraryTable.pinName')}
+              {namePinned && <Check className="ml-auto size-3.5 shrink-0 text-primary" aria-hidden />}
+            </button>
+          )}
           {!list && properties.length > 0 && shown === 0 && (
             <p className="px-2 pb-1 text-2xs leading-4 text-subtle-foreground">
               {t('libraryTable.allColumnsHidden')}
