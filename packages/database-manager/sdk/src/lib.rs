@@ -39,8 +39,9 @@ pub use database_manager::{domain, migrate, UpsertOutcome};
 pub use domain::{
     Data, DataId, Database, DatabaseId, Property, PropertyData,
     PropertyDataValue, PropertyId, PropertyType, PropertyValueCommand,
-    RecordMutationDecision, RecordOperationId, RecordPropertyPatch,
-    RecordReference, RecordRejectionCode, RecordVersion, TypeRelation,
+    RecordMutationDecision, RecordName, RecordOperationId,
+    RecordPropertyPatch, RecordReference, RecordRejectionCode,
+    RecordVersion, TypeRelation,
 };
 pub use errors::{Error, Result};
 pub use schema::PropertyUpdate;

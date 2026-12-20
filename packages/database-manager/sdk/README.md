@@ -60,6 +60,8 @@ async fn define(manager: &DatabaseManager, tenant: &TenantId, actor: &dyn Execut
 
 ## レコードと項目の扱い
 
+- レコード名は `RecordName` を使い、Unicode の文字単位で最大 191 文字です。
+  台帳名は従来の `Text` と同じく UTF-8 で 191 バイトまでです。
 - `definition` は台帳と型付き項目を返します。`PropertyUpdate::metadata` は `None` で維持、
   `Some(None)` で削除、`Some(Some(json))` で置換します。関連や値は表示名が変わっても同じ ID で参照できます。
 - `create_record` と `update_record` は `RecordPropertyPatch` を受け取ります。

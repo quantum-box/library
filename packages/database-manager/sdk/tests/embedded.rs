@@ -5,9 +5,9 @@ use database_manager_sdk::{
     ExecutorAction, MySqlPool, OffsetPage, Property,
     PropertyDataValue as Value, PropertyType, PropertyUpdate,
     PropertyValueCommand as Command, RecordMutationDecision as Decision,
-    RecordOperationId, RecordPropertyPatch as Patch, RecordReference,
-    RecordRejectionCode, RecordVersion, Session, TenantId, TypeRelation,
-    UpsertOutcome, UserId,
+    RecordName, RecordOperationId, RecordPropertyPatch as Patch,
+    RecordReference, RecordRejectionCode, RecordVersion, Session, TenantId,
+    TypeRelation, UpsertOutcome, UserId,
 };
 use serde_json::json;
 use sqlx::mysql::MySqlPoolOptions;
@@ -223,7 +223,18 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
         )
         .await?;
 
-    let parent = session.create_record(assets.id(), "A", vec![]).await?;
+    let title = "備".repeat(RecordName::MAX_CHARS);
+    let parent = session.create_record(assets.id(), &title, vec![]).await?;
+    assert!(session
+        .update_record(
+            assets.id(),
+            parent.id(),
+            *parent.record_version(),
+            &format!("{title}品"),
+            vec![],
+        )
+        .await
+        .is_err());
     let record = session
         .create_record(
             inspections.id(),
@@ -256,6 +267,9 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
     let reopened =
         DatabaseManager::from_pool(fixture_pool("DATABASE_URL").await?)?;
     let reader = reopened.session(tenant, &actor)?;
+    let saved_parent = reader.get_record(assets.id(), parent.id()).await?;
+    assert_eq!(saved_parent.name().as_str(), title);
+    assert_eq!(saved_parent.record_version(), parent.record_version());
     let (_, fields) = reader.definition(inspections.id()).await?;
     assert_eq!(fields.len(), 4);
     for (field, ty) in [
