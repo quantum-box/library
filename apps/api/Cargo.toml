@@ -31,7 +31,9 @@ git2 = { version = "0.20.4", default-features = false, features = ["https", "ven
 tempfile = "3"
 
 reqwest = { workspace = true }
-tachyon-sdk = { path = "../../sdk/rust", features = ["auth", "graphql"] }
+tachyon-sdk = { path = "../../sdk/rust", features = ["auth", "graphql", "workload-identity"] }
+aws-config = { version = "1", default-features = false, features = ["rustls", "rt-tokio"] }
+aws-sdk-sts = { version = "1.100.0", default-features = false, features = ["rt-tokio"] }
 
 # essential crates?
 async-recursion = "1.1"

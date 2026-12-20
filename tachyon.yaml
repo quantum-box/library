@@ -132,10 +132,17 @@ spec:
               value: "ap-northeast-1_8Ga4bK5M4"
             - name: TACHYON_API_URL
               value: "https://api.n1.tachy.one"
-            - name: SERVICE_AUTH_TOKEN
-              type: credential
-              valueFrom:
-                secret: library-api/SERVICE_AUTH_TOKEN
+            # Compute assigns the preview-only Lambda role before publishing.
+            - name: TACHYON_WORKLOAD_IDENTITY_APP_ID
+              value: "app_01kshpeg8ppzemk6cypbws3q3j"
+            - name: TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT
+              value: "preview"
+            - name: TACHYON_WORKLOAD_IDENTITY_AUDIENCE
+              value: "https://api.n1.tachy.one"
+            - name: TACHYON_WORKLOAD_IDENTITY_TTL
+              value: "300"
+            - name: LIBRARY_WIF_SERVICE_ACCOUNT_ID
+              value: "sa_01ma8zzbay06a0m8yxg9xycxv7"
             - name: DB_POOL_MAX_CONNECTIONS
               value: "16"
             - name: DB_POOL_ACQUIRE_TIMEOUT_SECS
@@ -169,10 +176,8 @@ spec:
               value: "true"
             - name: LIBRARY_EXTERNAL_SYNC_OUTBOX_SCAN_AFTER
               value: "2026-09-11T00:00:00Z"
-            - name: EXTERNAL_SYNC_SCANNER_TOKEN
-              type: credential
-              valueFrom:
-                secret: library-api/EXTERNAL_SYNC_SCANNER_TOKEN
+            # Preview has no scheduled caller. The engine can still be
+            # exercised manually without exposing a production credential.
             # The app-level list below does not reach Preview, so without
             # these the legacy /mcp/oauth/* server stayed live here. Same
             # Tachyon issuer and JWKS as production. The resource is pinned
@@ -193,10 +198,20 @@ spec:
             databaseRef:
               name: tidb_library_api_prod
               field: url
-        - name: SERVICE_AUTH_TOKEN
-          type: credential
-          valueFrom:
-            secret: library-api/SERVICE_AUTH_TOKEN
+        # Only the production role can exchange for this workload. The
+        # candidate hook verifies the service account before activation.
+        - name: TACHYON_WORKLOAD_IDENTITY_APP_ID
+          value: "app_01kshpeg8ppzemk6cypbws3q3j"
+        - name: TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT
+          value: "production"
+        - name: TACHYON_WORKLOAD_IDENTITY_AUDIENCE
+          value: "https://api.n1.tachy.one"
+        - name: TACHYON_WORKLOAD_IDENTITY_TTL
+          value: "300"
+        - name: LIBRARY_WIF_SERVICE_ACCOUNT_ID
+          value: "sa_01ma8zzajzdrfjayfxyz2fhbyk"
+        - name: LIBRARY_EXTERNAL_SYNC_SCANNER_ACCOUNT_ID
+          value: "sa_01ma8zzc3dsem1s8g0nksd3gby"
         - name: COGNITO_JWK_URL
           value: "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_8Ga4bK5M4/.well-known/jwks.json"
         - name: COGNITO_USER_POOL_ID

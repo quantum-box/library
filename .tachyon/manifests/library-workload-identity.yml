@@ -1,0 +1,36 @@
+# Apply in the Library platform tenant with `tachyon auth manifest apply -f`.
+# These policies belong only to the named workloads. Never share them with
+# customer tenants or attach them to the legacy API-key service account.
+actions:
+  # The library context is reserved for system actions in Tachyon.
+  - context: library_sync
+    name: ScanOutbound
+    description: Ask the Library API to scan due outbound sync records
+    shared: false
+    global: false
+policies:
+  - name: library:ExternalSyncScanner
+    namespace: tn_01j91h09tpj5ehwbwfwfxpak2b
+    description: Authorize the scheduled Library sync Worker
+    shared: false
+    actions:
+      - action: library_sync:ScanOutbound
+        effect: allow
+  - name: library:ApiPreviewLookup
+    namespace: tn_01j91h09tpj5ehwbwfwfxpak2b
+    description: Resolve organizations and evaluate user permissions in Library previews
+    shared: false
+    actions:
+      - action: auth:GetOperatorByAlias
+        effect: allow
+      - action: auth:GetOperatorById
+        effect: allow
+      - action: auth:EvaluatePoliciesForUser
+        effect: allow
+  - name: library:ApiOAuthBootstrap
+    namespace: tn_01j91h09tpj5ehwbwfwfxpak2b
+    description: Read the Library platform OAuth configuration from the production Lambda
+    shared: false
+    actions:
+      - action: iac:GetOAuthProviderCredentials
+        effect: allow

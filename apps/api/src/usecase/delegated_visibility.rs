@@ -58,11 +58,46 @@ pub async fn readable_private_repos(
     if private.is_empty() || executor.is_none() {
         return Ok(Vec::new());
     }
-    if reads_every_private_repo(auth, executor, scope).await? {
-        return Ok(private);
+    filter_readable_repos(auth, executor, scope, private).await
+}
+
+/// A workload belongs to its service account's tenant, but its binding can
+/// restrict repository reads further. Apply the same checks to metadata
+/// that a direct read would make, preserving the query's ordering.
+pub(super) async fn filter_workload_repos(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    scope: &dyn MultiTenancyAction,
+    organization_id: &TenantId,
+    repos: Vec<Repo>,
+) -> errors::Result<Vec<Repo>> {
+    let Some(identity) = executor.workload_identity() else {
+        return Ok(repos);
+    };
+    if &identity.tenant_id != organization_id {
+        return Err(errors::Error::forbidden("Workload tenant mismatch"));
     }
-    let mut readable = Vec::new();
-    for repo in private {
+    let scope = super::authorization_scope_for_org(scope, organization_id)?;
+    filter_readable_repos(auth, executor, &scope, repos).await
+}
+
+async fn filter_readable_repos(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    scope: &dyn MultiTenancyAction,
+    repos: Vec<Repo>,
+) -> errors::Result<Vec<Repo>> {
+    if repos.iter().all(|repo| *repo.is_public())
+        || reads_every_private_repo(auth, executor, scope).await?
+    {
+        return Ok(repos);
+    }
+    let mut visible = Vec::new();
+    for repo in repos {
+        if *repo.is_public() {
+            visible.push(repo);
+            continue;
+        }
         let resource_trn = format!("trn:library:repo:{}", repo.id());
         if admitted(
             auth.check_policy_for_resource(&CheckPolicyForResourceInput {
@@ -73,10 +108,10 @@ pub async fn readable_private_repos(
             })
             .await,
         )? {
-            readable.push(repo);
+            visible.push(repo);
         }
     }
-    Ok(readable)
+    Ok(visible)
 }
 
 /// The repositories of an organization the caller sees: `visible`, as the

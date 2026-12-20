@@ -173,9 +173,14 @@ mod tests {
 
         let app = axum::Router::new().route(
             "/v1/iac/oauth-providers",
-            axum::routing::get(move || {
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
                 let seen = counter.fetch_add(1, Ordering::SeqCst);
                 async move {
+                    assert_eq!(
+                        headers["authorization"],
+                        "Bearer process-level-token"
+                    );
+                    assert_eq!(headers["x-operator-id"], TEST_TENANT_ID);
                     if seen < failures {
                         return Err(
                             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -207,11 +212,14 @@ mod tests {
         });
 
         let tenant: TenantId = TEST_TENANT_ID.parse().unwrap();
-        let sdk = Arc::new(SdkAuthApp::new(
-            format!("http://{addr}"),
-            &tenant,
-            "process-level-token",
-        ));
+        let sdk = Arc::new(
+            SdkAuthApp::new(
+                format!("http://{addr}"),
+                &tenant,
+                "process-level-token",
+            )
+            .with_caller_token("unrelated-user"),
+        );
 
         (Arc::new(OAuthBootstrap::new(sdk, tenant)), hits)
     }

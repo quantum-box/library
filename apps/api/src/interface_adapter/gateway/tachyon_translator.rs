@@ -153,10 +153,7 @@ impl Translator for TachyonTranslator {
         let response = reqwest::Client::new()
             .post(&url)
             .header("x-operator-id", &endpoint.operator_id)
-            .header(
-                "Authorization",
-                format!("Bearer {}", endpoint.auth_token),
-            )
+            .bearer_auth(endpoint.token().await?)
             .json(&body)
             .send()
             .await

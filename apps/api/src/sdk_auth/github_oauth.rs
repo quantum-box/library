@@ -50,7 +50,7 @@ impl SdkAuthApp {
         Ok(self.configuration(headers))
     }
 
-    pub(super) fn github_broker_context(
+    pub(super) async fn github_broker_context(
         &self,
         executor: &dyn auth::ExecutorAction,
         tenancy: &dyn auth::MultiTenancyAction,
@@ -59,11 +59,12 @@ impl SdkAuthApp {
         // policies. An anonymous caller has no credential to send, and
         // the broker's GitHub connection belongs to a signed-in caller.
         let tenant = github_token_tenant(executor, tenancy)?;
-        let bearer = self.context_bearer(executor).ok_or_else(|| {
-            errors::Error::unauthorized(
-                "An authenticated caller is required",
-            )
-        })?;
+        let bearer =
+            self.context_bearer(executor).await?.ok_or_else(|| {
+                errors::Error::unauthorized(
+                    "An authenticated caller is required",
+                )
+            })?;
         self.github_broker_tenant(&tenant, &bearer)
     }
 
@@ -75,7 +76,7 @@ impl SdkAuthApp {
         code_challenge: &str,
     ) -> errors::Result<BrokerAuthorization> {
         require_enabled()?;
-        let config = self.github_broker_context(executor, tenancy)?;
+        let config = self.github_broker_context(executor, tenancy).await?;
         Self::rest_post(
             &config,
             "/v1/integrations/github/oauth/start",
@@ -94,7 +95,7 @@ impl SdkAuthApp {
         code_verifier: &str,
     ) -> errors::Result<BrokerConnection> {
         require_enabled()?;
-        let config = self.github_broker_context(executor, tenancy)?;
+        let config = self.github_broker_context(executor, tenancy).await?;
         Self::rest_post(
             &config,
             "/v1/integrations/github/oauth/complete",
@@ -134,7 +135,7 @@ impl SdkAuthApp {
         }
         let config = self.github_broker_tenant(
             &crate::domain::LIBRARY_TENANT,
-            &self.service_auth_token,
+            &self.service.token().await?,
         )?;
         Self::github_broker_token(&config, &tenancy.get_operator_id()?)
             .await
@@ -233,7 +234,7 @@ impl inbound_sync::usecase::GitHubWebhookControl for SdkAuthApp {
         require_enabled()?;
         let config = self.github_broker_tenant(
             &crate::domain::LIBRARY_TENANT,
-            &self.service_auth_token,
+            &self.service.token().await?,
         )?;
         let response = config
             .client
@@ -268,7 +269,7 @@ impl inbound_sync::usecase::GitHubWebhookControl for SdkAuthApp {
         require_enabled()?;
         let config = self.github_broker_tenant(
             &crate::domain::LIBRARY_TENANT,
-            &self.service_auth_token,
+            &self.service.token().await?,
         )?;
         let response = config
             .client
@@ -302,7 +303,7 @@ impl inbound_sync::usecase::GitHubWebhookControl for SdkAuthApp {
         require_enabled()?;
         let config = self.github_broker_tenant(
             &crate::domain::LIBRARY_TENANT,
-            &self.service_auth_token,
+            &self.service.token().await?,
         )?;
         let response = config
             .client
@@ -341,7 +342,7 @@ impl inbound_sync::usecase::GitHubWebhookControl for SdkAuthApp {
         require_enabled()?;
         let config = self.github_broker_tenant(
             &crate::domain::LIBRARY_TENANT,
-            &self.service_auth_token,
+            &self.service.token().await?,
         )?;
         let response = config
             .client
@@ -376,7 +377,7 @@ impl inbound_sync::usecase::GitHubWebhookControl for SdkAuthApp {
         require_enabled()?;
         let config = self.github_broker_tenant(
             &crate::domain::LIBRARY_TENANT,
-            &self.service_auth_token,
+            &self.service.token().await?,
         )?;
         let response = config.client
             .post(format!("{}/v1/integrations/github/webhooks/{hook_id}/deliveries/{delivery_id}/redeliver", config.base_path.trim_end_matches('/')))

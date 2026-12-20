@@ -67,7 +67,7 @@ async fn run() -> Result<(), Error> {
         environment: config.environment.as_str(),
         crate_name: "library-api",
         filter: Some(lambda_log_filter(config.environment.as_str())),
-        otel_endpoint: config.otel_exporter_otlp_endpoint,
+        otel_endpoint: config.otel_exporter_otlp_endpoint.clone(),
         insi: Some(false),
         // OTel/X-Ray: enabled via OTEL_ENABLED env var, uses ADOT Lambda layer
         otel_enabled: None, // reads from OTEL_ENABLED
@@ -110,11 +110,7 @@ async fn run() -> Result<(), Error> {
     set_var("AWS_LAMBDA_HTTP_IGNORE_STAGE_IN_PATH", "true");
 
     // Create SdkAuthApp for REST-based auth operations
-    let sdk = Arc::new(SdkAuthApp::new(
-        &config.tachyon_api_url,
-        &LIBRARY_TENANT,
-        &config.service_auth_token,
-    ));
+    let sdk = Arc::new(SdkAuthApp::from_config(&config)?);
 
     // OAuth credentials come from Tachyon's IaC configuration, which
     // means a round trip to tachyon-api. Resolving them on first use
@@ -181,6 +177,7 @@ async fn run() -> Result<(), Error> {
     lambda_runtime::run(DeployMigrationGate::new(
         Adapter::from(app),
         raw_database_url,
+        warm_sdk,
     ))
     .await
 }
@@ -242,13 +239,15 @@ async fn warm_start(pools: &library_api::DatabasePools, sdk: &SdkAuthApp) {
 struct DeployMigrationGate<S> {
     inner: S,
     database_url: Arc<str>,
+    sdk: Arc<SdkAuthApp>,
 }
 
 impl<S> DeployMigrationGate<S> {
-    fn new(inner: S, database_url: Arc<str>) -> Self {
+    fn new(inner: S, database_url: Arc<str>, sdk: Arc<SdkAuthApp>) -> Self {
         Self {
             inner,
             database_url,
+            sdk,
         }
     }
 }
@@ -278,10 +277,14 @@ where
     fn call(&mut self, event: LambdaEvent<LambdaRequest>) -> Self::Future {
         let is_migration_gate = is_migration_gate_event(&event.payload);
         let database_url = Arc::clone(&self.database_url);
+        let sdk = self.sdk.clone();
         let response = self.inner.call(event);
 
         Box::pin(async move {
             if is_migration_gate {
+                sdk.check_deployment_identity()
+                    .await
+                    .map_err(|error| Error::from(error.to_string()))?;
                 library_api::migrations::run_migration_gate(&database_url)
                     .await
                     .map_err(|error| Error::from(error.to_string()))?;

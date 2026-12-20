@@ -984,6 +984,10 @@ fn get_me(auth: McpAuthContext) -> Result<Value, Value> {
         LibraryExecutorKind::ServiceAccount(account) => Ok(json!({
             "id": account.id(), "type": "service_account", "name": account.name(),
         })),
+        LibraryExecutorKind::WorkloadIdentity(identity) => Ok(json!({
+            "id": identity.service_account_id, "type": "workload_identity",
+            "tenantId": identity.tenant_id,
+        })),
         LibraryExecutorKind::None => Err(json_rpc_error(
             -32001,
             "Authentication required for get_me",
@@ -1003,6 +1007,9 @@ async fn member_organizations(
         }
         LibraryExecutorKind::ServiceAccount(account) => {
             BTreeSet::from([account.tenant_id().to_string()])
+        }
+        LibraryExecutorKind::WorkloadIdentity(identity) => {
+            BTreeSet::from([identity.tenant_id.to_string()])
         }
         LibraryExecutorKind::None => {
             return Err(json_rpc_error(
@@ -4023,6 +4030,24 @@ async fn resolve_auth_context(
             }
         }
         return McpAuthContext::anonymous();
+    }
+
+    if crate::sdk_auth::is_workload_token(&token) {
+        let Ok(executor) = LibraryExecutor::from_workload(
+            &sdk,
+            library_app.organization_repo.as_ref(),
+            headers,
+            org_username,
+            token,
+        )
+        .await
+        else {
+            return McpAuthContext::anonymous();
+        };
+        let Ok(caller_auth) = executor.caller_auth_app(&sdk) else {
+            return McpAuthContext::anonymous();
+        };
+        return McpAuthContext::authenticated(executor, caller_auth);
     }
 
     let oauth_token = if oauth_resource::enabled() {

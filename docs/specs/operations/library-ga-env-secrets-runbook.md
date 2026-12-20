@@ -11,7 +11,8 @@ Library GA の初回デプロイ、ロールバック、障害対応で確認す
 | 項目 | 拒否条件 | 理由 |
 | --- | --- | --- |
 | `ENVIRONMENT` | AWS Lambda 上で production / prod 以外 | Lambda を dev/test 設定で起動しない |
-| `SERVICE_AUTH_TOKEN` | 空、`dummy-token`、`dummy`、`test`、`secret`、`changeme`、`placeholder` | Tachyon API への service auth を dummy で通さない |
+| `SERVICE_AUTH_TOKEN` | WIF 未設定時に空、`dummy-token`、`dummy`、`test`、`secret`、`changeme`、`placeholder` | Tachyon API への service auth を dummy で通さない |
+| `TACHYON_WORKLOAD_IDENTITY_*` | 設定が不完全、`LIBRARY_TENANT_ID` が未指定、取得元が不正、Lambda 実行ロールを使う場合に `AWS_REGION` が空 | 別の資格情報への意図しない切り替えを防ぐ |
 | `DATABASE_URL` | `localhost` / `127.0.0.1` | 本番 Lambda からローカル DB を参照しない |
 | `COGNITO_JWK_URL` | 空、非 HTTPS、localhost、`COGNITO_USER_POOL_ID` と不一致 | JWT 検証先の誤設定を防ぐ |
 | `TACHYON_API_URL` | 空、非 HTTPS、localhost、`pages.dev` | service auth / OAuth bootstrap の向き先誤りを防ぐ |
@@ -27,7 +28,10 @@ Library GA の初回デプロイ、ロールバック、障害対応で確認す
 | `COGNITO_JWK_URL` | required | Cognito Terraform output | `https://cognito-idp.<region>.amazonaws.com/<pool>/.well-known/jwks.json` |
 | `COGNITO_USER_POOL_ID` | required | Cognito Terraform output | `COGNITO_JWK_URL` の pool id と一致 |
 | `TACHYON_API_URL` | required | Lambda env / Tachyon Cloud App env | `https://api.n1.tachy.one` など production API origin |
-| `SERVICE_AUTH_TOKEN` | required secret | Tachyon service account / Secrets Manager | dummy 値でない bearer token |
+| `SERVICE_AUTH_TOKEN` | WIF を使わない既存サーバーのみ | Tachyon service account / Secrets Manager | Lambda の新規デプロイでは設定しない |
+| `TACHYON_WORKLOAD_IDENTITY_APP_ID` / `TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT` | WIF 使用時に必須 | Cloud App env | `LIBRARY_TENANT_ID` のバインディングと一致し、Lambda 実行ロールから STS で取得できること |
+| `LIBRARY_WIF_SERVICE_ACCOUNT_ID` | Lambda デプロイ時に必須 | Cloud App env | 候補の WIF 認証で得たアカウントと一致すること |
+| `LIBRARY_EXTERNAL_SYNC_SCANNER_ACCOUNT_ID` | 同期 Worker の接続先のみ | Cloud App env | Worker 専用の WIF アカウント。API 自身の ID と区別する |
 | `LIBRARY_PARQUET_BUCKET` | required | Terraform `aws_s3_bucket.library_parquet.id` | production bucket name |
 | `PORT` | required for server binary | deploy platform | Lambda runtime では通常不要、Cloud App では `8080` |
 
@@ -41,6 +45,8 @@ Tachyon画像ストアのプレビューには
 保存・取得は `{org_tenant}/preview/library/images/{image_id}` を使い、
 本番の既定値 `{org_tenant}/library/images/{image_id}` とは分離される。
 Lambdaの起動要件である `ENVIRONMENT=production` は変更しない。
+
+サービス自身の [WIF 切り替え・ロールバック手順](../integrations/workload-identity.md#library-api-自身をキーレスにする) に従い、環境ごとに異なるサービスアカウントと実行ロールを使用する。デプロイフックは移行処理の前に認証し、旧トークンの参照が残った候補を拒否する。稼働中もサービス権限を使う処理と期限後の再取得を確認する。
 
 ## 本番推奨 env
 
@@ -86,12 +92,12 @@ tachyon env list library-api \
   | sort
 ```
 
-期待する key: `DATABASE_URL`, `SERVICE_AUTH_TOKEN`, `SENTRY_DSN`。`DATABASE_URL` は `tidb_library_api_prod.url` の `databaseRef`、その他は provider secret reference 経由で runtime 解決される。expanded value は表示せず、参照名と runtime 側の解決状態だけを確認する。
+`DATABASE_URL` は `tidb_library_api_prod.url` の `databaseRef`、`SENTRY_DSN` は provider の secret 参照として確認する。展開した値は表示しない。Compute と公開中の Lambda の双方に `SERVICE_AUTH_TOKEN` と `EXTERNAL_SYNC_SCANNER_TOKEN` がないことを確認する。
 
 3. 値の検査が必要な場合は、担当者の secure terminal で secret store / Lambda configuration を直接確認し、結果だけを記録する。
 
 - `DATABASE_URL` に `localhost` / `127.0.0.1`
-- `SERVICE_AUTH_TOKEN` が `dummy-token` または placeholder
+- WIF 未設定時の `SERVICE_AUTH_TOKEN` が `dummy-token` または placeholder
 - `SENTRY_DSN` が未設定、または production Sentry project 以外を指す
 - `TACHYON_API_URL` が `pages.dev` / localhost / non-HTTPS
 - `LIBRARY_PARQUET_BUCKET` が未設定または `library-parquet`
@@ -138,7 +144,7 @@ PLT-1680 では CloudWatch log metric filter / alarm の新規作成はしない
 - `status=5xx` または server-side error log が継続していない
 - DB pool acquire timeout / slow acquire warn が継続していない
 - `ENVIRONMENT must be production` が出ていない
-- `SERVICE_AUTH_TOKEN must be configured in production` が出ていない
+- `SERVICE_AUTH_TOKEN or Tachyon workload identity must be configured in production` や `Tachyon service credential unavailable` が出ていない
 - `TACHYON_API_URL must point at the production API origin` が出ていない
 - OAuth bootstrap 失敗が継続していない
 - S3 / Parquet write error が継続していない
@@ -203,7 +209,7 @@ aws lambda update-alias \
 | --- | --- | --- |
 | 起動直後に Cloud App が落ちる | txcloud deployment status, 既存 runtime logs の guard message | env / secret を修正して redeploy |
 | Sentry event が入らない | `SENTRY_DSN` secret presence, Sentry project environment filter | secret reference と production project を確認 |
-| 401 / 403 が増える | `SERVICE_AUTH_TOKEN`, Tachyon API service account | token rotation / Tachyon API 側権限を確認 |
+| 401 / 403 が増える | WIF バインディング、または `SERVICE_AUTH_TOKEN`、Tachyon API service account | 有効期限、対象テナント、操作の上限と IAM ポリシーを確認 |
 | OAuth callback が失敗する | Tachyon OAuth bootstrap, `GITHUB_REDIRECT_URI` | callback URL と provider secret を確認 |
 | Parquet 出力が失敗する | `LIBRARY_PARQUET_BUCKET`, Lambda IAM policy | bucket name と `s3:GetObject/PutObject/ListBucket` を確認 |
 | JWT 検証が失敗する | `COGNITO_JWK_URL`, `COGNITO_USER_POOL_ID` | pool id と JWKS URL の一致を確認 |
