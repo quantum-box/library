@@ -194,6 +194,15 @@ test('scheduled scanner exchanges a fresh Cloudflare subject and sends only its 
   assert.deepEqual(scan.body, {})
 })
 
+test('scheduled OIDC invokes a callable RPC proxy without looking up a remote call or apply method', async (t) => {
+  const s = await scenario(t, { bindings: {
+    ...scannerBindings, TEST_OIDC: 'rpc', LIBRARY_WORKER_VERSION: { timestamp: new Date().toISOString() },
+  } })
+  await s.scheduled()
+  assert.deepEqual(s.state.calls.map(({ method }) => method), ['POST', 'HEAD'])
+  assert.equal(s.state.calls[0].body.subjectToken, 'single-use-subject-1')
+})
+
 test('the scheduled Worker awaits a binding result without relying on instanceof Promise', async (t) => {
   const s = await scenario(t, { bindings: { ...scannerBindings, TEST_OIDC: 'thenable', EXTERNAL_SYNC_SCANNER_ENABLED: 'true' } })
   await s.scheduled()

@@ -25,6 +25,18 @@ export default class TestWorker extends SyncWorker {
         return Promise.resolve(token)
       },
     }
+    if (env.TEST_OIDC === 'rpc') {
+      // On a callable RPC proxy a property lookup can address a remote
+      // method, even for names from Function.prototype.
+      binding.getToken = new Proxy(binding.getToken, {
+        get(target, prop, receiver) {
+          if (prop === 'call' || prop === 'apply') {
+            return () => Promise.reject(new TypeError('unexpected remote method ' + prop))
+          }
+          return Reflect.get(target, prop, receiver)
+        },
+      })
+    }
     super(ctx, env.TEST_OIDC ? { ...env, TACHYON_WIF: binding } : env)
   }
   async scheduled(event) {

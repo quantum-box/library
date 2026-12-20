@@ -42,8 +42,7 @@ The separate preview and Live E2E configs still load
 migration histories are independent from production.
 
 The production sync cron calls the native `TACHYON_WIF.getToken()` binding
-with Cloudflare's default ES256 algorithm and exchanges the assertion for a
-scanner-only Tachyon bearer. Local and
+and exchanges the assertion for a scanner-only Tachyon bearer. Local and
 preview scripts cannot assume the production Worker identity. With scanning
 disabled, the first five minutes of a production version use an authenticated
 HEAD request to verify the binding without dispatching work. For a preview,
@@ -52,6 +51,10 @@ to allow [up to 15 minutes for a new cron to propagate](https://developers.cloud
 It discards each assertion locally without exchanging it or calling Library.
 The log records the failing stage without including exception details. See the
 [rollout checks](../../../docs/specs/integrations/workload-identity.md).
+
+The binding exposes a callable RPC proxy. Invoke it with `Reflect.apply`
+and await its result. Reading `getToken.call` or `getToken.apply` may
+resolve a remote method instead of a JavaScript function helper.
 
 `build:cloud` resolves the same Vite environment for the browser and the
 public-docs Rust build, including the preview overrides. It emits the Pages

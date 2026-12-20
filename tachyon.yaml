@@ -455,7 +455,7 @@ spec:
         oidcTokens:
           - binding: TACHYON_WIF
             audience: "https://api.n1.tachy.one"
-            alg: ES256
+            alg: RS256
         versionMetadata:
           binding: LIBRARY_WORKER_VERSION
         triggers:
