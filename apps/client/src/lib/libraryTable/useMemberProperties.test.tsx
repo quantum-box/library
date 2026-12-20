@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchOrganizationMembers, type OrganizationMember } from '../recordsApi'
+import { I18nProvider, useI18n } from '../../i18n'
 import { useMemberProperties } from './useMemberProperties'
 
 vi.mock('../recordsApi', () => ({ fetchOrganizationMembers: vi.fn() }))
@@ -21,6 +22,20 @@ describe('organization member fields', () => {
     const { result } = renderHook(() => useMemberProperties(plain, 'acme'))
     expect(result.current).toBe(plain)
     expect(fetchMembers).not.toHaveBeenCalled()
+  })
+
+  it('resorts the same directory when the reader switches languages', async () => {
+    fetchMembers.mockResolvedValue([{ ...ada, name: '一郎' }, { ...sam, name: '阿部' }])
+    const { result } = renderHook(() => ({
+      i18n: useI18n(),
+      fields: useMemberProperties(properties, 'acme'),
+    }), { wrapper: ({ children }) => <I18nProvider initial="en">{children}</I18nProvider> })
+    const names = () => result.current.fields[0].meta?.options?.map(({ name }) => name)
+    await waitFor(() => expect(names()).toEqual(['一郎', '阿部']))
+    act(() => result.current.i18n.setLocale('ja'))
+    expect(names()).toEqual(['阿部', '一郎'])
+    expect(fetchMembers).toHaveBeenCalledTimes(1)
+    act(() => result.current.i18n.resetLocale())
   })
 
   it('ignores a late response from another organization and refreshes the roster on focus', async () => {

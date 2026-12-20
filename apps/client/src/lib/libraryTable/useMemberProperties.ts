@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { collator, useI18n } from '../../i18n'
 import { fetchOrganizationMembers, type LibraryProperty, type LibrarySelectOption, type OrganizationMember } from '../recordsApi'
 
 interface Directory {
@@ -20,12 +21,13 @@ function memberOptions(members: OrganizationMember[]): LibrarySelectOption[] {
     id,
     name: duplicate.has(names[index]) ? `${names[index]} (${email || id})` : names[index],
     key: [email, id].filter(Boolean).join(' '),
-  })).sort((a, b) => a.name.localeCompare(b.name))
+  }))
 }
 
 /** One directory lookup per view. Never write the resolved roster to a record,
  * a saved view, or the repository's persisted Property definitions. */
 export function useMemberProperties(properties: LibraryProperty[], org: string, operatorId?: string) {
+  const { locale } = useI18n()
   const enabled = properties.some(({ typ }) => typ === 'Member')
   const [directory, setDirectory] = useState<Directory>()
   useEffect(() => {
@@ -53,16 +55,22 @@ export function useMemberProperties(properties: LibraryProperty[], org: string, 
     }
   }, [enabled, org, operatorId])
 
+  const current = directory?.org === org && directory.operatorId === operatorId ? directory : undefined
+  const options = useMemo(() => {
+    if (!current?.options.length) return []
+    const compare = collator(locale).compare
+    return [...current.options].sort((a, b) => compare(a.name ?? a.id, b.name ?? b.id))
+  }, [current, locale])
+
   return useMemo(() => {
     if (!enabled) return properties
-    const current = directory?.org === org && directory.operatorId === operatorId ? directory : undefined
     return properties.map((property): LibraryProperty => property.typ !== 'Member' ? property : {
       ...property,
       meta: {
         ...property.meta,
-        options: current?.options ?? [],
+        options,
         memberDirectory: !current ? 'loading' : current.failed ? 'failed' : 'ready',
       },
     })
-  }, [directory, enabled, org, operatorId, properties])
+  }, [current, enabled, options, properties])
 }
