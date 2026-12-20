@@ -36,6 +36,7 @@ pub fn record_value_is_translatable_by_default(
 
         PropertyType::Integer
         | PropertyType::Boolean
+        | PropertyType::Member
         | PropertyType::Date(_)
         | PropertyType::Image
         | PropertyType::Id(_)

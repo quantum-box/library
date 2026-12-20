@@ -22,6 +22,7 @@ pub enum PropertyValueCommand {
     Image(String),
     RichText(serde_json::Value),
     Boolean(bool),
+    Member(value_object::UserId),
     Decimal(String),
     Quantity(crate::QuantityValue),
 }
@@ -80,6 +81,7 @@ impl TryFrom<PropertyDataValue> for PropertyValueCommand {
             PropertyDataValue::Image(value) => Self::Image(value),
             PropertyDataValue::RichText(value) => Self::RichText(value),
             PropertyDataValue::Boolean(value) => Self::Boolean(value),
+            PropertyDataValue::Member(id) => Self::Member(id),
             PropertyDataValue::Decimal(value) => Self::Decimal(value),
             PropertyDataValue::Quantity(value) => Self::Quantity(value),
             PropertyDataValue::Formula(_)
@@ -177,6 +179,9 @@ impl PropertyValueCommand {
             }
             (PropertyType::RichText, Self::RichText(value)) => {
                 PropertyDataValue::RichText(value)
+            }
+            (PropertyType::Member, Self::Member(id)) => {
+                PropertyDataValue::Member(id)
             }
             (PropertyType::Boolean, Self::Boolean(value)) => {
                 PropertyDataValue::Boolean(value)

@@ -51,6 +51,8 @@ export function libraryPropertyValueToGraphqlInput(
     // An empty value is a clear command on the API, so these arms test for
     // presence rather than truthiness -- dropping "" would leave the old
     // value on the server and the edit would silently do nothing.
+    case 'Member':
+      return value.member != null ? { member: value.member } : null
     case 'Select':
       return value.optionId != null ? { select: value.optionId } : null
     case 'MultiSelect':
@@ -124,6 +126,8 @@ export function libraryPropertyValueToRestValue(
       return { richText: value.richText ?? '' }
     case 'Integer':
       return value.number ?? ''
+    case 'Member':
+      return { member: value.member ?? '' }
     case 'Select':
       return value.optionId ?? ''
     case 'MultiSelect':
@@ -187,6 +191,8 @@ export function parseEditablePropertyValue(
       return trimmed === 'true' || trimmed === 'false'
         ? { boolean: trimmed === 'true' }
         : null
+    case 'Member':
+      return property.meta?.options?.some(({ id }) => id === trimmed) ? { member: trimmed } : null
     case 'Select': {
       if (!trimmed) return null
       const byId = property.meta?.options?.find((option) => option.id === trimmed)
@@ -256,6 +262,8 @@ export function clearedPropertyValue(
       return { markdown: '' }
     case 'RichText':
       return { richText: '' }
+    case 'Member':
+      return { member: '' }
     case 'Select':
       return { optionId: '' }
     case 'MultiSelect':
@@ -275,7 +283,7 @@ export function clearedPropertyValue(
 }
 
 export function isInlineEditableProperty(property: LibraryProperty): boolean {
-  return ['Decimal', 'Quantity', 'String', 'Integer', 'Html', 'Markdown', 'Select', 'Date', 'MultiSelect'].includes(
+  return ['Decimal', 'Quantity', 'String', 'Integer', 'Html', 'Markdown', 'Select', 'Date', 'MultiSelect', 'Member'].includes(
     property.typ
   )
 }

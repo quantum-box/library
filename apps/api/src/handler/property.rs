@@ -112,6 +112,7 @@ fn property_type_from_request(
         "image" => Ok(PropertyType::Image),
         "rich_text" => Ok(PropertyType::RichText),
         "boolean" => Ok(PropertyType::Boolean),
+        "member" => Ok(PropertyType::Member),
         _ => Err(errors::Error::invalid("Invalid property type")),
     }
     .map(AddPropertyType::Defined)

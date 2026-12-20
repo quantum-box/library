@@ -129,6 +129,13 @@ impl AddDataInputPort for AddData {
         // TODO: add English comment
         let property_data =
             self.convert_property_data_value_input_data_to_property_data_input_dto(&input, &properties)?;
+        super::record_context::authorize_members(
+            self.auth_ctx.as_ref(),
+            input.executor,
+            &org,
+            &property_data,
+        )
+        .await?;
         super::record_context::authorize_links(
             self.get_repo_by_username.as_ref(),
             self.auth_ctx.as_ref(),

@@ -1482,6 +1482,12 @@ components:
         - boolean
         type: object
       - properties:
+          member:
+            type: string
+        required:
+        - member
+        type: object
+      - properties:
           decimal:
             type: string
         required:

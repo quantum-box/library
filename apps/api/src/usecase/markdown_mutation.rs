@@ -297,6 +297,15 @@ fn input_value(
         PropertyType::Formula(_) | PropertyType::Rollup(_) => {
             return Err("computed properties are read-only".into())
         }
+        PropertyType::Member => match value {
+            YamlValue::String(id) => {
+                PropertyDataValueInputData::Member(id.clone())
+            }
+            YamlValue::Null => {
+                PropertyDataValueInputData::Member(String::new())
+            }
+            _ => return Err("member must be a user ID".into()),
+        },
         PropertyType::Id(_) => PropertyDataValueInputData::String(text()),
         PropertyType::Integer => {
             PropertyDataValueInputData::Integer(text())
@@ -525,6 +534,23 @@ mod tests {
             .iter()
             .find(|entry| entry.property_id == property.id().to_string())
             .map(|entry| &entry.value)
+    }
+
+    #[test]
+    fn member_frontmatter_rejects_an_object_instead_of_clearing_the_field()
+    {
+        let mut fixture = Fixture::new();
+        let owner = fixture.property("owner", PropertyType::Member);
+        assert!(matches!(
+            input_value(&owner, &YamlValue::String("us_alice".into())),
+            Ok(PropertyDataValueInputData::Member(id)) if id == "us_alice"
+        ));
+        assert!(matches!(
+            input_value(&owner, &YamlValue::Null),
+            Ok(PropertyDataValueInputData::Member(id)) if id.is_empty()
+        ));
+        let object = serde_yaml::from_str("name: Alice").unwrap();
+        assert!(input_value(&owner, &object).is_err());
     }
 
     #[test]

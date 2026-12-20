@@ -23,6 +23,16 @@ export const checkboxClassName =
 
 export function OptionBadge({ property, option }: { property: LibraryProperty; option: LibrarySelectOption }) {
   const label = option.name || option.key || option.id
+  if (property.typ === 'Member') {
+    return (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-sm" title={label}>
+        <span aria-hidden className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium">
+          {Array.from(label)[0]?.toLocaleUpperCase()}
+        </span>
+        <span className="truncate">{label}</span>
+      </span>
+    )
+  }
   const color = optionTone(property, option)
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-foreground"
@@ -119,6 +129,10 @@ function renderByTyp(
   }
   if (!value || isEmptyPropertyValue(value)) {
     return <span className="text-xs text-subtle-foreground">—</span>
+  }
+
+  if (typ === 'Member' && value.member) {
+    return <OptionBadge property={property} option={{ id: value.member, name: propertyValueText(property, value) }} />
   }
 
   if (typ === 'Select' || typ === 'MultiSelect') {

@@ -258,6 +258,8 @@ pub enum PropertyType {
     Image,
     RichText,
     Boolean,
+    /// A single user in the repository organization.
+    Member,
     Decimal,
     Quantity,
     Formula,
@@ -336,7 +338,8 @@ impl From<database_manager::domain::Property> for Property {
                 }
                 database_manager::domain::PropertyType::Image => None,
                 database_manager::domain::PropertyType::RichText => None,
-                database_manager::domain::PropertyType::Boolean => None,
+                database_manager::domain::PropertyType::Boolean
+                | database_manager::domain::PropertyType::Member => None,
                 database_manager::domain::PropertyType::Decimal(_) => {
                     Some(PropertyTypeMeta::Json(JsonType {
                         json: value
@@ -436,6 +439,7 @@ impl From<database_manager::domain::PropertyType> for PropertyType {
             database_manager::domain::PropertyType::Rollup(_) => {
                 Self::Rollup
             }
+            database_manager::domain::PropertyType::Member => Self::Member,
             database_manager::domain::PropertyType::Boolean => {
                 Self::Boolean
             }
@@ -537,6 +541,7 @@ pub enum PropertyDataValue {
     Image(ImageValue),
     RichText(RichTextValue),
     Boolean(BooleanValue),
+    Member(MemberValue),
     Decimal(DecimalValue),
     Quantity(QuantityValue),
     Formula(FormulaValue),
@@ -716,6 +721,12 @@ pub struct RollupValue {
 }
 
 #[derive(SimpleObject, Debug, Clone)]
+pub struct MemberValue {
+    /// Resolve names through the organization directory with viewer permissions.
+    pub member: String,
+}
+
+#[derive(SimpleObject, Debug, Clone)]
 pub struct BooleanValue {
     pub boolean: bool,
 }
@@ -840,6 +851,11 @@ impl From<database_manager::domain::PropertyDataValue>
                 PropertyDataValue::Rollup(RollupValue {
                     rollup: serde_json::to_string(&value)
                         .expect("numeric value"),
+                })
+            }
+            database_manager::domain::PropertyDataValue::Member(id) => {
+                PropertyDataValue::Member(MemberValue {
+                    member: id.to_string(),
                 })
             }
             database_manager::domain::PropertyDataValue::Boolean(flag) => {
