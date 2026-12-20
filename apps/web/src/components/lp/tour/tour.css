@@ -62,6 +62,7 @@
 }
 .lp .lp-explore {
   scroll-margin-top: var(--nav);
+  border-bottom: 1px solid var(--line);
 }
 .lp-explore {
   display: grid;

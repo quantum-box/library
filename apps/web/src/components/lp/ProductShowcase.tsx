@@ -83,7 +83,7 @@ const screens = {
 			action: 'を比べる',
 			next: '別案を試す',
 			description:
-				'左の履歴から案を選び、「別案を試す」で便数を変えます。元の計画を残したまま、定員と費用がどう変わるかを比べられます。',
+				'招待したいのは60人。定期船は2便で48人まで。「別案を試す」で船を増やし、8万円の予算で全員が渡れるか確かめられます。',
 			alt: 'シナリオの比較画面。船を2便から3便に増やす案が定員60人と予算8万円の両方の条件を満たしている',
 		},
 		en: {
@@ -91,7 +91,7 @@ const screens = {
 			action: 'Compare plans',
 			next: 'Try another plan',
 			description:
-				'Pick a plan in History and select “Try another plan” to change the number of sailings. Compare capacity and cost without changing the original.',
+				'Two sailings carry 48 of our 60 guests. Select “Try another plan” to add a sailing and check if everyone can get there within ¥80,000.',
 			alt: 'A scenario diff showing that three sailings instead of two meet both the 60-guest target and the ¥80,000 budget',
 		},
 	},
@@ -135,22 +135,31 @@ export function ProductShowcase({ lang }: { lang: LpLanguage }) {
 		>
 			<div className='lp-wrap'>
 				<div className='lp-product-intro'>
-					<p className='lp-kicker'>{ja ? 'Libraryとは' : 'Inside Library'}</p>
+					<p className='lp-kicker'>
+						{ja ? '実際の製品画面' : 'Inside Library'}
+					</p>
 					<h2 id='product-heading'>
 						{ja ? (
 							<>
-								表の一行が、
+								目的に応じて、
 								<br />
-								ひとつのページ。
+								見方を変える。
 							</>
 						) : (
-							'Every row is a page.'
+							'One project, different views.'
 						)}
 					</h2>
 					<p>
-						{ja
-							? '企画書に担当者や日程を付けると、表の列に並びます。チームの誰かが表で日程を変えると、企画書にも反映されます。'
-							: 'Add an owner and a date to a project plan. They appear as columns in the table. When a teammate changes the date there, the plan updates too.'}
+						{ja ? (
+							<>
+								<span>企画書や議事録はページに書き、</span>
+								<span>進捗は表やボードで管理します。</span>
+								<span>シナリオでは、元の計画を残して</span>
+								<span>複数の案を同じ条件で比べられます。</span>
+							</>
+						) : (
+							'Write briefs and meeting notes on pages. Track progress in a table or on a board. Use scenarios to try a new plan without changing the original.'
+						)}
 					</p>
 				</div>
 				<fieldset

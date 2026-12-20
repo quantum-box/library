@@ -9,7 +9,7 @@ export function siteLinks(lang: LpLanguage) {
 	return [
 		{
 			label: ja ? 'Libraryとは' : 'Product',
-			href: `${pagePath(lang)}#product`,
+			href: `${pagePath(lang)}#try`,
 		},
 		{
 			label: ja ? '世界モデル' : 'World model',

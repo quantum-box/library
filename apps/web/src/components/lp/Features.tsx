@@ -15,7 +15,7 @@ const copy = {
 	ja: {
 		title: 'ひとつの街の、過去と未来。',
 		intro:
-			'Libraryでは、関連する記録をひとつの版にまとめて保存できます。架空の街の地図と緑地台帳を、一緒にさかのぼってみましょう。',
+			'記録同士のつながりと、いつ何が変わったかを一緒に残す。これがLibraryの世界モデルです。街の地図と緑地台帳で試してみましょう。',
 		connections: [
 			'知識をつなぐ',
 			'街の面積は地図から、緑地の面積は台帳から。2つの記録をつなぐと、街に占める緑地の割合がわかります。',
@@ -42,7 +42,7 @@ const copy = {
 	en: {
 		title: 'One town, many possible futures.',
 		intro:
-			'Library can save linked records together as one revision. Revisit a fictional town’s map and parks register as they were in each year.',
+			'Library’s world model keeps track of how records connect and how they change over time. Try it with a town map and its parks register.',
 		connections: [
 			'Connect the records',
 			'Link the map to the parks register to see how much of the town is green and where the figures came from.',

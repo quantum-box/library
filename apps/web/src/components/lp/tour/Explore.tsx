@@ -23,8 +23,8 @@ export function Explore({ lang }: { lang: LpLanguage }) {
 				</h2>
 				<p>
 					{ja
-						? '舞台は天文台のある架空の島。船の時刻表から、観測会の計画を立ててみましょう。'
-						: 'Start with the ferry schedule. Plan a night at a fictional island observatory.'}
+						? '企画書の目標は60人。船の時刻表と天文台の予定をつないで、予算内で全員を招けるか試してみましょう。'
+						: 'The plan calls for 60 guests. Check the ferry and observatory schedules to see if everyone can go within budget.'}
 				</p>
 			</div>
 			<div className='lp-explore-art' aria-hidden='true'>

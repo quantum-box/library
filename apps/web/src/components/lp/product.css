@@ -30,6 +30,9 @@
   color: var(--muted);
   text-wrap: balance;
 }
+.lp-product-intro p span {
+  display: inline-block;
+}
 .lp-product-views {
   grid-area: views;
   min-width: 0;

@@ -308,7 +308,6 @@
   display: grid;
   grid-template-columns: 46% 54%;
   align-items: center;
-  min-height: 100svh;
   padding: var(--nav) 0 24px;
 }
 .lp-intro {
@@ -327,12 +326,17 @@
   line-height: 1.07;
 }
 .lp-intro .lp-lead {
-  max-width: 25em;
-  text-wrap: balance;
+  max-width: 24em;
+}
+.lp-intro .lp-lead span {
+  display: block;
 }
 .lp-intro .lp-kicker {
   font-size: 18px;
   letter-spacing: -0.02em;
+}
+.lp-hero .lp-open:hover svg {
+  transform: rotate(-10deg);
 }
 .lp-orbit {
   position: relative;
@@ -917,6 +921,7 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
+    min-height: 100svh;
     padding: calc(var(--nav) + 64px) 0 0;
   }
   .lp-intro {
@@ -1226,6 +1231,9 @@
   }
 }
 @media (max-width: 380px) {
+  .lp-intro .lp-lead span {
+    display: inline;
+  }
   .lp .lp-btn:not(.lp-header .lp-btn) {
     font-size: 14px;
     padding-inline: 12px;
