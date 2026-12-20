@@ -76,6 +76,18 @@ jobs:
         with:
           toolchain: nightly-2026-06-04
       - uses: Swatinem/rust-cache@v2
+      # A workspace build unifies features with library-api and can hide
+      # accidental transport dependencies of the embedded SDK.
+      - name: Check the standalone database manager SDK
+        env:
+          PROTOC: /no-protoc-for-embedded-sdk
+        run: |
+          cargo check --locked -p database-manager-sdk --all-targets
+          cargo tree --locked -p database-manager-sdk -e normal,build --prefix none > "$RUNNER_TEMP/database-manager-sdk.tree"
+          if grep -E '^(tonic|tonic-build|prost-build|async-graphql|telemetry|aws-sdk-sesv2|rust-s3) ' "$RUNNER_TEMP/database-manager-sdk.tree"; then
+            echo 'Unexpected server dependency in the embedded SDK'
+            exit 1
+          fi
       - name: Install protoc
         run: scripts/ci/apt-install.sh protobuf-compiler
       - run: cargo check --workspace
@@ -129,6 +141,20 @@ jobs:
       - name: Install protoc
         run: scripts/ci/apt-install.sh protobuf-compiler default-mysql-client
       - run: cargo nextest run --workspace
+      - name: Test SDK migrations and runtime permissions on an isolated schema
+        run: |
+          migrator=$(openssl rand -hex 24)
+          runtime=$(openssl rand -hex 24)
+          mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u root <<SQL
+          CREATE DATABASE database_manager_sdk_test;
+          CREATE USER 'sdk_migrator'@'%' IDENTIFIED BY '$migrator';
+          CREATE USER 'sdk_runtime'@'%' IDENTIFIED BY '$runtime';
+          GRANT ALL ON database_manager_sdk_test.* TO 'sdk_migrator'@'%';
+          GRANT SELECT, INSERT, UPDATE, DELETE ON database_manager_sdk_test.* TO 'sdk_runtime'@'%';
+          SQL
+          DEV_DATABASE_URL="mysql://sdk_migrator:$migrator@127.0.0.1:3306/database_manager_sdk_test" \
+          DATABASE_URL="mysql://sdk_runtime:$runtime@127.0.0.1:3306/database_manager_sdk_test" \
+            cargo test --locked -p database-manager-sdk --test embedded -- --include-ignored
       - name: Run Library GA database regressions
         env:
           DEV_DATABASE_URL: mysql://root:@127.0.0.1:3306

@@ -1,0 +1,425 @@
+//! Exercise the public SDK exactly as an embedding application would.
+use anyhow::{ensure, Result};
+use database_manager_sdk::{
+    migrate, Data, DataId, DatabaseManager, Error, Executor,
+    ExecutorAction, MySqlPool, OffsetPage, Property,
+    PropertyDataValue as Value, PropertyType, PropertyUpdate,
+    PropertyValueCommand as Command, RecordMutationDecision as Decision,
+    RecordOperationId, RecordPropertyPatch as Patch, RecordReference,
+    RecordRejectionCode, RecordVersion, Session, TenantId, TypeRelation,
+    UpsertOutcome, UserId,
+};
+use serde_json::json;
+use sqlx::mysql::MySqlPoolOptions;
+
+#[derive(Debug, Default)]
+struct Actor {
+    tenant: TenantId,
+    user: UserId,
+}
+
+impl ExecutorAction for Actor {
+    fn get_id(&self) -> &str {
+        self.user.as_str()
+    }
+    fn has_tenant_id(&self, id: &TenantId) -> bool {
+        id == &self.tenant
+    }
+    fn is_user(&self) -> bool {
+        true
+    }
+    fn is_system_user(&self) -> bool {
+        false
+    }
+    fn is_service_account(&self) -> bool {
+        false
+    }
+    fn is_none(&self) -> bool {
+        false
+    }
+}
+
+fn cell<'a>(record: &'a Data, property: &Property) -> Option<&'a Value> {
+    record
+        .property_data()
+        .iter()
+        .find(|p| p.property_id() == property.id())
+        .and_then(|p| p.value())
+}
+
+#[tokio::test]
+async fn invalid_requests_do_not_open_connections() -> Result<()> {
+    let pool = MySqlPoolOptions::new()
+        .connect_lazy("mysql://127.0.0.1:1/database_manager_sdk_test")?;
+    let manager = DatabaseManager::from_pool(pool.clone())?;
+    let actor = Actor::default();
+    assert!(matches!(
+        manager.session(&actor.tenant, &Executor::None),
+        Err(Error::Unauthorized { .. })
+    ));
+    assert!(
+        matches!(manager.session(&TenantId::default(), &actor), Err(e) if e.is_forbidden())
+    );
+    let session = manager.session(&actor.tenant, &actor)?;
+    for name in [" ", &"x".repeat(192)] {
+        assert!(matches!(
+            session.create_database(name).await,
+            Err(Error::BadRequest { .. })
+        ));
+    }
+    assert_eq!(pool.size(), 0);
+    Ok(())
+}
+
+async fn fixture_pool(key: &str) -> Result<MySqlPool> {
+    let pool = MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect(&std::env::var(key)?)
+        .await?;
+    let schema: String =
+        sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)")
+            .fetch_one(&pool)
+            .await?;
+    ensure!(
+        schema == "database_manager_sdk_test",
+        "dedicated SDK test database required"
+    );
+    Ok(pool)
+}
+
+async fn migrated_runtime_pool() -> Result<MySqlPool> {
+    let owner = fixture_pool("DEV_DATABASE_URL").await?;
+    migrate(&owner).await?;
+    migrate(&owner).await?;
+    owner.close().await;
+
+    let pool = fixture_pool("DATABASE_URL").await?;
+    let denial =
+        sqlx::query("CREATE TABLE sdk_ddl_should_be_denied (id INT)")
+            .execute(&pool)
+            .await
+            .unwrap_err();
+    let message = denial
+        .as_database_error()
+        .unwrap()
+        .message()
+        .to_ascii_lowercase();
+    assert!(message.contains("denied") || message.contains("privilege"));
+    Ok(pool)
+}
+
+async fn verify_patch_replay(
+    editor: &Session<'_>,
+    reader: &Session<'_>,
+    record: &RecordReference,
+    version: RecordVersion,
+    qty: &Property,
+) -> Result<()> {
+    let operation = RecordOperationId::default();
+    let change =
+        |value| vec![Patch::new(qty.id(), Command::Integer(value))];
+    let first = editor
+        .patch_record(record, &operation, version, None, change(6))
+        .await?;
+    let Decision::Accepted { record_version, .. } = &first else {
+        anyhow::bail!("expected an accepted edit, got {first:?}");
+    };
+    assert_eq!(record_version.get(), version.get() + 1);
+    assert_eq!(
+        reader
+            .patch_record(record, &operation, version, None, change(6))
+            .await?,
+        first
+    );
+    assert!(matches!(
+        editor
+            .patch_record(record, &operation, version, None, change(7))
+            .await?,
+        Decision::Rejected {
+            code: RecordRejectionCode::IdempotencyKeyReuse,
+            ..
+        }
+    ));
+    assert!(matches!(
+        editor
+            .patch_record(
+                record,
+                &RecordOperationId::default(),
+                version,
+                None,
+                change(7)
+            )
+            .await?,
+        Decision::Conflict { .. }
+    ));
+    let saved = reader
+        .get_record(record.database_id(), record.data_id())
+        .await?;
+    assert_eq!(saved.record_version(), record_version);
+    assert_eq!(cell(&saved, qty), Some(&Value::Integer(6)));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires separate migration and DML accounts on database_manager_sdk_test"]
+async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
+    let pool = migrated_runtime_pool().await?;
+    let manager = DatabaseManager::from_pool(pool.clone())?;
+    let actor = Actor::default();
+    let tenant = &actor.tenant;
+    let session = manager.session(tenant, &actor)?;
+    let assets = session.create_database("備品").await?;
+    let inspections = session.create_database("点検").await?;
+    assert_eq!(session.list_databases().await?.len(), 2);
+    let link_type =
+        PropertyType::Relation(TypeRelation::new(assets.id().clone()));
+    let link = session
+        .add_property(
+            inspections.id(),
+            "asset",
+            Some("対象"),
+            link_type.clone(),
+        )
+        .await?;
+    let date_type = PropertyType::Date(Default::default());
+    let day = session
+        .add_property(
+            inspections.id(),
+            "date",
+            Some("実施日"),
+            date_type.clone(),
+        )
+        .await?;
+    let qty = session
+        .add_property(inspections.id(), "qty", None, PropertyType::Integer)
+        .await?;
+    let member = session
+        .add_property(
+            inspections.id(),
+            "inspector",
+            None,
+            PropertyType::Member,
+        )
+        .await?;
+    let tag = json!({"reference": "external", "v": 1});
+    session
+        .update_property(
+            inspections.id(),
+            qty.id(),
+            PropertyUpdate {
+                metadata: Some(Some(tag.clone())),
+                ..Default::default()
+            },
+        )
+        .await?;
+    session
+        .update_property(
+            inspections.id(),
+            qty.id(),
+            PropertyUpdate {
+                display_name: Some("個数"),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let parent = session.create_record(assets.id(), "A", vec![]).await?;
+    let record = session
+        .create_record(
+            inspections.id(),
+            "点検 A",
+            vec![
+                Patch::new(day.id(), Command::Date("2027-01-15".into())),
+                Patch::new(qty.id(), Command::Integer(5)),
+                Patch::new(
+                    member.id(),
+                    Command::Member(actor.user.clone()),
+                ),
+                Patch::new(
+                    link.id(),
+                    Command::Relation(vec![parent.id().clone()]),
+                ),
+            ],
+        )
+        .await?;
+    let values: i64 = sqlx::query_scalar(
+        "SELECT CAST(COUNT(*) AS SIGNED) FROM property_values \
+         WHERE tenant_id=? AND database_id=? AND data_id=?",
+    )
+    .bind(tenant.as_str())
+    .bind(inspections.id().as_str())
+    .bind(record.id().as_str())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(values, 4);
+
+    let reopened =
+        DatabaseManager::from_pool(fixture_pool("DATABASE_URL").await?)?;
+    let reader = reopened.session(tenant, &actor)?;
+    let (_, fields) = reader.definition(inspections.id()).await?;
+    assert_eq!(fields.len(), 4);
+    for (field, ty) in [
+        (&day, date_type),
+        (&link, link_type),
+        (&qty, PropertyType::Integer),
+        (&member, PropertyType::Member),
+    ] {
+        let saved =
+            fields.iter().find(|item| item.id() == field.id()).unwrap();
+        assert_eq!(saved.property_type(), &ty);
+    }
+    let saved = fields.iter().find(|item| item.id() == qty.id()).unwrap();
+    assert_eq!(saved.display_name().to_string(), "個数");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(
+            saved.meta_json().as_deref().unwrap()
+        )?,
+        tag
+    );
+    let saved = reader.get_record(inspections.id(), record.id()).await?;
+    assert_eq!(cell(&saved, &qty), Some(&Value::Integer(5)));
+    assert_eq!(cell(&saved, &day), Some(&Value::Date("2027-01-15".into())));
+    assert_eq!(
+        cell(&saved, &member),
+        Some(&Value::Member(actor.user.clone()))
+    );
+    assert_eq!(
+        cell(&saved, &link),
+        Some(&Value::Relation(
+            assets.id().clone(),
+            vec![parent.id().clone()]
+        ))
+    );
+    let target = RecordReference::new(assets.id(), parent.id());
+    let refs = reader
+        .backlinks(inspections.id(), &target, None, 10)
+        .await?;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].source.id, *record.id());
+    for query in ["", "点検 A"] {
+        let (rows, page) = reader
+            .search_records(
+                inspections.id(),
+                query,
+                OffsetPage::new(1, 10)?,
+            )
+            .await?;
+        assert_eq!(page.total_items, 1);
+        assert_eq!(rows[0].id(), record.id());
+    }
+    let (rows, page) = reader
+        .search_records(inspections.id(), "点検", OffsetPage::new(1, 10)?)
+        .await?;
+    assert_eq!(page.total_items, 0);
+    assert!(rows.is_empty());
+
+    let other = Actor::default();
+    let foreign = manager.session(&other.tenant, &other)?;
+    assert!(foreign.list_databases().await?.is_empty());
+    assert!(foreign.definition(inspections.id()).await.is_err());
+    assert!(foreign
+        .get_record(inspections.id(), record.id())
+        .await
+        .is_err());
+    assert!(foreign
+        .delete_record(inspections.id(), record.id())
+        .await
+        .is_err());
+    assert!(session.get_record(assets.id(), record.id()).await.is_err());
+    let other_db = foreign.create_database("他社").await?;
+    let other_row = foreign
+        .create_record(other_db.id(), "別の備品", vec![])
+        .await?;
+    assert!(session
+        .create_record(
+            inspections.id(),
+            "不正な参照",
+            vec![Patch::new(
+                link.id(),
+                Command::Relation(vec![other_row.id().clone()])
+            ),]
+        )
+        .await
+        .is_err());
+
+    let v1 = *record.record_version();
+    let revised = session
+        .update_record(
+            inspections.id(),
+            record.id(),
+            v1,
+            "更新",
+            vec![Patch::new(day.id(), Command::Clear)],
+        )
+        .await?;
+    assert_eq!(revised.record_version().get(), 2);
+    let stale = reader
+        .update_record(
+            inspections.id(),
+            record.id(),
+            v1,
+            "競合",
+            vec![Patch::new(qty.id(), Command::Integer(99))],
+        )
+        .await;
+    assert!(matches!(stale, Err(Error::Conflict { .. })));
+    let saved = reader.get_record(inspections.id(), record.id()).await?;
+    assert_eq!(cell(&saved, &day), None);
+    assert_eq!(cell(&saved, &qty), Some(&Value::Integer(5)));
+    let reference = RecordReference::new(inspections.id(), record.id());
+    let versions = reader
+        .versions(&reference, *saved.record_version(), 10)
+        .await?;
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].version, RecordVersion::INITIAL);
+    let archived = reader.archived_record(&reference, v1).await?;
+    assert!(archived.properties[day.id()].value.is_some());
+    assert!(foreign.archived_record(&reference, v1).await.is_err());
+    verify_patch_replay(
+        &session,
+        &reader,
+        &reference,
+        *saved.record_version(),
+        &qty,
+    )
+    .await?;
+
+    let key = DataId::default();
+    for expected in [UpsertOutcome::Created, UpsertOutcome::Updated] {
+        let (upserted, outcome) = session
+            .upsert_record(assets.id(), &key, "B", vec![])
+            .await?;
+        assert_eq!(outcome, expected);
+        assert_eq!(upserted.id(), &key);
+    }
+    session
+        .update_property(
+            inspections.id(),
+            qty.id(),
+            PropertyUpdate {
+                metadata: Some(None),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert!(reader
+        .definition(inspections.id())
+        .await?
+        .1
+        .iter()
+        .find(|p| p.id() == qty.id())
+        .unwrap()
+        .meta_json()
+        .is_none());
+    session.delete_property(inspections.id(), qty.id()).await?;
+    session.delete_record(inspections.id(), record.id()).await?;
+    assert!(reader
+        .get_record(inspections.id(), record.id())
+        .await
+        .is_err());
+    session.delete_database(inspections.id()).await?;
+    session.delete_database(assets.id()).await?;
+    assert!(session.list_databases().await?.is_empty());
+    foreign.delete_database(other_db.id()).await?;
+    Ok(())
+}

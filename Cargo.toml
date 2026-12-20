@@ -5,6 +5,7 @@ members = [
     "packages/blocknote",
     "packages/database-manager",
     "packages/database-manager/domain",
+    "packages/database-manager/sdk",
     "packages/errors",
     "packages/migration_preflight",
     "packages/preview_migrate",

@@ -5,8 +5,9 @@ edition = "2018"
 license.workspace = true
 
 [features]
-default = ["axum", "sqlx"]
-graphql = []
+default = ["axum", "sqlx", "email"]
+email = ["dep:aws-config", "dep:aws-sdk-sesv2"]
+graphql = ["dep:async-graphql"]
 grpc = ["tonic", "prost", "tonic-reflection", "tonic-health"]
 axum = ["dep:axum", "dep:utoipa"]
 sqlx = ["dep:sqlx"]
@@ -22,7 +23,7 @@ smol_str = { workspace = true }
 sqlx = { workspace = true, optional = true }
 rust-i18n = { workspace = true }
 async-trait = { workspace = true }
-async-graphql = { workspace = true }
+async-graphql = { workspace = true, optional = true }
 strum = { workspace = true }
 tracing = { workspace = true }
 mockall = { workspace = true }
@@ -37,10 +38,10 @@ tonic-reflection = { version = "0.6", optional = true }
 tonic-health = { version = "0.7", optional = true }
 prost = { workspace = true, optional = true }
 
-aws-config = { version = "1", default-features = false, features = [
+aws-config = { version = "1", optional = true, default-features = false, features = [
     "rustls",
 ] }
-aws-sdk-sesv2 = "1"
+aws-sdk-sesv2 = { version = "1", optional = true }
 
 # feature: axum
 axum = { workspace = true, optional = true }

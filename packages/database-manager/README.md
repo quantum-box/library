@@ -5,6 +5,10 @@
 
 テナントごとに、利用者が定義した項目とレコードを管理する。
 
+Rustアプリケーションに組み込む場合は [database-manager-sdk](sdk/README.md) を使う。
+ホストが持つSQLxの接続プールを受け取り、台帳、型付きの項目、関連、レコードとその履歴を扱う。
+Library APIの起動やProtocol Buffersのコード生成は不要。
+
 ## usecase
 
 ```plantuml
