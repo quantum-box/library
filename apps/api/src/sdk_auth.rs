@@ -1665,7 +1665,15 @@ impl SdkAuthApp {
         )
         .await
         {
-            Ok(resp) => Ok(user_from_sdk_user_response(&resp)?.tenants),
+            Ok(resp) => {
+                let user = user_from_sdk_user_response(&resp)?;
+                if user.id().as_str() != user_id {
+                    return Err(
+                        SdkRequestError::decode().into_public_error()
+                    );
+                }
+                Ok(user.tenants)
+            }
             Err(tachyon_sdk::apis::Error::ResponseError(resp))
                 if resp.status == reqwest::StatusCode::NOT_FOUND =>
             {
@@ -2321,6 +2329,50 @@ fn validate_policy_decisions(
         *count -= 1;
     }
     Ok(())
+}
+
+#[async_trait::async_trait]
+impl crate::usecase::record_context::RecordAuth for SdkAuthApp {
+    async fn contains_members(
+        &self,
+        input: &auth::FindUsersByTenantInput<'_>,
+        requested: &std::collections::BTreeSet<&UserId>,
+    ) -> errors::Result<bool> {
+        if input.multi_tenancy.operator_id().as_ref()
+            != Some(input.tenant_id)
+        {
+            return Err(errors::Error::forbidden(
+                "Member lookup scope mismatch",
+            ));
+        }
+        if self.delegated_policy_subject(input.executor).is_none() {
+            return crate::usecase::record_context::directory_contains(
+                self, input, requested,
+            )
+            .await;
+        }
+
+        // The OAuth credential names Library and must stay here. Ask for the
+        // same permission as the directory endpoint, as the verified caller,
+        // before checking only the requested IDs. No profile or membership
+        // list crosses this boundary. A denial never falls back to service access.
+        self.check_policy(&auth::CheckPolicyInput {
+            executor: input.executor,
+            multi_tenancy: input.multi_tenancy,
+            action: "auth:FindAllUsers",
+        })
+        .await?;
+        for id in requested {
+            if !self
+                .memberships_as_service(id.as_str())
+                .await?
+                .contains(input.tenant_id)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 #[async_trait::async_trait]
@@ -5518,6 +5570,144 @@ mod caller_token_scope_tests {
             .await
             .unwrap();
         })
+    }
+
+    #[tokio::test]
+    async fn member_checks_keep_the_callers_scope_and_directory_permissions(
+    ) {
+        use crate::usecase::record_context::RecordAuth;
+        use axum::http::{HeaderMap, Uri};
+        use serde_json::json;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let other = "tn_01j702qf86pc2j35s0kv0gv3gz";
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let allowed = Arc::new(AtomicBool::new(true));
+        let policy = allowed.clone();
+        let app = axum::Router::new().fallback(axum::routing::any(
+            move |uri: Uri, headers: HeaderMap, body: axum::body::Bytes| {
+                let captured = captured.clone();
+                let allow = policy.load(Ordering::SeqCst);
+                async move {
+                    let path = uri.path();
+                    let payload =
+                        serde_json::from_slice::<serde_json::Value>(&body)
+                            .unwrap_or_default();
+                    captured.lock().unwrap().push((
+                        path.to_owned(),
+                        headers["authorization"]
+                            .to_str()
+                            .unwrap()
+                            .to_owned(),
+                        headers["x-operator-id"]
+                            .to_str()
+                            .unwrap()
+                            .to_owned(),
+                        payload,
+                    ));
+                    let profile = |id: &str, tenant: &str| {
+                        json!({
+                            "id": id, "tenants": [tenant], "role": "general"
+                        })
+                    };
+                    let member = profile("us_alice", TEST_TENANT_ID);
+                    axum::Json(match path {
+                        CHECK_POLICIES_FOR_USER_PATH => json!({
+                            "results": [{
+                                "action": "auth:FindAllUsers",
+                                "allowed": allow,
+                            }],
+                        }),
+                        "/v1/auth/users" => json!({"users":[member]}),
+                        "/v1/auth/users/us_alice"
+                        | "/v1/auth/users/us_mismatch" => member,
+                        "/v1/auth/users/us_outside" => {
+                            profile("us_outside", other)
+                        }
+                        _ => panic!("unexpected member request: {path}"),
+                    })
+                }
+            },
+        ));
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let tenant: TenantId = TEST_TENANT_ID.parse().unwrap();
+        let platform: TenantId = other.parse().unwrap();
+        let scope = auth::MultiTenancy::new(
+            Some(platform.clone()),
+            Some(tenant.clone()),
+        );
+        let input = auth::FindUsersByTenantInput {
+            executor: &UserExecutor,
+            multi_tenancy: &scope,
+            tenant_id: &tenant,
+        };
+        let sdk = SdkAuthApp::new(
+            format!("http://{addr}"),
+            &platform,
+            "process-level-token",
+        );
+        let alice: UserId = "us_alice".parse().unwrap();
+        let outside: UserId = "us_outside".parse().unwrap();
+        let mismatch: UserId = "us_mismatch".parse().unwrap();
+        let targets = std::collections::BTreeSet::from([&alice]);
+        let take = || std::mem::take(&mut *requests.lock().unwrap());
+
+        caller_token_scope(Some(library_resource_token()), async {
+            assert!(sdk.contains_members(&input, &targets).await.unwrap());
+            let calls = take();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].0, CHECK_POLICIES_FOR_USER_PATH);
+            assert_eq!(
+                calls[0].3,
+                json!({
+                    "tenantId": TEST_TENANT_ID,
+                    "userId": "us_01testcaller",
+                    "actions": ["auth:FindAllUsers"]
+                })
+            );
+            assert_eq!(calls[1].0, "/v1/auth/users/us_alice");
+            for (_, token, operator, _) in calls {
+                assert_eq!(token, "Bearer process-level-token");
+                assert_eq!(operator, other);
+            }
+            let mixed = [&alice, &outside].into();
+            assert!(!sdk.contains_members(&input, &mixed).await.unwrap());
+            let wrong_id = [&mismatch].into();
+            assert!(sdk.contains_members(&input, &wrong_id).await.is_err());
+            let _ = take();
+
+            allowed.store(false, Ordering::SeqCst);
+            assert!(sdk.contains_members(&input, &targets).await.is_err());
+            let calls = take();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, CHECK_POLICIES_FOR_USER_PATH);
+            let wrong_scope = auth::FindUsersByTenantInput {
+                tenant_id: &platform,
+                ..input.clone()
+            };
+            assert!(sdk
+                .contains_members(&wrong_scope, &targets)
+                .await
+                .is_err());
+            assert!(take().is_empty());
+        })
+        .await;
+
+        caller_token_scope(Some("caller-jwt".to_owned()), async {
+            assert!(sdk.contains_members(&input, &targets).await.unwrap());
+            let calls = take();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, "/v1/auth/users");
+            assert_eq!(calls[0].1, "Bearer caller-jwt");
+            assert_eq!(calls[0].2, TEST_TENANT_ID);
+        })
+        .await;
     }
 
     #[tokio::test]

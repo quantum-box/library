@@ -330,7 +330,7 @@ impl LibraryApp {
         let add_data: Arc<dyn usecase::AddDataInputPort> =
             usecase::AddDataWithGithubWriteback::new(
                 usecase::AddData::new(
-                    auth_app.clone(),
+                    sdk.clone(),
                     get_repo_by_username.clone(),
                     get_organization_by_username.clone(),
                     database_app.clone(),
@@ -405,14 +405,14 @@ impl LibraryApp {
             usecase::UpdateData::new_with_versioned_record_mutation(
                 get_organization_by_username.clone(),
                 get_repo_by_username.clone(),
-                auth_app.clone(),
+                sdk.clone(),
                 database_app.clone(),
             )
         } else {
             usecase::UpdateData::new(
                 get_organization_by_username.clone(),
                 get_repo_by_username.clone(),
-                auth_app.clone(),
+                sdk.clone(),
                 database_app.clone(),
             )
         };
@@ -426,7 +426,7 @@ impl LibraryApp {
                 usecase::UpsertData::new(
                     get_organization_by_username.clone(),
                     get_repo_by_username.clone(),
-                    auth_app.clone(),
+                    sdk.clone(),
                     database_app.clone(),
                 ),
                 github_writeback.clone(),
