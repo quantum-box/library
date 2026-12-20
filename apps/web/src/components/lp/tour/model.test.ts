@@ -7,11 +7,37 @@ import {
 	planSearch,
 	proposals,
 	readPlan,
+	readSchedule,
+	recordDates,
 	sailings,
+	scheduleSearch,
 	sessions,
+	stargazingDay,
 } from './model'
 
 describe('Hoshimi Island tour', () => {
+	it('shares the day and the cutoff, and looks up the approved seats again', () => {
+		for (const [index, asOf] of recordDates.entries()) {
+			const dates = { event: stargazingDay, asOf }
+			const restored = readSchedule(`${scheduleSearch(dates)}&seats=999`)
+			expect(restored).toEqual(dates)
+			if (!restored) throw new Error('Missing dates')
+			expect(ferryAt(restored.event, restored.asOf)?.seats).toBe(
+				index === 0 ? 18 : 24,
+			)
+		}
+	})
+
+	it.each([
+		'?asOf=2026-07-03',
+		'?event=2026-07-24',
+		'?event=2026-07-31&asOf=2026-07-03',
+		'?event=2026-07-24&asOf=2026-07-05',
+		'?event=2026-07-24&asOf=2026-07-03&asOf=2026-07-06',
+	])('ignores missing, unsupported or ambiguous dates %s', search => {
+		expect(readSchedule(search)).toBeNull()
+	})
+
 	it.each([
 		['2026-05-31', '2026-07-06', undefined],
 		['2026-06-01', '2026-05-31', undefined],

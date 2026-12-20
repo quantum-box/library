@@ -11,7 +11,7 @@ const copy = {
 		home: {
 			title: 'Planet Library | 人とAIのための世界モデル',
 			description:
-				'Planet Libraryは、チームの文書とデータベースをつなぐワークスペースです。企画書の担当者や日程を表やボードで管理し、変更の履歴をたどりながら、人とAIが同じ条件で計画を比較できます。',
+				'Planet Libraryでは、チームの文書とデータベースをつなぎ、ある時点で何がわかっていたかをたどれます。同じ時点から複数のシナリオに分岐し、元の記録を変えずに、人とAIが同じ条件で結果を比較できます。',
 		},
 		'use-cases': {
 			title: '企業での活用 | Planet Library',
@@ -28,7 +28,7 @@ const copy = {
 		home: {
 			title: 'Planet Library | A world model for people and AI',
 			description:
-				'Planet Library brings your team’s documents and databases into one workspace. Track owners and dates in tables and boards, revisit past decisions and compare plans with AI.',
+				'Planet Library connects your team’s documents and databases. Revisit what was known on a given day, branch into different scenarios and compare outcomes with AI without changing the original records.',
 		},
 		'use-cases': {
 			title: 'How companies use Planet Library',

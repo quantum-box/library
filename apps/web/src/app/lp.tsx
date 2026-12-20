@@ -14,9 +14,17 @@ import { Explore } from '@/components/lp/tour/Explore'
 import { History } from '@/components/lp/tour/History'
 import { Review } from '@/components/lp/tour/Review'
 import { Scenarios } from '@/components/lp/tour/Scenarios'
-import { type Plan, planSearch, readPlan } from '@/components/lp/tour/model'
+import {
+	type Plan,
+	type ScheduleDates,
+	planSearch,
+	readPlan,
+	readSchedule,
+	scheduleSearch,
+} from '@/components/lp/tour/model'
 import { useEffect, useState } from 'react'
 import '@/components/lp/landing.css'
+import '@/components/lp/timeline.css'
 import '@/components/lp/details.css'
 import '@/components/lp/product.css'
 import '@/components/lp/record-demo.css'
@@ -65,16 +73,28 @@ export default function LP({
 	// Both sides of the comparison and the language link use the same inputs.
 	// Read a shared plan after hydration so that page HTML stays independent of the query.
 	const [personal, setPersonal] = useState<Plan | null>(null)
+	const [schedule, setSchedule] = useState<ScheduleDates | null>(null)
 	useEffect(() => {
 		if (page === 'ai' || page === 'scenarios')
 			setPersonal(readPlan(window.location.search))
+		if (page === 'history') setSchedule(readSchedule(window.location.search))
 	}, [page])
-	const localeSuffix = personal ? `${planSearch(personal)}#experience` : ''
+	const localeSuffix = schedule
+		? `${scheduleSearch(schedule)}#experience`
+		: personal
+			? `${planSearch(personal)}#experience`
+			: ''
 	return (
 		<div className='lp' lang={lang}>
 			<Header lang={lang} page={page} localeSuffix={localeSuffix} />
 			<main id='top'>
-				<Content lang={lang} personal={personal} onPlanChange={setPersonal} />
+				<Content
+					lang={lang}
+					personal={personal}
+					onPlanChange={setPersonal}
+					schedule={schedule}
+					onScheduleChange={setSchedule}
+				/>
 			</main>
 			<Footer lang={lang} page={page} />
 		</div>

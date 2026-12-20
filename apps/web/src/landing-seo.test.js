@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { landingLocation, legacyDestination } from './components/lp/seo'
 import worker from '../public/_worker.js'
+import { landingLocation, legacyDestination } from './components/lp/seo'
 import { renderLanding, renderLlmsTxt, renderSitemap } from './landing-prerender'
 
 const publicOrigin = 'https://planet-library.txcloud.app'
@@ -50,8 +50,8 @@ const env = {
 
 describe('public landing SEO', () => {
   it.each([
-    ['ja', 'home', '/', '人とAIのための'],
-    ['en', 'home', '/en/', 'A world model'],
+    ['ja', 'home', '/', 'あの日の記録から、'],
+    ['en', 'home', '/en/', 'Revisit the past.'],
     ['ja', 'use-cases', '/use-cases/', '企業での活用'],
     ['en', 'use-cases', '/en/use-cases/', 'How teams use Library'],
     ['ja', 'pricing', '/pricing/', '料金とお見積もり'],
@@ -123,7 +123,27 @@ describe('public landing SEO', () => {
     expect(pricing).not.toContain('id="capabilities"')
   })
 
-  it.each(['ja', 'en'])('introduces the product before the illustrated model in %s', lang => {
+  it.each(['ja', 'en'])('shows the time axis and both branches before hydration in %s', lang => {
+    const ja = lang === 'ja'
+    const { body, head } = renderLanding(lang)
+    const hero = body.split('id="lp-headline"')[1].split('</section>')[0]
+    const timeline = body.split('id="timeline"')[1].split('</section>')[0]
+    expect(hero).toContain(ja ? 'いくつもの未来へ。' : 'Test different futures.')
+    expect(hero).toContain('aria-controls="timeline"')
+    expect(hero).toContain('href="#product"')
+    expect(body.indexOf('id="timeline"')).toBeLessThan(body.indexOf('id="try"'))
+    expect(body).toContain(`href="${ja ? '/' : '/en/'}#timeline"`)
+    expect(timeline.match(/aria-controls="time-plans"/g)).toHaveLength(2)
+    expect(timeline).toContain(ja ? '7月3日時点' : 'As of Jul 3')
+    expect(timeline).toContain(ja ? '7月6日時点' : 'As of Jul 6')
+    expect(timeline).toContain(ja ? '60人' : '60 guests')
+    expect(timeline).toContain(ja ? '48人' : '48 guests')
+    expect(timeline).toContain(`href="${ja ? '/' : '/en/'}history/?event=2026-07-24&amp;asOf=2026-07-06#experience"`)
+    expect(head).toContain(ja ? '複数のシナリオに分岐' : 'branch into different scenarios')
+    expect(legacyDestination(lang, '#timeline')).toBeNull()
+  })
+
+  it.each(['ja', 'en'])('shows the records behind the plans and the product in %s', lang => {
     const base = lang === 'ja' ? '/' : '/en/'
     const { body, head } = renderLanding(lang)
     const gallery = body.split('id="product"')[1].split('</section>')[0]
@@ -131,10 +151,9 @@ describe('public landing SEO', () => {
     expect(body.indexOf('id="try"')).toBeLessThan(body.indexOf('id="product"'))
     expect(body.indexOf('id="product"')).toBeLessThan(body.indexOf('id="tour"'))
     expect(body.indexOf('id="tour"')).toBeLessThan(body.indexOf('id="features"'))
-    expect(body).toContain('href="#try"')
     expect(body).toContain(`href="${base}#try"`)
     expect(legacyDestination(lang, '#try')).toBeNull()
-    expect(body).toContain(lang === 'ja' ? 'チームの文書とデータベース' : 'team’s documents and databases')
+    expect(head).toContain(lang === 'ja' ? 'チームの文書とデータベース' : 'team’s documents and databases')
     expect(demo).toContain(lang === 'ja' ? '表の一行が' : 'Every row is a page.')
     expect(demo).toContain(lang === 'ja' ? '夏の星空観測会' : 'Summer stargazing')
     expect(demo).toContain(lang === 'ja' ? '変更は保存されません' : 'changes won’t be saved')

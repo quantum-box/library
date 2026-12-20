@@ -12,6 +12,32 @@ export function ferryAt(eventDay: string, knownOn: string) {
 }
 
 export const currentFerry = ferryRevisions[1]
+export const stargazingDay = '2026-07-24'
+export const eventDates = ['2026-06-30', '2026-07-03', stargazingDay]
+export const recordDates = ['2026-07-03', '2026-07-06']
+export type ScheduleDates = { event: string; asOf: string }
+
+// The link identifies the two dates, never a capacity or revision to trust.
+export function scheduleSearch(dates: ScheduleDates) {
+	return `?${new URLSearchParams(dates)}`
+}
+
+export function readSchedule(search: string): ScheduleDates | null {
+	const query = new URLSearchParams(search)
+	const event = query.get('event')
+	const asOf = query.get('asOf')
+	if (
+		!event ||
+		!asOf ||
+		!eventDates.includes(event) ||
+		!recordDates.includes(asOf) ||
+		query.getAll('event').length !== 1 ||
+		query.getAll('asOf').length !== 1
+	)
+		return null
+	return { event, asOf }
+}
+
 export const observatory = { places: 30, perSession: 10_000 }
 export const sailingCost = 20_000
 export const target = 60
@@ -26,6 +52,7 @@ export const proposals = [
 	{ boats: 3, shows: 3 },
 ]
 export const baseline = proposals[0]
+export const extraSession: Plan = { ...baseline, shows: baseline.shows + 1 }
 
 export function evaluate(plan: Plan, seats: number = currentFerry.seats) {
 	const ferry = plan.boats * seats

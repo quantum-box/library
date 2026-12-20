@@ -1,19 +1,41 @@
 import { CalendarDays, Check, History as HistoryIcon, Ship } from 'lucide-react'
-import { useState } from 'react'
 import type { LpLanguage } from '../seo'
 import { ChapterLayout } from './ChapterLayout'
 import { tourLabels } from './labels'
-import { baseline, evaluate, ferryAt, ferryRevisions } from './model'
+import {
+	type ScheduleDates,
+	baseline,
+	evaluate,
+	eventDates,
+	ferryAt,
+	ferryRevisions,
+	recordDates,
+} from './model'
 
-const eventDates = ['2026-06-30', '2026-07-03']
-const recordDates = ['2026-07-03', '2026-07-06']
-export function History({ lang }: { lang: LpLanguage }) {
+export function History({
+	lang,
+	schedule,
+	onScheduleChange,
+}: {
+	lang: LpLanguage
+	schedule: ScheduleDates | null
+	onScheduleChange: (dates: ScheduleDates) => void
+}) {
 	const ja = lang === 'ja'
 	const { guests, day, boats } = tourLabels(lang)
-	const [event, setEvent] = useState(eventDates[1])
-	const [known, setKnown] = useState(recordDates[0])
+	const { event, asOf: known } = schedule ?? {
+		event: eventDates[1],
+		asOf: recordDates[0],
+	}
 	const revision = ferryAt(event, known)
 	if (!revision) return null
+	function change(dates: ScheduleDates) {
+		onScheduleChange(dates)
+		const url = new URL(window.location.href)
+		url.searchParams.set('event', dates.event)
+		url.searchParams.set('asOf', dates.asOf)
+		window.history.replaceState(window.history.state, '', url)
+	}
 	const [, after] = ferryRevisions
 	const reason =
 		event < after.effective
@@ -25,22 +47,22 @@ export function History({ lang }: { lang: LpLanguage }) {
 					? '7月3日には新しい時刻表がまだ承認されていません。当時使えたのは第1版です。'
 					: 'The updated schedule had yet to be approved on July 3. Only the first revision was available.'
 				: ja
-					? '7月5日に、7月1日から適用する時刻表が承認されました。今わかっている情報で7月3日を見直すと、第2版が該当します。'
-					: 'On July 5, a revised schedule was approved with effect from July 1. Looking back at July 3 with that information brings up revision 2.'
+					? `7月5日に、7月1日から適用する時刻表が承認されました。7月6日時点では、${day(event)}の観測会に第2版を使えます。`
+					: `On July 5, a revised schedule was approved with effect from July 1. As of July 6, revision 2 applies to the ${day(event)} event.`
 	const controls = [
 		{
 			label: ja ? '観測会の日' : 'Event date',
 			Icon: CalendarDays,
 			dates: eventDates,
 			value: event,
-			set: setEvent,
+			set: (date: string) => change({ event: date, asOf: known }),
 		},
 		{
 			label: ja ? 'この日までの承認を反映' : 'Use approvals through',
 			Icon: HistoryIcon,
 			dates: recordDates,
 			value: known,
-			set: setKnown,
+			set: (date: string) => change({ event, asOf: date }),
 		},
 	]
 	const name = (v: number) => (ja ? `第${v}版` : `Revision ${v}`)
@@ -79,8 +101,8 @@ export function History({ lang }: { lang: LpLanguage }) {
 				</h2>
 				<p>
 					{ja
-						? '1便あたりの定員が18人から24人に増えました。観測会の日は7月3日のまま、承認を反映する日を7月6日に変えてみてください。'
-						: 'Each sailing grew from 18 to 24 seats. Keep the July 3 event selected and move the approval cutoff to July 6.'}
+						? '1便あたりの定員が18人から24人に増えました。観測会の日はそのままに、承認を反映する日を7月3日と7月6日で切り替えてみてください。'
+						: 'Each sailing grew from 18 to 24 seats. Keep the event date fixed and switch the approval cutoff between July 3 and July 6.'}
 				</p>
 			</header>
 			<div className='lp-archive'>
@@ -159,8 +181,8 @@ export function History({ lang }: { lang: LpLanguage }) {
 			</div>
 			<p className='lp-demo-footnote'>
 				{ja
-					? 'この例では、天文台は両日とも60人まで。船の便数と観測枠は変えていません。'
-					: 'The observatory holds 60 people on both dates. The number of sailings and sessions stays the same.'}
+					? 'ここでは増便前の計画を確認しています。どの日も船は2便、天文台の定員は60人です。'
+					: 'This is the original plan, with two sailings and 60 places at the observatory on every date.'}
 			</p>
 		</ChapterLayout>
 	)

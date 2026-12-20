@@ -1,59 +1,92 @@
-import { ArrowDown, MousePointerClick } from 'lucide-react'
+import { ArrowDown, History, RotateCw } from 'lucide-react'
+import { useState } from 'react'
 import { KnowledgeGlobe, type View } from './KnowledgeGlobe'
+import { Timeline } from './Timeline'
 import type { LpLanguage } from './seo'
+import { recordDates } from './tour/model'
 
 export function Hero({
 	lang,
 	onChoose,
 }: { lang: LpLanguage; onChoose: (view: View) => void }) {
 	const ja = lang === 'ja'
+	const [knownOn, setKnownOn] = useState(recordDates[1])
+	const earlier = knownOn === recordDates[0]
+	function changeDate() {
+		const date = earlier ? recordDates[1] : recordDates[0]
+		setKnownOn(date)
+		const timeline = document.getElementById('timeline')
+		if (!timeline) return
+		document.getElementById(`time-${date}`)?.focus({ preventScroll: true })
+		const { bottom } = timeline.getBoundingClientRect()
+		if (bottom > window.innerHeight)
+			timeline.scrollIntoView({ block: 'center' })
+	}
 	return (
-		<section className='lp-hero' data-enter='' aria-labelledby='lp-headline'>
-			<div className='lp-wrap'>
-				<div className='lp-intro'>
-					<p className='lp-kicker'>
-						{ja
-							? '人とAIのための世界モデル'
-							: 'A world model for people and AI'}
-					</p>
-					<h1 id='lp-headline'>
-						{ja ? (
-							<>
-								<span>文書と表が、</span>
-								<span>ひとつになる。</span>
-							</>
-						) : (
-							<>
-								<span>One place for</span>
-								<span>docs and data.</span>
-							</>
-						)}
-					</h1>
-					<p className='lp-lead'>
-						{ja ? (
-							<>
-								<span>Libraryは、チームの文書とデータベースを</span>
-								<span>つなぐワークスペースです。</span>
-								<span>企画書で日程を変えると、進捗表も更新。</span>
-								<span>過去の記録をもとに、AIと別案を試せます。</span>
-							</>
-						) : (
-							'Library brings your team’s documents and databases into one workspace. Change a date in a brief and your tracker updates too. Revisit past decisions and test new plans with AI.'
-						)}
-					</p>
-					<div className='lp-cta-row'>
-						<a className='lp-btn lp-open' href='#try'>
-							{ja ? 'デモを試す' : 'Try the demo'}
-							<MousePointerClick size={18} aria-hidden />
-						</a>
-						<a className='lp-btn lp-secondary' href='#product'>
-							{ja ? '製品画面を見る' : 'See Library'}
-							<ArrowDown size={18} aria-hidden />
-						</a>
+		<>
+			<section className='lp-hero' data-enter='' aria-labelledby='lp-headline'>
+				<div className='lp-wrap'>
+					<div className='lp-intro'>
+						<p className='lp-kicker'>
+							{ja
+								? '人とAIのための世界モデル'
+								: 'A world model for people and AI'}
+						</p>
+						<h1 id='lp-headline'>
+							{ja ? (
+								<>
+									<span>あの日の記録から、</span>
+									<span>いくつもの未来へ。</span>
+								</>
+							) : (
+								<>
+									<span>Revisit the past.</span>
+									<span>Test different futures.</span>
+								</>
+							)}
+						</h1>
+						<p className='lp-lead'>
+							{ja ? (
+								<>
+									<span>Libraryは、文書とデータをつなぎ、</span>
+									<span>その日に何がわかっていたかを再現します。</span>
+									<span>元の記録を変えずにシナリオを分岐させ、</span>
+									<span>人とAIが同じ条件で結果を比べられます。</span>
+								</>
+							) : (
+								'Library connects your documents and data so you can see what your team knew that day. Branch from that moment and test different plans with AI. The original records stay intact.'
+							)}
+						</p>
+						<div className='lp-cta-row'>
+							<button
+								type='button'
+								className='lp-btn lp-open'
+								aria-controls='timeline'
+								onClick={changeDate}
+							>
+								{earlier ? (
+									<RotateCw size={18} aria-hidden />
+								) : (
+									<History size={18} aria-hidden />
+								)}
+								{earlier
+									? ja
+										? '時間を進めて試す'
+										: 'Fast forward'
+									: ja
+										? '時間を戻して試す'
+										: 'Rewind time'}
+							</button>
+							<a className='lp-btn lp-secondary' href='#product'>
+								{ja ? '製品画面を見る' : 'See Library'}
+								<ArrowDown size={18} aria-hidden />
+							</a>
+						</div>
 					</div>
+					<KnowledgeGlobe lang={lang} onChoose={onChoose} />
 				</div>
-				<KnowledgeGlobe lang={lang} onChoose={onChoose} />
-			</div>
-		</section>
+			</section>
+			<Timeline lang={lang} knownOn={knownOn} onChange={setKnownOn} />
+		</>
 	)
 }

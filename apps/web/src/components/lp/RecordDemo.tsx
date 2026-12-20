@@ -115,27 +115,29 @@ export function RecordDemo({ lang }: { lang: LpLanguage }) {
 	return (
 		<section className='lp-demo' id='try' aria-labelledby='demo-heading'>
 			<div className='lp-wrap'>
-				<p className='lp-kicker'>{ja ? 'Libraryを体験' : 'Try Library'}</p>
+				<p className='lp-kicker'>
+					{ja ? 'Libraryのワークスペース' : 'The Library workspace'}
+				</p>
 				<div className='lp-section-head'>
 					<h2 id='demo-heading'>
 						{ja ? (
 							<>
-								<span>表の一行が、</span>
-								<span>ひとつのページ。</span>
+								<span>企画書から、</span>
+								<span>判断の根拠へ。</span>
 							</>
 						) : (
-							'Every row is a page.'
+							'Trace a plan back to its sources.'
 						)}
 					</h2>
 					<p>
 						{ja ? (
 							<>
-								企画書の日程を変えてみてください。
+								進捗表の一行が、ひとつのページです。
 								<br />
-								進捗表も同じ日付に変わります。
+								企画書から「定期船の時刻表」を開いてみましょう。
 							</>
 						) : (
-							'Change the date in the stargazing plan. Watch it update in the tracker, too.'
+							'Every row is a page. Follow the link in the stargazing plan to the ferry schedule behind it.'
 						)}
 					</p>
 				</div>
@@ -315,8 +317,8 @@ export function RecordDemo({ lang }: { lang: LpLanguage }) {
 						<output>
 							{change ||
 								(ja
-									? 'ページ名を選ぶと、ほかの資料も開けます。'
-									: 'Select a page name to open another document.')}
+									? 'ページの日程を変えると、進捗表も同じ日付に変わります。'
+									: 'Change a date on the page to update the tracker, too.')}
 						</output>
 					</div>
 				</form>

@@ -23,6 +23,10 @@ export function Footer({ lang, page }: { lang: LpLanguage; page: PageName }) {
 			title: ja ? 'ガイド' : 'Guides',
 			items: [
 				{
+					label: ja ? '文書と表のデモ' : 'Documents and tables',
+					href: `${pagePath(lang)}#try`,
+				},
+				{
 					label: ja ? '製品画面' : 'Product screens',
 					href: `${pagePath(lang)}#product`,
 				},

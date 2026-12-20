@@ -9,6 +9,7 @@ import {
 	currentFerry,
 	evaluate,
 	extraSailing,
+	extraSession,
 	observatory,
 	planSearch,
 	sailingCost,
@@ -40,7 +41,7 @@ export function Scenarios({
 		{ label: ja ? '元の計画' : 'Original plan', plan: baseline },
 		{
 			label: ja ? '観測会を1回増やす' : 'Add one session',
-			plan: { ...baseline, shows: baseline.shows + 1 },
+			plan: extraSession,
 		},
 		{ label: ja ? '船を1便増やす' : 'Add one sailing', plan: extraSailing },
 	]

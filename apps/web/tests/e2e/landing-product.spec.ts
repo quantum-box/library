@@ -7,12 +7,8 @@ for (const width of [390, 1049, 1440]) {
 		await page.setViewportSize({ width, height: width === 1049 ? 1031 : 900 })
 		await page.emulateMedia({ reducedMotion: 'reduce' })
 		await page.goto('/')
-		await expect(page.getByRole('heading', { level: 1 })).toContainText(
-			'文書と表が',
-		)
 		await page.evaluate(() => document.fonts.ready)
-		await page.screenshot({ path: info.outputPath('home.png') })
-		await page.getByRole('link', { name: 'デモを試す' }).click()
+		await page.getByRole('link', { name: '文書と表のデモ' }).click()
 		await expect(page).toHaveURL(/#try$/)
 		const demo = page.locator('#try')
 		const note = demo.getByRole('article')
