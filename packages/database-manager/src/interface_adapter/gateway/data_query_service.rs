@@ -128,19 +128,13 @@ impl DataQuery for DataQueryService {
                 .fetch_all(self.db.pool().as_ref())
                 .await?;
 
-        let total = sqlx::query_scalar!(
-            r#"
-            SELECT
-                COUNT(*)
-            FROM
-                data
-            WHERE
-                tenant_id = ? and object_id = ? and name = ?    
-            "#,
-            tenant_id.to_string(),
-            database_id.to_string(),
-            name
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM data \
+             WHERE tenant_id = ? AND object_id = ? AND name = ?",
         )
+        .bind(tenant_id.as_str())
+        .bind(database_id.as_str())
+        .bind(name)
         .fetch_one(self.db.pool().as_ref())
         .await?;
 

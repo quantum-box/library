@@ -3,6 +3,7 @@
 管理者が台帳の種類、項目、台帳間の関連を定義するための組み込み用 Rust クレートです。
 ホストのプロセス内で Library の `database-manager` を呼び出します。
 Library API の起動、gRPC・GraphQL サーバー、`protoc`、オブジェクトストレージの設定は不要です。
+ビルド時の DB 接続は不要で、ホストの `DATABASE_URL` も参照しません。
 
 ## 組み込み方
 

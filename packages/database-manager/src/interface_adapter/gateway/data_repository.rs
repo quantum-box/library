@@ -1018,20 +1018,13 @@ impl DataRepository for DataRepositoryImpl {
                 .await?,
             )
         };
-        // The SQL literal must stay byte-identical to the `.sqlx` cache entry.
         let total = async {
-            let total: i64 = sqlx::query_scalar!(
-                r#"
-            SELECT
-                COUNT(*)
-            FROM
-                data
-            WHERE
-                object_id = ? and tenant_id = ?
-            "#,
-                database_id.to_string(),
-                tenant_id.to_string(),
+            let total: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM data \
+                 WHERE object_id = ? AND tenant_id = ?",
             )
+            .bind(database_id.as_str())
+            .bind(tenant_id.as_str())
             .fetch_one(pool.as_ref())
             .await?;
             Ok::<_, errors::Error>(total)

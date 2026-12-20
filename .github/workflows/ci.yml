@@ -81,6 +81,10 @@ jobs:
       - name: Check the standalone database manager SDK
         env:
           PROTOC: /no-protoc-for-embedded-sdk
+          # The host can have its own DATABASE_URL. Do not let SQLx query
+          # macros connect to it when compiling the embedded SDK.
+          SQLX_OFFLINE: "false"
+          DATABASE_URL: host_configuration_must_not_be_read
         run: |
           cargo check --locked -p database-manager-sdk --all-targets
           cargo tree --locked -p database-manager-sdk -e normal,build --prefix none > "$RUNNER_TEMP/database-manager-sdk.tree"

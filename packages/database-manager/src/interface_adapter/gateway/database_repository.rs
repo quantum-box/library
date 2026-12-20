@@ -246,17 +246,17 @@ impl DatabaseDeletionUnitOfWork for DatabaseRepositoryImpl {
 #[async_trait::async_trait]
 impl RepositoryV1<DatabaseId, Database> for DatabaseRepositoryImpl {
     async fn save(&self, database: &Database) -> errors::Result<()> {
-        sqlx::query!(
+        sqlx::query(
             r#"
             INSERT INTO objects (id, tenant_id, object_name)
             VALUES (?, ?, ?)
             ON DUPLICATE KEY UPDATE
                 object_name = VALUES(object_name);
             "#,
-            database.id().to_string(),
-            database.tenant_id().to_string(),
-            database.name().to_string(),
         )
+        .bind(database.id().as_str())
+        .bind(database.tenant_id().as_str())
+        .bind(database.name().as_str())
         .execute(self.db.pool().as_ref())
         .await
         .map_err(|e| {
