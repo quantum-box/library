@@ -25,7 +25,7 @@ impl DatabaseRepositoryImpl {
         let database = sqlx::query_as::<_, ObjectRow>(
             r#"
             SELECT id, tenant_id, object_name
-            FROM objects
+            FROM objects FORCE INDEX (PRIMARY)
             WHERE tenant_id = ? AND id = ?
             FOR UPDATE;
             "#,

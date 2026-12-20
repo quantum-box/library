@@ -331,10 +331,14 @@ pub(super) async fn lock_endpoints(
         target_database_id.to_string(),
     ];
     endpoint_ids.sort();
+    // ORDER BY alone does not choose the lock order. With a covering
+    // tenant index, InnoDB can lock a secondary entry before the row,
+    // while Database deletion holds the row and needs that entry.
+    // Both paths must acquire the primary records first.
     let locked = sqlx::query_scalar::<_, String>(
         r#"
         SELECT id
-        FROM objects
+        FROM objects FORCE INDEX (PRIMARY)
         WHERE tenant_id = ? AND id IN (?, ?)
         ORDER BY id
         FOR UPDATE
