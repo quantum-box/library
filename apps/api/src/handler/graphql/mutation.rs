@@ -3237,6 +3237,11 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
                 ..
             } => Ok(db::PropertyType::RichText),
             PropertyInput {
+                property_type: PropertyType::Member,
+                meta: None,
+                ..
+            } => Ok(db::PropertyType::Member),
+            PropertyInput {
                 property_type: PropertyType::Boolean,
                 ..
             } => Ok(db::PropertyType::Boolean),

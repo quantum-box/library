@@ -50,6 +50,13 @@ fn text_and_typed_commands_have_the_same_absence_rules() {
             PropertyValueCommand::Boolean(false),
             false,
         ),
+        (
+            PropertyType::Member,
+            "us_alice",
+            PropertyValueCommand::Member("us_alice".parse().unwrap()),
+            false,
+        ),
+        (PropertyType::Member, "", PropertyValueCommand::Clear, true),
     ] {
         let field = property(typ);
         let typed = PropertyData::from_command(&field, command).unwrap();

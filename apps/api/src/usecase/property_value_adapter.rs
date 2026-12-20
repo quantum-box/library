@@ -34,6 +34,22 @@ pub(crate) fn property_value_command(
             serde_json::from_str(value).map_err(errors::Error::invalid)?,
         ),
         (
+            PropertyType::Member,
+            PropertyDataValueInputData::Member(id)
+            | PropertyDataValueInputData::String(id),
+        ) => {
+            if id.is_empty() {
+                PropertyValueCommand::Clear
+            } else {
+                if !id.starts_with("us_") {
+                    return Err(errors::Error::invalid(
+                        "expected an organization user ID",
+                    ));
+                }
+                PropertyValueCommand::Member(id.parse()?)
+            }
+        }
+        (
             PropertyType::String,
             PropertyDataValueInputData::String(value),
         ) => string_or_clear(value, PropertyValueCommand::String),
@@ -172,6 +188,32 @@ mod tests {
     use super::*;
     use database_manager::domain::{DatabaseId, PropertyId, TypeRelation};
     use value_object::TenantId;
+
+    #[test]
+    fn member_requires_a_user_id_and_allows_clearing() {
+        let p = property(PropertyType::Member);
+        let member = |s: &str| {
+            property_value_command(
+                &p,
+                &PropertyDataValueInputData::Member(s.into()),
+            )
+        };
+        assert_eq!(
+            member("us_alice").unwrap(),
+            PropertyValueCommand::Member("us_alice".parse().unwrap())
+        );
+        assert_eq!(member("").unwrap(), PropertyValueCommand::Clear);
+        for invalid in
+            ["Alice", "alice@example.com", "tn_other", "sa_agent"]
+        {
+            assert!(member(invalid).is_err());
+        }
+        assert!(property_value_command(
+            &property(PropertyType::String),
+            &PropertyDataValueInputData::Member("us_alice".into())
+        )
+        .is_err());
+    }
 
     fn property(property_type: PropertyType) -> Property {
         Property::new(

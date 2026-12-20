@@ -46,6 +46,17 @@ describe('libraryDataCrud', () => {
     )
   })
 
+  it('retries an older GraphQL schema only when it rejected MemberValue before execution', async () => {
+    const transport = vi.fn()
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'Unknown type "MemberValue"' }] }))
+      .mockResolvedValueOnce(Response.json({ data: { addData: { id: 'data-a', name: 'A', propertyData: [] } } }))
+    vi.stubGlobal('fetch', transport)
+    await expect(addLibraryData({ org: 'acme', repo: 'docs' }, [], { name: 'A' })).resolves.toMatchObject({ id: 'data-a' })
+    expect(transport).toHaveBeenCalledTimes(2)
+    expect(transport.mock.calls[0][1].body).toContain('... on MemberValue')
+    expect(transport.mock.calls[1][1].body).not.toContain('... on MemberValue')
+  })
+
   it('updates data via GraphQL updateData', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       Response.json({

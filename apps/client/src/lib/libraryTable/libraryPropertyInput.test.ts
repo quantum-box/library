@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clearedPropertyValue,
+  isInlineEditableProperty,
   isMultilineEditableProperty,
   libraryPropertyValueToGraphqlInput,
   libraryDataItemToGraphqlPropertyData,
@@ -34,6 +35,21 @@ describe('libraryPropertyInput', () => {
     expect(payload).toEqual([
       { propertyId: 'prop-title', value: { string: 'Alpha' } },
     ])
+  })
+
+  it('selects only current organization user IDs, including an explicit clear', () => {
+    const member: LibraryProperty = {
+      id: 'editor', name: 'editor', typ: 'Member',
+      meta: { options: [{ id: 'us_ada', name: 'Ada' }] },
+    }
+    expect(parseEditablePropertyValue(member, 'Ada')).toBeNull()
+    expect(parseEditablePropertyValue(member, 'us_unknown')).toBeNull()
+    expect(parseEditablePropertyValue(member, 'us_ada')).toEqual({ member: 'us_ada' })
+    expect(libraryPropertyValueToGraphqlInput(member, { member: 'us_ada' })).toEqual({ member: 'us_ada' })
+    expect(libraryPropertyValueToGraphqlInput(member, { member: '' })).toEqual({ member: '' })
+    expect(libraryPropertyValueToGraphqlInput(member, { string: 'Ada' })).toBeNull()
+    expect(isInlineEditableProperty(member)).toBe(true)
+    expect(clearedPropertyValue(member)).toEqual({ member: '' })
   })
 
   it('parses select values by option label', () => {

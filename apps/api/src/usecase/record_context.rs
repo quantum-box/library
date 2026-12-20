@@ -96,6 +96,46 @@ pub(super) async fn visible_proposals(
     links
 }
 
+/// Check all changed Member fields against the repository's organization
+/// in a single lookup. Unsets and unrelated edits must remain possible even
+/// after somebody has left the organization.
+pub(super) async fn authorize_members(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    org: &crate::domain::Organization,
+    changes: &[database_manager::PropertyDataInputData],
+) -> errors::Result<()> {
+    let mut requested = changes
+        .iter()
+        .filter_map(|change| match &change.value {
+            database_manager::domain::PropertyValueCommand::Member(id) => {
+                Some(id)
+            }
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    if requested.is_empty() {
+        return Ok(());
+    }
+    let scope = super::LibraryOrg::for_member_listing(org);
+    let members = auth
+        .find_users_by_tenant(&tachyon_sdk::auth::FindUsersByTenantInput {
+            executor,
+            multi_tenancy: &scope,
+            tenant_id: org.id(),
+        })
+        .await?;
+    for user in &members {
+        requested.remove(user.id());
+    }
+    if !requested.is_empty() {
+        return Err(errors::Error::invalid(
+            "user is not a member of this organization",
+        ));
+    }
+    Ok(())
+}
+
 /// Recheck an external target on writes: the editor or the target's
 /// visibility may have changed since this Relation was defined. Removing
 /// a reference must remain possible after losing access to the other side.
@@ -683,6 +723,78 @@ mod tests {
         )
         .await
         .is_none());
+    }
+
+    #[tokio::test]
+    async fn member_values_must_belong_to_the_target_organization(
+    ) -> anyhow::Result<()> {
+        let tenant: TenantId = TEST_TENANT_ID.parse()?;
+        let org = crate::domain::Organization::new(
+            &tenant,
+            &"Acme".parse()?,
+            &"acme".parse()?,
+            None,
+            None,
+        );
+        let caller = create_test_executor();
+        let mut auth = MockAuthApp::new();
+        auth.expect_find_users_by_tenant()
+            .times(2)
+            .withf(|input| {
+                input.tenant_id.as_str() == TEST_TENANT_ID
+                    && input.multi_tenancy.operator_id().as_ref()
+                        == Some(input.tenant_id)
+            })
+            .returning(|_| {
+                let now = Utc::now();
+                let member = tachyon_sdk::auth::User {
+                    id: "us_alice".parse().unwrap(),
+                    username: "alice".into(),
+                    tenants: vec![TEST_TENANT_ID.parse().unwrap()],
+                    email: None,
+                    name: None,
+                    image: None,
+                    email_verified: None,
+                    role: tachyon_sdk::auth::DefaultRole::General,
+                    metadata: None,
+                    created_at: now,
+                    updated_at: now,
+                };
+                Box::pin(async move { Ok(vec![member]) })
+            });
+        let change = |value| database_manager::PropertyDataInputData {
+            property_id: PropertyId::default(),
+            value,
+        };
+        let member = || {
+            change(PropertyValueCommand::Member(
+                "us_alice".parse().unwrap(),
+            ))
+        };
+        authorize_members(&auth, &caller, &org, &[member(), member()])
+            .await?;
+        let outside =
+            change(PropertyValueCommand::Member("us_outside".parse()?));
+        assert!(authorize_members(
+            &auth,
+            &caller,
+            &org,
+            &[member(), outside]
+        )
+        .await
+        .is_err());
+        // No directory access is needed to clear a departed assignee or edit an unrelated field.
+        authorize_members(
+            &auth,
+            &caller,
+            &org,
+            &[
+                change(PropertyValueCommand::Clear),
+                change(PropertyValueCommand::String("notes".to_owned())),
+            ],
+        )
+        .await?;
+        Ok(())
     }
 
     #[tokio::test]

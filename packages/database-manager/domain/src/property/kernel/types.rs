@@ -196,6 +196,7 @@ impl PropertyKind {
             Self::Image => "image",
             Self::RichText => "rich_text",
             Self::Boolean => "boolean",
+            Self::Member => "member",
             Self::Decimal => "decimal",
             Self::Quantity => "quantity",
             Self::Formula => "formula",
@@ -330,6 +331,7 @@ pub enum PropertyReference {
     },
     ExternalUrl(String),
     SelectOption(SelectItemId),
+    Member(value_object::UserId),
 }
 
 pub(crate) fn unsupported_property_type(

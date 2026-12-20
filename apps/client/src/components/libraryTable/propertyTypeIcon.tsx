@@ -12,6 +12,7 @@ import {
   MapPin,
   Tag,
   Type,
+  UserRound,
 } from 'lucide-react'
 
 const iconByType: Record<string, typeof Type> = {
@@ -28,6 +29,7 @@ const iconByType: Record<string, typeof Type> = {
   Date: CalendarDays,
   Image: ImageIcon,
   Boolean: CheckSquare,
+  Member: UserRound,
 }
 
 /** The glyph a column header wears, so a type is readable without a menu. */

@@ -1425,6 +1425,13 @@ type MarkdownValue {
 	markdown: String!
 }
 
+type MemberValue {
+	"""
+	Resolve names through the organization directory with viewer permissions.
+	"""
+	member: String!
+}
+
 type MultiSelectType {
 	options: [SelectItem!]!
 }
@@ -1893,7 +1900,7 @@ input PropertyDataInputData {
 	value: PropertyDataValueInputData!
 }
 
-union PropertyDataValue = StringValue | IntegerValue | HtmlValue | MarkdownValue | RelationValue | SelectValue | MultiSelectValue | IdValue | LocationValue | DateValue | ImageValue | RichTextValue | BooleanValue | DecimalValue | QuantityValue | FormulaValue | RollupValue
+union PropertyDataValue = StringValue | IntegerValue | HtmlValue | MarkdownValue | RelationValue | SelectValue | MultiSelectValue | IdValue | LocationValue | DateValue | ImageValue | RichTextValue | BooleanValue | MemberValue | DecimalValue | QuantityValue | FormulaValue | RollupValue
 
 input PropertyDataValueInputData @oneOf {
 	string: String
@@ -1914,6 +1921,10 @@ input PropertyDataValueInputData @oneOf {
 	"""
 	richText: String
 	boolean: Boolean
+	"""
+	One user ID from the repository organization. Empty clears the value.
+	"""
+	member: String
 	decimal: String
 	quantity: String
 }
@@ -2005,6 +2016,10 @@ enum PropertyType {
 	IMAGE
 	RICH_TEXT
 	BOOLEAN
+	"""
+	A single user in the repository organization.
+	"""
+	MEMBER
 	DECIMAL
 	QUANTITY
 	FORMULA

@@ -44,6 +44,8 @@ pub enum PropertyType {
     RichText,
     /// A two-state flag stored canonically as a JSON boolean.
     Boolean,
+    /// A user in the organization that owns this database.
+    Member,
     Decimal(TypeDecimal),
     Quantity(TypeQuantity),
     Formula(TypeFormula),
@@ -260,6 +262,7 @@ mod tests {
     #[case(PropertyType::Date(TypeDate::default()), "DATE")]
     #[case(PropertyType::Image, "IMAGE")]
     #[case(PropertyType::RichText, "RICH_TEXT")]
+    #[case(PropertyType::Member, "MEMBER")]
     #[case(PropertyType::Boolean, "BOOLEAN")]
     fn test_property_type_to_string(
         #[case] property_type: PropertyType,

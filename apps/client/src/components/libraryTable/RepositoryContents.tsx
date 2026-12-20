@@ -11,7 +11,7 @@ import { getLibraryDataPropertyValue, propertyCellText } from '../../lib/library
 function fieldWidth(property: LibraryProperty) {
   if (property.typ === 'Id') return '@min-[680px]/contents:w-16 @min-[1050px]/contents:w-20'
   if (property.typ === 'Date') return property.meta?.includeTime ? '@min-[680px]/contents:w-48' : '@min-[680px]/contents:w-32'
-  if (property.typ === 'Select' || property.typ === 'MultiSelect') return '@min-[680px]/contents:w-24 @min-[1050px]/contents:w-28'
+  if (property.typ === 'Member' || property.typ === 'Select' || property.typ === 'MultiSelect') return '@min-[680px]/contents:w-24 @min-[1050px]/contents:w-28'
   return '@min-[680px]/contents:w-20 @min-[1050px]/contents:w-24'
 }
 

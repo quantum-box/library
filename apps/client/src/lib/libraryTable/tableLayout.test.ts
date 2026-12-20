@@ -64,6 +64,14 @@ describe('tableLayout', () => {
     expect(defaultListLayout(fields.slice(0, 2)).hidden).toEqual(['parent'])
   })
 
+  it('includes members in a fresh list even after several compact fields', () => {
+    const fields = [
+      ...Array.from({ length: 5 }, (_, index) => ({ id: String(index), name: String(index), typ: 'Select' })),
+      { id: 'reviewer', name: 'Reviewer', typ: 'Member' },
+    ]
+    expect(defaultListLayout(fields).hidden).toEqual(['4'])
+  })
+
   it('keeps the repository order until the reader changes it', () => {
     expect(orderedProperties(properties, emptyTableLayout).map((p) => p.id)).toEqual([
       'a',
