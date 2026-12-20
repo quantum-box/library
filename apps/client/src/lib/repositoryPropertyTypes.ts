@@ -17,6 +17,7 @@ export const propertyTypeChoices: Array<{
   { value: 'INTEGER', labelKey: 'propertyType.integer', detailKey: 'propertyType.integer.detail' },
   { value: 'BOOLEAN', labelKey: 'propertyType.boolean', detailKey: 'propertyType.boolean.detail' },
   { value: 'DATE', labelKey: 'propertyType.date', detailKey: 'propertyType.date.detail' },
+  { value: 'MEMBER', labelKey: 'propertyType.member', detailKey: 'propertyType.member.detail' },
   { value: 'SELECT', labelKey: 'propertyType.select', detailKey: 'propertyType.select.detail' },
   { value: 'MULTI_SELECT', labelKey: 'propertyType.multiSelect', detailKey: 'propertyType.multiSelect.detail' },
   { value: 'RELATION', labelKey: 'propertyType.relation', detailKey: 'propertyType.relation.detail' },

@@ -198,7 +198,8 @@ export function LibraryPropertyEditableCell({
 
   const singleClick = activation === 'single'
   const label = t('common.editNamed', { name: property.displayName ?? property.name })
-  const isOption = property.typ === 'Select' || property.typ === 'MultiSelect'
+  const member = property.typ === 'Member'
+  const isOption = member || property.typ === 'Select' || property.typ === 'MultiSelect'
   const hasPicker = isOption || property.typ === 'Date' || property.typ === 'Quantity'
   const active = anchor !== null && !disabled
   const testId = `library-editable-input-${property.id}`
@@ -216,12 +217,13 @@ export function LibraryPropertyEditableCell({
     const popover = { anchor, label, onCancel }
     if (isOption) {
       const multiple = property.typ === 'MultiSelect'
-      const ids = multiple ? currentValue?.optionIds ?? [] : currentValue?.optionId ? [currentValue.optionId] : []
+      const single = member ? currentValue?.member : currentValue?.optionId
+      const ids = multiple ? currentValue?.optionIds ?? [] : single ? [single] : []
       editor = (
-        <OptionCellEditor {...popover} property={property} value={ids} onSaveOption={onSaveOption} onCommit={(next) => {
+        <OptionCellEditor {...popover} property={property} value={ids} onSaveOption={member ? undefined : onSaveOption} onCommit={(next) => {
           setAnchor(null)
           onCommit(mergeLibraryDataProperty(item, property.id,
-            multiple ? { optionIds: next } : { optionId: next[0] ?? '' }), baseVersion)
+            member ? { member: next[0] ?? '' } : multiple ? { optionIds: next } : { optionId: next[0] ?? '' }), baseVersion)
         }} />
       )
     } else {

@@ -96,7 +96,7 @@ pub(super) fn forge_known_property_value_for_test(
     }
 }
 
-static BUILTIN_HANDLERS: [BuiltinPropertyTypeHandler; 17] = [
+static BUILTIN_HANDLERS: [BuiltinPropertyTypeHandler; 18] = [
     BuiltinPropertyTypeHandler::new(PropertyKind::String),
     BuiltinPropertyTypeHandler::new(PropertyKind::Integer),
     BuiltinPropertyTypeHandler::new(PropertyKind::Html),
@@ -110,6 +110,7 @@ static BUILTIN_HANDLERS: [BuiltinPropertyTypeHandler; 17] = [
     BuiltinPropertyTypeHandler::new(PropertyKind::Image),
     BuiltinPropertyTypeHandler::new(PropertyKind::RichText),
     BuiltinPropertyTypeHandler::new(PropertyKind::Boolean),
+    BuiltinPropertyTypeHandler::new(PropertyKind::Member),
     BuiltinPropertyTypeHandler::new(PropertyKind::Decimal),
     BuiltinPropertyTypeHandler::new(PropertyKind::Quantity),
     BuiltinPropertyTypeHandler::new(PropertyKind::Formula),

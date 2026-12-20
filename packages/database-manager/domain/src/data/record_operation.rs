@@ -442,6 +442,9 @@ fn command_value(value: &PropertyValueCommand) -> serde_json::Value {
         PropertyValueCommand::Integer(value) => {
             serde_json::json!({"kind": "integer", "value": value})
         }
+        PropertyValueCommand::Member(id) => {
+            serde_json::json!({"kind": "member", "value": id})
+        }
         PropertyValueCommand::Boolean(value) => {
             serde_json::json!({"kind": "boolean", "value": value})
         }

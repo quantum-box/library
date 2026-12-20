@@ -248,6 +248,19 @@ fn fixtures() -> Vec<ContractFixture> {
             ])),
         },
         ContractFixture {
+            expected_key: "member",
+            expected_legacy_key: "MEMBER",
+            expected_storage: StorageClass::Reference,
+            expected_indexes: IndexCapabilities::scalar(
+                false, false, true, false,
+            ),
+            expected_references: vec![PropertyReference::Member(
+                "us_person".parse().unwrap(),
+            )],
+            config: PropertyConfig::Member,
+            value: PropertyDataValue::Member("us_person".parse().unwrap()),
+        },
+        ContractFixture {
             expected_key: "boolean",
             expected_legacy_key: "BOOLEAN",
             expected_storage: StorageClass::Boolean,
@@ -264,7 +277,7 @@ fn fixtures() -> Vec<ContractFixture> {
 #[test]
 fn all_builtin_v1_types_satisfy_the_same_contract() {
     let fixtures = fixtures();
-    assert_eq!(fixtures.len(), 13);
+    assert_eq!(fixtures.len(), 14);
 
     for fixture in fixtures {
         let handler = fixture.config.handler();

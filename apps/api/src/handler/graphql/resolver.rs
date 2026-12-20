@@ -1217,14 +1217,7 @@ impl LibraryQuery {
 fn org_scope(
     organization: &crate::domain::Organization,
 ) -> usecase::LibraryOrg {
-    usecase::LibraryOrg::for_organization(organization).unwrap_or_else(
-        || {
-            usecase::LibraryOrg::library_native(
-                organization.username().to_string(),
-                organization.id().clone(),
-            )
-        },
-    )
+    usecase::LibraryOrg::for_member_listing(organization)
 }
 
 #[ComplexObject]

@@ -43,6 +43,7 @@ fn property_value_to_yaml(
             serde_yaml::to_value(value).unwrap_or(YamlValue::Null)
         }
         Some(V::String(s)) => YamlValue::String(s.clone()),
+        Some(V::Member(id)) => YamlValue::String(id.to_string()),
         Some(V::Integer(i)) => {
             serde_yaml::to_value(i).unwrap_or(YamlValue::Null)
         }
@@ -374,6 +375,18 @@ mod tests {
             )
             .expect("fixture data should be valid")
         }
+    }
+
+    #[test]
+    fn compose_markdown_exports_a_member_as_a_stable_user_id() {
+        let mut fixture = Fixture::new();
+        let reviewer = fixture.property("reviewer", PropertyType::Member);
+        let data = fixture.data(
+            "Release note",
+            vec![PropertyData::new(&reviewer, "us_alice".into()).unwrap()],
+        );
+        let markdown = compose_markdown(&data, &fixture.properties);
+        assert!(markdown.contains("reviewer: us_alice\n"));
     }
 
     #[test]

@@ -196,6 +196,7 @@ pub enum PropertyKind {
     RichText,
     /// A two-state flag. Stored canonically as a JSON boolean.
     Boolean,
+    Member,
     Decimal,
     Quantity,
     Formula,
@@ -203,7 +204,7 @@ pub enum PropertyKind {
 }
 
 impl PropertyKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::String,
         Self::Integer,
         Self::Html,
@@ -217,6 +218,7 @@ impl PropertyKind {
         Self::Image,
         Self::RichText,
         Self::Boolean,
+        Self::Member,
         Self::Decimal,
         Self::Quantity,
         Self::Formula,
@@ -238,6 +240,7 @@ impl PropertyKind {
             Self::Image => "image",
             Self::RichText => "rich_text",
             Self::Boolean => "boolean",
+            Self::Member => "member",
             Self::Decimal => "decimal",
             Self::Quantity => "quantity",
             Self::Formula => "formula",
@@ -272,6 +275,7 @@ pub enum PropertyConfig {
     Image,
     RichText,
     Boolean,
+    Member,
     Decimal(TypeDecimal),
     Quantity(TypeQuantity),
     Formula(TypeFormula),
@@ -294,6 +298,7 @@ impl PropertyConfig {
             Self::Image => PropertyKind::Image,
             Self::RichText => PropertyKind::RichText,
             Self::Boolean => PropertyKind::Boolean,
+            Self::Member => PropertyKind::Member,
             Self::Decimal(_) => PropertyKind::Decimal,
             Self::Quantity(_) => PropertyKind::Quantity,
             Self::Formula(_) => PropertyKind::Formula,
@@ -414,6 +419,7 @@ pub enum PropertyReference {
     },
     ExternalUrl(String),
     SelectOption(SelectItemId),
+    Member(value_object::UserId),
 }
 
 pub(crate) fn unsupported_property_type(

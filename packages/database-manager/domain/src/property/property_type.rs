@@ -28,6 +28,8 @@ pub enum PropertyType {
     Image,
     RichText,
     Boolean,
+    /// A user in the organization that owns this database.
+    Member,
     Decimal(TypeDecimal),
     Quantity(TypeQuantity),
     Formula(TypeFormula),
@@ -80,6 +82,7 @@ impl From<&PropertyType> for PropertyConfig {
             PropertyType::Image => Self::Image,
             PropertyType::RichText => Self::RichText,
             PropertyType::Boolean => Self::Boolean,
+            PropertyType::Member => Self::Member,
             PropertyType::Decimal(value) => Self::Decimal(value.clone()),
             PropertyType::Quantity(value) => Self::Quantity(value.clone()),
             PropertyType::Formula(value) => Self::Formula(value.clone()),
@@ -110,6 +113,7 @@ impl From<&PropertyConfig> for PropertyType {
             PropertyConfig::Image => Self::Image,
             PropertyConfig::RichText => Self::RichText,
             PropertyConfig::Boolean => Self::Boolean,
+            PropertyConfig::Member => Self::Member,
             PropertyConfig::Decimal(value) => Self::Decimal(value.clone()),
             PropertyConfig::Quantity(value) => {
                 Self::Quantity(value.clone())
@@ -253,6 +257,7 @@ mod tests {
     #[case(PropertyType::Date(TypeDate::default()), "DATE")]
     #[case(PropertyType::Image, "IMAGE")]
     #[case(PropertyType::RichText, "RICH_TEXT")]
+    #[case(PropertyType::Member, "MEMBER")]
     #[case(PropertyType::Boolean, "BOOLEAN")]
     fn test_property_type_to_string(
         #[case] property_type: PropertyType,

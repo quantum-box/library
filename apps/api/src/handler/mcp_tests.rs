@@ -202,6 +202,7 @@ fn typed_values_round_trip_without_markdown_or_csv_loss() {
             json!([{"type":"paragraph","content":"Hello"}]),
         ),
         PropertyDataValue::Boolean(false),
+        PropertyDataValue::Member("us_alice".parse().unwrap()),
         PropertyDataValue::Id("external-42".into()),
         PropertyDataValue::Location(
             value_object::Location::new(35.0, 139.0).unwrap(),

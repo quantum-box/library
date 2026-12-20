@@ -19,6 +19,7 @@ pub enum PropertyDataValue {
     /// A block document, stored as the editor's own JSON.
     RichText(serde_json::Value),
     Boolean(bool),
+    Member(value_object::UserId),
     Decimal(String),
     Quantity(QuantityValue),
     Formula(ComputedValue),
@@ -93,6 +94,7 @@ impl PropertyDataValue {
             PropertyDataValue::Image(_) => PropertyType::Image,
             PropertyDataValue::RichText(_) => PropertyType::RichText,
             PropertyDataValue::Boolean(_) => PropertyType::Boolean,
+            PropertyDataValue::Member(_) => PropertyType::Member,
             Self::Decimal(_) => {
                 PropertyType::Decimal(TypeDecimal::default())
             }
@@ -160,6 +162,7 @@ impl PropertyDataValue {
             // Never empty, so a `false` survives the legacy "empty means
             // cleared" normalization instead of erasing itself on write.
             PropertyDataValue::Boolean(flag) => flag.to_string(),
+            PropertyDataValue::Member(id) => id.to_string(),
             Self::Decimal(value) => value.clone(),
             Self::Quantity(value) => {
                 serde_json::to_string(value).expect("quantity JSON")
@@ -190,6 +193,7 @@ impl PropertyDataValue {
             PropertyType::Image => Self::parse_image(text),
             PropertyType::RichText => Self::parse_rich_text(text),
             PropertyType::Boolean => Self::parse_boolean(text),
+            PropertyType::Member => Ok(Self::Member(text.parse()?)),
             PropertyType::Decimal(config) => {
                 Ok(Self::Decimal(config.normalize(text)?))
             }

@@ -6,6 +6,7 @@ import { RecordApiError } from '../lib/recordsApi'
 import type { CachedRepoTable } from '../lib/libraryReadCache'
 
 const mocks = vi.hoisted(() => ({
+  fetchOrganizationMembers: vi.fn(),
   fetchLibraryRepositories: vi.fn(),
   fetchLibraryRepoTableData: vi.fn(),
   fetchLibraryRepoTreeData: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('../lib/libraryReadCache', () => cache)
 
 vi.mock('../lib/recordsApi', async (importOriginal) => ({
   RecordApiError: (await importOriginal<typeof import('../lib/recordsApi')>()).RecordApiError,
+  fetchOrganizationMembers: mocks.fetchOrganizationMembers,
   fetchLibraryRepositories: mocks.fetchLibraryRepositories,
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
   fetchLibraryRepoTreeData: mocks.fetchLibraryRepoTreeData,
@@ -104,6 +106,40 @@ describe('LibraryTableView', () => {
       properties: [{ id: 'prop-title', name: 'Title', typ: 'String' }],
       repoName: 'docs',
     })
+  })
+
+  it('loads a member directory once per view and commits only the chosen user ID', async ({ onTestFinished }) => {
+    const scroll = HTMLElement.prototype.scrollIntoView
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+    onTestFinished(() => {
+      HTMLElement.prototype.scrollIntoView = scroll
+      vi.unstubAllGlobals()
+    })
+    const properties = [{ id: 'person', name: 'reviewer', typ: 'Member' }]
+    const item = {
+      id: 'data-1', name: 'First item', propertyData: [{ propertyId: 'person', value: { member: 'us_ada' } }],
+    }
+    mocks.fetchOrganizationMembers.mockResolvedValue([
+      { id: 'us_ada', name: 'Ada', email: 'ada@example.test' },
+      { id: 'us_sam', name: 'Sam', email: 'sam@example.test' },
+    ])
+    mocks.fetchLibraryRepoTableData.mockResolvedValue({ items: [item], properties, repoName: 'docs' })
+    mocks.updateLibraryData.mockImplementationOnce(async (_target, _props, row) => row)
+    render(<LibraryTableView org="acme" operatorId="tn_acme" repo="docs" onSelectData={() => undefined} />)
+    const label = await screen.findByText('Ada', {}, { timeout: 8000 })
+    expect(mocks.fetchOrganizationMembers).toHaveBeenCalledWith('acme', 'tn_acme')
+    expect(mocks.fetchOrganizationMembers).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(cache.rememberRepoTable.mock.calls)).not.toContain('sam@example.test')
+    fireEvent.click(label)
+    const search = await screen.findByTestId('library-editable-input-person')
+    fireEvent.change(search, { target: { value: 'sam@' } })
+    fireEvent.click(await screen.findByText('Sam'))
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1))
+    expect(mocks.updateLibraryData.mock.calls[0][2].propertyData).toEqual([
+      { propertyId: 'person', value: { member: 'us_sam' } },
+    ])
+    expect(mocks.updateRepositoryProperty).not.toHaveBeenCalled()
   })
 
   it('loads data-list rows and renders dynamic property columns', async () => {

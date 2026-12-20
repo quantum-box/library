@@ -35,6 +35,7 @@ impl LegacyPropertyTypeReader {
             "IMAGE" => PropertyKind::Image,
             "RICH_TEXT" => PropertyKind::RichText,
             "BOOLEAN" => PropertyKind::Boolean,
+            "MEMBER" => PropertyKind::Member,
             "DECIMAL" => PropertyKind::Decimal,
             "QUANTITY" => PropertyKind::Quantity,
             "FORMULA" => PropertyKind::Formula,
@@ -87,6 +88,7 @@ impl LegacyPropertyTypeReader {
             PropertyKind::Image => Ok(PropertyType::Image),
             PropertyKind::RichText => Ok(PropertyType::RichText),
             PropertyKind::Boolean => Ok(PropertyType::Boolean),
+            PropertyKind::Member => Ok(PropertyType::Member),
             PropertyKind::Decimal => Ok(PropertyType::Decimal(
                 serde_json::from_value(if legacy_config.is_null() {
                     serde_json::json!({})
@@ -185,6 +187,7 @@ impl LegacyPropertyValueCodec {
             | PropertyDataValue::Image(value) => value.clone(),
             PropertyDataValue::Integer(value) => value.to_string(),
             PropertyDataValue::Boolean(value) => value.to_string(),
+            PropertyDataValue::Member(id) => id.to_string(),
             PropertyDataValue::Decimal(value) => value.clone(),
             PropertyDataValue::Quantity(value) => {
                 serde_json::to_string(value)

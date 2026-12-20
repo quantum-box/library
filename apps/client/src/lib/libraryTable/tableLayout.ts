@@ -28,8 +28,9 @@ export function defaultListLayout(properties: LibraryProperty[]): LibraryTableLa
   const fields = properties.filter((p) => p.id !== body?.id && p.typ !== 'Parent')
   const compact = new Set(['Select', 'MultiSelect', 'Date', 'Boolean'])
   const visible = new Set([
+    ...fields.filter((p) => p.typ === 'Member'),
     ...fields.filter((p) => compact.has(p.typ)),
-    ...fields.filter((p) => !compact.has(p.typ)),
+    ...fields.filter((p) => p.typ !== 'Member' && !compact.has(p.typ)),
   ].slice(0, 5))
   const hidden = properties.filter((p) => p !== body && !visible.has(p)).map((p) => p.id)
   return { ...emptyTableLayout, hidden }

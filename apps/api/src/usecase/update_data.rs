@@ -297,6 +297,13 @@ impl UpdateDataInputPort for UpdateData {
                 )
             }
         };
+        super::record_context::authorize_members(
+            self.auth.as_ref(),
+            input.executor,
+            &org,
+            &property_data,
+        )
+        .await?;
         super::record_context::authorize_links(
             self.get_repo_by_username.as_ref(),
             self.auth.as_ref(),

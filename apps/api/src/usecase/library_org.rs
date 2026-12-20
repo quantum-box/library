@@ -38,6 +38,17 @@ impl LibraryOrg {
         }
     }
 
+    /// Resolve a directory request in the target organization, including
+    /// organizations hosted by another platform and older unrecorded ones.
+    pub(crate) fn for_member_listing(org: &Organization) -> Self {
+        Self::for_organization(org).unwrap_or_else(|| {
+            Self::library_native(
+                org.username().to_string(),
+                org.id().clone(),
+            )
+        })
+    }
+
     /// Get the organization username
     pub fn org_username(&self) -> Option<&String> {
         self.org_username.as_ref()

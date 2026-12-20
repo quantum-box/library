@@ -2625,6 +2625,12 @@ fn property_data_value(
             .map_err(invalid_tool_arg)?;
             Ok(PropertyDataValueInputData::Location(location))
         }
+        "member" => {
+            if !value.is_string() && !value.is_null() {
+                return Err(invalid_tool_arg("member must be a user ID"));
+            }
+            Ok(PropertyDataValueInputData::Member(as_string(value)?))
+        }
         "string" | "id" => {
             Ok(PropertyDataValueInputData::String(as_string(value)?))
         }
@@ -2698,6 +2704,7 @@ fn property_value_to_mcp(value: &PropertyDataValue) -> (String, Value) {
         PropertyDataValue::Image(v) => ("image", json!(v)),
         PropertyDataValue::RichText(v) => ("rich_text", v.clone()),
         PropertyDataValue::Boolean(v) => ("boolean", json!(v)),
+        PropertyDataValue::Member(id) => ("member", json!(id)),
         PropertyDataValue::Decimal(v) => ("decimal", json!(v)),
         PropertyDataValue::Quantity(v) => ("quantity", json!(v)),
         PropertyDataValue::Formula(v) => ("formula", json!(v)),
@@ -3755,6 +3762,7 @@ fn data_write_schema<const N: usize>(required: [&str; N]) -> Value {
                                 "rich_text",
                                 "decimal", "quantity", "formula", "rollup",
                                 "boolean",
+                                "member",
                                 "id",
                                 "location"
                             ]
@@ -3813,6 +3821,7 @@ fn property_write_schema<const N: usize>(
         "formula",
         "rollup",
         "boolean",
+        "member",
     ];
     if create {
         types.push("parent");

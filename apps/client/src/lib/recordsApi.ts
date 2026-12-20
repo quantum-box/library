@@ -1,3 +1,4 @@
+import { withoutUnsupportedMember } from './memberQuery'
 import type { RestListResult, RestResource } from '@quantum-box/photon'
 
 import { appKitConfig } from '../app/kitConfig.js'
@@ -77,6 +78,7 @@ type LibraryPropertyType =
   | 'Parent'
   | 'Select'
   | 'MultiSelect'
+  | 'Member'
   | 'Id'
   | 'Location'
   | 'Date'
@@ -107,6 +109,8 @@ export interface LibraryProperty {
   meta?: {
     json?: string
     options?: LibrarySelectOption[]
+    /** View-only state. The directory is never written into the schema or cache. */
+    memberDirectory?: 'loading' | 'ready' | 'failed'
     autoGenerate?: boolean
     databaseId?: string
     includeTime?: boolean
@@ -130,6 +134,7 @@ const libraryPropertyTypeByWireValue: Record<string, LibraryPropertyType> = {
   PARENT: 'Parent',
   SELECT: 'Select',
   MULTI_SELECT: 'MultiSelect',
+  MEMBER: 'Member',
   ID: 'Id',
   LOCATION: 'Location',
   DATE: 'Date',
@@ -201,6 +206,7 @@ export interface LibraryPropertyDataValue {
   date?: string
   url?: string
   id?: string
+  member?: string
   optionId?: string
   optionIds?: string[]
   dataIds?: string[]
@@ -571,6 +577,7 @@ const libraryListingItemFields = `
       ... on FormulaValue { formula }
       ... on RollupValue { rollup }
       ... on BooleanValue { boolean }
+      ... on MemberValue { member }
       ... on IdValue { id }
       ... on RelationValue { dataIds databaseId }
       ... on SelectValue { optionId }
@@ -839,6 +846,7 @@ const libraryDataDetailQuery = `
           ... on FormulaValue { formula }
           ... on RollupValue { rollup }
           ... on BooleanValue { boolean }
+          ... on MemberValue { member }
           ... on IdValue { id }
           ... on RelationValue { dataIds databaseId }
           ... on SelectValue { optionId }
@@ -1134,6 +1142,8 @@ async function requestLibraryGraphQL<TData>(
     )
   }
   if (payload.errors?.length) {
+    const legacy = !payload.data && withoutUnsupportedMember(query, payload.errors)
+    if (legacy) return requestLibraryGraphQL<TData>(legacy, variables, options)
     throw new RecordApiError(
       payload.errors[0]?.message ?? 'Library GraphQL request failed',
       400,
@@ -1375,6 +1385,8 @@ function restPropertyValue(property: LibraryProperty, value: LibraryPropertyData
       return { richText: value.richText ?? '' }
     case 'Parent':
       return { relation: value.dataIds ?? [] }
+    case 'Member':
+      return { member: value.member ?? '' }
     case 'Select':
       // Tagged, unlike the bare array MultiSelect sends just below. The API
       // reads the JSON without knowing which Property it is for, so a bare
@@ -2155,6 +2167,7 @@ function restValueToLibraryPropertyDataValue(
     if (typeof record.image === 'string') return { url: record.image }
     if (typeof record.url === 'string') return { url: record.url }
     if (typeof record.id === 'string') return { id: record.id }
+    if (typeof record.member === 'string') return { member: record.member }
     if (typeof record.select === 'string') return { optionId: record.select }
     if (typeof record.optionId === 'string') return { optionId: record.optionId }
     if (typeof record.option_id === 'string') return { optionId: record.option_id }
@@ -3661,7 +3674,7 @@ export interface OrganizationMember {
 
 export async function fetchOrganizationMembers(
   username: string,
-  operatorId: string,
+  operatorId?: string,
 ): Promise<OrganizationMember[]> {
   const payload = await requestLibraryGraphQL<{
     organization?: { users: OrganizationMember[] } | null
