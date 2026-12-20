@@ -1,5 +1,14 @@
 use super::*;
+use crate::rules::IdValue;
 use std::fmt::Debug;
+
+fn id_input(command: &PropertyValueCommand) -> IdValue<'_> {
+    match command {
+        PropertyValueCommand::Clear => IdValue::Unset,
+        PropertyValueCommand::Id(id) => IdValue::Id(id.as_bytes()),
+        _ => IdValue::Other,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum PropertyValueChange {
@@ -21,14 +30,10 @@ impl PropertyValueChange {
         command: PropertyValueCommand,
     ) -> errors::Result<Self> {
         let command = if property.property_type().is_auto_generated_id() {
-            match &command {
-                PropertyValueCommand::Clear => {}
-                PropertyValueCommand::Id(id) if id.is_empty() => {}
-                _ => {
-                    return Err(errors::Error::business_logic(
-                        "Auto-generated Id property does not accept an explicit value",
-                    ));
-                }
+            if !rules::auto_id_input_allowed(id_input(&command)) {
+                return Err(errors::Error::business_logic(
+                    "Auto-generated Id property does not accept an explicit value",
+                ));
             }
             PropertyValueCommand::Id(data_id.to_string())
         } else {
@@ -62,12 +67,18 @@ impl PropertyValueChange {
         }
         if let PropertyType::Id(config) = property.property_type() {
             let stored = match current.and_then(PropertyData::value) {
-                Some(PropertyDataValue::Id(id)) => Some(id.as_str()),
-                None if config.auto_generate => Some(record.id().as_str()),
-                _ => None,
+                Some(PropertyDataValue::Id(id)) => {
+                    IdValue::Id(id.as_bytes())
+                }
+                None => IdValue::Unset,
+                _ => IdValue::Other,
             };
-            if !matches!(&command, PropertyValueCommand::Id(id) if Some(id.as_str()) == stored)
-            {
+            if !rules::id_update_allowed(
+                config.auto_generate,
+                record.id().as_str().as_bytes(),
+                stored,
+                id_input(&command),
+            ) {
                 return Err(errors::Error::business_logic(
                     "Id property is immutable",
                 ));
@@ -286,9 +297,11 @@ impl PatchRecordCommand {
         })
         .collect::<errors::Result<Vec<_>>>()?;
         record.update_name(&name);
-        for change in &changes {
-            record.set_value(change.property_data());
-        }
+        rules::apply_patch(
+            &mut record.property_data,
+            &changes,
+            PropertyValueChange::property_data,
+        );
         Ok(Self {
             record,
             changes,

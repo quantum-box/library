@@ -1,4 +1,6 @@
 use super::*;
+use crate::rules::{RemovalOwner, RemovedInputs};
+use std::collections::HashSet;
 
 /// Intent to append a property to a database schema.
 ///
@@ -169,6 +171,55 @@ impl PropertySchemaMutation {
     }
 }
 
+/// A single removal can cover a formula and its inputs in the same batch.
+struct PropertyRemoval<'a> {
+    tenant_id: &'a TenantId,
+    database_id: &'a DatabaseId,
+    removed: HashSet<&'a str>,
+}
+
+impl rules::RemovalQuery<PropertyDefinition> for PropertyRemoval<'_> {
+    type Error = errors::Error;
+
+    fn owner(&self, field: &PropertyDefinition) -> RemovalOwner {
+        RemovalOwner {
+            same_tenant: field.tenant_id() == self.tenant_id,
+            same_database: field.database_id() == self.database_id,
+            id_in_batch: self.removed.contains(field.id().as_str()),
+        }
+    }
+
+    fn inputs(
+        &self,
+        field: &PropertyDefinition,
+        local: bool,
+    ) -> errors::Result<RemovedInputs> {
+        let ResolvedPropertyConfig::Known(config) = field.config() else {
+            return Ok(RemovedInputs::None);
+        };
+        Ok(match config {
+            // Do not parse unrelated formulas from other databases.
+            PropertyType::Formula(formula) if local => {
+                let inputs = formula.expression.dependencies()?;
+                RemovedInputs::Formula {
+                    input: inputs
+                        .iter()
+                        .any(|id| self.removed.contains(id.as_str())),
+                }
+            }
+            PropertyType::Rollup(rollup) => RemovedInputs::Rollup {
+                relation: self
+                    .removed
+                    .contains(rollup.relation_property_id.as_str()),
+                target: self
+                    .removed
+                    .contains(rollup.target_property_id.as_str()),
+            },
+            _ => RemovedInputs::None,
+        })
+    }
+}
+
 /// Domain service for property-schema invariants and mutation planning.
 ///
 /// It deliberately receives the current schema rather than loading it. This
@@ -262,41 +313,15 @@ impl PropertySchema {
         removed: &[PropertyId],
         dependents: &[PropertyDefinition],
     ) -> errors::Result<()> {
-        let removed = removed
-            .iter()
-            .map(|id| id.as_str())
-            .collect::<std::collections::HashSet<_>>();
-        for definition in dependents {
-            let local = definition.database_id() == database_id;
-            if definition.tenant_id() != tenant_id
-                || (local && removed.contains(definition.id().as_str()))
-            {
-                continue;
-            }
-            let ResolvedPropertyConfig::Known(config) = definition.config()
-            else {
-                continue;
-            };
-            let referenced = match config {
-                PropertyType::Formula(formula) if local => formula
-                    .expression
-                    .dependencies()?
-                    .iter()
-                    .any(|id| removed.contains(id.as_str())),
-                PropertyType::Rollup(rollup) => {
-                    (local
-                        && removed
-                            .contains(rollup.relation_property_id.as_str()))
-                        || removed
-                            .contains(rollup.target_property_id.as_str())
-                }
-                _ => false,
-            };
-            if referenced {
-                return Err(errors::Error::conflict(
-                    "Property is referenced by a formula or rollup",
-                ));
-            }
+        let query = PropertyRemoval {
+            tenant_id,
+            database_id,
+            removed: removed.iter().map(|id| id.as_str()).collect(),
+        };
+        if !rules::removal_allowed(&query, dependents)? {
+            return Err(errors::Error::conflict(
+                "Property is referenced by a formula or rollup",
+            ));
         }
         Ok(())
     }
@@ -483,6 +508,54 @@ mod tests {
             &schema,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn removal_only_parses_surviving_local_formulas_until_a_conflict() {
+        let tenant = TenantId::default();
+        let db = DatabaseId::default();
+        let formula = |id: String| {
+            property(
+                &tenant,
+                &db,
+                PropertyType::Formula(TypeFormula {
+                    expression: FormulaExpr::Property { id },
+                    ..Default::default()
+                }),
+                0,
+            )
+        };
+        let malformed = formula(String::new());
+        let fields = std::slice::from_ref(&malformed);
+        let input = PropertyId::default();
+        let removed = std::slice::from_ref(&input);
+        for (owner, database, ids) in [
+            (TenantId::default(), db.clone(), removed),
+            (tenant.clone(), DatabaseId::default(), removed),
+            (
+                tenant.clone(),
+                db.clone(),
+                std::slice::from_ref(malformed.id()),
+            ),
+        ] {
+            PropertySchema::validate_removal(
+                &owner, &database, ids, fields,
+            )
+            .unwrap();
+        }
+        let error =
+            PropertySchema::validate_removal(&tenant, &db, removed, fields)
+                .unwrap_err();
+        assert!(error.to_string().contains("empty property reference"));
+        assert!(matches!(
+            PropertySchema::validate_removal(
+                &tenant,
+                &db,
+                removed,
+                &[formula(input.to_string()), malformed],
+            ),
+            Err(errors::Error::Conflict { .. })
+        ));
     }
 
     #[test]

@@ -54,7 +54,7 @@ user --> update_data
 
 [RecordWriter](src/usecase/record_writer.rs) は追加、更新、Upsert で共通の [作成・更新処理](domain/src/data/record_mutation.rs) を使う。入力を定義に照らして検証し、反映後のレコードと保存する変更を同じ値から作る。関連先の検査を通過した変更を一つのトランザクションで保存する。
 
-- 自動生成の ID 項目は作成時に `DataId` を採用する。手入力の ID も含め、保存済みの ID は変更・消去できない。
+- 自動生成の ID 項目は作成時に `DataId` を採用する。手入力の ID も含め、保存済みの ID は変更・消去できない。更新時の空文字は消去とみなし、保存済みの値が空文字でも拒否する。
 - 通常の関連で空配列を指定すると、関連先が 0 件の値になる。親ページの空配列は親なしを表す。重複した関連先は受け付けない。
 - 数式と集計は読み出し時に評価する。計算結果や未対応の値を更新コマンドに変換しようとするとエラーになる。
 - 従来の文字列入力も型付き入力と同じ規則を通す。保存済みの関連の CSV には先頭にデータベース ID があるので、[復元専用の処理](domain/src/property/kernel/legacy.rs) で読み取る。
@@ -73,6 +73,20 @@ user --> update_data
 項目の削除時には、削除前のレコードを履歴に保存し、対象の列を空にしてから枠を解放する。全項目を一括削除した場合も、各レコードのバージョンはその操作で 1 回進む。すでに項目がないときは履歴もバージョンも変わらない。
 
 入力と更新の規則は [ドメインのテスト](domain/tests/property_data_contract.rs) で確認できる。保存方式ごとの動作と同時更新は [数値・集計](tests/numeric_properties.rs) と [スキーマの並行更新](tests/property_schema_concurrency.rs) の MySQL テストで確認する。
+
+### Lean による形式検証
+
+[本番の Rust コード](domain/src/rules.rs) を Charon と Aeneas で Lean に変換する。項目の検索、パッチの適用、一括置換のループに加え、小数、ID、レコードのバージョン、空き枠、項目削除の判定を検証する。[導入手順と証明範囲](formal/aeneas/README.md) を参照。
+
+```sh
+packages/database-manager/formal/aeneas/check.sh
+```
+
+[レコード全体や操作列の仕様](formal/README.md) も Lean で検査し、実際のドメイン API と照合できる。次のコマンドは `elan` があれば実行できる。
+
+```sh
+cargo test --locked -p database_domain --test lean_conformance -- --include-ignored --nocapture
+```
 
 ## 初期の設計資料
 
