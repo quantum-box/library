@@ -1223,6 +1223,8 @@ export const en = {
   'libraryTable.listPropertiesHint': 'Shown properties and their order are saved on this device.',
   'libraryTable.moveUp': 'Move {name} up',
   'libraryTable.moveDown': 'Move {name} down',
+  'libraryTable.pinName': 'Pin Name column',
+  'libraryTable.unpinName': 'Unpin Name column',
   'libraryTable.resetLayout': 'Reset layout',
   'libraryTable.hideColumn': 'Hide in this table',
   'libraryTable.sortAscending': 'Sort ascending',

@@ -1139,6 +1139,8 @@ export const ptBR: LocaleMessages = {
   'libraryTable.listPropertiesHint': 'As propriedades visíveis e sua ordem são salvas neste dispositivo.',
   'libraryTable.moveUp': 'Mover {name} para cima',
   'libraryTable.moveDown': 'Mover {name} para baixo',
+  'libraryTable.pinName': 'Fixar coluna Nome',
+  'libraryTable.unpinName': 'Desafixar coluna Nome',
   'libraryTable.resetLayout': 'Redefinir layout',
   'libraryTable.hideColumn': 'Ocultar nesta tabela',
   'libraryTable.sortAscending': 'Ordenar crescente',

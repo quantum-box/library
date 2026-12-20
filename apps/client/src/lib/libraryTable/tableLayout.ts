@@ -102,7 +102,9 @@ export function copyTableLayout(org: string, repo: string, fromId: string, toId:
 export function clearTableLayout(org: string, repo: string, viewId: string) {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.removeItem(tableLayoutStorageKey(org, repo, viewId))
+    const key = tableLayoutStorageKey(org, repo, viewId)
+    window.localStorage.removeItem(key)
+    window.localStorage.removeItem(`${key}:pin-name`)
   } catch {
     // Deleting a view still works without access to local storage.
   }

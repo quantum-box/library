@@ -472,7 +472,9 @@ function RepositoryTable({
     () => cachedTable?.properties ?? []
   )
   const displayProperties = useMemberProperties(properties, org, operatorId)
-  const { layout, setLayout, updateLayout, sorting, setSorting } = useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
+  const { layout, setLayout, updateLayout, sorting, setSorting, namePinned, setNamePinned } =
+    useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
+  const toggleNamePin = () => setNamePinned(!namePinned)
   const treeEnabled = (mode === 'list' || (mode === 'table' && layout.hierarchy === true)) && !searching
   const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
   const [backingDatabaseId, setBackingDatabaseId] = useState(() => cachedTable?.databaseId)
@@ -1690,8 +1692,8 @@ function RepositoryTable({
   // wider than the pane. The two leading cells then slide together.
   const actionsWidth = canDeleteData ? ACTIONS_COLUMN_WIDTH : 0
   const leadingWidth = actionsWidth + columnWidth('name', NAME_COLUMN_WIDTH)
-  const leadingStart = `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))`
-  const nameStart = `calc(${leadingStart} + ${actionsWidth}px)`
+  const leadingStart = namePinned ? `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))` : undefined
+  const nameStart = leadingStart && `calc(${leadingStart} + ${actionsWidth}px)`
   const visibleColumnCount = table.getVisibleLeafColumns().length
   const lastRow = virtualRows.at(-1)
   const remainingHeight = lastRow ? (rows.length - lastRow.index - 1) * ROW_HEIGHT : 0
@@ -1766,12 +1768,16 @@ function RepositoryTable({
           {tabular && (
             <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
               list={isList} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
+              namePinned={namePinned} onToggleNamePin={mode === 'table' && !isMobileViewport ? toggleNamePin : undefined}
               showUpdatedAt={showUpdatedAt} onToggleUpdatedAt={() => updateLayout({ ...layout, showUpdatedAt: !showUpdatedAt })}
               onReorder={(id, overId) => updateLayout(reorderProperties(properties, layout, id, overId))}
               onToggle={(propertyId) => updateLayout(togglePropertyHidden(layout, propertyId))}
-              onReset={() => updateLayout(isList
-                ? { ...defaultListLayout(properties), sort: layout.sort }
-                : resetTableLayout(layout))} />
+              onReset={() => {
+                if (!isList && !isMobileViewport) setNamePinned(true)
+                updateLayout(isList
+                  ? { ...defaultListLayout(properties), sort: layout.sort }
+                  : resetTableLayout(layout))
+              }} />
           )}
           <span className="hidden items-center gap-1.5 whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground sm:flex">
             {loading ? t('common.loading') : tPlural('table.rowCount', rows.length)}
@@ -1973,7 +1979,7 @@ function RepositoryTable({
           onDragEnd={handleColumnDragEnd}
         >
         <div ref={parentRef} className="@container isolate mx-4 min-h-0 flex-1 overflow-auto"
-          style={{ scrollPaddingInlineStart: `min(${leadingWidth}px, calc(100% - 14rem))` }}>
+          style={{ scrollPaddingInlineStart: namePinned ? `min(${leadingWidth}px, calc(100% - 14rem))` : undefined }}>
           {/* Fixed layout, so one long body value cannot squeeze every other
               column out of the table: each column keeps the width its
               definition asks for and cuts its own text. */}
@@ -2019,7 +2025,7 @@ function RepositoryTable({
                           return (
                             <th
                               key={header.id}
-                              className="sticky z-10 border-b border-border bg-surface px-2 py-2"
+                              className={`${namePinned ? 'sticky z-10' : ''} border-b border-border bg-surface px-2 py-2`}
                               style={{ width, left: leadingStart }}
                             />
                           )
@@ -2036,6 +2042,7 @@ function RepositoryTable({
                             }
                             width={width}
                             pinnedLeft={columnId === 'name' ? nameStart : undefined}
+                            onTogglePin={columnId === 'name' ? toggleNamePin : undefined}
                             sorted={header.column.getIsSorted()}
                             canSort={header.column.getCanSort()}
                             onSort={(direction) => {
@@ -2101,8 +2108,8 @@ function RepositoryTable({
                       <td
                         key={cell.id}
                         className={`border-b border-border/65 py-1 align-middle [&:not(:last-child)]:border-r [&:not(:last-child)]:border-r-border/40
-                          ${cell.column.id === 'actions' ? 'sticky z-1 bg-inherit px-2'
-                            : cell.column.id === 'name' ? 'sticky z-1 bg-inherit px-3 shadow-[1px_0_var(--color-border)]'
+                          ${cell.column.id === 'actions' ? (namePinned ? 'sticky z-1 bg-inherit px-2' : 'relative px-2')
+                            : cell.column.id === 'name' && namePinned ? 'sticky z-1 bg-inherit px-3 shadow-[1px_0_var(--color-border)]'
                               : 'relative px-3 focus-within:bg-selected/40'}`}
                         style={cell.column.id === 'name' ? { left: nameStart }
                           : cell.column.id === 'actions' ? { left: leadingStart } : undefined}
