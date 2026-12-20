@@ -56,6 +56,12 @@ pub enum Error {
 #[async_trait::async_trait]
 pub trait SubjectTokenProvider: Send + Sync {
     async fn subject_token(&self, audience: &str) -> Result<String, Error>;
+
+    /// Opt in only if this issuer can mint a fresh assertion on demand.
+    /// One retry on a 502 or 504 is allowed after this delay.
+    fn exchange_retry_delay(&self) -> Option<Duration> {
+        None
+    }
 }
 
 enum Source {
@@ -355,7 +361,42 @@ impl WorkloadIdentityCredentials {
         if let Some(entry) = cached.as_ref().filter(|entry| entry.fresh()) {
             return Ok(entry.token.clone());
         }
+        let entry = self.renew().await?;
+        let token = entry.token.clone();
+        *cached = Some(entry);
+        Ok(token)
+    }
+
+    async fn renew(&self) -> Result<CachedToken, Error> {
         let subject = self.subject_token().await?;
+        let gateway_error = match self.exchange(&subject).await {
+            Err(error @ Error::Status(_, 502 | 504)) => error,
+            result => return result,
+        };
+        let Source::Runtime(provider) = &self.config.source else {
+            return Err(gateway_error);
+        };
+        let Some(delay) = provider.exchange_retry_delay() else {
+            return Err(gateway_error);
+        };
+
+        // The gateway may have lost a successful response. Never replay
+        // its subject, and bound the entire second attempt, including STS.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::time::sleep(delay).await;
+            let fresh = self.subject_token().await?;
+            if fresh.trim() == subject.trim() {
+                return Err(gateway_error);
+            }
+            self.exchange(&fresh).await
+        })
+        .await
+        .map_err(|_| {
+            Error::Unavailable("Tachyon exchange retry timed out")
+        })?
+    }
+
+    async fn exchange(&self, subject: &str) -> Result<CachedToken, Error> {
         let config = &self.config;
         let request =
             self.client.post(&config.exchange_url).json(&Exchange {
@@ -381,7 +422,7 @@ impl WorkloadIdentityCredentials {
         }
         let margin = (result.expires_in / 5).min(60);
         let entry = CachedToken {
-            token: result.access_token.clone(),
+            token: result.access_token,
             issued,
             issued_at,
             lifetime: Duration::from_secs(result.expires_in - margin),
@@ -391,8 +432,7 @@ impl WorkloadIdentityCredentials {
                 "Tachyon access token already expired",
             ));
         }
-        *cached = Some(entry);
-        Ok(result.access_token)
+        Ok(entry)
     }
 
     /// Do not discard another request's newer credential on a late 401.
