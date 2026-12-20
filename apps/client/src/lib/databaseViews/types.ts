@@ -1,4 +1,7 @@
 import type { Priority, Status } from '../../data/mock'
+import type { LibraryTableLayout } from '../libraryTable/tableLayout'
+import type { WorkflowCanvas } from '../workflows/workflowDb'
+import type { WorkflowSettings } from '../workflows/workflowGraph'
 
 export type DatabaseViewType = 'table' | 'list' | 'board' | 'workflow' | 'timeline'
 
@@ -47,7 +50,28 @@ export interface DatabaseViewTimelineSettings {
   endPropertyId?: string
 }
 
+/** A repository view stores references and layout. Readers fetch records themselves. */
+export interface SharedViewCanvas {
+  selectedTemplateId: WorkflowCanvas['selectedTemplateId']
+  nodes: Omit<WorkflowCanvas['nodes'][number], 'recordSnapshot'>[]
+  edges: {
+    id: string
+    source: string
+    target: string
+    label?: string
+    sourceHandle?: string
+    targetHandle?: string
+  }[]
+  settings: WorkflowSettings
+}
+
 export interface DatabaseViewDefinition {
+  /** Absent on personal views, including all existing account-synced views. */
+  shared?: {
+    revision: number
+    layout?: LibraryTableLayout
+    canvas?: SharedViewCanvas
+  }
   id: string
   databaseId: string
   name: string

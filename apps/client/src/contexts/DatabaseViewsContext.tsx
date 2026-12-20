@@ -10,12 +10,11 @@ import {
 } from 'react'
 import * as Y from 'yjs'
 import { useWorkspaceDatabases } from './DatabasesContext'
-import { setIfChanged } from '../lib/yjs/setIfChanged'
+import { getSyncedWorkflowCanvas, saveSyncedWorkflowCanvas } from '../lib/workflows/workflowSync'
 import {
   databaseViewsArray,
   idbSynced,
   initialSyncReady,
-  workflowCanvasesMap,
   ydoc,
 } from '../lib/yjs/yjsProvider'
 import {
@@ -35,16 +34,19 @@ interface DatabaseViewsContextValue {
   getViewsForDatabase: (databaseId: string | undefined) => DatabaseViewDefinition[]
   createDatabaseView: (
     databaseId: string | undefined,
-    type: DatabaseViewType
+    type: DatabaseViewType,
+    name?: string
   ) => DatabaseViewDefinition
   updateDatabaseView: (view: DatabaseViewDefinition) => void
   renameDatabaseView: (viewId: string, name: string) => void
-  duplicateDatabaseView: (view: DatabaseViewDefinition) => DatabaseViewDefinition
+  duplicateDatabaseView: (view: DatabaseViewDefinition, name: string) => DatabaseViewDefinition
   deleteDatabaseView: (view: DatabaseViewDefinition) => void
 }
 
 const DatabaseViewsContext = createContext<DatabaseViewsContextValue | null>(null)
 
+// The records document belongs to one account in one workspace. A repository
+// selects a subset of these personal views, even for a shared repository.
 function snapshotDatabaseViews(): DatabaseViewDefinition[] {
   const result = new Map<string, DatabaseViewDefinition>()
   databaseViewsArray.forEach((ymap) => {
@@ -72,6 +74,7 @@ function removeDuplicateYDatabaseViews(id: string, keep: Y.Map<string>) {
 }
 
 function upsertYDatabaseView(view: DatabaseViewDefinition) {
+  if (view.shared) throw new TypeError('Cannot save a repository view in a personal document')
   const normalized = normalizeDatabaseView(view)
   const existing = findYView(normalized.id)
   if (existing) {
@@ -90,7 +93,7 @@ function upsertYDatabaseView(view: DatabaseViewDefinition) {
  *
  * Runs whenever the database list changes. Writing a default over a view that
  * already exists put the seed's settings back over the user's edits and, in the
- * shared room, logged another full copy of every default view each time.
+ * sync log, added another full copy of every default view each time.
  *
  * An existing default still has its duplicates removed: two clients that seed
  * the same missing default before seeing each other's update leave two maps
@@ -200,10 +203,10 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
   )
 
   const createDatabaseView = useCallback(
-    (databaseId: string | undefined, type: DatabaseViewType) => {
+    (databaseId: string | undefined, type: DatabaseViewType, name?: string) => {
       const scopedDatabaseId = getDatabaseViewScopeId(databaseId)
       const existing = getViewsForDatabase(scopedDatabaseId)
-      const view = createNewDatabaseView(scopedDatabaseId, type, existing.length)
+      const view = createNewDatabaseView(scopedDatabaseId, type, existing.length, name)
       ydoc.transact(() => upsertYDatabaseView(view))
       refreshViews()
       return view
@@ -229,14 +232,9 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
   )
 
   const duplicateDatabaseView = useCallback(
-    (view: DatabaseViewDefinition) => {
+    (view: DatabaseViewDefinition, name: string) => {
       const existing = getViewsForDatabase(view.databaseId)
-      const duplicate = createNewDatabaseView(
-        view.databaseId,
-        view.type,
-        existing.length,
-        `${view.name} Copy`
-      )
+      const duplicate = createNewDatabaseView(view.databaseId, view.type, existing.length, name)
       const nextView: DatabaseViewDefinition = {
         ...duplicate,
         filters: view.filters,
@@ -248,8 +246,8 @@ export function DatabaseViewsProvider({ children }: { children: ReactNode }) {
 
       ydoc.transact(() => {
         if (view.type === 'workflow') {
-          const canvas = workflowCanvasesMap.get(view.workflowCanvasKey)
-          if (canvas) setIfChanged(workflowCanvasesMap, nextView.workflowCanvasKey, canvas)
+          const canvas = view.shared ? view.shared.canvas : getSyncedWorkflowCanvas(view.workflowCanvasKey)
+          if (canvas) saveSyncedWorkflowCanvas({ ...canvas, databaseId: nextView.workflowCanvasKey })
         }
         upsertYDatabaseView(nextView)
       })

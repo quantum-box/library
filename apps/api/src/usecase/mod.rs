@@ -50,6 +50,7 @@ pub(crate) mod property_value_adapter;
 mod published_languages;
 pub mod record_context;
 mod remove_repo_member;
+pub mod repository_views;
 mod revoke_api_key;
 mod rich_text_templates;
 mod search_data;

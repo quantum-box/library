@@ -70,6 +70,7 @@ import { fetchServerRecords } from './lib/recordsApi'
 import { statusConfig, type Status, type DatabaseRecord } from './data/mock'
 import type { SortingState } from '@tanstack/react-table'
 import {
+  createNewDatabaseView,
   createViewFromLegacySearch,
   databaseViewUrlParam,
   filterRecordsForDatabaseView,
@@ -82,6 +83,10 @@ import {
   resolveDatabaseViewFromParam,
   sortRecordsForDatabaseView,
 } from './lib/databaseViews/databaseViews'
+import { clearTableLayout, copyTableLayout, emptyTableLayout, loadTableLayout, saveTableLayout } from './lib/libraryTable/tableLayout'
+import { getSyncedWorkflowCanvas } from './lib/workflows/workflowSync'
+import { repositoryViewDefinition, sharedViewCanvas, SHARED_VIEW_PREFIX } from './lib/databaseViews/repositoryViews'
+import { useRepositoryViews } from './lib/databaseViews/useRepositoryViews'
 import {
   databaseIdFromLocation,
   isDataListPath,
@@ -96,7 +101,7 @@ import {
   loadDatabaseViewDraft,
   saveDatabaseViewDraft,
 } from './lib/databaseViews/drafts'
-import type { DatabaseViewDefinition, DatabaseViewType } from './lib/databaseViews/types'
+import type { DatabaseViewDefinition, DatabaseViewType, SharedViewCanvas } from './lib/databaseViews/types'
 import {
   OPEN_COMMAND_PALETTE_EVENT,
   OPEN_CREATE_DATA_EVENT,
@@ -1264,25 +1269,31 @@ function DataWorkspace({
   const [deleteViewTarget, setDeleteViewTarget] = useState<DatabaseViewDefinition | null>(null)
   const databaseScopeId = getDatabaseViewScopeId(database)
   // The workspace outlives an individual tab and its record editor. A search
-  // is a local navigation aid, not a change to the shared view definition.
+  // is a local navigation aid and leaves the saved view unchanged.
   const [quickSearch, setQuickSearch] = useState<Record<string, string>>({})
   const sessions = useContext(Sessions)
   const repoSession = sessions?.get(databaseScopeId, selectedDatabase?.operatorId)
-  const savedViews = useMemo(() => getViewsForDatabase(database), [database, getViewsForDatabase])
+  const { views: sharedViews, sharing, write: writeSharedView } = useRepositoryViews(workflowRepoTarget, databaseScopeId)
+  const personalViews = useMemo(() => getViewsForDatabase(database), [database, getViewsForDatabase])
+  const savedViews = useMemo(() => [...personalViews, ...sharedViews], [personalViews, sharedViews])
   // Direct links and shortcuts can preview a layout before its first saved
-  // view exists. Visiting the link must not create anything in shared state.
+  // view exists. Visiting the link must not create a saved view.
   const preview = useMemo(() => {
     if (!databaseViewsReady || !database || !isDatabaseViewType(viewId) || viewId === 'table' ||
-        savedViews.some((view) => view.type === viewId)) return null
+        personalViews.some((view) => view.type === viewId)) return null
     return normalizeDatabaseView({
       databaseId: databaseScopeId, id: getDefaultDatabaseViewId(databaseScopeId, viewId),
-      name: t(`viewTabs.${viewId}`), type: viewId, order: savedViews.length,
+      name: t(`viewTabs.${viewId}`), type: viewId, order: personalViews.length,
     })
-  }, [database, databaseScopeId, databaseViewsReady, savedViews, t, viewId])
+  }, [database, databaseScopeId, databaseViewsReady, personalViews, t, viewId])
   const scopedViews = useMemo(() => preview ? [...savedViews, preview] : savedViews, [preview, savedViews])
   const requestedView = resolveDatabaseViewFromParam(scopedViews, databaseScopeId, viewId)
-  const savedSelectedView = requestedView ?? scopedViews[0] ?? getDefaultDatabaseViews(databaseScopeId)[0]
-  // A shared view can arrive after the offline fallback. Preserve the link
+  // An editor may remove the view while another member has unsaved changes.
+  // Offer to keep a personal copy only after a successful member check.
+  const removedDraft = !requestedView && sharing?.status === 'ready' && draftView?.shared &&
+    draftView.databaseId === databaseScopeId && databaseViewUrlParam(draftView) === viewId ? draftView : null
+  const savedSelectedView = requestedView ?? removedDraft ?? personalViews[0] ?? getDefaultDatabaseViews(databaseScopeId)[0]
+  // A view from another device can arrive after the offline fallback. Keep the link
   // until that view is available or the reader chooses another one.
   const canonicalViewParam = viewId && !requestedView ? viewId : databaseViewUrlParam(savedSelectedView)
 
@@ -1307,7 +1318,12 @@ function DataWorkspace({
     if (!savedSelectedView) return
     let cancelled = false
     queueMicrotask(() => {
-      if (!cancelled) setDraftView(loadDatabaseViewDraft(savedSelectedView))
+      if (!cancelled) setDraftView((current) => {
+        if (current?.shared && current.id === savedSelectedView.id) {
+          return current.name === savedSelectedView.name ? current : { ...current, name: savedSelectedView.name }
+        }
+        return loadDatabaseViewDraft(savedSelectedView)
+      })
     })
     return () => {
       cancelled = true
@@ -1341,6 +1357,10 @@ function DataWorkspace({
     [desc, savedSelectedView, selectedDraftView, sort, status]
   )
   const dirty = Boolean(selectedDraftView || preview) || hasLegacySearch
+  const latestView = useRef(effectiveView)
+  useLayoutEffect(() => {
+    latestView.current = effectiveView
+  }, [effectiveView])
 
   const filteredRecords = useMemo(
     () =>
@@ -1471,8 +1491,29 @@ function DataWorkspace({
     [handleCreateRecordInDatabase, navigate, setCreateModalOpen]
   )
 
-  const handleSaveView = useCallback(() => {
-    updateDatabaseView(effectiveView)
+  const handleCanvasChange = useCallback((canvas: SharedViewCanvas) => {
+    updateDraftView((current) => current.shared
+      ? { ...current, shared: { ...current.shared, canvas } } : current)
+  }, [updateDraftView])
+
+  const handleSaveView = useCallback(async () => {
+    if (effectiveView.shared) {
+      const saved = await writeSharedView('PUT', effectiveView)
+      if (!saved?.shared) return
+      if (latestView.current.id !== effectiveView.id) {
+        clearDatabaseViewDraft(effectiveView)
+        return
+      }
+      // Keep changes made while this save was in flight.
+      if (latestView.current !== effectiveView && latestView.current.shared?.revision === effectiveView.shared.revision) {
+        const next = { ...latestView.current, shared: { ...latestView.current.shared, revision: saved.shared.revision } }
+        saveDatabaseViewDraft(next)
+        setDraftView(next)
+        return
+      }
+    } else {
+      updateDatabaseView(effectiveView)
+    }
     clearDatabaseViewDraft(savedSelectedView)
     setDraftView(null)
     navigateWithinDatabase({ view: canonicalViewParam }, true)
@@ -1482,6 +1523,7 @@ function DataWorkspace({
     navigateWithinDatabase,
     savedSelectedView,
     updateDatabaseView,
+    writeSharedView,
   ])
 
   const handleDiscardChanges = useCallback(() => {
@@ -1498,11 +1540,14 @@ function DataWorkspace({
   )
 
   const handleCreateView = useCallback(
-    (type: DatabaseViewType) => {
-      const nextView = createDatabaseView(database, type)
+    async (type: DatabaseViewType, name?: string, shared = false) => {
+      const nextView = shared
+        ? await writeSharedView('POST', createNewDatabaseView(databaseScopeId, type, 0, name))
+        : createDatabaseView(database, type, name)
+      if (!nextView || latestView.current.id !== effectiveView.id) return
       void navigateToData(navigate, database, { view: databaseViewUrlParam(nextView) })
     },
-    [createDatabaseView, database, navigate]
+    [createDatabaseView, database, databaseScopeId, effectiveView.id, navigate, writeSharedView]
   )
 
   const handleRenameView = useCallback(
@@ -1513,9 +1558,17 @@ function DataWorkspace({
   )
 
   const confirmRenameView = useCallback(
-    (name: string) => {
+    async (name: string) => {
       if (!renameViewTarget) return
-      if (renameViewTarget.id === preview?.id) {
+      if (renameViewTarget.shared) {
+        const saved = await writeSharedView('PUT', { ...renameViewTarget, name })
+        const pending = latestView.current
+        if (saved?.shared && pending.id === saved.id && dirty && pending.shared?.revision === renameViewTarget.shared.revision) {
+          const next = { ...pending, name: saved.name, shared: { ...pending.shared, revision: saved.shared.revision } }
+          saveDatabaseViewDraft(next)
+          setDraftView(next)
+        }
+      } else if (renameViewTarget.id === preview?.id) {
         updateDatabaseView({ ...effectiveView, name })
         clearDatabaseViewDraft(renameViewTarget)
         setDraftView(null)
@@ -1523,15 +1576,35 @@ function DataWorkspace({
         renameDatabaseView(renameViewTarget.id, name)
       }
     },
-    [effectiveView, preview, renameDatabaseView, renameViewTarget, updateDatabaseView]
+    [dirty, effectiveView, preview, renameDatabaseView, renameViewTarget, updateDatabaseView, writeSharedView]
   )
 
   const handleDuplicateView = useCallback(
-    (view: DatabaseViewDefinition) => {
-      const nextView = duplicateDatabaseView(view)
+    async (name: string, shared = false) => {
+      const repo = splitRepoDatabaseId(effectiveView.databaseId)
+      let nextView: DatabaseViewDefinition | undefined
+      if (shared && repo) {
+        const layout = effectiveView.shared ? effectiveView.shared.layout
+          : loadTableLayout(repo.organization, repo.repository, effectiveView.id)
+        const canvas = effectiveView.type === 'workflow' && !effectiveView.shared
+          ? getSyncedWorkflowCanvas(effectiveView.workflowCanvasKey) : effectiveView.shared?.canvas
+        const definition = repositoryViewDefinition({ ...effectiveView, name }, {
+          layout: layout === emptyTableLayout ? undefined : layout,
+          canvas: canvas ? sharedViewCanvas(canvas) : undefined,
+        })
+        nextView = await writeSharedView('POST', effectiveView, definition)
+      } else if (!shared) {
+        nextView = duplicateDatabaseView(effectiveView, name)
+        if (repo && effectiveView.shared?.layout) {
+          saveTableLayout(repo.organization, repo.repository, effectiveView.shared.layout, nextView.id)
+        } else if (repo && !effectiveView.shared) {
+          copyTableLayout(repo.organization, repo.repository, effectiveView.id, nextView.id)
+        }
+      }
+      if (!nextView || latestView.current.id !== effectiveView.id) return
       void navigateToData(navigate, database, { view: databaseViewUrlParam(nextView) })
     },
-    [database, duplicateDatabaseView, navigate]
+    [database, duplicateDatabaseView, effectiveView, navigate, writeSharedView]
   )
 
   const handleDeleteView = useCallback(
@@ -1544,13 +1617,17 @@ function DataWorkspace({
   const confirmDeleteView = useCallback(
     async () => {
       if (!deleteViewTarget) return
+      if (deleteViewTarget.shared) await writeSharedView('DELETE', deleteViewTarget)
       const nextView = scopedViews.find((candidate) => candidate.id !== deleteViewTarget.id)
-      if (nextView) {
+      if (nextView && latestView.current.id === deleteViewTarget.id) {
         await navigateToData(navigate, database, { view: databaseViewUrlParam(nextView) })
       }
-      deleteDatabaseView(deleteViewTarget)
+      if (!deleteViewTarget.shared) deleteDatabaseView(deleteViewTarget)
+      clearDatabaseViewDraft(deleteViewTarget)
+      const repo = splitRepoDatabaseId(deleteViewTarget.databaseId)
+      if (repo && !deleteViewTarget.shared) clearTableLayout(repo.organization, repo.repository, deleteViewTarget.id)
     },
-    [database, deleteDatabaseView, deleteViewTarget, navigate, scopedViews]
+    [database, deleteDatabaseView, deleteViewTarget, navigate, scopedViews, writeSharedView]
   )
   const showSignedInDashboard = records.length === 0 && visibleDatabases.length === 0
   const useLibraryRepoTable = Boolean(
@@ -1605,9 +1682,39 @@ function DataWorkspace({
     )
   }
 
+  if (viewId?.startsWith(SHARED_VIEW_PREFIX) && !requestedView && sharing) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+        {sharing.status === 'loading' ? t('common.loading') : <>
+          <p role="status">{t(sharing.status === 'unavailable' ? 'viewTabs.sharedUnavailable' : 'viewTabs.sharedMissing')}</p>
+          <div className="flex gap-2">
+            {removedDraft ? <>
+              <Button variant="secondary" onClick={async () => {
+                await handleDuplicateView(removedDraft.name)
+                clearDatabaseViewDraft(removedDraft)
+              }}>
+                {t('viewTabs.privateCopy')}
+              </Button>
+              <Button variant="ghost" onClick={() => {
+                clearDatabaseViewDraft(removedDraft)
+                setDraftView(null)
+                navigateWithinDatabase({}, true)
+              }}>{t('viewTabs.discard')}</Button>
+            </> : <>
+              <Button variant="secondary" onClick={sharing.refresh}>{t('common.retry')}</Button>
+              <Button variant="ghost" onClick={() => handleSelectView(savedSelectedView)}>{t('common.all')}</Button>
+            </>}
+          </div>
+        </>}
+      </div>
+    )
+  }
+
   const viewTabs = (
     <DatabaseViewTabs
       nested={useLibraryRepoTable}
+      sharing={sharing}
+      stale={Boolean(effectiveView.shared && effectiveView.shared.revision !== savedSelectedView.shared?.revision)}
       views={scopedViews}
       selectedView={savedSelectedView}
       dirty={dirty}
@@ -1765,9 +1872,11 @@ function DataWorkspace({
           )}
           {!showSignedInDashboard && effectiveView.type === 'workflow' && (
             selectedDatabase?.orgUsername && selectedDatabase.repoUsername ? <RepositoryWorkflowView
-              key={`${selectedDatabase.id}:${effectiveView.workflowCanvasKey}`}
+              key={`${selectedDatabase.id}:${effectiveView.workflowCanvasKey}:${effectiveView.shared?.revision ?? ''}`}
               databaseId={effectiveView.workflowCanvasKey}
               target={workflowRepoTarget!}
+              sharedCanvas={effectiveView.shared ? effectiveView.shared.canvas ?? null : undefined}
+              onSharedCanvasChange={handleCanvasChange}
               onOpenRecord={handleSelectRecord}
               onRecordSaved={syncRecord}
             /> : <WorkflowView

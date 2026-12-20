@@ -21,10 +21,12 @@ function actionErrorMessage(error: unknown, fallback: string) {
 
 export function RenameDatabaseViewDialog({
   view,
+  shareCopy = false,
   onCancel,
   onConfirm,
 }: {
   view: DatabaseViewDefinition
+  shareCopy?: boolean
   onCancel: () => void
   onConfirm: (name: string) => void | Promise<void>
 }) {
@@ -33,7 +35,7 @@ export function RenameDatabaseViewDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const trimmedName = name.trim()
-  const unchanged = trimmedName === view.name
+  const unchanged = !shareCopy && trimmedName === view.name
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -62,14 +64,15 @@ export function RenameDatabaseViewDialog({
     }}>
       <DialogContent className="max-w-sm" aria-busy={busy}>
         <DialogHeader>
-          <DialogTitle>{t('viewDialogs.renameTitle')}</DialogTitle>
-          <DialogDescription>{t('viewDialogs.renameDescription')}</DialogDescription>
+          <DialogTitle>{t(shareCopy ? 'viewTabs.shareCopy' : 'viewDialogs.renameTitle')}</DialogTitle>
+          <DialogDescription>{t(shareCopy || view.shared ? 'viewTabs.sharedHint' : 'viewDialogs.renameDescription')}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="database-view-name">{t('viewDialogs.nameLabel')}</Label>
             <Input
               id="database-view-name"
+              maxLength={255}
               value={name}
               onChange={(event) => {
                 setName(event.target.value)
@@ -89,7 +92,7 @@ export function RenameDatabaseViewDialog({
               variant="primary"
               disabled={busy || !trimmedName || unchanged}
             >
-              {busy ? t('viewDialogs.renaming') : t('viewDialogs.renameTitle')}
+              {shareCopy ? t('common.create') : busy ? t('viewDialogs.renaming') : t('viewDialogs.renameTitle')}
             </Button>
           </DialogFooter>
         </form>
@@ -134,7 +137,7 @@ export function DeleteDatabaseViewDialog({
           <DialogTitle>{t('viewDialogs.deleteTitle')}</DialogTitle>
           <DialogDescription>
             <span className="font-medium text-foreground">{view.name}</span>{' '}
-            {t('viewDialogs.deleteDescription')}
+            {t(view.shared ? 'viewDialogs.sharedDelete' : 'viewDialogs.deleteDescription')}
           </DialogDescription>
         </DialogHeader>
         {error ? (

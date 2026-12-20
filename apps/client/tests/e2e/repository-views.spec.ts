@@ -672,7 +672,7 @@ test('persists a property filter in the chosen view and keeps other views unfilt
   await expect(list).not.toContainText('Review content schema')
 })
 
-test('retains a timeline link while a new browser waits for shared views', async ({ page, browser }) => {
+test('retains a timeline link while a new browser waits for the same account’s views', async ({ page, browser }) => {
   await openSchedule(page)
   await expect(page.getByTestId('sync-presence-status')).toHaveText('Synced')
   const link = page.url()

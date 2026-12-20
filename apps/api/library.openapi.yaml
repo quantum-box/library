@@ -2069,6 +2069,78 @@ components:
       - organization_id
       - org_username
       type: object
+    RepositoryView:
+      properties:
+        definition:
+          $ref: '#/components/schemas/RepositoryViewDefinition'
+        id:
+          type: string
+        revision:
+          format: int32
+          minimum: 0
+          type: integer
+      required:
+      - id
+      - revision
+      - definition
+      type: object
+    RepositoryViewDefinition:
+      additionalProperties: false
+      properties:
+        board:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ViewBoard'
+        canvas:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ViewCanvas'
+        filters:
+          $ref: '#/components/schemas/ViewFilters'
+        layout:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ViewLayout'
+        name:
+          type: string
+        sorting:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ViewSort'
+        timeline:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ViewTimeline'
+        type:
+          $ref: '#/components/schemas/RepositoryViewKind'
+        visibleProperties:
+          items:
+            type: string
+          type: array
+      required:
+      - name
+      - type
+      type: object
+    RepositoryViewKind:
+      enum:
+      - table
+      - list
+      - board
+      - timeline
+      - workflow
+      type: string
+    RepositoryViewList:
+      properties:
+        canEdit:
+          type: boolean
+        items:
+          items:
+            $ref: '#/components/schemas/RepositoryView'
+          type: array
+      required:
+      - canEdit
+      - items
+      type: object
     RestoreVersionRequest:
       additionalProperties: false
       properties:
@@ -2765,6 +2837,267 @@ components:
       - label
       - typeKey
       - changed
+      type: object
+    ViewBoard:
+      additionalProperties: false
+      properties:
+        compact:
+          type: boolean
+        groupPropertyId:
+          type:
+          - string
+          - 'null'
+        showEmpty:
+          type:
+          - boolean
+          - 'null'
+      required:
+      - compact
+      type: object
+    ViewCanvas:
+      additionalProperties: false
+      properties:
+        edges:
+          items:
+            $ref: '#/components/schemas/ViewEdge'
+          type: array
+        nodes:
+          items:
+            $ref: '#/components/schemas/ViewNode'
+          type: array
+        selectedTemplateId:
+          type: string
+        settings:
+          $ref: '#/components/schemas/ViewCanvasSettings'
+      required:
+      - selectedTemplateId
+      - nodes
+      - edges
+      - settings
+      type: object
+    ViewCanvasSettings:
+      additionalProperties: false
+      properties:
+        collapsedNodeIds:
+          default: []
+          items:
+            type: string
+          type: array
+        hiddenStatusOptionIds:
+          default: []
+          items:
+            type: string
+          type: array
+        maintenance:
+          default: {}
+          oneOf:
+          - $ref: '#/components/schemas/ViewMaintenance'
+        overlayRelationPropertyIds:
+          default: []
+          items:
+            type: string
+          type: array
+        relationPropertyId:
+          default: ''
+          type: string
+        visiblePropertyIds:
+          default: []
+          items:
+            type: string
+          type: array
+      type: object
+    ViewEdge:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        label:
+          type:
+          - string
+          - 'null'
+        source:
+          type: string
+        sourceHandle:
+          type:
+          - string
+          - 'null'
+        target:
+          type: string
+        targetHandle:
+          type:
+          - string
+          - 'null'
+      required:
+      - id
+      - source
+      - target
+      type: object
+    ViewFilters:
+      additionalProperties: false
+      properties:
+        assignee:
+          default: null
+          type:
+          - string
+          - 'null'
+        labels:
+          default: []
+          items:
+            type: string
+          type: array
+        options:
+          additionalProperties:
+            type: string
+          default: {}
+          propertyNames:
+            type: string
+          type: object
+        priority:
+          default: null
+          type:
+          - string
+          - 'null'
+        project:
+          default: null
+          type:
+          - string
+          - 'null'
+        status:
+          default: null
+          type:
+          - string
+          - 'null'
+      type: object
+    ViewLayout:
+      additionalProperties: false
+      properties:
+        hidden:
+          items:
+            type: string
+          type: array
+        hierarchy:
+          type:
+          - boolean
+          - 'null'
+        order:
+          items:
+            type: string
+          type: array
+        showUpdatedAt:
+          type:
+          - boolean
+          - 'null'
+        sort:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ViewSort'
+        widths:
+          additionalProperties:
+            format: int32
+            minimum: 0
+            type: integer
+          propertyNames:
+            type: string
+          type: object
+      required:
+      - order
+      - hidden
+      - widths
+      type: object
+    ViewMaintenance:
+      additionalProperties: false
+      properties:
+        draftOptionIds:
+          default: null
+          items:
+            type: string
+          type:
+          - array
+          - 'null'
+        replacedOptionIds:
+          default: null
+          items:
+            type: string
+          type:
+          - array
+          - 'null'
+        replacesPropertyId:
+          default: null
+          type:
+          - string
+          - 'null'
+        staleDays:
+          default: null
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        statusPropertyId:
+          default: null
+          type:
+          - string
+          - 'null'
+      type: object
+    ViewNode:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        position:
+          $ref: '#/components/schemas/ViewPosition'
+        recordId:
+          type: string
+        templateId:
+          type: string
+      required:
+      - id
+      - recordId
+      - templateId
+      - position
+      type: object
+    ViewPosition:
+      additionalProperties: false
+      properties:
+        x:
+          format: double
+          type: number
+        y:
+          format: double
+          type: number
+      required:
+      - x
+      - y
+      type: object
+    ViewSort:
+      additionalProperties: false
+      properties:
+        desc:
+          type: boolean
+        id:
+          type: string
+      required:
+      - id
+      - desc
+      type: object
+    ViewTimeline:
+      additionalProperties: false
+      properties:
+        endPropertyId:
+          type:
+          - string
+          - 'null'
+        scale:
+          type: string
+        startField:
+          type: string
+        startPropertyId:
+          type:
+          - string
+          - 'null'
+      required:
+      - startField
+      - scale
       type: object
 info:
   description: ''
@@ -5608,6 +5941,142 @@ paths:
         '404':
           description: Organization or repository not found
       summary: '`POST /v1beta/repos/:org/:repo/translations/run`'
+      tags: []
+  /v1beta/repos/{org}/{repo}/views:
+    get:
+      operationId: list_repository_views
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryViewList'
+          description: Shared views visible to repository members
+        '403':
+          description: Repository access required
+      tags: []
+    post:
+      operationId: create_repository_view
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryViewDefinition'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryView'
+          description: Save a shared view
+        '403':
+          description: Repository editing rights required
+      tags: []
+  /v1beta/repos/{org}/{repo}/views/{view_id}:
+    delete:
+      operationId: delete_repository_view
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: view_id
+        required: true
+        schema:
+          type: string
+      - description: Last seen revision
+        in: query
+        name: revision
+        required: true
+        schema:
+          format: int32
+          minimum: 0
+          type: integer
+      responses:
+        '200':
+          content:
+            text/plain:
+              schema:
+                type: boolean
+          description: Remove a shared view without deleting its records
+        '403':
+          description: Repository editing rights required
+        '409':
+          description: View changed or no longer available
+      tags: []
+    put:
+      operationId: update_repository_view
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: view_id
+        required: true
+        schema:
+          type: string
+      - description: Last seen revision
+        in: query
+        name: revision
+        required: true
+        schema:
+          format: int32
+          minimum: 0
+          type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryViewDefinition'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryView'
+          description: Replace shared view settings
+        '403':
+          description: Repository editing rights required
+        '409':
+          description: View changed or no longer available
       tags: []
   /v1beta/repos/{org}/{repo}/workflow-context/documents/{data_id}:
     get:

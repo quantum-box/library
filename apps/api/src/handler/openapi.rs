@@ -15,7 +15,8 @@ use crate::handler::{
     auth::*, branches::*, data::*, data_search::*, docs::*,
     global_id_mapping::*, image::*, ingredient_catalog::*, live::*,
     organization::*, property::*, record_context::*, repo_backend::*,
-    repository::*, scenarios::*, share_link::*, source::*, translation::*,
+    repository::*, repository_views::*, scenarios::*, share_link::*,
+    source::*, translation::*,
 };
 
 // TODO: add English comment
@@ -45,6 +46,10 @@ use crate::handler::{
         propose_scenario,
         review_scenario,
         view_data,
+        list_repository_views,
+        create_repository_view,
+        update_repository_view,
+        delete_repository_view,
         list_record_branches,
         create_record_branch,
         get_record_branch,
@@ -111,6 +116,9 @@ use crate::handler::{
         crate::handler::types::SearchRepoQuery,
         crate::handler::types::DataListResponse,
         crate::handler::types::DataResponse,
+        crate::domain::repository_view::RepositoryView,
+        crate::domain::repository_view::RepositoryViewDefinition,
+        crate::usecase::repository_views::RepositoryViewList,
         crate::usecase::branches::CreateBranchRequest,
         crate::usecase::branches::BranchFieldInput,
         crate::usecase::branches::ConflictChoice,
@@ -219,6 +227,8 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(propose_scenario))
         .routes(routes!(review_scenario))
         .routes(routes!(view_data))
+        .routes(routes!(list_repository_views, create_repository_view))
+        .routes(routes!(update_repository_view, delete_repository_view))
         .routes(routes!(list_record_branches, create_record_branch))
         .routes(routes!(get_record_branch))
         .routes(routes!(edit_record_branch))
@@ -325,6 +335,27 @@ mod tests {
         Json, Router,
     };
     use tower::util::ServiceExt;
+
+    #[test]
+    fn repository_view_routes_expose_member_reads_and_conditional_writes() {
+        let router = OpenApiRouter::with_openapi(ApiDoc::openapi())
+            .merge(create_openapi_router());
+        let paths = &router.get_openapi().paths.paths;
+        let collection = &paths["/v1beta/repos/{org}/{repo}/views"];
+        assert!(collection.get.is_some() && collection.post.is_some());
+        let item = &paths["/v1beta/repos/{org}/{repo}/views/{view_id}"];
+        for operation in
+            [item.put.as_ref().unwrap(), item.delete.as_ref().unwrap()]
+        {
+            assert!(operation.responses.responses.contains_key("409"));
+            assert!(operation
+                .parameters
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "revision"));
+        }
+    }
 
     /// The upsert route has to survive two conversions that silently drop it:
     /// `routes!` must find a `#[utoipa::path]` for it, and utoipa-axum must

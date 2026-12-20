@@ -18,6 +18,9 @@ mod row_parse;
 pub mod repo_repository;
 pub use repo_repository::*;
 
+mod repository_views;
+pub use repository_views::*;
+
 pub mod source_repository;
 pub use source_repository::*;
 
