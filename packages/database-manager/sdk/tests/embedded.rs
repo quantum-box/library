@@ -467,21 +467,32 @@ async fn extended_properties_preserve_legacy_values_history_and_links(
     let actor = Actor::default();
     let legacy = compatibility.session(&actor.tenant, &actor)?;
     let session = manager.session(&actor.tenant, &actor)?;
+    // Both databases can have an empty field range in the very same
+    // InnoDB index gap. Use independent pools so the operations overlap.
+    let peer =
+        DatabaseManager::from_pool(fixture_pool("DATABASE_URL").await?)?;
+    let other_actor = Actor::default();
+    let other_session = peer.session(&other_actor.tenant, &other_actor)?;
+    let parallel = other_session.create_database("計測結果").await?;
     let ledger = legacy.create_database("計測結果").await?;
     let id = ledger.id();
     let mut fields = vec![];
     for n in 0..=50 {
-        fields.push(
-            legacy
-                .add_property(
-                    id,
-                    &format!("v{n}"),
-                    None,
-                    PropertyType::Integer,
-                )
-                .await?,
+        let key = format!("v{n}");
+        let (one, two) = tokio::join!(
+            legacy.add_property(id, &key, None, PropertyType::Integer),
+            other_session.add_property(
+                parallel.id(),
+                &key,
+                None,
+                PropertyType::Integer
+            ),
         );
+        fields.push(one?);
+        assert_eq!(*two?.property_num(), n);
     }
+    assert_eq!(other_session.definition(parallel.id()).await?.1.len(), 51);
+    other_session.delete_database(parallel.id()).await?;
     assert!(legacy
         .add_property(id, "overflow", None, PropertyType::Integer)
         .await

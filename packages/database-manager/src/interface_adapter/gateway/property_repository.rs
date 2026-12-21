@@ -85,7 +85,7 @@ impl PropertyRepositoryImpl {
         )
         .await?;
         let definitions = sqlx::query_as::<_, FieldRow>(
-            "SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? FOR UPDATE",
+            super::LOCK_FIELDS_SQL,
         )
         .bind(tenant_id.as_str())
         .bind(database_id.as_str())
@@ -283,12 +283,13 @@ pub(super) fn map_schema_insert_error(
     error.into()
 }
 
-#[async_trait::async_trait]
-impl PropertySchemaMutationPort for PropertyRepositoryImpl {
-    async fn add_property_atomically(
+impl PropertyRepositoryImpl {
+    /// None means InnoDB has rolled back the entire attempt. Never retry
+    /// a transport failure or commit with an unknown result.
+    async fn try_add_property(
         &self,
         command: &AddPropertyCommand,
-    ) -> errors::Result<Property> {
+    ) -> errors::Result<Option<Property>> {
         let (mut transaction, existing_properties) = self
             .lock_schema(
                 command.tenant_id(),
@@ -357,6 +358,18 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         .execute(&mut *transaction)
         .await;
         if let Err(error) = field_insert {
+            // Even distinct tenant ranges can share the same gap when the
+            // table is empty. Both writers may try to insert there at once.
+            if error
+                .as_database_error()
+                .and_then(|e| {
+                    e.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                })
+                .is_some_and(|e| e.number() == 1213)
+            {
+                transaction.rollback().await?;
+                return Ok(None);
+            }
             return Err(map_schema_insert_error(
                 error,
                 property.property_type(),
@@ -398,7 +411,24 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         }
 
         transaction.commit().await?;
-        Ok(property)
+        Ok(Some(property))
+    }
+}
+
+#[async_trait::async_trait]
+impl PropertySchemaMutationPort for PropertyRepositoryImpl {
+    async fn add_property_atomically(
+        &self,
+        command: &AddPropertyCommand,
+    ) -> errors::Result<Property> {
+        for _ in 0..3 {
+            if let Some(property) = self.try_add_property(command).await? {
+                return Ok(property);
+            }
+        }
+        Err(errors::Error::service_unavailable(
+            "concurrent schema writes, retry later",
+        ))
     }
 
     async fn update_property_atomically(

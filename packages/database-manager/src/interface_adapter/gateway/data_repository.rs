@@ -122,21 +122,11 @@ impl DataRepositoryImpl {
             return Err(errors::Error::not_found("resource not found"));
         }
 
-        Ok(sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT id, tenant_id, object_id, field_name, field_display_name, datatype,
-                   datatype_meta, is_indexed, field_num, meta_json,
-                   type_key, type_version, type_config
-            FROM fields
-            WHERE tenant_id = ? AND object_id = ?
-            ORDER BY field_num ASC, id ASC
-            FOR UPDATE
-            "#,
-        )
-        .bind(tenant_id.to_string())
-        .bind(database_id.to_string())
-        .fetch_all(&mut **transaction)
-        .await?)
+        Ok(sqlx::query_as::<_, FieldRow>(super::LOCK_FIELDS_SQL)
+            .bind(tenant_id.to_string())
+            .bind(database_id.to_string())
+            .fetch_all(&mut **transaction)
+            .await?)
     }
 
     pub(super) fn persisted_property(
