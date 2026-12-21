@@ -2,11 +2,13 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@tachyon-sdk/native-ui'
 import { ListChecks } from 'lucide-react'
 import { useI18n } from '../../i18n'
+import { loadStoredAuthIdentity } from '../../lib/auth'
 import { editSelected, selectionRange, selectLoaded, type BatchResult } from '../../lib/libraryTable/bulkEdit'
 import type { LibraryProperty, LibraryDataItem, LibraryPropertyDataValue } from '../../lib/recordsApi'
 
 type Row = LibraryDataItem
 interface Options {
+  repository: string
   scope: string
   locked: boolean
   eligible: (item: Row) => boolean
@@ -14,7 +16,7 @@ interface Options {
   onFinish: (saved: Row[]) => void
 }
 
-export function useBulkSelection({ scope, locked, eligible, write, onFinish }: Options) {
+export function useBulkSelection({ repository, scope, locked, eligible, write, onFinish }: Options) {
   const { t } = useI18n()
   const [selection, setSelection] = useState<Map<string, Row>>()
   const [progress, setProgress] = useState<number>()
@@ -38,15 +40,35 @@ export function useBulkSelection({ scope, locked, eligible, write, onFinish }: O
     setProgress(undefined)
     setReport(undefined)
   }
+  // A filter/view switch cancels scheduling, not a server acknowledgement.
+  // Reconcile against the current listing, never the old query or login.
+  const finish = useRef(onFinish)
+  const epoch = useRef<symbol | null>(null)
+  useLayoutEffect(() => { finish.current = onFinish }, [onFinish])
   useLayoutEffect(() => {
-    window.addEventListener('library-auth-change', close)
-    return () => {
-      active.current?.abort()
-      active.current = undefined
-      anchor.current = undefined
-      window.removeEventListener('library-auth-change', close)
+    epoch.current = Symbol()
+    let user = loadStoredAuthIdentity()?.userId
+    const invalidate = (event: Event) => {
+      const next = loadStoredAuthIdentity()?.userId
+      if (user === next && (event.type === 'storage' ||
+        (event instanceof CustomEvent && event.detail?.reason === 'refreshed'))) return
+      user = next
+      epoch.current = Symbol()
+      close()
     }
-  }, [close, scope])
+    window.addEventListener('library-auth-change', invalidate)
+    window.addEventListener('storage', invalidate)
+    return () => {
+      epoch.current = null
+      window.removeEventListener('library-auth-change', invalidate)
+      window.removeEventListener('storage', invalidate)
+    }
+  }, [close, repository])
+  useLayoutEffect(() => () => {
+    active.current?.abort()
+    active.current = undefined
+    anchor.current = undefined
+  }, [scope, repository])
   const renderCheckbox = useCallback((row: Row) => selection && (
     <input type="checkbox" aria-label={t('bulk.select', { name: row.name })}
       checked={selection.has(row.id)} disabled={busy || locked || !row.recordVersion || !eligible(row)}
@@ -62,6 +84,7 @@ export function useBulkSelection({ scope, locked, eligible, write, onFinish }: O
   async function submit(field: LibraryProperty, value: LibraryPropertyDataValue) {
     if (active.current || !selection?.size || locked) return
     const controller = new AbortController()
+    const owner = epoch.current
     active.current = controller
     setProgress(0)
     setReport(undefined)
@@ -69,13 +92,17 @@ export function useBulkSelection({ scope, locked, eligible, write, onFinish }: O
       (row) => eligible(row) && rows.current.some((r) => r.id === row.id && r.recordVersion === row.recordVersion),
       controller.signal,
       (n) => { if (active.current === controller) setProgress(n) })
-    if (active.current !== controller) return
+    if (owner !== epoch.current) return
+    if (active.current !== controller) {
+      if (result.saved.length) finish.current(result.saved)
+      return
+    }
     active.current = undefined
     setProgress(undefined)
     anchor.current = undefined
     setSelection(new Map())
     setReport(result)
-    onFinish(result.saved)
+    finish.current(result.saved)
   }
   const toggle = (
     <Button type="button" size="icon" variant={selection ? 'secondary' : 'ghost'}

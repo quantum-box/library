@@ -1140,14 +1140,19 @@ function RepositoryTable({
     sideId !== item.id && !edits.snapshot().has(item.id) && !pendingDeletedDataIdsRef.current.has(item.id),
   [edits, sideId])
   const bulk = useBulkSelection({
-    scope: JSON.stringify([org, repo, operatorId, viewKey, mode, filterKey, treeEnabled]),
+    repository: JSON.stringify([org, repo, databaseId, operatorId]),
+    scope: JSON.stringify([org, repo, databaseId, operatorId, viewKey, mode, filterKey, treeEnabled]),
     locked: rowLocked || loading || listingFailed || creatingRow,
     eligible: canSelect,
     write: (patch) => writeEdit(patch, false),
     onFinish: (saved) => {
-      const changed = new Map(saved.map((item) => [item.id, item]))
+      const visible = new Map(itemsRef.current.map((item) => [item.id, item.recordVersion]))
+      const changed = new Map(saved.filter((item) => {
+        const version = visible.get(item.id)
+        return !version || !item.recordVersion || BigInt(version) <= BigInt(item.recordVersion)
+      }).map((item) => [item.id, item]))
       setItems((current) => current.map((item) => changed.get(item.id) ?? item))
-      for (const item of saved) publishRecord(item)
+      for (const item of changed.values()) publishRecord(item)
       reload()
     },
   })
