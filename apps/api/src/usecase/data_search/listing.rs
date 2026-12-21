@@ -12,7 +12,13 @@ use database_manager::domain::{
 use database_manager::usecase::FindAllPropertiesInputData;
 use value_object::{OffsetPaginator, TenantId};
 
-use super::index::{normalize, value_of};
+use icu_collator::{
+    options::{CollatorOptions, Strength},
+    preferences::CollationNumericOrdering,
+    CollatorBorrowed, CollatorPreferences,
+};
+
+use super::index::value_of;
 use super::DataSearch;
 use crate::domain::{repository_view::ViewCondition, Repo};
 use crate::usecase::{
@@ -25,6 +31,7 @@ pub struct ListView {
     pub match_any: bool,
     pub search: String,
     pub order_by: String,
+    pub locale: String,
     pub descending: bool,
     /// Local offset east of UTC. Do not put a reader's date in a saved view.
     pub offset_minutes: i32,
@@ -66,6 +73,7 @@ impl ListView {
         ViewCondition::validate_all(&self.conditions)?;
         if self.search.len() > 2048
             || self.order_by.len() > 150
+            || self.locale.len() > 64
             || !(-840..=840).contains(&self.offset_minutes)
             || self.member_order.len() + self.member_matches.len() > 5000
             || self
@@ -79,10 +87,49 @@ impl ListView {
         Ok(())
     }
 
-    pub(super) fn needs_columns(&self) -> bool {
-        !self.search.is_empty()
-            || !self.conditions.is_empty()
-            || self.order_by.starts_with("property:")
+    /// Same rules as Intl.Collator(locale, { sensitivity: 'base', numeric: true }).
+    /// Build once per listing, never once per comparison or cached per tenant.
+    pub(super) fn collator(
+        &self,
+    ) -> errors::Result<CollatorBorrowed<'static>> {
+        let locale = if self.locale.is_empty() {
+            "en"
+        } else {
+            &self.locale
+        };
+        let mut prefs = CollatorPreferences::from(
+            locale.parse::<icu_locale_core::Locale>().map_err(|_| {
+                errors::Error::invalid("Invalid listing locale")
+            })?,
+        );
+        prefs.numeric_ordering = Some(CollationNumericOrdering::True);
+        let mut options = CollatorOptions::default();
+        options.strength = Some(Strength::Primary);
+        CollatorBorrowed::try_new(prefs, options).map_err(|_| {
+            errors::Error::invalid("Unsupported listing locale")
+        })
+    }
+
+    /// An empty search only needs the tested and sorted properties.
+    /// Never include member IDs, option values, text, or dates in a cache key.
+    pub(super) fn projection(
+        &self,
+        filters: &[super::ListOptionFilter],
+    ) -> Vec<PropertyId> {
+        let mut ids = filters
+            .iter()
+            .map(|rule| rule.property_id.as_str())
+            .chain(
+                self.conditions
+                    .iter()
+                    .map(|rule| rule.property_id.as_str()),
+            )
+            .chain(self.order_by.strip_prefix("property:"))
+            .filter_map(|id| id.parse::<PropertyId>().ok())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     pub(super) fn sort_property<'a>(
@@ -462,6 +509,7 @@ fn compare_value(
     property: &Property,
     options: &HashMap<PropertyId, Vec<SelectItem>>,
     view: &ListView,
+    collator: &CollatorBorrowed<'_>,
 ) -> Ordering {
     let kind = property.property_type();
     let items = options
@@ -470,7 +518,7 @@ fn compare_value(
         .unwrap_or_default();
     match (a, b) {
         (Value::String(a), Value::String(b))
-        | (Value::Id(a), Value::Id(b)) => normalize(a).cmp(&normalize(b)),
+        | (Value::Id(a), Value::Id(b)) => collator.compare(a, b),
         (Value::Date(a), Value::Date(b)) => {
             sort_time(a, view.offset_minutes)
                 .cmp(&sort_time(b, view.offset_minutes))
@@ -489,8 +537,15 @@ fn compare_value(
         }
         (Value::MultiSelect(a), Value::MultiSelect(b)) => a
             .iter()
-            .map(|v| option_name(items, v.as_str()))
-            .cmp(b.iter().map(|v| option_name(items, v.as_str()))),
+            .zip(b)
+            .map(|(a, b)| {
+                collator.compare(
+                    option_name(items, a.as_str()),
+                    option_name(items, b.as_str()),
+                )
+            })
+            .find(|order| *order != Ordering::Equal)
+            .unwrap_or_else(|| a.len().cmp(&b.len())),
         (Value::Relation(_, a), Value::Relation(_, b)) => a.cmp(b),
         (Value::Member(a), Value::Member(b)) => {
             let rank = |v: &str| {
@@ -515,11 +570,12 @@ fn compare_value(
 }
 
 pub(super) fn compare_rows(
-    (a, an): (&Data, &str),
-    (b, bn): (&Data, &str),
+    a: &Data,
+    b: &Data,
     view: &ListView,
     property: Option<&Property>,
     options: &HashMap<PropertyId, Vec<SelectItem>>,
+    collator: &CollatorBorrowed<'_>,
 ) -> Ordering {
     let direction = |order: Ordering| {
         if view.descending {
@@ -530,16 +586,18 @@ pub(super) fn compare_rows(
     };
     let order = if let Some(field) = property {
         match (value_of(a, field.id()), value_of(b, field.id())) {
-            (Some(x), Some(y)) => {
-                direction(compare_value(x, y, field, options, view))
-            }
+            (Some(x), Some(y)) => direction(compare_value(
+                x, y, field, options, view, collator,
+            )),
             (None, None) => Ordering::Equal,
             (None, _) => Ordering::Greater,
             (_, None) => Ordering::Less,
         }
     } else {
         match view.order_by.as_str() {
-            "name" => direction(an.cmp(bn)),
+            "name" => direction(
+                collator.compare(a.name().as_str(), b.name().as_str()),
+            ),
             "updatedAt" => direction(a.updated_at().cmp(b.updated_at())),
             "createdAt" => direction(a.created_at().cmp(b.created_at())),
             _ => b.created_at().cmp(a.created_at()),
@@ -553,6 +611,32 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use database_manager::domain::{DataId, DatabaseId, PropertyData};
+
+    #[test]
+    fn listing_order_follows_the_readers_language_and_numeric_text() {
+        let de = ListView {
+            locale: "de".to_owned(),
+            ..Default::default()
+        }
+        .collator()
+        .unwrap();
+        let sv = ListView {
+            locale: "sv".to_owned(),
+            ..Default::default()
+        }
+        .collator()
+        .unwrap();
+        assert_eq!(de.compare("Task 2", "Task 10"), Ordering::Less);
+        assert_eq!(de.compare("Äpfel", "Zebra"), Ordering::Less);
+        assert_eq!(sv.compare("Äpfel", "Zebra"), Ordering::Greater);
+        assert_eq!(de.compare("Äpfel", "apfel"), Ordering::Equal);
+        assert!(ListView {
+            locale: "bad input".to_owned(),
+            ..Default::default()
+        }
+        .collator()
+        .is_err());
+    }
 
     #[test]
     fn mixed_date_and_timestamp_order_follows_the_readers_timeline() {

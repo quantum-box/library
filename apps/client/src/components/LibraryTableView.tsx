@@ -487,7 +487,7 @@ function RepositoryTable({
   const displayProperties = useMemberProperties(properties, org, operatorId)
   const { layout, setLayout, updateLayout, sorting, setSorting, pinnedColumns, toggleColumnPin, resetColumnPins } =
     useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
-  const { filterKey, request, typing } = useListingScope(view?.filters, globalFilter, layout.sort, displayProperties)
+  const { filterKey, request, typing } = useListingScope(view?.filters, globalFilter, layout.sort, displayProperties, locale)
   const searching = Boolean(globalFilter.trim() || hasRecordFilters || request)
   const treeEnabled = (mode === 'list' || (mode === 'table' && layout.hierarchy === true)) && !searching
   const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
@@ -1064,17 +1064,6 @@ function RepositoryTable({
     }
   }
 
-  // Only a new request creates: `handleCreateRow` changes while it runs, and
-  // re-running this effect for that must not create a second record.
-  const createRequestSeen = useRef(false)
-  useEffect(() => {
-    if (createRequested === createRequestSeen.current) return
-    createRequestSeen.current = createRequested
-    if (!createRequested) return
-    onCreateRequestHandled?.()
-    handleCreateRow()
-  }, [createRequested, handleCreateRow, onCreateRequestHandled])
-
   const handleConfirmDelete = useCallback(async () => {
     if (!canDeleteData || !pendingDelete) return
     const deletedItem = pendingDelete
@@ -1164,6 +1153,26 @@ function RepositoryTable({
   })
   const { renderCheckbox } = bulk
   const rowWritesLocked = rowLocked || bulk.busy
+  // The C shortcut can land between a search keystroke and its server
+  // response. Wait for the matching defaults, but never follow a view switch.
+  const createRequestSeen = useRef(false)
+  const requestOrigin = useRef<symbol | null>(null)
+  useEffect(() => {
+    if (!createRequested) {
+      createRequestSeen.current = false
+      requestOrigin.current = null
+      return
+    }
+    if (createRequestSeen.current) return
+    requestOrigin.current ??= activeView.current
+    const sameView = requestOrigin.current === activeView.current
+    if (sameView && !listingError && (loading || typing || (stale && viewRefreshing))) return
+    createRequestSeen.current = true
+    onCreateRequestHandled?.()
+    if (sameView && !rowWritesLocked && !listingFailed) handleCreateRow()
+  }, [createRequested, handleCreateRow, listingError, listingFailed, loading, onCreateRequestHandled,
+    rowWritesLocked, stale, typing, viewRefreshing, viewKey])
+
   /** Property writes, which replace a whole definition that may be out of date. */
   const propertyWritesOpen = !propertyWritesDenied && !stale && !pending.size && !bulk.busy
 

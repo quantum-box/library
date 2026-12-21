@@ -31,7 +31,9 @@ describe('listing conditions', () => {
         orderBy: 'property:person', descending: true, memberMatches: ['b'], memberOrder: ['a', 'b'] },
     })
     expect(listingRequest(undefined, '', { id: 'property:body', desc: true }, fields)).toEqual({})
-    expect(listingRequest(undefined, '', { id: 'name', desc: false }, [])).toEqual({ view: { orderBy: 'name', descending: false } })
+    expect(listingRequest(undefined, '', { id: 'name', desc: false }, [], 'de')).toEqual({
+      view: { orderBy: 'name', descending: false, locale: 'de' },
+    })
     expect(listingRequest(undefined, '', { id: 'property:date', desc: false }, fields).view?.offsetMinutes)
       .toBe(-new Date().getTimezoneOffset())
   })

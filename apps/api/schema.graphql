@@ -339,6 +339,7 @@ input DataListViewInput {
 	matchAny: Boolean! = false
 	search: String! = ""
 	orderBy: String! = ""
+	locale: String! = ""
 	descending: Boolean! = false
 	offsetMinutes: Int! = 0
 	memberOrder: [String!]! = []

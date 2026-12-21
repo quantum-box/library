@@ -22,6 +22,7 @@ export function listingRequest(
   search: string,
   sort: LibraryTableLayout['sort'],
   fields: LibraryProperty[],
+  locale?: string,
 ): Request {
   const options = Object.entries(filters?.options ?? {})
     .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
@@ -46,6 +47,7 @@ export function listingRequest(
     const field = fields.find((p) => sort.id === `property:${p.id}`)
     if (['name', 'updatedAt', 'createdAt'].includes(sort.id) || (field && supportsListing(field))) {
       view.orderBy = sort.id
+      if (locale) view.locale = locale
       view.descending = sort.desc
       if (field?.typ === 'Date') view.offsetMinutes = -new Date().getTimezoneOffset()
       if (field?.typ === 'Member') view.memberOrder = field.meta?.options?.map((o) => o.id)
@@ -62,6 +64,7 @@ export function useListingScope(
   search: string,
   sort: LibraryTableLayout['sort'],
   fields: LibraryProperty[],
+  locale?: string,
 ) {
   const query = search.trim()
   const [debounced, setDebounced] = useState(query)
@@ -98,7 +101,7 @@ export function useListingScope(
     return () => window.removeEventListener('library-auth-change', change)
   }, [personal])
 
-  const args = listingRequest(filters, query ? debounced : '', sort, fields)
+  const args = listingRequest(filters, query ? debounced : '', sort, fields, locale)
   const key = args.filters || args.view
     ? JSON.stringify([args, relative ? day : undefined, personal ? session : undefined])
     : '[]'

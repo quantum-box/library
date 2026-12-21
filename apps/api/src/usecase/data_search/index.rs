@@ -180,6 +180,7 @@ impl SearchIndex {
         let search = normalize(&view.search);
         let terms: Vec<_> = search.split_whitespace().collect();
         let sorter = view.sort_property(self.properties())?;
+        let collator = view.collator()?;
         let members = view
             .member_matches
             .iter()
@@ -215,11 +216,12 @@ impl SearchIndex {
         })?;
         rows.sort_unstable_by(|a, b| {
             compare_rows(
-                (&a.data, &a.sort_name),
-                (&b.data, &b.sort_name),
+                &a.data,
+                &b.data,
                 view,
                 sorter,
                 &self.options,
+                &collator,
             )
         });
         let items = rows
@@ -1359,6 +1361,15 @@ mod tests {
             order_by: format!("property:{}", id("max_dog_weight")),
             ..Default::default()
         };
+        let projected = view.projection(&[ListOptionFilter {
+            property_id: id("address"),
+            value: "any".into(),
+        }]);
+        let mut keys =
+            ["collection", "category", "max_dog_weight", "address"]
+                .map(|key| id(key).parse::<PropertyId>().unwrap());
+        keys.sort_unstable();
+        assert_eq!(projected, keys);
         let mut records = (0..125)
             .map(|n| {
                 f.record("skip", n, &[("category", f.mall.to_string())])

@@ -476,6 +476,7 @@ export interface LibraryListView {
   matchAny?: boolean
   search?: string
   orderBy?: string
+  locale?: string
   descending?: boolean
   offsetMinutes?: number
   memberOrder?: string[]

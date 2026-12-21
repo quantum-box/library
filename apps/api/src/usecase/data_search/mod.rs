@@ -135,10 +135,11 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
 /// A listing only needs identity, order, parent edges and view options.
 /// Never let a projected entry serve full-text or location search.
 #[derive(Debug, Clone, Copy)]
-enum IndexKind {
+enum IndexKind<'a> {
     Search,
     Listing,
     View,
+    Projection(&'a [PropertyId]),
 }
 
 fn listing_columns(properties: &[Property]) -> Vec<PropertyId> {
@@ -245,7 +246,7 @@ impl DataSearch {
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
-        kind: IndexKind,
+        kind: IndexKind<'_>,
     ) -> errors::Result<(Arc<SearchIndex>, String)> {
         let database_id = repo
             .databases()
@@ -288,10 +289,18 @@ impl DataSearch {
                     IndexKind::Search => {
                         snapshot.load_all(tenant_id, &database_id).await?
                     }
-                    IndexKind::Listing | IndexKind::View => {
+                    IndexKind::Listing
+                    | IndexKind::View
+                    | IndexKind::Projection(_) => {
                         let columns = match kind {
                             IndexKind::View => {
                                 listing::view_columns(&properties)
+                            }
+                            IndexKind::Projection(ids) => {
+                                let mut fields =
+                                    listing::view_columns(&properties);
+                                fields.retain(|id| ids.contains(id));
+                                fields
                             }
                             _ => listing_columns(&properties),
                         };
@@ -341,7 +350,7 @@ impl DataSearch {
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
-        kind: IndexKind,
+        kind: IndexKind<'_>,
         select: impl for<'a> Fn(
             &'a SearchIndex,
         ) -> errors::Result<(Vec<&'a Data>, T)>,
@@ -409,8 +418,13 @@ impl DataSearchInputPort for DataSearch {
                 &input.repo_username,
             )
             .await?;
-        let kind = if view.needs_columns() {
+        let projection = view.projection(filters);
+        let kind = if !view.search.is_empty() {
             IndexKind::View
+        } else if !view.conditions.is_empty()
+            || view.order_by.starts_with("property:")
+        {
+            IndexKind::Projection(&projection)
         } else {
             IndexKind::Listing
         };
