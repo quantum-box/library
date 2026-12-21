@@ -13,6 +13,9 @@ mod query;
 
 pub use query::DataSearchQuery;
 
+/// A repository listing searches the same rich-text preview it renders.
+pub const RICH_TEXT_PREVIEW_LIMIT: usize = 200;
+
 use cache::SearchIndexCache;
 use index::{SearchIndex, Visibility};
 
@@ -294,11 +297,13 @@ impl DataSearch {
                     | IndexKind::Projection(_) => {
                         let columns = match kind {
                             IndexKind::View => {
-                                listing::view_columns(&properties)
+                                listing::view_columns(&properties, true)
                             }
                             IndexKind::Projection(ids) => {
-                                let mut fields =
-                                    listing::view_columns(&properties);
+                                let mut fields = listing::view_columns(
+                                    &properties,
+                                    false,
+                                );
                                 fields.retain(|id| ids.contains(id));
                                 fields
                             }

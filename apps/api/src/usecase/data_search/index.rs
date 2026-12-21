@@ -101,6 +101,13 @@ impl SearchIndex {
                 let sort_name = normalize(&data.name().to_string());
                 let text =
                     searchable_text(&data, &options, include_scalars);
+                // A listing hydrates the selected page after filtering.
+                // Its cache only needs text and the filter/sort columns.
+                let data = if include_scalars {
+                    data.without_documents()
+                } else {
+                    data
+                };
                 IndexedRecord {
                     data,
                     text,
@@ -1010,6 +1017,30 @@ fn searchable_text(
             PropertyDataValue::Boolean(b) if include_scalars => {
                 parts.push(b.to_string())
             }
+            PropertyDataValue::RichText(doc) if include_scalars => {
+                let preview =
+                    database_manager::domain::rich_text::plain_text_preview(
+                        doc,
+                        super::RICH_TEXT_PREVIEW_LIMIT,
+                    );
+                parts.push(preview.text);
+            }
+            PropertyDataValue::Html(html) if include_scalars => {
+                // Match the table's text, keeping links and other attributes
+                // out of the index. Never parse the text as executable HTML.
+                let mut text = String::new();
+                let mut rest = html.as_str();
+                while let Some((plain, tail)) = rest.split_once('<') {
+                    let Some((_, after)) = tail.split_once('>') else {
+                        break;
+                    };
+                    text.push_str(plain);
+                    text.push(' ');
+                    rest = after;
+                }
+                text.push_str(rest);
+                parts.push(text);
+            }
             PropertyDataValue::Image(_) => {}
             other => parts.extend(text_value(other).map(str::to_string)),
         }
@@ -1432,6 +1463,81 @@ mod tests {
     }
 
     #[test]
+    fn listing_search_includes_displayed_documents_before_paging() {
+        let mut f = Fixture::new(false);
+        for (i, (name, typ)) in [
+            ("rich", PropertyType::RichText),
+            ("md", PropertyType::Markdown),
+            ("html", PropertyType::Html),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            f.properties.push(Property::new(
+                &PropertyId::default(),
+                &f.tenant,
+                &f.database,
+                name,
+                &typ,
+                false,
+                32 + i as u32,
+            ));
+        }
+        let columns =
+            super::super::listing::view_columns(&f.properties, true);
+        assert!(f.properties.iter().all(|p| columns.contains(p.id())));
+        let rich = serde_json::json!([{
+            "type": "paragraph",
+            "content": [{"type":"text", "text": format!("先頭の検索語 {} beyondpreview", "語".repeat(200))}],
+            "props": {"other":"hiddenmetadata"}
+        }]).to_string();
+        let records = vec![
+            f.record("first", 0, &[]),
+            f.record(
+                "second",
+                10,
+                &[
+                    ("rich", rich),
+                    ("md", "**markdownbody**".into()),
+                    (
+                        "html",
+                        r#"<b title="attributevalue">htmlbody</b>"#.into(),
+                    ),
+                ],
+            ),
+        ];
+        let updated = *records[1].updated_at();
+        let index = SearchIndex::build_index(records, f.properties, true);
+        for (word, expected) in [
+            ("検索語", 1),
+            ("markdownbody", 1),
+            ("htmlbody", 1),
+            ("hiddenmetadata", 0),
+            ("beyondpreview", 0),
+            ("attributevalue", 0),
+        ] {
+            let view = ListView {
+                search: word.into(),
+                ..Default::default()
+            };
+            let (items, _) = index
+                .view_page(
+                    &[],
+                    OffsetPage::new(1, 1).unwrap(),
+                    &view,
+                    &vec![],
+                )
+                .unwrap();
+            assert_eq!(items.len(), expected, "{word}");
+            if let Some(row) = items.first() {
+                assert_eq!(row.name().as_str(), "second");
+                assert_eq!(*row.updated_at(), updated);
+                assert!(row.property_data().is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn listings_skip_bodies_and_non_parent_relations() {
         let mut fixture = Fixture::new(false);
         for (i, (key, typ)) in [
@@ -1475,7 +1581,7 @@ mod tests {
             ["category", "large_dog_allowed", "owner", "parent"]
         );
         let projected =
-            super::super::listing::view_columns(&fixture.properties);
+            super::super::listing::view_columns(&fixture.properties, false);
         for property in &fixture.properties {
             assert_eq!(
                 projected.contains(property.id()),

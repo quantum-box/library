@@ -60,10 +60,22 @@ fn projected(kind: &PropertyType) -> bool {
     )
 }
 
-pub(super) fn view_columns(properties: &[Property]) -> Vec<PropertyId> {
+pub(super) fn view_columns(
+    properties: &[Property],
+    search: bool,
+) -> Vec<PropertyId> {
     properties
         .iter()
-        .filter(|p| projected(p.property_type()))
+        .filter(|p| {
+            projected(p.property_type())
+                || (search
+                    && matches!(
+                        p.property_type(),
+                        PropertyType::RichText
+                            | PropertyType::Markdown
+                            | PropertyType::Html
+                    ))
+        })
         .map(|p| p.id().clone())
         .collect()
 }
