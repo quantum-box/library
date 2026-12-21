@@ -20,7 +20,23 @@ export type TimelineDateField = 'createdAt' | 'updatedAt'
 
 export type TimelineScale = 'day' | 'week' | 'month'
 
+export const filterOperators = [
+  'is', 'isNot', 'empty', 'notEmpty', 'me', 'today', 'overdue', 'thisWeek', 'nextWeek',
+  'currentPeriod', 'nextPeriod',
+] as const
+
+export interface ViewCondition {
+  propertyId: string
+  op: typeof filterOperators[number]
+  values?: string[]
+  /** IDs of the related records' Date fields. Boundaries are inclusive. */
+  startId?: string
+  endId?: string
+}
+
 export interface DatabaseViewFilters {
+  conditions?: ViewCondition[]
+  matchAny?: boolean
   search: string
   /** Repository Select filters, keyed by property id and option id. */
   options?: Record<string, string>

@@ -1,3 +1,4 @@
+import type { ViewCondition } from './databaseViews/types'
 import { withoutUnsupportedMember } from './memberQuery'
 import type { RestListResult, RestResource } from '@quantum-box/photon'
 
@@ -249,6 +250,7 @@ interface LibraryRepoDataResponse {
     name: string
     dataList: {
       items: LibraryDataItem[]
+      resolved?: string[][]
       paginator?: LibraryGraphqlPaginator
     }
     properties: LibraryProperty[]
@@ -469,7 +471,20 @@ export interface LibraryListFilter {
   value: string
 }
 
+export interface LibraryListView {
+  conditions?: ViewCondition[]
+  matchAny?: boolean
+  search?: string
+  orderBy?: string
+  descending?: boolean
+  offsetMinutes?: number
+  memberOrder?: string[]
+  memberMatches?: string[]
+}
+
 export interface LibraryRepoTableData {
+  /** One entry for each condition, evaluated for this reader on this page. */
+  resolved?: string[][]
   /** Older servers return unfiltered pages. Keep paging with the same scope. */
   localFiltersOnly?: boolean
   items: LibraryDataItem[]
@@ -614,13 +629,50 @@ const libraryListingPropertyFields = `
   }
 `
 
-const libraryRepoDataQuery = (filtered: boolean) => `
-  query LibraryClientRepoData($org: String!, $repo: String!, $pageSize: Int, $page: Int${filtered ? ', $filters: [DataListFilterInput!]' : ''}) {
+export interface LibraryRelatedCount {
+  recordId: string
+  total: number
+  counts: { optionId: string, count: number }[]
+}
+
+export interface LibraryIncomingRelation {
+  databaseId: string
+  repo: string
+  name: string
+  relationId: string
+  label: string
+  groups: LibraryProperty[]
+  records: LibraryRelatedCount[]
+}
+
+export async function fetchIncomingRelations(target: LibraryRepoTarget, selection?: {
+  databaseId: string, relationId: string, groupId?: string, recordIds: string[]
+}): Promise<LibraryIncomingRelation[]> {
+  const query = `query LibraryClientIncomingRelations($org: String!, $repo: String!, $selection: RelationSummaryInput) {
+    repo(orgUsername: $org, repoUsername: $repo) {
+      incomingRelations(selection: $selection) {
+        databaseId repo name relationId label
+        groups { ${libraryListingPropertyFields} }
+        records { recordId total counts { optionId count } }
+      }
+    }
+  }`
+  const result = await requestLibraryGraphQL<{ repo: { incomingRelations: LibraryIncomingRelation[] } }>(
+    query,
+    { org: target.org, repo: target.repo, selection },
+    { operatorId: target.operatorId, anonymous: target.anonymous },
+  )
+  return result.repo.incomingRelations.map((r) => ({ ...r, groups: r.groups.map(normalizeLibraryProperty) }))
+}
+
+const libraryRepoDataQuery = (filtered: boolean, withView: boolean) => `
+  query LibraryClientRepoData($org: String!, $repo: String!, $pageSize: Int, $page: Int${filtered ? ', $filters: [DataListFilterInput!]' : ''}${withView ? ', $view: DataListViewInput' : ''}) {
     repo(orgUsername: $org, repoUsername: $repo) {
       id
       databases
       name
-      dataList(pageSize: $pageSize, page: $page${filtered ? ', filters: $filters' : ''}) {
+      dataList(pageSize: $pageSize, page: $page${filtered ? ', filters: $filters' : ''}${withView ? ', view: $view' : ''}) {
+        ${withView ? 'resolved' : ''}
         items {
           ${libraryListingItemFields}
         }
@@ -1655,6 +1707,7 @@ async function fetchLibraryGraphqlRepoTableData(
   page: number,
   query: string,
   filters?: readonly LibraryListFilter[],
+  view?: LibraryListView,
 ): Promise<LibraryRepoTableData> {
   const repoName = target.repoName ?? target.repo
   const payload = await requestLibraryGraphQL<LibraryRepoDataResponse>(
@@ -1665,6 +1718,7 @@ async function fetchLibraryGraphqlRepoTableData(
       pageSize: configuredLibraryPageSize(),
       page,
       ...(filters?.length ? { filters } : {}),
+      ...(view ? { view } : {}),
     },
     { operatorId: target.operatorId, anonymous: target.anonymous }
   )
@@ -1676,6 +1730,7 @@ async function fetchLibraryGraphqlRepoTableData(
   const paginator = repoData.dataList.paginator
   return {
     items: repoData.dataList.items,
+    ...(repoData.dataList.resolved ? { resolved: repoData.dataList.resolved } : {}),
     properties: repoData.properties.map(normalizeLibraryProperty),
     repoName: target.repoName ?? repoData.name,
     ...(repoId ? { repoId } : {}),
@@ -1714,7 +1769,8 @@ function paginationTail(
 export async function fetchLibraryRepoTableData(
   target: LibraryRepoTarget,
   page = 1,
-  { navigationOnly = false, filters }: {
+  { navigationOnly = false, filters, view }: {
+    view?: LibraryListView
     navigationOnly?: boolean
     filters?: readonly LibraryListFilter[]
   } = {},
@@ -1722,10 +1778,13 @@ export async function fetchLibraryRepoTableData(
   const filtered = !navigationOnly && Boolean(filters?.length)
   try {
     return await fetchLibraryGraphqlRepoTableData(
-      target, page, navigationOnly ? libraryPublicDocsNavigationQuery : libraryRepoDataQuery(filtered),
+      target, page, navigationOnly ? libraryPublicDocsNavigationQuery : libraryRepoDataQuery(filtered, Boolean(view)),
       filtered ? filters : undefined,
+      navigationOnly ? undefined : view,
     )
   } catch (error: unknown) {
+    // Never silently substitute an unconstrained page for a saved view.
+    if (!navigationOnly && view) throw error
     if (filtered) {
       // An unfiltered page 2 has different offsets. Only pick the legacy
       // path on page 1, and never interpret a denial as missing support.
