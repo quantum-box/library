@@ -1,6 +1,9 @@
 //! A Library workspace backed by UTF-8 Markdown in a user-selected directory.
 
+mod explorer;
 mod project;
+
+pub use explorer::{is_notebook, FileEntry, FileListing, FilePreview};
 
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -64,6 +67,13 @@ impl Workspace {
     }
 
     pub fn list(&self) -> Result<Vec<String>> {
+        self.list_matching(is_markdown)
+    }
+
+    fn list_matching(
+        &self,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>> {
         let mut paths = Vec::new();
         let mut pending = vec![String::new()];
         while let Some(prefix) = pending.pop() {
@@ -104,7 +114,7 @@ impl Workspace {
                 };
                 if kind.is_dir() {
                     pending.push(path);
-                } else if kind.is_file() && is_markdown(&name) {
+                } else if kind.is_file() && include(&name) {
                     paths.push(path);
                 }
             }
@@ -114,24 +124,31 @@ impl Workspace {
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<String>> {
+        self.search_matching(query, is_markdown, |path, query| {
+            Ok(self.read(path)?.markdown.to_lowercase().contains(query))
+        })
+    }
+
+    fn search_matching(
+        &self,
+        query: &str,
+        include: impl Fn(&str) -> bool,
+        matches_body: impl Fn(&str, &str) -> Result<bool>,
+    ) -> Result<Vec<String>> {
         let query = query.trim().to_lowercase();
-        let mut paths = self.list()?;
+        let paths = self.list_matching(include)?;
         if query.is_empty() {
             return Ok(paths);
         }
         let mut matches = Vec::new();
-        for path in paths.drain(..) {
+        for path in paths {
             if path.to_lowercase().contains(&query) {
                 matches.push(path);
                 continue;
             }
-            match self.read(&path) {
-                Ok(note)
-                    if note.markdown.to_lowercase().contains(&query) =>
-                {
-                    matches.push(path)
-                }
-                Ok(_)
+            match matches_body(&path, &query) {
+                Ok(true) => matches.push(path),
+                Ok(false)
                 | Err(
                     Error::TooLarge
                     | Error::InvalidEncoding
@@ -146,6 +163,7 @@ impl Workspace {
     }
 
     pub fn read(&self, path: &str) -> Result<Note> {
+        validate_path(path)?;
         let (parent, name) = self.parent(path, false)?;
         let (markdown, _) = read_markdown(&parent, name)?;
         let revision = revision(&markdown);
@@ -188,23 +206,39 @@ impl Workspace {
         } else {
             None
         };
+        Self::publish(&parent, name, markdown.as_bytes(), permissions)?;
+        Ok(SavedNote {
+            path: path.to_owned(),
+            revision: revision(markdown),
+        })
+    }
+
+    /// Stage a complete file and publish it without replacing an existing
+    /// destination unless the caller has verified the original revision.
+    fn publish(
+        parent: &Dir,
+        name: &str,
+        bytes: &[u8],
+        permissions: Option<cap_std::fs::Permissions>,
+    ) -> Result<()> {
+        let replace = permissions.is_some();
         let temporary = format!(".library-{}", Ulid::new());
         let mut file = parent.open_with(
             &temporary,
             OpenOptions::new().write(true).create_new(true),
         )?;
         let result = (|| {
-            file.write_all(markdown.as_bytes())?;
+            file.write_all(bytes)?;
             if let Some(permissions) = permissions {
                 file.set_permissions(permissions)?;
             }
             file.sync_all()?;
             drop(file);
 
-            if expected.is_some() {
-                parent.rename(&temporary, &parent, name)?;
+            if replace {
+                parent.rename(&temporary, parent, name)?;
             } else if let Err(error) =
-                parent.hard_link(&temporary, &parent, name)
+                parent.hard_link(&temporary, parent, name)
             {
                 return if error.kind() == io::ErrorKind::AlreadyExists {
                     Err(Error::Conflict)
@@ -212,10 +246,7 @@ impl Workspace {
                     Err(error.into())
                 };
             }
-            Ok(SavedNote {
-                path: path.to_owned(),
-                revision: revision(markdown),
-            })
+            Ok(())
         })();
         let _ = parent.remove_file(&temporary);
         result
@@ -226,7 +257,10 @@ impl Workspace {
         path: &'a str,
         create: bool,
     ) -> Result<(Dir, &'a str)> {
-        validate_path(path)?;
+        // Reject the entire path before creating any intermediate folders.
+        if !path.split('/').all(valid_component) {
+            return Err(Error::InvalidPath);
+        }
         let mut components = path.split('/').peekable();
         let mut parent = self.root.try_clone()?;
         while let Some(name) = components.next() {
@@ -283,8 +317,8 @@ fn conflict_if_missing(error: Error) -> Error {
     }
 }
 
-fn revision(markdown: &str) -> String {
-    format!("{:x}", Sha256::digest(markdown.as_bytes()))
+fn revision(contents: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(contents))
 }
 
 fn validate_path(path: &str) -> Result<()> {

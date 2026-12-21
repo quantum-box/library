@@ -37,6 +37,8 @@ use crate::handler::{
         search_repo,
         list_markdown,
         read_markdown,
+        read_notebook,
+        save_notebook,
         save_markdown,
         describe_dataset,
         preview_dataset,
@@ -210,6 +212,11 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(search_repo))
         .routes(routes!(list_markdown))
         .routes(routes!(read_markdown))
+        .routes(routes!(read_notebook))
+        .routes(
+            routes!(save_notebook)
+                .layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
+        )
         .routes(
             routes!(save_markdown)
                 .layer(DefaultBodyLimit::max(7 * 1024 * 1024)),
@@ -370,6 +377,21 @@ mod tests {
         // this also proves `/data/:data_id/upsert` and the `/md` sibling can
         // coexist.
         let _ = create_router();
+    }
+
+    #[test]
+    fn notebook_read_and_commit_share_a_route() {
+        let router = create_openapi_router();
+        let path = router
+            .get_openapi()
+            .paths
+            .paths
+            .get("/v1beta/repos/{org}/{repo}/notebook")
+            .unwrap();
+        assert!(path.get.is_some());
+        let commit = path.put.as_ref().expect("notebook updates use PUT");
+        assert!(commit.request_body.is_some());
+        assert!(commit.responses.responses.contains_key("409"));
     }
 
     /// The share-link routes sit under path patterns that already carry

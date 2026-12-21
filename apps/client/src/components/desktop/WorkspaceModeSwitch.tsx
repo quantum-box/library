@@ -11,7 +11,11 @@ const modes = [
 
 // The local workspace is a separate document entry (see desktop.tsx), so both
 // sides are plain links that reload into the other shell.
-export function WorkspaceModeSwitch({ current, className = '' }: { current: WorkspaceMode; className?: string }) {
+export function WorkspaceModeSwitch({ current, className = '', beforeSwitch }: {
+  current: WorkspaceMode
+  className?: string
+  beforeSwitch?: (proceed: () => void) => void
+}) {
   const { t } = useI18n()
   if (!supportsLocalWorkspace()) return null
 
@@ -25,6 +29,11 @@ export function WorkspaceModeSwitch({ current, className = '' }: { current: Work
         <a
           key={id}
           href={href}
+          onClick={(event) => {
+            if (!beforeSwitch || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey) return
+            event.preventDefault()
+            if (id !== current) beforeSwitch(() => window.location.assign(href))
+          }}
           data-testid={`workspace-mode-${id}`}
           aria-current={current === id ? 'page' : undefined}
           className="flex h-6 min-w-0 items-center justify-center gap-1.5 rounded px-2 text-muted-foreground hover:text-foreground aria-[current=page]:bg-background aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-sm"
