@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 strategy_projection = { path = "../../packages/strategy_projection" }
 database-manager = { path = "../../packages/database-manager" }
+library-notebook = { path = "../../packages/notebook", features = ["utoipa"] }
 # The migration gate applies the ADR-0049 combined history to preview
 # databases, and both crates must agree on what a per-PR database is named.
 library-api-preview-migrate = { path = "../../packages/preview_migrate" }

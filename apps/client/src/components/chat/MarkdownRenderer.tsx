@@ -1,18 +1,23 @@
-import ReactMarkdown from 'react-markdown'
+import { useMemo } from 'react'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import type { Components } from 'react-markdown'
 import { useTheme } from '../../contexts/ThemeContext'
+import { useI18n } from '../../i18n'
 import { handleExternalLinkClick } from '../../lib/desktop/openExternalUrl'
+import { isPython, type NotebookImage } from '../../lib/notebook'
+import { JupyterCell } from '../desktop/JupyterCell'
 
-function useMarkdownComponents(): Components {
+function useMarkdownComponents(jupyterDocument?: object): Components {
   const { resolved } = useTheme()
+  const { t } = useI18n()
   const syntaxTheme = resolved === 'dark' ? oneDark : oneLight
 
-  return {
+  return useMemo<Components>(() => ({
     code({ className, children, ...props }) {
-      const match = /language-(\w+)/.exec(className || '')
+      const match = /(?:^|\s)language-(\S+)/.exec(className || '')
       const codeString = String(children).replace(/\n$/, '')
 
       if (match) {
@@ -24,7 +29,7 @@ function useMarkdownComponents(): Components {
                 onClick={() => navigator.clipboard.writeText(codeString)}
                 className="hover:opacity-80 transition-opacity cursor-pointer text-muted"
               >
-                Copy
+                {t('common.copy')}
               </button>
             </div>
             <SyntaxHighlighter
@@ -40,6 +45,9 @@ function useMarkdownComponents(): Components {
             >
               {codeString}
             </SyntaxHighlighter>
+            {jupyterDocument && isPython(match[1]) && (
+              <JupyterCell owner={jupyterDocument} source={codeString} />
+            )}
           </div>
         )
       }
@@ -118,20 +126,40 @@ function useMarkdownComponents(): Components {
     hr() {
       return <hr className="my-4 border-border" />
     },
+  }), [syntaxTheme, jupyterDocument, t])
+}
+
+// Notebook attachments belong to a single Markdown cell. Resolve exactly
+// that cell's image names, with no network, filesystem or raw data URLs.
+function attachedImage(url: string, images: Record<string, NotebookImage>) {
+  if (!url.startsWith('attachment:')) return
+  let name = url.slice('attachment:'.length)
+  if (!Object.hasOwn(images, name)) {
+    try { name = decodeURIComponent(name) } catch { return }
+  }
+  if (!Object.hasOwn(images, name)) return
+  const image = images[name]
+  if (image.kind === 'png' || image.kind === 'jpeg') {
+    return `data:image/${image.kind};base64,${image.value}`
   }
 }
 
-export function MarkdownRenderer({ content, allowImages = true }: {
+export function MarkdownRenderer({ content, allowImages = true, jupyterDocument }: {
   content: string
-  allowImages?: boolean
+  allowImages?: boolean | Record<string, NotebookImage>
+  jupyterDocument?: object
 }) {
-  const components = useMarkdownComponents()
+  const components = useMarkdownComponents(jupyterDocument)
+  const attachments = typeof allowImages === 'object' ? allowImages : undefined
   return (
     <div className="text-sm text-foreground">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={components}
         disallowedElements={allowImages ? undefined : ['img']}
+        urlTransform={attachments ? (url, key) => key === 'src'
+          ? attachedImage(url, attachments) : defaultUrlTransform(url) : undefined}
+        allowElement={attachments ? (node) => node.tagName !== 'img' || !!node.properties.src : undefined}
       >
         {content}
       </ReactMarkdown>

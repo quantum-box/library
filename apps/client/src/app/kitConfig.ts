@@ -167,6 +167,9 @@ export interface AppKitConfig {
     apiBaseUrl?: string
     recordsPath: string
   }
+  desktop: {
+    jupyterPort: number
+  }
   frontendWorker: {
     enabled: true
     runtime: FrontendWorkerRuntime
@@ -676,6 +679,9 @@ export const appKitConfig: AppKitConfig = {
     ),
     apiBaseUrl: viteEnv.VITE_LIBRARY_API_BASE_URL ?? viteEnv.VITE_BACKEND_API_URL ?? viteEnv.VITE_PHOTON_API_BASE_URL,
     recordsPath: '/api/records',
+  },
+  desktop: {
+    jupyterPort: 8888,
   },
   frontendWorker: {
     enabled: true,
