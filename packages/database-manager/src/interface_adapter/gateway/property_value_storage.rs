@@ -1,7 +1,7 @@
 use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
-use sqlx::{MySql, QueryBuilder};
+use sqlx::{MySql, MySqlConnection, QueryBuilder};
 use std::collections::HashMap;
 
 const CANONICAL_VALUE_DATA_ID_BATCH_SIZE: usize = 1_000;
@@ -40,13 +40,24 @@ pub async fn load_canonical_values(
     database_id: &DatabaseId,
     data_ids: &[String],
 ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
-    load_canonical_columns(db, tenant_id, database_id, data_ids, None).await
+    if data_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut conn = db.pool().acquire().await?;
+    load_canonical_columns(
+        &mut conn,
+        tenant_id,
+        database_id,
+        data_ids,
+        None,
+    )
+    .await
 }
 
 /// `None` reads all values. An empty selection reads no values, even for a
 /// Database that stores large documents in the canonical representation.
-pub(super) async fn load_canonical_columns(
-    db: &Db,
+async fn load_canonical_columns(
+    conn: &mut MySqlConnection,
     tenant_id: &TenantId,
     database_id: &DatabaseId,
     data_ids: &[String],
@@ -86,7 +97,7 @@ pub(super) async fn load_canonical_columns(
 
         for row in query
             .build_query_as::<PropertyValueRow>()
-            .fetch_all(db.pool().as_ref())
+            .fetch_all(&mut *conn)
             .await?
         {
             values.insert(
@@ -96,6 +107,87 @@ pub(super) async fn load_canonical_columns(
         }
     }
     Ok(values)
+}
+
+enum RecordConnection {
+    Legacy(sqlx::pool::PoolConnection<MySql>),
+    Snapshot(sqlx::Transaction<'static, MySql>),
+}
+
+/// Keep definitions, headers, counts and canonical cells on the same
+/// snapshot. A dedicated lease also works with a single-connection host pool.
+pub(super) struct RecordRead<'a> {
+    tenant: &'a TenantId,
+    database: &'a DatabaseId,
+    mode: PropertyValueStorageMode,
+    connection: RecordConnection,
+}
+
+impl<'a> RecordRead<'a> {
+    pub(super) async fn open(
+        db: &Db,
+        tenant: &'a TenantId,
+        database: &'a DatabaseId,
+        mode: PropertyValueStorageMode,
+    ) -> errors::Result<Self> {
+        let pool = db.pool();
+        let connection = if mode.reads_canonical_first() {
+            // SET TRANSACTION applies only to the following transaction.
+            // Do not change the embedding application's session default.
+            RecordConnection::Snapshot(pool.begin_with(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; START TRANSACTION"
+            ).await?)
+        } else {
+            RecordConnection::Legacy(pool.acquire().await?)
+        };
+        Ok(Self {
+            tenant,
+            database,
+            mode,
+            connection,
+        })
+    }
+
+    pub(super) fn conn(&mut self) -> &mut MySqlConnection {
+        match &mut self.connection {
+            RecordConnection::Legacy(c) => c,
+            RecordConnection::Snapshot(tx) => tx,
+        }
+    }
+
+    pub(super) async fn fields(&mut self) -> errors::Result<Vec<FieldRow>> {
+        Ok(sqlx::query_as::<_, FieldRow>(
+            "SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? ORDER BY field_num"
+        )
+        .bind(self.tenant.as_str())
+        .bind(self.database.as_str())
+        .fetch_all(self.conn())
+        .await?)
+    }
+
+    pub(super) async fn values(
+        mut self,
+        rows: &[DataRow],
+        columns: Option<&[FieldRow]>,
+    ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
+        if !self.mode.reads_or_shadows_canonical() {
+            return Ok(HashMap::new());
+        }
+        let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        let (tenant, database) = (self.tenant, self.database);
+        let values = load_canonical_columns(
+            self.conn(),
+            tenant,
+            database,
+            &ids,
+            columns,
+        )
+        .await?;
+        if let RecordConnection::Snapshot(tx) = self.connection {
+            tx.commit().await?;
+        }
+        Ok(values)
+    }
 }
 
 /// Identity and version of one listed record, used to tell whether two

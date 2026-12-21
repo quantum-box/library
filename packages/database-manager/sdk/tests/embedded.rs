@@ -660,3 +660,90 @@ async fn extended_properties_preserve_legacy_values_history_and_links(
     session.delete_database(assets.id()).await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires separate migration and DML accounts on database_manager_sdk_test"]
+async fn header_and_values_belong_to_the_same_revision() -> Result<()> {
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    };
+    let writer = DatabaseManager::from_pool_with_extended_properties(
+        migrated_runtime_pool().await?,
+    )?;
+    let actor = Arc::new(Actor::default());
+    let session = writer.session(&actor.tenant, actor.as_ref())?;
+    let db = session.create_database("在庫").await?;
+    let qty = session
+        .add_property(db.id(), "qty", None, PropertyType::Integer)
+        .await?;
+    let row = session
+        .create_record(
+            db.id(),
+            "revision",
+            vec![Patch::new(qty.id(), Command::Integer(1))],
+        )
+        .await?;
+
+    // A single reader connection forces every gap between pooled statements
+    // to admit a committed edit. A real snapshot must not contain a torn row.
+    let revision = Arc::new(AtomicU64::new(1));
+    let state = Arc::new((
+        writer.clone(),
+        actor.clone(),
+        db.id().clone(),
+        row.id().clone(),
+        qty.id().clone(),
+        revision.clone(),
+    ));
+    let pool = MySqlPoolOptions::new()
+        .max_connections(1)
+        .after_connect(|conn, _| Box::pin(async move {
+            sqlx::query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .execute(conn).await?;
+            Ok(())
+        }))
+        .before_acquire(move |_, _| {
+            let state = state.clone();
+            Box::pin(async move {
+                let (manager, actor, ledger, row, field, revision) = &*state;
+                let before = revision.fetch_add(1, Ordering::SeqCst);
+                let writer = manager.session(&actor.tenant, actor.as_ref()).unwrap();
+                writer.update_record(ledger, row, RecordVersion::new(before).unwrap(), "revision",
+                    vec![Patch::new(field, Command::Integer((before + 1) as i32))]).await.unwrap();
+                Ok(true)
+            })
+        })
+        .connect(&std::env::var("DATABASE_URL")?).await?;
+    let reader =
+        DatabaseManager::from_pool_with_extended_properties(pool.clone())?;
+    let reader = reader.session(&actor.tenant, actor.as_ref())?;
+    let check = |item: &Data| {
+        assert_eq!(
+            cell(item, &qty),
+            Some(&Value::Integer(item.record_version().get() as i32))
+        );
+    };
+    check(&reader.get_record(db.id(), row.id()).await?);
+    for text in ["", "vis"] {
+        let (rows, meta) = reader
+            .find_records(db.id(), text, OffsetPage::new(1, 1)?)
+            .await?;
+        assert_eq!(meta.total_items, 1);
+        check(&rows[0]);
+    }
+    let (rows, _) = reader
+        .search_records(db.id(), "revision", OffsetPage::new(1, 1)?)
+        .await?;
+    check(&rows[0]);
+    let isolation: String =
+        sqlx::query_scalar("SELECT @@session.transaction_isolation")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(isolation, "READ-COMMITTED");
+    assert!(revision.load(Ordering::SeqCst) > 1);
+    pool.close().await;
+    session.delete_record(db.id(), row.id()).await?;
+    session.delete_database(db.id()).await?;
+    Ok(())
+}

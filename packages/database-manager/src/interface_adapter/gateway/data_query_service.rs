@@ -1,3 +1,4 @@
+use super::property_value_storage::RecordRead;
 use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
@@ -140,49 +141,28 @@ impl DataQueryService {
         rows_sql: &'static str,
         count_sql: &'static str,
     ) -> anyhow::Result<(Vec<Data>, OffsetPaginator)> {
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT
-                id,
-                tenant_id,
-                object_id,
-                field_name,
-                field_display_name,
-                datatype,
-                datatype_meta,
-                is_indexed,
-                field_num,
-                meta_json,
-                type_key,
-                type_version,
-                type_config
-            FROM
-                fields
-            WHERE
-                object_id = ? and tenant_id = ?
-            ORDER BY
-                field_num ASC
-            "#,
+        let mut read = RecordRead::open(
+            &self.db,
+            tenant_id,
+            database_id,
+            self.property_value_mode,
         )
-        .bind(database_id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
         .await?;
-
+        let fields = read.fields().await?;
         let data_rows = sqlx::query_as::<_, DataRow>(rows_sql)
             .bind(tenant_id.to_string())
             .bind(database_id.to_string())
             .bind(name)
             .bind(page.items_per_page())
             .bind(page.offset())
-            .fetch_all(self.db.pool().as_ref())
+            .fetch_all(read.conn())
             .await?;
 
         let total: i64 = sqlx::query_scalar(count_sql)
             .bind(tenant_id.as_str())
             .bind(database_id.as_str())
             .bind(name)
-            .fetch_one(self.db.pool().as_ref())
+            .fetch_one(read.conn())
             .await?;
 
         let total = u32::try_from(total).map_err(|_| {
@@ -190,19 +170,7 @@ impl DataQueryService {
                 "data count exceeds the supported pagination range"
             )
         })?;
-        let data_ids = data_rows
-            .iter()
-            .map(|row| row.id.clone())
-            .collect::<Vec<_>>();
-        let canonical = load_canonical_values_for_mode(
-            self.db.as_ref(),
-            tenant_id,
-            database_id,
-            &data_ids,
-            self.property_value_mode,
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
+        let canonical = read.values(&data_rows, None).await?;
         let mut data_vec = vec![];
         for data_row in data_rows {
             let data = hydrate_data_row(

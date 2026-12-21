@@ -72,9 +72,17 @@ async fn define(manager: &DatabaseManager, tenant: &TenantId, actor: &dyn Execut
   更新時は取得したバージョンを必ず渡し、競合したら読み直します。
   省略した値は維持され、`PropertyValueCommand::Clear` で明示的に消せます。
   呼び出し側が ID を指定する `upsert_record` はバージョンを照合しません。
+  削除するとそのレコードの版履歴も消えます。同じ ID を使い直すと再び第 1 版から始まるため、
+  削除済みの ID を別のレコードに割り当てないでください。
 - 再送の可能性がある編集には `patch_record` を使います。同じ実行者が同じ操作 ID・内容で再送すると、
   保存済みの判定を返します。`Ok` の中の `Accepted`、`Conflict`、`Rejected` を判別してください。
   内容を変更して再実行するときは新しい操作 ID が必要です。
+  関連値の変更や解除は `patch_record` の再送保証の対象外です。既定の設定では
+  `RelationProjectionRequired` が返ります。関連値には版を指定した `update_record` を使い、
+  応答が届かなかったら再送前にレコードを読み直してください。
+- `get_record`、`search_records`、`find_records` は、1 回の取得で項目定義、レコードの版、値、
+  検索件数を同じ時点で読み取ります。読み取り中のトランザクションだけに `REPEATABLE READ` を指定します。
+  ページを切り替えたときや関連先の名前を別に取得したときは、新しい変更が反映される場合があります。
 - `search_records` は名前の一致で検索し、空文字では ID 順にページを取得します。
   `find_records` は名前の部分一致で新しい順に返します。空文字では全件が対象です。% と _ も文字として扱います。
   `related_records` は同じ台帳の最大 256 件の ID を名前と版に解決します。対象の台帳を必ず認可してください。
