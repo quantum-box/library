@@ -435,6 +435,27 @@ fn option_name<'a>(items: &'a [SelectItem], id: &'a str) -> &'a str {
         .unwrap_or(id)
 }
 
+/// Date-only values denote midnight in the reader's calendar. Normalize
+/// that midnight and explicit timestamps to the same UTC timeline before
+/// choosing page boundaries. Sorting by formatted text mixes time zones.
+fn sort_time(
+    value: &str,
+    offset_minutes: i32,
+) -> Option<chrono::NaiveDateTime> {
+    if value.len() == 10 {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .ok()?
+            .and_hms_opt(0, 0, 0)?
+            .checked_sub_signed(chrono::TimeDelta::minutes(i64::from(
+                offset_minutes,
+            )))
+    } else {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .ok()
+            .map(|t| t.naive_utc())
+    }
+}
+
 fn compare_value(
     a: &Value,
     b: &Value,
@@ -450,15 +471,10 @@ fn compare_value(
     match (a, b) {
         (Value::String(a), Value::String(b))
         | (Value::Id(a), Value::Id(b)) => normalize(a).cmp(&normalize(b)),
-        (Value::Date(a), Value::Date(b)) => match (
-            chrono::DateTime::parse_from_rfc3339(a),
-            chrono::DateTime::parse_from_rfc3339(b),
-        ) {
-            (Ok(left), Ok(right)) => left.cmp(&right),
-            (Ok(_), Err(_)) => Ordering::Less,
-            (Err(_), Ok(_)) => Ordering::Greater,
-            (Err(_), Err(_)) => a.cmp(b),
-        },
+        (Value::Date(a), Value::Date(b)) => {
+            sort_time(a, view.offset_minutes)
+                .cmp(&sort_time(b, view.offset_minutes))
+        }
         (Value::Image(a), Value::Image(b)) => a.cmp(b),
         (Value::Boolean(a), Value::Boolean(b)) => a.cmp(b),
         (Value::Select(a), Value::Select(b)) => {
@@ -537,6 +553,20 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use database_manager::domain::{DataId, DatabaseId, PropertyData};
+
+    #[test]
+    fn mixed_date_and_timestamp_order_follows_the_readers_timeline() {
+        let at = |v: &str, offset| sort_time(v, offset).unwrap();
+        assert!(
+            at("2026-01-01", 0) < at("2027-01-01T00:00:00.000000000Z", 0)
+        );
+        let midnight = at("2026-12-21", 540);
+        assert_eq!(midnight, at("2026-12-20T15:00:00Z", 540));
+        assert!(midnight > at("2026-12-20T23:59:59.999+09:00", 540));
+        assert!(midnight < at("2026-12-21T00:00:00.001+09:00", 540));
+        assert_eq!(at("2027-01-01", -240), at("2027-01-01T04:00:00Z", 0));
+        assert!(sort_time("invalid", 0).is_none());
+    }
 
     #[test]
     fn dates_use_the_viewers_day_and_monday_to_sunday_weeks() {
