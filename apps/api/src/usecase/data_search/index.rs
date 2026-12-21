@@ -1593,13 +1593,36 @@ mod tests {
         };
         use std::collections::BTreeMap;
         let mut f = Fixture::new(false);
+        let relation = PropertyId::default();
+        f.properties.push(Property::new(
+            &relation,
+            &f.tenant,
+            &f.database,
+            "sources",
+            &PropertyType::Relation(TypeRelation::new(f.database.clone())),
+            false,
+            25,
+        ));
+        let numeric = f
+            .properties
+            .iter()
+            .find(|p| p.name() == "max_dog_weight")
+            .unwrap();
+        let config = TypeRollup {
+            relation_property_id: relation.to_string(),
+            target_property_id: numeric.id().to_string(),
+            ..Default::default()
+        };
+        config
+            .validate_target(f.properties.last().unwrap(), numeric)
+            .unwrap();
         let rollup = PropertyId::default();
         f.properties.push(Property::new(
             &rollup,
             &f.tenant,
             &f.database,
             "sum",
-            &PropertyType::Rollup(TypeRollup::default()),
+            &PropertyType::Rollup(config.clone()),
             false,
             26,
         ));
@@ -1640,9 +1663,9 @@ mod tests {
                 };
                 let totals = BTreeMap::from([(
                     rollup.to_string(),
-                    ComputedValue::Ready {
+                    config.evaluate(&[ComputedValue::Ready {
                         value: value.into(),
-                    },
+                    }]),
                 )]);
                 let evaluated =
                     evaluate_record(&row, index.properties(), &totals)
