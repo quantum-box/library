@@ -49,6 +49,13 @@ pub struct RepositoryViewDefinition {
 #[serde(default, deny_unknown_fields)]
 struct ViewFilters {
     options: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    conditions: Vec<ViewCondition>,
+    #[serde(
+        rename = "matchAny",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    match_any: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,6 +65,62 @@ struct ViewFilters {
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
     labels: Vec<String>,
+}
+
+/// A saved rule holds only references and operators. Today's date, the
+/// reader and the matching period records are resolved afresh at read time.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewCondition {
+    pub property_id: String,
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_id: Option<String>,
+}
+
+impl ViewCondition {
+    pub fn is_period(&self) -> bool {
+        matches!(self.op.as_str(), "currentPeriod" | "nextPeriod")
+    }
+
+    pub fn validate_all(rules: &[Self]) -> Result<()> {
+        let valid = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 128
+                && !s.chars().any(char::is_control)
+        };
+        if rules.len() > 32
+            || rules.iter().filter(|c| c.is_period()).count() > 4
+        {
+            return Err(Error::invalid("Too many view conditions"));
+        }
+        for rule in rules {
+            let values_valid = match rule.op.as_str() {
+                "is" | "isNot" => {
+                    (1..=64).contains(&rule.values.len())
+                        && rule.values.iter().all(|s| valid(s))
+                }
+                "empty" | "notEmpty" | "me" | "today" | "overdue"
+                | "thisWeek" | "nextWeek" | "currentPeriod"
+                | "nextPeriod" => rule.values.is_empty(),
+                _ => false,
+            };
+            let period_valid = if rule.is_period() {
+                rule.start_id.as_deref().is_some_and(valid)
+                    && rule.end_id.as_deref().is_some_and(valid)
+            } else {
+                rule.start_id.is_none() && rule.end_id.is_none()
+            };
+            if !valid(&rule.property_id) || !values_valid || !period_valid {
+                return Err(Error::invalid("Invalid view condition"));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -91,6 +154,8 @@ struct ViewTimeline {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewLayout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<SummaryColumn>,
     order: Vec<String>,
     hidden: Vec<String>,
     widths: BTreeMap<String, u32>,
@@ -100,6 +165,36 @@ struct ViewLayout {
     show_updated_at: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sort: Option<ViewSort>,
+}
+
+/// Only schema references travel with the view. Source names and totals
+/// are looked up using the reader's permissions.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SummaryColumn {
+    database_id: String,
+    relation_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    complete_id: Option<String>,
+}
+
+impl SummaryColumn {
+    fn valid(&self) -> bool {
+        let valid = |v: &String| {
+            !v.is_empty()
+                && v.len() <= 128
+                && !v.chars().any(char::is_control)
+        };
+        valid(&self.database_id)
+            && valid(&self.relation_id)
+            && self.group_id.as_ref().is_none_or(valid)
+            && self
+                .complete_id
+                .as_ref()
+                .is_none_or(|id| self.group_id.is_some() && valid(id))
+    }
 }
 
 // Node positions and relationships can be shared. The records themselves
@@ -171,6 +266,7 @@ struct ViewMaintenance {
 
 impl RepositoryViewDefinition {
     pub fn validate(&mut self) -> Result<()> {
+        ViewCondition::validate_all(&self.filters.conditions)?;
         self.name = self.name.trim().to_string();
         if self.name.is_empty()
             || self.name.chars().count() > 255
@@ -197,6 +293,7 @@ impl RepositoryViewDefinition {
             if layout.order.iter().collect::<HashSet<_>>().len()
                 != layout.order.len()
                 || layout.widths.values().any(|w| !(1..=10000).contains(w))
+                || layout.summary.as_ref().is_some_and(|s| !s.valid())
             {
                 return Err(Error::invalid("Invalid column arrangement"));
             }
@@ -227,14 +324,31 @@ mod tests {
         let mut view: RepositoryViewDefinition = serde_json::from_value(json!({
             "type":"list", "name":"  確認待ち  ", "filters":{"options":{"property":"value"}},
             "layout":{"order":["one","two"],"hidden":["two"],"widths":{"one":180},
-                "showUpdatedAt":false, "sort":{"id":"name","desc":true}}
+                "showUpdatedAt":false, "sort":{"id":"name","desc":true},
+                "summary":{"databaseId":"db","relationId":"related","groupId":"state","completeId":"finished"}}
         })).unwrap();
         view.validate().unwrap();
         let stored = serde_json::to_value(view).unwrap();
         assert_eq!(stored["name"], "確認待ち");
         assert_eq!(stored["filters"]["options"]["property"], "value");
         assert_eq!(stored["layout"]["sort"]["desc"], true);
+        assert_eq!(stored["layout"]["summary"]["completeId"], "finished");
         assert!(stored["filters"].get("search").is_none());
+    }
+
+    #[test]
+    fn shared_rules_store_references_and_never_derived_dates_or_people() {
+        let filters = json!({"conditions":[{"propertyId":"a","op":"me"},
+            {"propertyId":"b","op":"currentPeriod","startId":"from","endId":"to"},
+            {"propertyId":"c","op":"isNot","values":["closed","paused"]}],"matchAny":true});
+        let mut view: RepositoryViewDefinition = serde_json::from_value(
+            json!({"type":"table","name":"View","filters":filters}),
+        )
+        .unwrap();
+        view.validate().unwrap();
+        let saved = serde_json::to_value(view).unwrap();
+        assert_eq!(saved["filters"]["conditions"], filters["conditions"]);
+        assert_eq!(saved["filters"]["matchAny"], true);
     }
 
     #[test]
@@ -246,6 +360,12 @@ mod tests {
                 "selectedTemplateId":"tree","settings":{},"edges":[],
                 "nodes":[{"id":"n","recordId":"r","position":{"x":0,"y":0},
                     "templateId":"tree","recordSnapshot":{"title":"secret"}}]}}),
+            json!({"type":"list","name":"A","filters":{"conditions":[{"op":"me","propertyId":"owner","values":["us_1"]}]}}),
+            json!({"type":"list","name":"A","filters":{"conditions":[{"op":"currentPeriod","propertyId":"period","endId":"end"}]}}),
+            json!({"type":"list","name":"A","filters":{"conditions":[{"op":"unknown","propertyId":"status"}]}}),
+            json!({"type":"list","name":"A","filters":{"conditions":[{"op":"isNot","propertyId":"status","values":[]}]}}),
+            json!({"type":"table","name":"A","layout":{"order":[],"hidden":[],"widths":{},"summary":{"databaseId":"x","relationId":"y","records":[{"count":42}]}}}),
+            json!({"type":"table","name":"A","layout":{"order":[],"hidden":[],"widths":{},"summary":{"databaseId":"x","relationId":"y","completeId":"z"}}}),
             json!({"type":"unknown","name":"A"}),
             json!({"type":"list","name":"  "}),
             json!({"type":"board","name":"A","filters":{"status":"other"}}),

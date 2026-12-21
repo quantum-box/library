@@ -2507,6 +2507,28 @@ components:
       - repo_id
       - name
       type: object
+    SummaryColumn:
+      additionalProperties: false
+      description: |-
+        Only schema references travel with the view. Source names and totals
+        are looked up using the reader's permissions.
+      properties:
+        completeId:
+          type:
+          - string
+          - 'null'
+        databaseId:
+          type: string
+        groupId:
+          type:
+          - string
+          - 'null'
+        relationId:
+          type: string
+      required:
+      - databaseId
+      - relationId
+      type: object
     TextPreviewResponse:
       description: A capped plain-text rendering of a body.
       properties:
@@ -2770,6 +2792,32 @@ components:
             type: string
           type: array
       type: object
+    ViewCondition:
+      additionalProperties: false
+      description: |-
+        A saved rule holds only references and operators. Today's date, the
+        reader and the matching period records are resolved afresh at read time.
+      properties:
+        endId:
+          type:
+          - string
+          - 'null'
+        op:
+          type: string
+        propertyId:
+          type: string
+        startId:
+          type:
+          - string
+          - 'null'
+        values:
+          items:
+            type: string
+          type: array
+      required:
+      - propertyId
+      - op
+      type: object
     ViewEdge:
       additionalProperties: false
       properties:
@@ -2804,11 +2852,19 @@ components:
           type:
           - string
           - 'null'
+        conditions:
+          default: []
+          items:
+            $ref: '#/components/schemas/ViewCondition'
+          type: array
         labels:
           default: []
           items:
             type: string
           type: array
+        matchAny:
+          default: false
+          type: boolean
         options:
           additionalProperties:
             type: string
@@ -2855,6 +2911,10 @@ components:
           oneOf:
           - type: 'null'
           - $ref: '#/components/schemas/ViewSort'
+        summary:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SummaryColumn'
         widths:
           additionalProperties:
             format: int32
