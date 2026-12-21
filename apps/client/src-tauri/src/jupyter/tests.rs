@@ -1,5 +1,6 @@
 use super::*;
 use library_notebook::Output;
+use serde_json::json;
 
 fn manual(port: u16, token: &str) -> Request {
     Request::Connect {
@@ -260,6 +261,33 @@ async fn real_jupyter_server() {
         panic!()
     };
     assert_eq!(second.outputs, vec![Output::Text("43\n".into())]);
+    let code = "from IPython.display import display\nprogress = display(0, display_id=True)\nprogress.update(42)";
+    let Response::Executed(progress) = run("a", code).await.unwrap() else {
+        panic!("expected an updated display")
+    };
+    assert_eq!(progress.outputs, [Output::Text("42\n".into())]);
+    let result = serde_json::to_value(progress).unwrap();
+    assert_eq!(result["unsupported"], false);
+    assert_eq!(result["truncated"], false);
+    let edit = serde_json::from_value(json!({
+        "kind":"code", "source": code, "result": {
+            "outputs": result["outputs"], "formats": result["formats"],
+            "execution_count": result["execution_count"]
+        }
+    }))
+    .unwrap();
+    let bytes = library_notebook::encode(
+        br#"{"nbformat":4,"nbformat_minor":5,"cells":[]}"#,
+        vec![edit],
+    )
+    .unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        saved["cells"][0]["outputs"],
+        json!([{
+            "output_type": "display_data", "data": {"text/plain": "42"}, "metadata": {}
+        }])
+    );
     let Ok(Response::Executed(error)) = run("b", "x").await else {
         panic!()
     };
