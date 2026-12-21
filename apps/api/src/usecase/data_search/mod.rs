@@ -5,6 +5,10 @@
 
 mod cache;
 mod index;
+mod listing;
+mod summary;
+pub use listing::{ListView, ListedRows};
+pub use summary::{IncomingRelation, SummarySelection};
 mod query;
 
 pub use query::DataSearchQuery;
@@ -108,7 +112,14 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
         &self,
         input: &super::ViewDataListInputData<'_>,
         filters: &[ListOptionFilter],
-    ) -> errors::Result<(Vec<Data>, OffsetPaginator)>;
+        view: &ListView,
+    ) -> errors::Result<ListedRows>;
+
+    async fn incoming_relations(
+        &self,
+        input: &super::ViewDataListInputData<'_>,
+        selection: Option<SummarySelection>,
+    ) -> errors::Result<Vec<IncomingRelation>>;
 
     async fn list_data_tree(
         &self,
@@ -127,6 +138,7 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
 enum IndexKind {
     Search,
     Listing,
+    View,
 }
 
 fn listing_columns(properties: &[Property]) -> Vec<PropertyId> {
@@ -276,14 +288,24 @@ impl DataSearch {
                     IndexKind::Search => {
                         snapshot.load_all(tenant_id, &database_id).await?
                     }
-                    IndexKind::Listing => {
-                        let columns = listing_columns(&properties);
+                    IndexKind::Listing | IndexKind::View => {
+                        let columns = match kind {
+                            IndexKind::View => {
+                                listing::view_columns(&properties)
+                            }
+                            _ => listing_columns(&properties),
+                        };
                         snapshot
                             .load_columns(tenant_id, &database_id, &columns)
                             .await?
                     }
                 };
-                let index = Arc::new(SearchIndex::build(data, properties));
+                let index = Arc::new(match kind {
+                    IndexKind::View => {
+                        SearchIndex::build_index(data, properties, true)
+                    }
+                    _ => SearchIndex::build(data, properties),
+                });
                 tracing::info!(
                     records = index.record_count(),
                     %cache_key,
@@ -319,14 +341,13 @@ impl DataSearch {
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
+        kind: IndexKind,
         select: impl for<'a> Fn(
             &'a SearchIndex,
         ) -> errors::Result<(Vec<&'a Data>, T)>,
     ) -> errors::Result<(Vec<Data>, T, Arc<SearchIndex>)> {
         for _ in 0..2 {
-            let (index, _) = self
-                .load_index(tenant_id, repo, IndexKind::Listing)
-                .await?;
+            let (index, _) = self.load_index(tenant_id, repo, kind).await?;
             let (selection, meta) = select(&index)?;
             let Some(first) = selection.first() else {
                 return Ok((vec![], meta, index));
@@ -352,6 +373,14 @@ impl DataSearch {
 
 #[async_trait::async_trait]
 impl DataSearchInputPort for DataSearch {
+    async fn incoming_relations(
+        &self,
+        input: &super::ViewDataListInputData<'_>,
+        selection: Option<SummarySelection>,
+    ) -> errors::Result<Vec<IncomingRelation>> {
+        self.summarize(input, selection).await
+    }
+
     #[tracing::instrument(
         name = "DataSearch::list_filtered_rows",
         skip_all
@@ -360,11 +389,12 @@ impl DataSearchInputPort for DataSearch {
         &self,
         input: &super::ViewDataListInputData<'_>,
         filters: &[ListOptionFilter],
-    ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
+        view: &ListView,
+    ) -> errors::Result<ListedRows> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
-        if filters.is_empty()
-            || filters.len()
-                > database_manager::domain::MAX_PROPERTY_NUM as usize + 1
+        view.validate()?;
+        if filters.len()
+            > database_manager::domain::MAX_PROPERTY_NUM as usize + 1
             || filters
                 .iter()
                 .any(|f| f.property_id.len() > 128 || f.value.len() > 256)
@@ -379,9 +409,17 @@ impl DataSearchInputPort for DataSearch {
                 &input.repo_username,
             )
             .await?;
+        let kind = if view.needs_columns() {
+            IndexKind::View
+        } else {
+            IndexKind::Listing
+        };
+        let resolved = self
+            .resolve_conditions(&tenant_id, &repo, input, view)
+            .await?;
         let (rows, paginator, index) = self
-            .load_listing_page(&tenant_id, &repo, |index| {
-                index.filtered_page(filters, page)
+            .load_listing_page(&tenant_id, &repo, kind, |index| {
+                index.view_page(filters, page, view, &resolved)
             })
             .await?;
         let items = super::computed_properties::evaluate(
@@ -394,7 +432,11 @@ impl DataSearchInputPort for DataSearch {
             index.properties(),
         )
         .await?;
-        Ok((items, paginator))
+        Ok(ListedRows {
+            items,
+            paginator,
+            resolved,
+        })
     }
 
     #[tracing::instrument(name = "DataSearch::execute", skip_all)]
@@ -530,12 +572,17 @@ impl DataSearchInputPort for DataSearch {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
         let (tenant_id, repo) = self.tree_repo(input).await?;
         let (rows, (children, paginator), index) = self
-            .load_listing_page(&tenant_id, &repo, |index| {
-                let branch = index.tree_page(input.parent_id, page)?;
-                let (rows, flags): (Vec<_>, Vec<_>) =
-                    branch.rows.into_iter().unzip();
-                Ok((rows, (flags, branch.paginator)))
-            })
+            .load_listing_page(
+                &tenant_id,
+                &repo,
+                IndexKind::Listing,
+                |index| {
+                    let branch = index.tree_page(input.parent_id, page)?;
+                    let (rows, flags): (Vec<_>, Vec<_>) =
+                        branch.rows.into_iter().unzip();
+                    Ok((rows, (flags, branch.paginator)))
+                },
+            )
             .await?;
         let data = super::computed_properties::evaluate(
             &self.database,

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use super::input::{
-    DataListFilterInput, GetMarkdownPreviewsInput, ListGitHubDirectoryInput,
+    DataListFilterInput, DataListViewInput, GetMarkdownPreviewsInput,
+    ListGitHubDirectoryInput,
 };
 use super::model::*;
 use crate::app::LibraryApp;
@@ -28,6 +29,7 @@ async fn resolve_data_list(
     page_size: Option<u32>,
     page: Option<u32>,
     filters: Option<Vec<DataListFilterInput>>,
+    view: Option<DataListViewInput>,
 ) -> Result<DataList> {
     let input = usecase::ViewDataListInputData {
         executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
@@ -39,11 +41,13 @@ async fn resolve_data_list(
     };
     let app = ctx.data::<Arc<LibraryApp>>()?;
     let filters = filters.unwrap_or_default();
-    let (items, paginator) = if filters.is_empty() {
+    let (items, paginator, resolved) = if filters.is_empty()
+        && view.is_none()
+    {
         app.view_data_list
             .execute(&input)
             .await
-            .map(|(rows, _, paginator)| (rows, paginator))
+            .map(|(rows, _, paginator)| (rows, paginator, vec![]))
     } else {
         let filters = filters
             .into_iter()
@@ -52,13 +56,18 @@ async fn resolve_data_list(
                 value: filter.value,
             })
             .collect::<Vec<_>>();
-        app.data_search.list_filtered_rows(&input, &filters).await
+        let view = view.map(Into::into).unwrap_or_default();
+        app.data_search
+            .list_filtered_rows(&input, &filters, &view)
+            .await
+            .map(|output| (output.items, output.paginator, output.resolved))
     }
     .map_err(|e| {
         super::log_graphql_operation_error("library_query", &e);
         e.extend()
     })?;
     Ok(DataList {
+        resolved,
         items: items.into_iter().map(Into::into).collect(),
         paginator: paginator.into(),
     })
@@ -501,9 +510,10 @@ impl LibraryQuery {
         Ok(output.0.into())
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(
         name = "library_data_list",
-        skip(self, ctx, filters)
+        skip(self, ctx, filters, view)
     )]
     async fn data_list(
         &self,
@@ -513,6 +523,7 @@ impl LibraryQuery {
         page_size: Option<u32>,
         page: Option<u32>,
         filters: Option<Vec<DataListFilterInput>>,
+        view: Option<DataListViewInput>,
     ) -> Result<DataList> {
         resolve_data_list(
             ctx,
@@ -521,6 +532,7 @@ impl LibraryQuery {
             page_size,
             page,
             filters,
+            view,
         )
         .await
     }
@@ -1312,6 +1324,7 @@ impl Repo {
         page_size: Option<u32>,
         page: Option<u32>,
         filters: Option<Vec<DataListFilterInput>>,
+        view: Option<DataListViewInput>,
     ) -> Result<DataList> {
         resolve_data_list(
             ctx,
@@ -1320,8 +1333,38 @@ impl Repo {
             page_size,
             page,
             filters,
+            view,
         )
         .await
+    }
+
+    /// Discover readable incoming relations or summarize a page of records.
+    async fn incoming_relations(
+        &self,
+        ctx: &Context<'_>,
+        selection: Option<super::input::RelationSummaryInput>,
+    ) -> Result<Vec<IncomingRelation>> {
+        let app = ctx.data::<Arc<LibraryApp>>()?;
+        let input = usecase::ViewDataListInputData {
+            executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+            multi_tenancy: ctx.data::<tachyon_sdk::auth::MultiTenancy>()?,
+            org_username: self.org_username.clone(),
+            repo_username: self.username.clone(),
+            page: None,
+            page_size: None,
+        };
+        let selection =
+            selection.map(|s| usecase::data_search::SummarySelection {
+                database_id: s.database_id,
+                relation_id: s.relation_id,
+                group_id: s.group_id,
+                record_ids: s.record_ids,
+            });
+        app.data_search
+            .incoming_relations(&input, selection)
+            .await
+            .map(|sources| sources.into_iter().map(Into::into).collect())
+            .map_err(|e| e.extend())
     }
 
     /// The repository's top-level records or one page's immediate children.

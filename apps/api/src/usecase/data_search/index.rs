@@ -17,6 +17,9 @@ use database_manager::domain::{
 use unicode_normalization::UnicodeNormalization;
 use value_object::{OffsetPage, OffsetPaginator};
 
+use super::listing::{
+    compare_rows, compiled_conditions, ListView, ResolvedConditions,
+};
 use super::query::{DataSearchQuery, FilterOp, PropertyFilter, SortOrder};
 use super::ListOptionFilter;
 
@@ -72,6 +75,14 @@ pub struct SearchHit<'a> {
 
 impl SearchIndex {
     pub fn build(data: Vec<Data>, properties: Vec<Property>) -> Self {
+        Self::build_index(data, properties, false)
+    }
+
+    pub(super) fn build_index(
+        data: Vec<Data>,
+        properties: Vec<Property>,
+        include_scalars: bool,
+    ) -> Self {
         let options = properties
             .iter()
             .filter_map(|property| match property.property_type() {
@@ -88,7 +99,8 @@ impl SearchIndex {
             .into_iter()
             .map(|data| {
                 let sort_name = normalize(&data.name().to_string());
-                let text = searchable_text(&data, &options);
+                let text =
+                    searchable_text(&data, &options, include_scalars);
                 IndexedRecord {
                     data,
                     text,
@@ -148,11 +160,31 @@ impl SearchIndex {
     /// Match before paging, in the same newest-first order as dataList.
     /// Like dataList and dataTree, this uses repository visibility. The
     /// separate public search endpoint keeps its publication predicates.
+    #[cfg(test)]
     pub(super) fn filtered_page(
         &self,
         filters: &[ListOptionFilter],
         page: OffsetPage,
     ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
+        self.view_page(filters, page, &ListView::default(), &vec![])
+    }
+
+    pub(super) fn view_page(
+        &self,
+        filters: &[ListOptionFilter],
+        page: OffsetPage,
+        view: &ListView,
+        resolved: &ResolvedConditions,
+    ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
+        let rules = compiled_conditions(self.properties(), view, resolved)?;
+        let search = normalize(&view.search);
+        let terms: Vec<_> = search.split_whitespace().collect();
+        let sorter = view.sort_property(self.properties())?;
+        let members = view
+            .member_matches
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>();
         let predicates = filters
             .iter()
             .map(|f| self.list_predicate(f))
@@ -160,8 +192,21 @@ impl SearchIndex {
         let mut rows = self
             .records
             .iter()
-            .map(|r| &r.data)
-            .filter(|data| predicates.iter().all(|p| p.matches(data)))
+            .filter(|r| predicates.iter().all(|p| p.matches(&r.data)))
+            .filter(|r| {
+                if view.match_any && !rules.is_empty() {
+                    rules.iter().any(|rule| rule.matches(&r.data))
+                } else {
+                    rules.iter().all(|rule| rule.matches(&r.data))
+                }
+            })
+            .filter(|r| {
+                terms.iter().all(|term| {
+                    r.text.contains(term) || r.data.id().as_str().contains(term)
+                }) || (!members.is_empty() && r.data.property_data().iter().any(|d| {
+                    matches!(d.value(), Some(PropertyDataValue::Member(id)) if members.contains(id.as_str()))
+                }))
+            })
             .collect::<Vec<_>>();
         let total = u32::try_from(rows.len()).map_err(|_| {
             errors::Error::internal_server_error(
@@ -169,12 +214,17 @@ impl SearchIndex {
             )
         })?;
         rows.sort_unstable_by(|a, b| {
-            b.created_at()
-                .cmp(a.created_at())
-                .then_with(|| b.id().cmp(a.id()))
+            compare_rows(
+                (&a.data, &a.sort_name),
+                (&b.data, &b.sort_name),
+                view,
+                sorter,
+                &self.options,
+            )
         });
         let items = rows
             .into_iter()
+            .map(|r| &r.data)
             .skip(page.offset() as usize)
             .take(page.items_per_page() as usize)
             .collect();
@@ -865,7 +915,7 @@ impl Predicate {
     }
 }
 
-fn value_of<'a>(
+pub(super) fn value_of<'a>(
     data: &'a Data,
     property_id: &PropertyId,
 ) -> Option<&'a PropertyDataValue> {
@@ -909,7 +959,7 @@ fn parse_bool(value: &str) -> errors::Result<bool> {
 }
 
 /// Fold width and case so `ＤＣＭ`, `dcm` and `DCM` all match.
-fn normalize(text: &str) -> String {
+pub(super) fn normalize(text: &str) -> String {
     text.nfkc().flat_map(char::to_lowercase).collect()
 }
 
@@ -919,6 +969,7 @@ fn normalize(text: &str) -> String {
 fn searchable_text(
     data: &Data,
     options: &HashMap<PropertyId, Vec<SelectItem>>,
+    include_scalars: bool,
 ) -> String {
     const SEPARATOR: char = '\u{1f}';
     let mut parts = vec![data.name().to_string()];
@@ -942,6 +993,20 @@ fn searchable_text(
                 parts.extend(
                     ids.iter().filter_map(|id| option_text(id.as_ref())),
                 );
+            }
+            PropertyDataValue::Integer(n) if include_scalars => {
+                parts.push(n.to_string())
+            }
+            PropertyDataValue::Date(s) | PropertyDataValue::Decimal(s)
+                if include_scalars =>
+            {
+                parts.push(s.clone())
+            }
+            PropertyDataValue::Quantity(q) if include_scalars => {
+                parts.push(format!("{} {}", q.value, q.unit))
+            }
+            PropertyDataValue::Boolean(b) if include_scalars => {
+                parts.push(b.to_string())
             }
             PropertyDataValue::Image(_) => {}
             other => parts.extend(text_value(other).map(str::to_string)),
@@ -1257,6 +1322,105 @@ mod tests {
     }
 
     #[test]
+    fn view_filters_compose_across_pages_and_sort_before_slicing() {
+        use crate::domain::repository_view::ViewCondition;
+        let mut f = Fixture::new(false);
+        f.properties.push(Property::new(
+            &PropertyId::default(),
+            &f.tenant,
+            &f.database,
+            "collection",
+            &PropertyType::Relation(TypeRelation::new(f.database.clone())),
+            false,
+            19,
+        ));
+        let id = |name: &str| {
+            f.properties
+                .iter()
+                .find(|p| p.name() == name)
+                .unwrap()
+                .id()
+                .to_string()
+        };
+        let rule =
+            |key: &str, op: &str, values: Vec<String>| ViewCondition {
+                property_id: id(key),
+                op: op.into(),
+                values,
+                start_id: None,
+                end_id: None,
+            };
+        let target = DataId::default().to_string();
+        let mut view = ListView {
+            conditions: vec![
+                rule("collection", "is", vec![target.clone()]),
+                rule("category", "isNot", vec![f.mall.to_string()]),
+            ],
+            order_by: format!("property:{}", id("max_dog_weight")),
+            ..Default::default()
+        };
+        let mut records = (0..125)
+            .map(|n| {
+                f.record("skip", n, &[("category", f.mall.to_string())])
+            })
+            .collect::<Vec<_>>();
+        records.extend([
+            f.record(
+                "skip related",
+                122,
+                &[
+                    ("category", f.mall.to_string()),
+                    ("collection", target.clone()),
+                ],
+            ),
+            f.record(
+                "Ten",
+                135,
+                &[
+                    ("max_dog_weight", "10".into()),
+                    ("collection", target.clone()),
+                ],
+            ),
+            f.record(
+                "Two",
+                136,
+                &[
+                    ("max_dog_weight", "2".into()),
+                    ("collection", target.clone()),
+                    ("address", "ＰＬＴ-４２".into()),
+                ],
+            ),
+            f.record("orphan", 134, &[]),
+        ]);
+        let resolved = view
+            .conditions
+            .iter()
+            .map(|c| c.values.clone())
+            .collect::<Vec<_>>();
+        let missing = rule("collection", "empty", vec![]);
+        let index = SearchIndex::build(records, f.properties);
+        let first = OffsetPage::new(1, 1).unwrap();
+        let get = |v: &ListView| {
+            index.view_page(&[], first, v, &resolved).unwrap()
+        };
+        let (rows, pager) = get(&view);
+        assert_eq!(pager.total_pages, 2);
+        assert_eq!(rows[0].name().as_str(), "Two");
+        view.descending = true;
+        assert_eq!(get(&view).0[0].name().as_str(), "Ten");
+        view.search = "plt-42".into();
+        assert_eq!(get(&view).0[0].name().as_str(), "Two");
+        view.search.clear();
+        view.match_any = true;
+        assert_eq!(get(&view).1.total_pages, 4);
+        view.conditions[0] = missing;
+        view.match_any = false;
+        assert_eq!(get(&view).0[0].name().as_str(), "orphan");
+        view.conditions[1].property_id = "removed".into();
+        assert!(get(&view).0.is_empty());
+    }
+
+    #[test]
     fn listings_skip_bodies_and_non_parent_relations() {
         let mut fixture = Fixture::new(false);
         for (i, (key, typ)) in [
@@ -1299,6 +1463,14 @@ mod tests {
             names,
             ["category", "large_dog_allowed", "owner", "parent"]
         );
+        let projected =
+            super::super::listing::view_columns(&fixture.properties);
+        for property in &fixture.properties {
+            assert_eq!(
+                projected.contains(property.id()),
+                property.name().as_str() != "body"
+            );
+        }
     }
 
     #[test]

@@ -933,8 +933,65 @@ impl From<value_object::OffsetPaginator> for Paginator {
     }
 }
 
+#[derive(SimpleObject)]
+pub struct IncomingRelation {
+    pub database_id: String,
+    pub repo: String,
+    pub name: String,
+    pub relation_id: String,
+    pub label: String,
+    pub groups: Vec<Property>,
+    pub records: Vec<RelatedRecordSummary>,
+}
+
+#[derive(SimpleObject)]
+pub struct RelatedRecordSummary {
+    pub record_id: String,
+    pub total: u32,
+    pub counts: Vec<RelationCount>,
+}
+
+#[derive(SimpleObject)]
+pub struct RelationCount {
+    pub option_id: String,
+    pub count: u32,
+}
+
+impl From<crate::usecase::data_search::IncomingRelation>
+    for IncomingRelation
+{
+    fn from(v: crate::usecase::data_search::IncomingRelation) -> Self {
+        Self {
+            database_id: v.database_id,
+            repo: v.repo,
+            name: v.name,
+            relation_id: v.relation_id,
+            label: v.label,
+            groups: v.groups.into_iter().map(Into::into).collect(),
+            records: v
+                .records
+                .into_iter()
+                .map(|(record_id, r)| RelatedRecordSummary {
+                    record_id,
+                    total: r.total,
+                    counts: r
+                        .counts
+                        .into_iter()
+                        .map(|(option_id, count)| RelationCount {
+                            option_id,
+                            count,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, SimpleObject)]
 pub struct DataList {
+    /// Concrete values for each requested rule, in order. Never persisted.
+    pub resolved: Vec<Vec<String>>,
     pub items: Vec<Data>,
     pub paginator: Paginator,
 }
