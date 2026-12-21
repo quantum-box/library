@@ -788,6 +788,163 @@ impl RecordUnitOfWork for DataRepositoryImpl {
     }
 }
 
+/// Preserve DataRow's shape without selecting the bodies in unused slots.
+/// Read only physical columns here. Extended properties are resolved from
+/// property_values using the same tenant-scoped fields below.
+fn snapshot_sql(
+    mode: PropertyValueStorageMode,
+    slots: impl Iterator<Item = u32>,
+) -> errors::Result<String> {
+    let mut selected = vec![false; mode.capacity().slots()];
+    for slot in slots {
+        let entry = selected.get_mut(slot as usize).ok_or_else(|| {
+            errors::Error::invalid("Invalid property slot")
+        })?;
+        if *entry {
+            return Err(errors::Error::invalid("Duplicate property slot"));
+        }
+        *entry = true;
+    }
+    let mut sql = String::from(
+        "SELECT id, tenant_id, object_id, name, record_version, created_at, updated_at",
+    );
+    for (slot, include) in selected
+        .iter()
+        .take(MAX_PROPERTY_NUM as usize + 1)
+        .enumerate()
+    {
+        sql.push_str(if *include { ", " } else { ", NULL AS " });
+        sql.push_str(&format!("value{slot}"));
+    }
+    sql.push_str(" FROM data WHERE object_id = ? AND tenant_id = ?");
+    Ok(sql)
+}
+
+impl DataRepositoryImpl {
+    async fn read_snapshot(
+        &self,
+        id: &DatabaseId,
+        tenant_id: &TenantId,
+        columns: Option<&[PropertyId]>,
+    ) -> errors::Result<DataCollection> {
+        let mut fields = sqlx::query_as::<_, FieldRow>(
+            r#"
+            SELECT
+                *
+            FROM
+                fields
+            WHERE
+                object_id = ? and tenant_id = ?
+            ORDER BY
+                field_num ASC
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(tenant_id.to_string())
+        .fetch_all(self.db.pool().as_ref())
+        .await?;
+        // Resolve slot numbers from this tenant's schema, then read records.
+        // Never interpolate column names or property IDs from a caller.
+        let sql = if let Some(ids) = columns {
+            fields.retain(|field| {
+                ids.iter().any(|id| id.as_str() == field.id)
+            });
+            if fields.len() != ids.len() {
+                return Err(errors::Error::conflict(
+                    "Listing fields changed",
+                ));
+            }
+            snapshot_sql(
+                self.property_value_mode,
+                fields.iter().map(|field| field.field_num),
+            )?
+        } else {
+            "SELECT * FROM data WHERE object_id = ? AND tenant_id = ?"
+                .into()
+        };
+        let data_rows = sqlx::query_as::<_, DataRow>(&sql)
+            .bind(id.to_string())
+            .bind(tenant_id.to_string())
+            .fetch_all(self.db.pool().as_ref())
+            .await?;
+        let data_ids = data_rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>();
+        let canonical =
+            if self.property_value_mode.reads_or_shadows_canonical() {
+                load_canonical_columns(
+                    self.db.as_ref(),
+                    tenant_id,
+                    id,
+                    &data_ids,
+                    columns.map(|_| fields.as_slice()),
+                )
+                .await?
+            } else {
+                Default::default()
+            };
+        let mut data_vec = vec![];
+        for data_row in data_rows {
+            let data = hydrate_data_row(
+                data_row,
+                &fields,
+                &canonical,
+                self.property_value_mode,
+                self.property_definition_mode,
+            )?;
+            data_vec.push(data);
+        }
+        Ok(DataCollection::new(data_vec))
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn only_requested_slots_read_values_and_the_scope_is_bound() {
+        let snapshot_sql = |slots: &[u32]| {
+            snapshot_sql(
+                PropertyValueStorageMode::LegacyOnly,
+                slots.iter().copied(),
+            )
+        };
+        let sql = snapshot_sql(&[3, 0, 50]).unwrap();
+        assert!(!sql.contains('*'));
+        assert!(sql.contains("updated_at, value0, NULL AS value1, NULL AS value2, value3, NULL AS value4,"));
+        assert!(sql.ends_with(
+            ", value50 FROM data WHERE object_id = ? AND tenant_id = ?"
+        ));
+        assert_eq!(sql.matches("NULL AS value").count(), 48);
+        let names = snapshot_sql(&[]).unwrap();
+        assert_eq!(names.matches("NULL AS value").count(), 51);
+        assert!(snapshot_sql(&[51]).is_err());
+        assert!(snapshot_sql(&[7, 7]).is_err());
+    }
+
+    #[test]
+    fn extended_projection_never_interpolates_a_nonexistent_column() {
+        let mode = PropertyValueStorageMode::ExtendedCanonicalRead;
+        let selected =
+            snapshot_sql(mode, [0, 50, 51, 255].into_iter()).unwrap();
+        assert_eq!(
+            selected,
+            snapshot_sql(mode, [0, 50].into_iter()).unwrap()
+        );
+        assert_eq!(
+            snapshot_sql(mode, [51, 255].into_iter())
+                .unwrap()
+                .matches("NULL AS value")
+                .count(),
+            51
+        );
+        assert!(snapshot_sql(mode, [256].into_iter()).is_err());
+        assert!(snapshot_sql(mode, [51, 51].into_iter()).is_err());
+    }
+}
+
 #[async_trait::async_trait]
 impl DataRepository for DataRepositoryImpl {
     async fn find_by_ids(
@@ -898,60 +1055,18 @@ impl DataRepository for DataRepositoryImpl {
         id: &DatabaseId,
         tenant_id: &TenantId,
     ) -> errors::Result<DataCollection> {
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT
-                *
-            FROM
-                fields
-            WHERE
-                object_id = ? and tenant_id = ?
-            ORDER BY
-                field_num ASC
-            "#,
-        )
-        .bind(id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
-        .await?;
-        let data_rows = sqlx::query_as::<_, DataRow>(
-            r#"
-            SELECT
-                *
-            FROM
-                data
-            WHERE
-                object_id = ? and tenant_id = ?
-            "#,
-        )
-        .bind(id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
-        .await?;
-        let data_ids = data_rows
-            .iter()
-            .map(|row| row.id.clone())
-            .collect::<Vec<_>>();
-        let canonical = load_canonical_values_for_mode(
-            self.db.as_ref(),
-            tenant_id,
-            id,
-            &data_ids,
-            self.property_value_mode,
-        )
-        .await?;
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )?;
-            data_vec.push(data);
-        }
-        Ok(DataCollection::new(data_vec))
+        self.read_snapshot(id, tenant_id, None).await
+    }
+
+    #[tracing::instrument(skip(self, properties))]
+    async fn find_columns(
+        &self,
+        database_id: &DatabaseId,
+        tenant_id: &TenantId,
+        properties: &[PropertyId],
+    ) -> errors::Result<DataCollection> {
+        self.read_snapshot(database_id, tenant_id, Some(properties))
+            .await
     }
 
     #[tracing::instrument(skip(self))]

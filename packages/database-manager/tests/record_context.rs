@@ -14,6 +14,9 @@ use serde_json::json;
 use tachyon_sdk::auth::{Executor, MultiTenancy};
 use value_object::{DatabaseUrl, TenantId};
 
+#[path = "record_context/patch_sql.rs"]
+mod patch_sql;
+
 struct Fixture {
     db: std::sync::Arc<persistence::Db>,
     tenant: TenantId,

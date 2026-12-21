@@ -112,9 +112,9 @@ async fn run() -> Result<(), Error> {
     // Create SdkAuthApp for REST-based auth operations
     let sdk = Arc::new(SdkAuthApp::from_config(&config)?);
 
-    // OAuth credentials come from Tachyon's IaC configuration, which
-    // means a round trip to tachyon-api. Resolving them on first use
-    // keeps that round trip off the startup path.
+    // Keep OAuth configuration lazy. A burst of cold starts must not
+    // exchange one STS assertion per container just to prefetch secrets
+    // most requests never use. The deploy gate verifies WIF separately.
     use inbound_sync::interface_adapter::gateway::HttpOAuthService;
     use inbound_sync_domain::{
         OAuthCredentialsSource, OAuthTokenRepository,
@@ -126,21 +126,6 @@ async fn run() -> Result<(), Error> {
 
     let oauth_bootstrap =
         Arc::new(OAuthBootstrap::new(sdk.clone(), LIBRARY_TENANT.clone()));
-    // Warm the configuration in the background so the first OAuth
-    // flow does not pay for it. Nothing waits on this, and nothing
-    // depends on it finishing: a request that arrives first resolves
-    // the configuration itself. On Lambda the task may also be frozen
-    // mid-flight between invocations, which is equally harmless.
-    // Preview has only lookup permissions. Do not request production
-    // OAuth secrets on every preview cold start.
-    if std::env::var("TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT").as_deref()
-        == Ok("production")
-    {
-        let warm_oauth = oauth_bootstrap.clone();
-        tokio::spawn(async move {
-            warm_oauth.get().await;
-        });
-    }
 
     let oauth_service = Arc::new(
         HttpOAuthService::new(oauth_token_repo.clone())

@@ -1,20 +1,29 @@
 import { Link } from '@tanstack/react-router'
 import { Button, Input, Label } from '@tachyon-sdk/native-ui'
-import { useEffect, useMemo, useState } from 'react'
-import { useI18n } from '../i18n'
+import { FileText, NotebookText, Pencil } from 'lucide-react'
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { collator, useI18n } from '../i18n'
 import {
   describeRepositoryDataset,
   listRepositoryMarkdown,
   previewRepositoryDataset,
   readRepositoryMarkdown,
+  readRepositoryNotebook,
   RecordApiError,
   saveRepositoryMarkdown,
+  saveRepositoryNotebook,
+  type RepositoryNotebookCommit,
   type LibraryRepoBackendKind,
   type RepositoryDataset,
   type RepositoryDatasetPreview,
   type RepositoryMarkdownTree,
+  type RepositoryNotebookFile,
 } from '../lib/recordsApi'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
+
+const NotebookPreview = lazy(() => import('./notebook/NotebookPreview'))
+const RepositoryNotebookEditor = lazy(() => import('./notebook/RepositoryNotebookEditor'))
+const isNotebook = (path: string) => /\.ipynb$/i.test(path)
 
 type Target = { org: string; repo: string; operatorId?: string; anonymous?: boolean }
 
@@ -44,7 +53,9 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
             {t('common.settings')}
           </Link> : null}
         </header>
-        {kind === 'CLOUDFLARE_ARTIFACTS' ? <MarkdownRepository target={target} /> : <DatasetRepository target={target} />}
+        {kind === 'CLOUDFLARE_ARTIFACTS'
+          ? <GitRepository key={JSON.stringify([organization, repository, operatorId, anonymous])} target={target} />
+          : <DatasetRepository target={target} />}
       </div>
     </main>
   )
@@ -57,26 +68,50 @@ interface MarkdownDraft {
   create: boolean
 }
 
-function MarkdownRepository({ target }: { target: Target }) {
-  const { t } = useI18n()
+type GitFile = MarkdownDraft | (RepositoryNotebookFile & { path: string })
+
+function GitRepository({ target }: { target: Target }) {
+  const { t, locale } = useI18n()
   const [listing, setListing] = useState<RepositoryMarkdownTree | null>(null)
-  const [selected, setSelected] = useState<MarkdownDraft | null>(null)
+  const [selected, setSelected] = useState<GitFile | null>(null)
+  const fileRequest = useRef<AbortController | null>(null)
   const [draft, setDraft] = useState<MarkdownDraft | null>(null)
+  const [editingNotebook, setEditingNotebook] = useState(false)
+  const editing = !!draft || editingNotebook
   const [loading, setLoading] = useState(true)
   const [opening, setOpening] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
-  const [refresh, setRefresh] = useState(0)
+  const [refresh, setRefresh] = useState<{ path?: string }>({})
+  // Keep public readers Markdown-only even if an older proxy returns a
+  // signed-in listing. The API independently checks every file request.
+  const paths = useMemo(() => {
+    if (!listing) return []
+    const markdown = listing.paths.filter((path) => /\.md$/i.test(path))
+    if (target.anonymous || !listing.notebooks?.length) return markdown
+    return [...markdown, ...listing.notebooks.filter(isNotebook)].sort(collator(locale).compare)
+  }, [listing, target.anonymous, locale])
+
+  useEffect(() => () => fileRequest.current?.abort(), [])
+
+  const reopen = useEffectEvent((tree: RepositoryMarkdownTree, path: string) => {
+    if (isNotebook(path) ? tree.notebooks?.includes(path) : tree.paths.includes(path)) void open(path, tree)
+  })
 
   useEffect(() => {
     const request = new AbortController()
     void listRepositoryMarkdown(target, request.signal)
       .then((tree) => {
-        if (!request.signal.aborted) setListing(tree)
+        if (request.signal.aborted) return
+        setListing(tree)
+        if (refresh.path) reopen(tree, refresh.path)
       })
       .catch((error: unknown) => {
-        if (!request.signal.aborted) setFailure(error)
+        if (request.signal.aborted) return
+        setListing(null)
+        setSelected(null)
+        setFailure(error)
       })
       .finally(() => {
         if (!request.signal.aborted) setLoading(false)
@@ -84,25 +119,53 @@ function MarkdownRepository({ target }: { target: Target }) {
     return () => request.abort()
   }, [target, refresh])
 
-  async function open(path: string) {
+  async function open(path: string, tree = listing) {
+    const notebook = isNotebook(path)
+    if (notebook && (target.anonymous || !tree?.notebooks?.includes(path))) return
+    fileRequest.current?.abort()
+    const request = new AbortController()
+    fileRequest.current = request
     setOpening(true)
     setFailure(null)
+    setSelected(null)
     setSaved(false)
     try {
-      const file = await readRepositoryMarkdown(target, path)
-      setSelected({ ...file, path, create: false })
+      const file: GitFile = notebook
+        ? { ...await readRepositoryNotebook(target, path, request.signal), path }
+        : { ...await readRepositoryMarkdown(target, path, request.signal), path, create: false }
+      if (!request.signal.aborted) setSelected(file)
     } catch (error) {
-      setFailure(error)
+      if (request.signal.aborted) return
+      if (error instanceof RecordApiError && (error.status === 401 || error.status === 403)) setListing(null)
+      setFailure(notebook && error instanceof RecordApiError && error.status === 400 ? 'invalidNotebook' : error)
     } finally {
-      setOpening(false)
+      if (!request.signal.aborted) setOpening(false)
     }
   }
 
   function reload() {
     setFailure(null)
+    setSaved(false)
     setLoading(true)
-    setRefresh((current) => current + 1)
-    if (selected) void open(selected.path)
+    setRefresh({ path: selected?.path })
+    setSelected(null)
+    setListing(null)
+  }
+
+  async function commitNotebook(change: RepositoryNotebookCommit) {
+    try {
+      const file = await saveRepositoryNotebook(target, change)
+      setSelected({ ...file, path: change.path })
+      setListing((current) => current && { ...current, head: file.head })
+      setSaved(true)
+    } catch (error) {
+      if (!(error instanceof RecordApiError) || (error.status !== 401 && error.status !== 403)) throw error
+      // The session or repository access may have changed during editing.
+      setSelected(null)
+      setListing(null)
+      setFailure(error)
+    }
+    setEditingNotebook(false)
   }
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
@@ -122,7 +185,7 @@ function MarkdownRepository({ target }: { target: Target }) {
       setDraft(null)
       setSaved(true)
       setLoading(true)
-      setRefresh((current) => current + 1)
+      setRefresh({})
     } catch (error) {
       setFailure(error)
     } finally {
@@ -134,13 +197,13 @@ function MarkdownRepository({ target }: { target: Target }) {
     <section className="grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
       <div className="min-w-0 rounded-lg border border-border">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3">
-          <h2 className="font-medium">{t('repoBackend.files')}</h2>
-          <Button type="button" size="sm" onClick={reload} disabled={loading || opening || Boolean(draft)}>
+          <h2 className="font-medium">{t(target.anonymous ? 'repoBackend.files' : 'repoBackend.documents')}</h2>
+          <Button type="button" size="sm" onClick={reload} disabled={loading || opening || editing}>
             {t('repoBackend.reload')}
           </Button>
         </div>
         <div className="p-2">
-          {!target.anonymous ? <Button type="button" size="sm" className="w-full" disabled={!listing || loading || opening || Boolean(draft)} onClick={() => {
+          {!target.anonymous ? <Button type="button" size="sm" className="w-full" disabled={!listing || loading || opening || editing} onClick={() => {
             setSaved(false)
             setFailure(null)
             setDraft({ path: '', markdown: '', head: listing?.head ?? null, create: true })
@@ -148,15 +211,17 @@ function MarkdownRepository({ target }: { target: Target }) {
             {t('repoBackend.newFile')}
           </Button> : null}
           {loading ? <p role="status" className="p-2 text-sm text-muted-foreground">{t('common.loading')}</p> : null}
-          {listing?.paths.length === 0 && !loading ? <p className="p-2 text-sm text-muted-foreground">{t('repoBackend.noFiles')}</p> : null}
+          {listing && paths.length === 0 && !loading ? <p className="p-2 text-sm text-muted-foreground">{t(target.anonymous ? 'repoBackend.noFiles' : 'repoBackend.noDocuments')}</p> : null}
           <ul className="mt-1 max-h-80 space-y-1 overflow-auto md:max-h-[60vh]">
-            {listing?.paths.map((path) => (
+            {paths.map((path) => (
               <li key={path}>
-                <Button type="button" variant="ghost" disabled={opening || Boolean(draft)}
+                <Button type="button" variant="ghost" disabled={opening || loading || editing}
                   aria-current={selected?.path === path ? 'true' : undefined}
-                  className="h-auto w-full justify-start whitespace-normal break-all px-2 py-1.5 text-left"
+                  className="h-auto w-full justify-start whitespace-normal break-all px-2 py-1.5 text-left aria-current:bg-muted"
                   onClick={() => void open(path)}>
-                  {path}
+                  {isNotebook(path) ? <NotebookText className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                    : <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                  <span className="min-w-0">{path}</span>
                 </Button>
               </li>
             ))}
@@ -164,8 +229,13 @@ function MarkdownRepository({ target }: { target: Target }) {
         </div>
       </div>
       <div className="min-w-0 rounded-lg border border-border p-4 sm:p-6">
-        {failure != null ? <p role="alert" className="mb-4 text-sm text-destructive">{backendError(failure, t, Boolean(draft))}</p> : null}
-        {saved ? <p role="status" className="mb-3 text-sm text-muted-foreground">{t('repoBackend.saved')}</p> : null}
+        {failure != null ? <p role="alert" className="mb-4 text-sm text-destructive">{failure === 'invalidNotebook' ? t('repoBackend.invalidNotebook') : backendError(failure, t, editing)}</p> : null}
+        {saved && (
+          <p role="status" className="mb-3 text-sm text-muted-foreground">
+            {selected && 'notebook' in selected
+              ? t('repoBackend.committed', { sha: selected.head.slice(0, 8) }) : t('repoBackend.saved')}
+          </p>
+        )}
         {opening ? <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p> : null}
         {draft ? (
           <form className="space-y-4" onSubmit={(event) => void save(event)}>
@@ -188,6 +258,24 @@ function MarkdownRepository({ target }: { target: Target }) {
               <Button type="submit" variant="primary" disabled={saving || !draft.path.trim()}>{t(saving ? 'common.saving' : 'common.save')}</Button>
             </div>
           </form>
+        ) : selected && 'notebook' in selected ? (
+          !target.anonymous && paths.includes(selected.path) && !loading && (
+            <>
+              <h2 className="mb-3 break-all font-mono text-sm font-medium">{selected.path}</h2>
+              <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+                {editingNotebook && selected.can_edit === true ? (
+                  <RepositoryNotebookEditor key={selected.head} file={selected} onCommit={commitNotebook}
+                    onCancel={(refresh) => { setEditingNotebook(false); if (refresh) reload() }} />
+                ) : (
+                  <NotebookPreview key={selected.path} notebook={selected.notebook} action={selected.can_edit === true ? (
+                    <Button type="button" size="sm" onClick={() => { setEditingNotebook(true); setSaved(false) }}>
+                      <Pencil aria-hidden="true" />{t('common.edit')}
+                    </Button>
+                  ) : undefined} />
+                )}
+              </Suspense>
+            </>
+          )
         ) : selected && !opening ? (
           <>
             <div className="mb-4 flex justify-between gap-2">

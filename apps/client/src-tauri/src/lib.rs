@@ -8,10 +8,15 @@ mod macos_tabs;
 mod ios_webview;
 
 #[cfg(desktop)]
+mod jupyter;
+
+#[cfg(desktop)]
 mod local_workspace;
 
-#[cfg(target_os = "macos")]
-use tauri::{Manager, WindowEvent};
+#[cfg(desktop)]
+use tauri::Manager;
+#[cfg(desktop)]
+use tauri::WindowEvent;
 
 /// Lets the shared frontend enable platform-specific native controls without
 /// sniffing the user agent.
@@ -29,6 +34,12 @@ pub fn run() {
         .setup(|app| {
             #[cfg(desktop)]
             {
+                app.manage(local_workspace::LocalWorkspaceState::new(
+                    &app.path().app_local_data_dir()?,
+                ));
+                app.manage(jupyter::JupyterState::new(
+                    app.path().app_config_dir()?,
+                ));
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_process::init())?;
@@ -56,15 +67,29 @@ pub fn run() {
         });
 
     #[cfg(desktop)]
-    let builder = builder
-        .plugin(tauri_plugin_dialog::init())
-        .manage(local_workspace::LocalWorkspaceState::default());
+    let builder = builder.plugin(tauri_plugin_dialog::init()).on_page_load(
+        |webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(state) = webview
+                    .try_state::<local_workspace::LocalWorkspaceState>(
+                ) {
+                    state.release_folder(webview.label());
+                }
+                if let Some(state) =
+                    webview.try_state::<jupyter::JupyterState>()
+                {
+                    state.close_tab(webview.label());
+                }
+            }
+        },
+    );
 
     #[cfg(target_os = "macos")]
     let builder = builder
         .manage(macos_tabs::WindowTabsState::default())
         .invoke_handler(tauri::generate_handler![
             app_target_os,
+            jupyter::local_jupyter,
             local_workspace::local_workspace,
             macos_tabs::list_window_tabs,
             macos_tabs::create_window_tab,
@@ -77,7 +102,9 @@ pub fn run() {
         ])
         .menu(macos_menu::build)
         .on_menu_event(|app, event| {
-            if event.id() == macos_tabs::NEW_TAB_MENU_ID {
+            if event.id() == macos_menu::QUIT_MENU_ID {
+                app.exit(0);
+            } else if event.id() == macos_tabs::NEW_TAB_MENU_ID {
                 if let Err(error) =
                     macos_tabs::open_new_tab(app, None, true)
                 {
@@ -124,10 +151,37 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         app_target_os,
         #[cfg(desktop)]
+        jupyter::local_jupyter,
+        #[cfg(desktop)]
         local_workspace::local_workspace,
     ]);
 
+    #[cfg(all(desktop, not(target_os = "macos")))]
+    let builder = builder.on_window_event(|window, event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if local_workspace::guard_close(
+                window.app_handle(),
+                Some(window.label()),
+            ) {
+                api.prevent_close();
+            }
+        }
+    });
+
     builder
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            #[cfg(desktop)]
+            if let tauri::RunEvent::ExitRequested { ref api, .. } = _event {
+                if local_workspace::guard_close(_app, None) {
+                    api.prevent_exit();
+                }
+            }
+            #[cfg(desktop)]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                let state = _app.state::<jupyter::JupyterState>();
+                tauri::async_runtime::block_on(state.shutdown());
+            }
+        });
 }

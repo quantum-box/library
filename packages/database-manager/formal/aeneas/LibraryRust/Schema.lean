@@ -1,5 +1,6 @@
 import LibraryRust.Generated
 import LibraryDomain.Schema
+import LibraryDomain.DependencySql
 
 open Aeneas Aeneas.Std Aeneas.Std.WP Result
 open LibraryDomain.Schema library_rules
@@ -134,19 +135,21 @@ theorem removal_allowed_correct (fields : Slice T) (project : T → Field)
     have tail := ih (fun y hy => h y (by simp [hy]))
     cases block : conflicts c (project x) <;> simp [scan, head, block, tail, allows]
 
-/-- The SQL query may return rows in any order. Matching the set of
-loaded fields suffices, even if the result contains duplicates. -/
-theorem removal_correct (fields : Slice T) (project : T → Field)
-    (reads : ∀ x ∈ fields.val, Reads adapter query c x (project x))
-    {schema : List Field} {rels : List Relation}
-    (loaded : ∀ f, f ∈ fields.val.map project ↔ f ∈ load c schema rels)
-    (before : Closed schema) (linked : Linked schema rels)
-    (keys : ∀ g ∈ schema, g.id ∈ c.ids → drops c g = true) :
+open LibraryDomain.DependencySql in
+/-- SQLx delivers the extracted query's result in any order. The SQL
+proof handles extra matches from inactive type tags in both read modes. -/
+theorem removal_correct (fields : Slice T) (decode : T → Field)
+    (reads : ∀ x ∈ fields.val, Reads adapter query c x (decode x))
+    (rows : List Stored) (rels : List Relation) (mode : Bool)
+    (loaded : ∀ f, f ∈ fields.val.map decode ↔ f ∈ selected c rels mode rows)
+    (before : Closed (rows.map (project mode)))
+    (linked : Linked (rows.map (project mode)) rels)
+    (keys : ∀ g ∈ rows.map (project mode), g.id ∈ c.ids → drops c g = true) :
     removal_allowed adapter query fields ⦃ out =>
-      out = .Ok true ↔ Closed (survivors c schema) ⦄ := by
-  refine spec_mono (removal_allowed_correct fields project reads) ?_
+      out = .Ok true ↔ Closed (survivors c (rows.map (project mode))) ⦄ := by
+  refine spec_mono (removal_allowed_correct fields decode reads) ?_
   intro out result
-  rw [result, ← removal_iff_closed before linked keys]
+  rw [result, ← removal c rels mode rows before linked keys]
   simp only [core.result.Result.Ok.injEq, allows_iff, loaded]
 
 end LibraryRust.Schema

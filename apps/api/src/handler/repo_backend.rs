@@ -6,7 +6,7 @@ use axum::{
     Json,
 };
 use errors::{Error, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tachyon_sdk::auth::{CheckPolicyForResourceInput, ExecutorAction};
 
 use crate::{
@@ -14,7 +14,10 @@ use crate::{
     domain::{Repo, RepoBackend},
     handler::library_executor_extractor::LibraryExecutor,
     repo_backend::{
-        artifacts::{Artifacts, MarkdownFile, MarkdownTree, SaveMarkdown},
+        artifacts::{
+            Artifacts, MarkdownFile, MarkdownTree, NotebookFile,
+            SaveMarkdown, SaveNotebook,
+        },
         data_platform::{DataPlatform, Dataset, DatasetRows},
     },
     sdk_auth::SdkAuthApp,
@@ -66,15 +69,29 @@ fn dataset(repo: &Repo) -> Result<(&str, &str)> {
     }
 }
 
-#[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/markdown", params(("org" = String, Path), ("repo" = String, Path)), responses((status = 200, body = MarkdownTree)))]
+#[derive(Default, Deserialize)]
+pub(crate) struct ListQuery {
+    #[serde(default)]
+    include_notebooks: bool,
+}
+
+// Public repositories pass view_repo for anonymous readers too. Notebooks
+// can contain saved output, so both the list and the file require a user.
+fn notebook_reader(executor: &LibraryExecutor) -> bool {
+    executor.is_user()
+}
+
+#[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/markdown", params(("org" = String, Path), ("repo" = String, Path), ("include_notebooks" = Option<bool>, Query, description = "Include notebook paths for signed-in users with repository access")), responses((status = 200, body = MarkdownTree)))]
 pub(crate) async fn list_markdown(
     Path(target): Path<(String, String)>,
+    Query(query): Query<ListQuery>,
     Extension(app): Extension<Arc<LibraryApp>>,
     executor: LibraryExecutor,
     scope: LibraryOrg,
 ) -> Result<NoStore<MarkdownTree>> {
     let repo = view(&app, &executor, &scope, target).await?;
-    Ok(no_store(artifacts(&repo)?.list(repo.id()).await?))
+    let include = query.include_notebooks && notebook_reader(&executor);
+    Ok(no_store(artifacts(&repo)?.list(repo.id(), include).await?))
 }
 
 #[derive(Deserialize)]
@@ -96,6 +113,100 @@ pub(crate) async fn read_markdown(
     ))
 }
 
+async fn check_update(
+    sdk: &SdkAuthApp,
+    executor: &LibraryExecutor,
+    scope: &LibraryOrg,
+    repo: &Repo,
+) -> Result<()> {
+    let scope = authorization_scope_for_org(scope, repo.organization_id())?;
+    executor
+        .caller_auth_app(sdk)?
+        .auth_app()
+        .check_policy_for_resource(&CheckPolicyForResourceInput {
+            executor,
+            multi_tenancy: &scope,
+            action: "library:UpdateRepo",
+            resource_trn: &format!("trn:library:repo:{}", repo.id()),
+        })
+        .await
+}
+
+fn require_notebook_user(executor: &LibraryExecutor) -> Result<()> {
+    if notebook_reader(executor) {
+        Ok(())
+    } else {
+        Err(Error::unauthorized(
+            "Sign in to access notebooks in this repository",
+        ))
+    }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct NotebookResponse {
+    #[serde(flatten)]
+    file: NotebookFile,
+    /// A hint for the editor. The server checks the policy again on PUT.
+    can_edit: bool,
+}
+
+/// Read a passive preview of an nbformat 4 notebook on the main branch.
+#[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/notebook", params(("org" = String, Path), ("repo" = String, Path), ("path" = String, Query)),
+    responses((status = 200, body = NotebookResponse),
+        (status = 400, description = "Invalid path, invalid notebook or file over 4 MiB"),
+        (status = 401, description = "A signed-in user is required"),
+        (status = 403, description = "Repository access denied"),
+        (status = 404, description = "Repository or notebook not found")))]
+pub(crate) async fn read_notebook(
+    Path(target): Path<(String, String)>,
+    Query(query): Query<FileQuery>,
+    Extension(app): Extension<Arc<LibraryApp>>,
+    Extension(sdk): Extension<Arc<SdkAuthApp>>,
+    executor: LibraryExecutor,
+    scope: LibraryOrg,
+) -> Result<NoStore<NotebookResponse>> {
+    require_notebook_user(&executor)?;
+    let repo = view(&app, &executor, &scope, target).await?;
+    let git = artifacts(&repo)?;
+    let (file, permission) = tokio::join!(
+        git.read_notebook(repo.id(), query.path),
+        check_update(&sdk, &executor, &scope, &repo)
+    );
+    // Read access is independent of the optional editing capability.
+    Ok(no_store(NotebookResponse {
+        file: file?,
+        can_edit: permission.is_ok(),
+    }))
+}
+
+/// Commit source edits to an existing notebook on main.
+#[utoipa::path(put, path = "/v1beta/repos/{org}/{repo}/notebook",
+    params(("org" = String, Path), ("repo" = String, Path)), request_body = SaveNotebook,
+    responses((status = 200, body = NotebookResponse),
+        (status = 400, description = "Invalid edits, message, revision or notebook"),
+        (status = 401, description = "A signed-in user is required"),
+        (status = 403, description = "Repository read and update access required"),
+        (status = 404, description = "Repository or notebook not found"),
+        (status = 409, description = "The main branch has changed"),
+        (status = 413, description = "The request body is too large")))]
+pub(crate) async fn save_notebook(
+    Path(target): Path<(String, String)>,
+    Extension(app): Extension<Arc<LibraryApp>>,
+    Extension(sdk): Extension<Arc<SdkAuthApp>>,
+    executor: LibraryExecutor,
+    scope: LibraryOrg,
+    Json(change): Json<SaveNotebook>,
+) -> Result<NoStore<NotebookResponse>> {
+    require_notebook_user(&executor)?;
+    let repo = view(&app, &executor, &scope, target).await?;
+    check_update(&sdk, &executor, &scope, &repo).await?;
+    let file = artifacts(&repo)?.save_notebook(repo.id(), change).await?;
+    Ok(no_store(NotebookResponse {
+        file,
+        can_edit: true,
+    }))
+}
+
 #[utoipa::path(put, path = "/v1beta/repos/{org}/{repo}/markdown/file", params(("org" = String, Path), ("repo" = String, Path)), request_body = SaveMarkdown,
     responses((status = 200, body = MarkdownFile), (status = 409, description = "Branch changed or the file path is occupied")))]
 pub(crate) async fn save_markdown(
@@ -107,16 +218,7 @@ pub(crate) async fn save_markdown(
     Json(change): Json<SaveMarkdown>,
 ) -> Result<NoStore<MarkdownFile>> {
     let repo = view(&app, &executor, &scope, target).await?;
-    let scope =
-        authorization_scope_for_org(&scope, repo.organization_id())?;
-    let auth = executor.caller_auth_app(&sdk)?.auth_app();
-    auth.check_policy_for_resource(&CheckPolicyForResourceInput {
-        executor: &executor,
-        multi_tenancy: &scope,
-        action: "library:UpdateRepo",
-        resource_trn: &format!("trn:library:repo:{}", repo.id()),
-    })
-    .await?;
+    check_update(&sdk, &executor, &scope, &repo).await?;
     Ok(no_store(artifacts(&repo)?.save(repo.id(), change).await?))
 }
 
@@ -164,4 +266,132 @@ pub(crate) async fn preview_dataset(
     Ok(no_store(
         DataPlatform::new(&sdk, &scope).rows(id, version).await?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handler::library_executor_extractor::LibraryExecutorKind;
+    use tachyon_sdk::auth::{DefaultRole, ServiceAccount, User};
+
+    fn user() -> LibraryExecutorKind {
+        LibraryExecutorKind::User(Box::new(User {
+            id: "us_01hs2yepy5hw4rz8pdq2wywnwt".parse().unwrap(),
+            username: "reader".into(),
+            tenants: vec![],
+            email: None,
+            name: None,
+            email_verified: None,
+            image: None,
+            role: DefaultRole::General,
+            metadata: None,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        }))
+    }
+
+    #[tokio::test]
+    async fn notebook_edits_recheck_the_user_and_target_repo_on_each_save()
+    {
+        use axum::{http::HeaderMap, routing::post, Router};
+        use serde_json::{json, Value};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const ORG: &str = "tn_01hkz3700yt46snfewzpakeyj4";
+        const REPO: &str = "rp_01hkz3700yt46snfewzpakeyj4";
+        let checks = Arc::new(AtomicUsize::new(0));
+        let seen = checks.clone();
+        let auth = Router::new().route(
+            "/v1/auth/policies/check-for-resource",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                let seen = seen.clone();
+                async move {
+                    assert_eq!(headers[header::AUTHORIZATION], "Bearer editor-test-token");
+                    assert_eq!(headers["x-operator-id"], ORG);
+                    assert_eq!(body["action"], "library:UpdateRepo");
+                    assert_eq!(body["resourceTrn"], format!("trn:library:repo:{REPO}"));
+                    // Read hints may go stale. Revoke the grant before the next check.
+                    Json(json!({"allowed": seen.fetch_add(1, Ordering::SeqCst) == 0}))
+                }
+            }),
+        );
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, auth).await.unwrap()
+        });
+        let org = ORG.parse().unwrap();
+        let sdk = SdkAuthApp::new(
+            format!("http://{address}"),
+            &org,
+            "process-credential",
+        );
+        let repo = Repo::new(
+            &REPO.parse().unwrap(),
+            &org,
+            &"example".parse().unwrap(),
+            &"Research".parse().unwrap(),
+            &"research".parse().unwrap(),
+            true,
+            None,
+            vec![],
+            vec![],
+        )
+        .with_backend(RepoBackend::CloudflareArtifacts);
+        let scope = LibraryOrg::library_native("example".into(), org);
+        let mut executor = LibraryExecutor {
+            inner: user(),
+            original_token: Some("editor-test-token".into()),
+        };
+        assert!(check_update(&sdk, &executor, &scope, &repo).await.is_ok());
+        assert!(matches!(
+            check_update(&sdk, &executor, &scope, &repo).await,
+            Err(Error::Forbidden { .. })
+        ));
+        let other = LibraryOrg::library_native(
+            "other".into(),
+            "tn_01hjryxysgey07h5jz5wagqj0b".parse().unwrap(),
+        );
+        assert!(check_update(&sdk, &executor, &other, &repo)
+            .await
+            .is_err());
+        executor.original_token = None;
+        assert!(check_update(&sdk, &executor, &scope, &repo)
+            .await
+            .is_err());
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        server.abort();
+    }
+
+    #[test]
+    fn notebooks_require_a_user_even_on_a_public_repo() {
+        let allowed = |inner| {
+            let executor = LibraryExecutor {
+                inner,
+                original_token: Some("test-only".to_owned()),
+            };
+            assert_eq!(
+                notebook_reader(&executor),
+                require_notebook_user(&executor).is_ok()
+            );
+            notebook_reader(&executor)
+        };
+        assert!(!allowed(LibraryExecutorKind::None));
+        assert!(!allowed(LibraryExecutorKind::ServiceAccount(Box::new(
+            ServiceAccount {
+                id: Default::default(),
+                tenant_id: Default::default(),
+                name: "test key".into(),
+                created_at: chrono::Utc::now(),
+            }
+        ))));
+        assert!(allowed(user()));
+        let query: ListQuery = serde_json::from_str("{}").unwrap();
+        assert!(!query.include_notebooks);
+        assert_eq!(
+            no_store(()).0[0],
+            (header::CACHE_CONTROL, "private, no-store")
+        );
+    }
 }

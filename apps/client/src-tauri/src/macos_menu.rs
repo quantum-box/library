@@ -23,6 +23,7 @@ use tauri::{
 use crate::macos_tabs::{WindowTabsState, NEW_TAB_MENU_ID};
 
 pub const CHECK_FOR_UPDATES_MENU_ID: &str = "check_for_updates";
+pub const QUIT_MENU_ID: &str = "quit_library";
 
 /// Mirrors `CHECK_FOR_UPDATES_EVENT` in `src/lib/appUpdate.ts`.
 const CHECK_FOR_UPDATES_EVENT: &str = "library-check-for-updates";
@@ -70,7 +71,7 @@ struct MenuHandles<R: Runtime> {
     services: PredefinedMenuItem<R>,
     hide: PredefinedMenuItem<R>,
     hide_others: PredefinedMenuItem<R>,
-    quit: PredefinedMenuItem<R>,
+    quit: MenuItem<R>,
     file: Submenu<R>,
     new_tab: MenuItem<R>,
     /// `Close Window` sits in both the File and the Window menu.
@@ -162,7 +163,15 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let services = PredefinedMenuItem::services(app, None)?;
     let hide = PredefinedMenuItem::hide(app, None)?;
     let hide_others = PredefinedMenuItem::hide_others(app, None)?;
-    let quit = PredefinedMenuItem::quit(app, None)?;
+    // AppKit's predefined Quit calls terminate: directly and bypasses
+    // Tauri's ExitRequested hook. Route the menu and ⌘Q through app.exit.
+    let quit = MenuItem::with_id(
+        app,
+        QUIT_MENU_ID,
+        format!("Quit {}", package.name),
+        true,
+        Some("CmdOrCtrl+Q"),
+    )?;
     let new_tab = MenuItem::with_id(
         app,
         NEW_TAB_MENU_ID,

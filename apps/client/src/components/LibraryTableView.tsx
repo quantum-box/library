@@ -482,9 +482,8 @@ function RepositoryTable({
     () => cachedTable?.properties ?? []
   )
   const displayProperties = useMemberProperties(properties, org, operatorId)
-  const { layout, setLayout, updateLayout, sorting, setSorting, namePinned, setNamePinned } =
+  const { layout, setLayout, updateLayout, sorting, setSorting, pinnedColumns, toggleColumnPin, resetColumnPins } =
     useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
-  const toggleNamePin = () => setNamePinned(!namePinned)
   const treeEnabled = (mode === 'list' || (mode === 'table' && layout.hierarchy === true)) && !searching
   const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
   const [backingDatabaseId, setBackingDatabaseId] = useState(() => cachedTable?.databaseId)
@@ -1317,10 +1316,10 @@ function RepositoryTable({
     (event: DragEndEvent) => {
       const movedId = String(event.active.id)
       const overId = event.over ? String(event.over.id) : null
-      if (!overId) return
+      if (!overId || pinnedColumns.has(`property:${movedId}`) !== pinnedColumns.has(`property:${overId}`)) return
       updateLayout(reorderProperties(properties, layout, movedId, overId))
     },
-    [layout, properties, updateLayout]
+    [layout, pinnedColumns, properties, updateLayout]
   )
 
   /**
@@ -1589,12 +1588,21 @@ function RepositoryTable({
     const byId = new Map(matches.map((item) => [item.id, item]))
     return sorted.map((record) => byId.get(record.id)!)
   }, [asRecord, changingFilters, hasRecordFilters, items, locale, optionFilters, pending, properties, sorting, treeEnabled, treeRows, view])
+  // Keep the view's order within each group. A hidden pin takes no space
+  // and returns to the group when the column is shown again.
+  const leftColumns = useMemo(() => {
+    const ids = ['name', ...shownProperties.map((p) => `property:${p.id}`)]
+    if (showUpdatedAt) ids.push('updatedAt')
+    const left = ids.filter((id) => pinnedColumns.has(id))
+    if (canDeleteData && left.length) left.unshift('actions')
+    return left
+  }, [canDeleteData, pinnedColumns, shownProperties, showUpdatedAt])
   const table = useReactTable<LibraryTableRow>({
     data: tableData,
     columns,
     getRowId: (item) => item.id,
     getSubRows: (item) => item.children,
-    state: { sorting, globalFilter, expanded: true, columnVisibility: { updatedAt: showUpdatedAt } },
+    state: { sorting, globalFilter, expanded: true, columnPinning: { left: leftColumns }, columnVisibility: { updatedAt: showUpdatedAt } },
     autoResetPageIndex: false,
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
@@ -1710,12 +1718,24 @@ function RepositoryTable({
       ? virtualizer.getVirtualItems()
       : rows.map((_, index) => ({ index, start: index * ROW_HEIGHT, key: String(index) }))
 
-  // Leave room to reach the other cells even if the name was resized
-  // wider than the pane. The two leading cells then slide together.
-  const actionsWidth = canDeleteData ? ACTIONS_COLUMN_WIDTH : 0
-  const leadingWidth = actionsWidth + columnWidth('name', NAME_COLUMN_WIDTH)
-  const leadingStart = namePinned ? `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))` : undefined
-  const nameStart = leadingStart && `calc(${leadingStart} + ${actionsWidth}px)`
+  // Slide an oversized pinned group as one unit so the rest of the row
+  // stays reachable. Headers and cells share the same offsets after resize.
+  const pinned = table.getLeftVisibleLeafColumns()
+  const leadingWidth = pinned.reduce((width, column) => width + column.getSize(), 0)
+  const leadingStart = `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))`
+  // Each resize grip straddles the next header. Stack earlier pins on top
+  // so that both halves of the grip remain interactive between two pins.
+  const pinStyles = new Map<string, { left: string; zIndex: number }>()
+  let offset = 0
+  for (const column of pinned) {
+    pinStyles.set(column.id, {
+      left: `calc(${leadingStart} + ${offset}px)`,
+      zIndex: 10 + pinned.length - pinStyles.size,
+    })
+    offset += column.getSize()
+  }
+  const sortableIds = [...pinned, ...table.getCenterVisibleLeafColumns()]
+    .flatMap((column) => propertyByColumnId.get(column.id)?.id ?? [])
   const visibleColumnCount = table.getVisibleLeafColumns().length
   const lastRow = virtualRows.at(-1)
   const remainingHeight = lastRow ? (rows.length - lastRow.index - 1) * ROW_HEIGHT : 0
@@ -1790,12 +1810,12 @@ function RepositoryTable({
           {tabular && (
             <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
               list={isList} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
-              namePinned={namePinned} onToggleNamePin={mode === 'table' && !isMobileViewport ? toggleNamePin : undefined}
+              pinnedColumns={pinnedColumns} onTogglePin={mode === 'table' && !isMobileViewport ? toggleColumnPin : undefined}
               showUpdatedAt={showUpdatedAt} onToggleUpdatedAt={() => updateLayout({ ...layout, showUpdatedAt: !showUpdatedAt })}
               onReorder={(id, overId) => updateLayout(reorderProperties(properties, layout, id, overId))}
               onToggle={(propertyId) => updateLayout(togglePropertyHidden(layout, propertyId))}
               onReset={() => {
-                if (!isList && !isMobileViewport) setNamePinned(true)
+                if (!isList && !isMobileViewport) resetColumnPins()
                 updateLayout(isList
                   ? { ...defaultListLayout(properties), sort: layout.sort }
                   : resetTableLayout(layout))
@@ -2001,7 +2021,7 @@ function RepositoryTable({
           onDragEnd={handleColumnDragEnd}
         >
         <div ref={parentRef} className="@container isolate mx-4 min-h-0 flex-1 overflow-auto"
-          style={{ scrollPaddingInlineStart: namePinned ? `min(${leadingWidth}px, calc(100% - 14rem))` : undefined }}>
+          style={{ scrollPaddingInlineStart: leadingWidth ? `min(${leadingWidth}px, calc(100% - 14rem))` : undefined }}>
           {/* Fixed layout, so one long body value cannot squeeze every other
               column out of the table: each column keeps the width its
               definition asks for and cuts its own text. */}
@@ -2014,7 +2034,7 @@ function RepositoryTable({
                   elements of its own, and a <div> is not something a <thead>
                   may contain. `SortableContext` renders nothing, so it can. */}
                 <SortableContext
-                  items={shownProperties.map((property) => property.id)}
+                  items={sortableIds}
                   strategy={horizontalListSortingStrategy}
                 >
                   {table.getHeaderGroups().map((headerGroup) => (
@@ -2047,8 +2067,8 @@ function RepositoryTable({
                           return (
                             <th
                               key={header.id}
-                              className={`${namePinned ? 'sticky z-10' : ''} border-b border-border bg-surface px-2 py-2`}
-                              style={{ width, left: leadingStart }}
+                              className={`${pinStyles.has(columnId) ? 'sticky' : ''} border-b border-border bg-surface px-2 py-2`}
+                              style={{ width, ...pinStyles.get(columnId) }}
                             />
                           )
                         }
@@ -2063,8 +2083,8 @@ function RepositoryTable({
                                 : String(header.column.columnDef.header ?? '')
                             }
                             width={width}
-                            pinnedLeft={columnId === 'name' ? nameStart : undefined}
-                            onTogglePin={columnId === 'name' ? toggleNamePin : undefined}
+                            pin={pinStyles.get(columnId)}
+                            onTogglePin={() => toggleColumnPin(columnId)}
                             sorted={header.column.getIsSorted()}
                             canSort={header.column.getCanSort()}
                             onSort={(direction) => {
@@ -2130,11 +2150,10 @@ function RepositoryTable({
                       <td
                         key={cell.id}
                         className={`border-b border-border/65 py-1 align-middle [&:not(:last-child)]:border-r [&:not(:last-child)]:border-r-border/40
-                          ${cell.column.id === 'actions' ? (namePinned ? 'sticky z-1 bg-inherit px-2' : 'relative px-2')
-                            : cell.column.id === 'name' && namePinned ? 'sticky z-1 bg-inherit px-3 shadow-[1px_0_var(--color-border)]'
-                              : 'relative px-3 focus-within:bg-selected/40'}`}
-                        style={cell.column.id === 'name' ? { left: nameStart }
-                          : cell.column.id === 'actions' ? { left: leadingStart } : undefined}
+                          ${cell.column.id === 'actions' ? 'px-2' : 'px-3'}
+                          ${pinStyles.has(cell.column.id) ? 'sticky z-1 bg-inherit' : 'relative focus-within:bg-selected/40'}
+                          ${cell.column.id === leftColumns.at(-1) ? 'shadow-[1px_0_var(--color-border)]' : ''}`}
+                        style={pinStyles.has(cell.column.id) ? { left: pinStyles.get(cell.column.id)?.left } : undefined}
                       >
                         {/* The selected row is marked at its leading edge as well
                             as by its tint: the tint alone is easy to miss on a

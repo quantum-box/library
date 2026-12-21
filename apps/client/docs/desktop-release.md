@@ -32,9 +32,10 @@ release asset. Failed builds keep the previous public feed intact.
 ## Bump the version during implementation
 
 Every PR that changes `apps/client` must include a desktop version bump before it
-is opened Ready. Other PRs need no bump. The desktop app also builds
-`packages/local_workspace`; to ship a change made only there, bump the version in
-the same PR. From `apps/client`, run:
+is opened Ready. The desktop app also builds `packages/local_workspace` and
+`packages/notebook`. To ship a change confined to either shared crate on desktop,
+bump the client version in the same PR. Other PRs need no bump. Run this command
+from `apps/client`.
 
 ```sh
 npm version patch --no-git-tag-version

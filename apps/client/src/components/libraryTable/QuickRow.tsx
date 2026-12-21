@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { Check, Plus, RefreshCw, X } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import type { RepositorySession } from '../../lib/libraryTable/repositorySession'
@@ -16,15 +16,28 @@ export function QuickRow({ busy, session, view, onCreate }: {
   const setName = (value: string | null) => session.setDraft(view, value)
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  // The create promise can settle before React re-enables the controls.
+  // Keep focus pending until the intended element is mounted and enabled.
+  const pendingFocus = useRef<'input' | 'trigger' | null>(null)
+  const restoreFocus = () => {
+    const target = pendingFocus.current
+    if (!target) return
+    const node = target === 'input' ? input.current : trigger.current
+    if (!node || node.disabled) return
+    pendingFocus.current = null
+    node.focus({ preventScroll: target === 'trigger' })
+  }
+  useLayoutEffect(restoreFocus)
+
   const close = () => {
+    pendingFocus.current = 'trigger'
     setName(null)
-    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }))
   }
   const button = 'inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted disabled:opacity-50'
   if (name === null) {
     return <button type="button" ref={trigger} data-testid="quick-add-row" disabled={busy} onClick={() => {
+      pendingFocus.current = 'input'
       setName('')
-      requestAnimationFrame(() => input.current?.focus())
     }}
       className="sticky left-0 flex h-11 items-center gap-2 rounded-md px-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
       <Plus className="size-4" aria-hidden />{t('libraryTable.quickAdd')}
@@ -37,7 +50,10 @@ export function QuickRow({ busy, session, view, onCreate }: {
         if (!name.trim() || busy) return
         void onCreate(name.trim()).then((ok) => {
           if (ok && session.draft(view) === name) close()
-          else requestAnimationFrame(() => input.current?.focus())
+          else {
+            pendingFocus.current = 'input'
+            restoreFocus()
+          }
         })
       }}>
       <input ref={input} value={name} onChange={(event) => setName(event.target.value)}

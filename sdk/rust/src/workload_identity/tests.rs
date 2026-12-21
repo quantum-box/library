@@ -115,6 +115,156 @@ async fn serve(router: Router) -> String {
 
 type Exchanges = Arc<Mutex<Vec<Value>>>;
 
+struct RuntimeIssuer {
+    calls: std::sync::atomic::AtomicUsize,
+    repeat: bool,
+    retry_delay: Option<Duration>,
+}
+
+#[async_trait::async_trait]
+impl SubjectTokenProvider for RuntimeIssuer {
+    async fn subject_token(&self, audience: &str) -> Result<String, Error> {
+        assert_eq!(audience, DEFAULT_AUDIENCE);
+        let n =
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(if self.repeat {
+            format!("  subject-0{}", " ".repeat(n))
+        } else {
+            format!("subject-{n}")
+        })
+    }
+
+    fn exchange_retry_delay(&self) -> Option<Duration> {
+        self.retry_delay
+    }
+}
+
+async fn runtime_exchange(
+    first: StatusCode,
+    second: StatusCode,
+    repeat: bool,
+    retry_delay: Option<Duration>,
+) -> (WorkloadIdentityCredentials, Exchanges) {
+    let log = Exchanges::default();
+    let endpoint = post(
+        move |State(log): State<Exchanges>, Json(body): Json<Value>| async move {
+            let mut requests = log.lock().await;
+            requests.push(body);
+            let status = if requests.len() == 1 { first } else { second };
+            (
+                status,
+                Json(json!({
+                    "accessToken": "issued", "tokenType": "Bearer", "expiresIn": 300
+                })),
+            )
+        },
+    );
+    let url = serve(
+        Router::new()
+            .route(EXCHANGE_PATH, endpoint)
+            .with_state(log.clone()),
+    )
+    .await;
+    let issuer = Arc::new(RuntimeIssuer {
+        calls: Default::default(),
+        repeat,
+        retry_delay,
+    });
+    let config = WorkloadIdentityConfig::from_settings(
+        &url,
+        TENANT,
+        Some(issuer),
+        |name| match name {
+            "TACHYON_WORKLOAD_IDENTITY_APP_ID" => Some("api".into()),
+            "TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT" => {
+                Some("production".into())
+            }
+            "TACHYON_WORKLOAD_IDENTITY_TTL" => Some("300".into()),
+            _ => None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    (WorkloadIdentityCredentials::new(config).unwrap(), log)
+}
+
+#[tokio::test]
+async fn gateway_retry_uses_one_fresh_assertion_and_shares_the_result() {
+    for status in [StatusCode::BAD_GATEWAY, StatusCode::GATEWAY_TIMEOUT] {
+        let (provider, log) = runtime_exchange(
+            status,
+            StatusCode::OK,
+            false,
+            Some(Duration::ZERO),
+        )
+        .await;
+        let (a, b) =
+            tokio::join!(provider.access_token(), provider.access_token());
+        assert_eq!(a.unwrap(), "issued");
+        assert_eq!(b.unwrap(), "issued");
+        assert_eq!(provider.access_token().await.unwrap(), "issued");
+        let requests = log.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["subjectToken"], "subject-0");
+        let mut expected = requests[0].clone();
+        expected["subjectToken"] = json!("subject-1");
+        assert_eq!(requests[1], expected);
+    }
+}
+
+#[tokio::test]
+async fn gateway_retry_never_replays_or_retries_an_auth_failure() {
+    let gateway = StatusCode::BAD_GATEWAY;
+    let opt_in = Some(Duration::ZERO);
+    for (first, second, repeat, delay, hits) in [
+        (gateway, StatusCode::OK, true, opt_in, 1),
+        (gateway, StatusCode::OK, false, None, 1),
+        (gateway, gateway, false, opt_in, 2),
+        (StatusCode::UNAUTHORIZED, StatusCode::OK, false, opt_in, 1),
+        (StatusCode::FORBIDDEN, StatusCode::OK, false, opt_in, 1),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::OK,
+            false,
+            opt_in,
+            1,
+        ),
+        (
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::OK,
+            false,
+            opt_in,
+            1,
+        ),
+    ] {
+        let (provider, log) =
+            runtime_exchange(first, second, repeat, delay).await;
+        let error = provider.access_token().await.unwrap_err();
+        assert!(
+            matches!(error, Error::Status(_, code) if code == first.as_u16())
+        );
+        assert!(provider.cached.lock().await.is_none());
+        assert_eq!(log.lock().await.len(), hits);
+    }
+}
+
+#[tokio::test]
+async fn gateway_retry_budget_includes_the_delay() {
+    let (provider, log) = runtime_exchange(
+        StatusCode::BAD_GATEWAY,
+        StatusCode::OK,
+        false,
+        Some(Duration::from_secs(10)),
+    )
+    .await;
+    assert!(matches!(
+        provider.access_token().await,
+        Err(Error::Unavailable("Tachyon exchange retry timed out"))
+    ));
+    assert!(provider.cached.lock().await.is_none());
+    assert_eq!(log.lock().await.len(), 1);
+}
+
 async fn exchange(
     State(log): State<Exchanges>,
     headers: HeaderMap,
@@ -226,6 +376,7 @@ async fn errors_are_redacted_and_failures_are_never_cached_or_redirected() {
     let secret = "sensitive-subject";
     let invalid = [
         (StatusCode::FORBIDDEN, json!({"message":secret})),
+        (StatusCode::BAD_GATEWAY, json!({"message":secret})),
         (StatusCode::TEMPORARY_REDIRECT, json!({"message":secret})),
         (
             StatusCode::OK,

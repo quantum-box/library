@@ -128,6 +128,10 @@ x-operator-id: tn_...
 
 ### Lambda と Tachyon の設定
 
+Lambda は OAuth 設定を最初に使うときに取得し、成功した結果を実行環境内で共有する。同時に多数の実行環境が起動しても、先読みのための STS 発行と WIF 交換は発生しない。デプロイ候補の認証と権限の確認は引き続き昇格前に行う。
+
+Lambda のトークン交換が 502 または 504 を返した場合は、100〜400 ミリ秒待ち、新しい STS トークンで交換だけを 1 回再試行する。再試行は待ち時間と STS 発行を含め最長 3 秒。前回と同じトークン、認証拒否、ファイルや環境変数のトークンは再送しない。業務処理のリクエストも再送しない。
+
 1. AWS の [Outbound Identity Federation](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound.html) を有効にする。Tachyon の `cluster/n1-aws` で本番と Preview に異なる実行ロールを割り当てる。`COMPUTE_LAMBDA_EXECUTION_ROLE_OVERRIDES` のテナントと `COMPUTE_LAMBDA_PREVIEW_EXECUTION_ROLE_OVERRIDES` の対象が正しいことを稼働中の Compute で確認する。過去のバージョンが使うロールは信頼しない。
 2. `sts:GetWebIdentityToken` を [対象 Lambda](https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html)、audience、RS256、300 秒以内に限定する。Library は実行ロールから `AWS_REGION` の [STS](https://docs.aws.amazon.com/STS/latest/APIReference/API_GetWebIdentityToken.html) に発行を要求する。subject にセッション ARN やワイルドカードを使わない。
 3. Library のプラットフォームテナントに [WIF 用ポリシー](../../../.tachyon/manifests/library-workload-identity.yml) を登録し、各アカウントに必要なポリシーを付ける。`tachyon auth wif ensure` に環境ごとのサービスアカウントと全許可操作を明示し、`tachyon auth wif provider add` で issuer、audience、subject、`--replay-protection required` を設定する。既存の provider を重複登録しない。

@@ -78,6 +78,33 @@ mod tests {
     }
 
     #[test]
+    fn storage_guards_match_the_sql_model_at_every_slot() {
+        use PropertyValueStorageMode::*;
+        for mode in [
+            LegacyOnly,
+            DualWriteLegacyRead,
+            DualWriteCanonicalRead,
+            ExtendedCanonicalRead,
+        ] {
+            for slot in (0..=256).chain([u32::MAX]) {
+                match (mode, slot) {
+                    (_, 0..=50) => {
+                        assert!(mode.has_legacy_column(slot).unwrap())
+                    }
+                    (ExtendedCanonicalRead, 51..=255) => {
+                        assert!(
+                            mode.writes_canonical()
+                                && mode.reads_canonical_first()
+                        );
+                        assert!(!mode.has_legacy_column(slot).unwrap());
+                    }
+                    _ => assert!(mode.has_legacy_column(slot).is_err()),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn storage_defaults_to_legacy_only() {
         assert_eq!(
             PropertyValueStorageMode::default(),

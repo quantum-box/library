@@ -212,11 +212,27 @@ async fn normalized_property_value_schema_is_scoped_and_expand_only(
         .await?,
         ["tenant_id", "object_id", "id_singleton_marker"]
     );
-    assert_eq!(
-        constraint_columns(pool.as_ref(), "property_values", "PRIMARY")
-            .await?,
-        ["tenant_id", "database_id", "data_id", "property_id"]
-    );
+    // The SQL model resolves ON DUPLICATE KEY UPDATE by the primary key.
+    // Another unique index could select a different property or record.
+    for (table, last_key) in [
+        ("property_values", "property_id"),
+        ("record_version_values", "value_digest"),
+    ] {
+        assert_eq!(
+            constraint_columns(pool.as_ref(), table, "PRIMARY").await?,
+            ["tenant_id", "database_id", "data_id", last_key]
+        );
+        let unique_indexes: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT CAST(INDEX_NAME AS CHAR)
+             FROM information_schema.STATISTICS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+               AND NON_UNIQUE = 0",
+        )
+        .bind(table)
+        .fetch_all(pool.as_ref())
+        .await?;
+        assert_eq!(unique_indexes, ["PRIMARY"], "{table}");
+    }
     assert_eq!(
         index_columns(
             pool.as_ref(),
@@ -390,6 +406,33 @@ async fn normalized_property_value_schema_is_scoped_and_expand_only(
     .bind(&database_a)
     .execute(&mut *transaction)
     .await?;
+    // Compare the ON UPDATE rule in PatchSql.slot_exactly with MySQL.
+    // Reset just the clock so both changes and no-ops are deterministic.
+    for (value, changed) in [
+        (Some("written"), true),
+        (Some("written"), false),
+        (None, true),
+        (None, false),
+    ] {
+        sqlx::query(
+            "UPDATE data SET updated_at = '2001-01-01' WHERE id = ?",
+        )
+        .bind(&data_a)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query("UPDATE data SET value0 = ? WHERE id = ?")
+            .bind(value)
+            .bind(&data_a)
+            .execute(&mut *transaction)
+            .await?;
+        let advanced: bool = sqlx::query_scalar(
+            "SELECT updated_at <> '2001-01-01' FROM data WHERE id = ?",
+        )
+        .bind(&data_a)
+        .fetch_one(&mut *transaction)
+        .await?;
+        assert_eq!(advanced, changed, "legacy value {value:?}");
+    }
     sqlx::query(
         r#"
         INSERT INTO property_values (

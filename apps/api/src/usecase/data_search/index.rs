@@ -152,7 +152,7 @@ impl SearchIndex {
         &self,
         filters: &[ListOptionFilter],
         page: OffsetPage,
-    ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
+    ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
         let predicates = filters
             .iter()
             .map(|f| self.list_predicate(f))
@@ -177,7 +177,6 @@ impl SearchIndex {
             .into_iter()
             .skip(page.offset() as usize)
             .take(page.items_per_page() as usize)
-            .cloned()
             .collect();
         Ok((items, OffsetPaginator::new(page, total)))
     }
@@ -1255,6 +1254,99 @@ mod tests {
 
     fn filter(value: &str) -> PropertyFilter {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn listings_skip_bodies_and_non_parent_relations() {
+        let mut fixture = Fixture::new(false);
+        for (i, (key, typ)) in [
+            ("owner", PropertyType::Member),
+            (
+                "parent",
+                PropertyType::Relation(TypeRelation::parent(
+                    fixture.database.clone(),
+                )),
+            ),
+            (
+                "related",
+                PropertyType::Relation(TypeRelation::new(
+                    fixture.database.clone(),
+                )),
+            ),
+            ("body", PropertyType::RichText),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fixture.properties.push(Property::new(
+                &PropertyId::default(),
+                &fixture.tenant,
+                &fixture.database,
+                key,
+                &typ,
+                false,
+                20 + i as u32,
+            ));
+        }
+        let columns = super::super::listing_columns(&fixture.properties);
+        let names = fixture
+            .properties
+            .iter()
+            .filter(|p| columns.contains(p.id()))
+            .map(|p| p.name().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["category", "large_dog_allowed", "owner", "parent"]
+        );
+    }
+
+    #[test]
+    fn page_order_restores_complete_rows_and_rejects_a_changed_selection() {
+        use super::super::ordered_page;
+        let fixture = Fixture::new(false);
+        let a =
+            fixture.record("first", 0, &[("address", "hydrated".into())]);
+        let b = fixture.record("second", 5, &[]);
+        let stub = Data::restore(
+            a.id(),
+            a.tenant_id(),
+            a.database_id(),
+            a.name().as_str(),
+            *a.record_version(),
+            vec![],
+            *a.created_at(),
+            *a.updated_at(),
+        )
+        .unwrap();
+        let selection = [&stub, &b];
+        let ordered =
+            ordered_page(&selection, vec![b.clone(), a.clone()]).unwrap();
+        assert_eq!(ordered[0].id(), a.id());
+        assert_eq!(ordered[0].property_data().len(), 1);
+        assert_eq!(ordered[1].id(), b.id());
+        assert!(ordered_page(&selection, vec![a.clone()]).is_none());
+        assert!(
+            ordered_page(&selection, vec![b.clone(), b.clone()]).is_none()
+        );
+        let mut edited = a.clone();
+        edited.apply_persisted_version(
+            a.record_version().checked_increment().unwrap(),
+        );
+        assert!(ordered_page(&selection, vec![edited, b.clone()]).is_none());
+        let wrong = Data::restore(
+            a.id(),
+            &TenantId::default(),
+            a.database_id(),
+            a.name().as_str(),
+            *a.record_version(),
+            vec![],
+            *a.created_at(),
+            *a.updated_at(),
+        )
+        .unwrap();
+        assert!(ordered_page(&selection, vec![wrong, b.clone()]).is_none());
+        assert!(ordered_page(&[], vec![]).unwrap().is_empty());
     }
 
     #[test]

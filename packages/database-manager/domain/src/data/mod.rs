@@ -283,6 +283,23 @@ pub trait DataRepository: Debug + Send + Sync + 'static {
         id: &DatabaseId,
         tenant_id: &TenantId,
     ) -> errors::Result<DataCollection>;
+
+    /// Read-only projection for building listing indexes. Excluded properties
+    /// must never be interpreted as empty values on a complete record.
+    async fn find_columns(
+        &self,
+        database_id: &DatabaseId,
+        tenant_id: &TenantId,
+        properties: &[PropertyId],
+    ) -> errors::Result<DataCollection> {
+        let mut rows = self.find_all(database_id, tenant_id).await?;
+        for row in &mut rows.value {
+            row.property_data
+                .retain(|p| properties.contains(p.property_id()));
+        }
+        Ok(rows)
+    }
+
     async fn delete(
         &self,
         tenant_id: &TenantId,

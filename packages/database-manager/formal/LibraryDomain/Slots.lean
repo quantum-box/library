@@ -1,8 +1,8 @@
 import Std
 
 /-!
-The legacy field_num allocator and the value columns of all rows of one
-database. The Rust bound is 51. The proofs work for every capacity.
+The field_num allocator and logical values of one database. Rust allocates
+51 slots by default or 256 in extended mode. These proofs cover both bounds.
 -/
 namespace LibraryDomain.Slots
 

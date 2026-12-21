@@ -2,6 +2,7 @@ import { withoutUnsupportedMember } from './memberQuery'
 import type { RestListResult, RestResource } from '@quantum-box/photon'
 
 import { appKitConfig } from '../app/kitConfig.js'
+import type { NotebookCellEdit, NotebookContents } from './notebook'
 import { type DatabaseRecord, type Priority, type Status } from '../data/mock'
 import {
   propertyValueList,
@@ -3718,6 +3719,20 @@ export async function fetchOrganizationMembers(
 export interface RepositoryMarkdownTree {
   head: string | null
   paths: string[]
+  notebooks?: string[]
+}
+
+export interface RepositoryNotebookFile {
+  head: string
+  notebook: NotebookContents
+  can_edit?: boolean
+}
+
+export interface RepositoryNotebookCommit {
+  path: string
+  expected_head: string
+  message: string
+  cells: NotebookCellEdit[]
 }
 
 export interface RepositoryMarkdownFile {
@@ -3849,12 +3864,28 @@ export async function restoreRecordVersion(
 }
 
 export function listRepositoryMarkdown(target: LibraryRepoTarget, signal?: AbortSignal) {
-  return requestRepoBackend<RepositoryMarkdownTree>(target, 'markdown', { signal })
+  const path = target.anonymous ? 'markdown' : 'markdown?include_notebooks=true'
+  return requestRepoBackend<RepositoryMarkdownTree>(target, path, { signal, cache: 'no-store' })
 }
 
 export function readRepositoryMarkdown(target: LibraryRepoTarget, path: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ path })
   return requestRepoBackend<RepositoryMarkdownFile>(target, `markdown/file?${query}`, { signal })
+}
+
+export async function readRepositoryNotebook(target: LibraryRepoTarget, path: string, signal?: AbortSignal) {
+  if (target.anonymous) throw new RecordApiError('Sign in to read notebooks', 401)
+  const query = new URLSearchParams({ path })
+  return requestRepoBackend<RepositoryNotebookFile>(target, `notebook?${query}`, { signal, cache: 'no-store' })
+}
+
+export async function saveRepositoryNotebook(target: LibraryRepoTarget, input: RepositoryNotebookCommit) {
+  if (target.anonymous) throw new RecordApiError('Sign in to edit notebooks', 401)
+  return requestRepoBackend<RepositoryNotebookFile>(target, 'notebook', {
+    method: 'PUT',
+    cache: 'no-store',
+    body: JSON.stringify(input),
+  })
 }
 
 export function saveRepositoryMarkdown(target: LibraryRepoTarget, input: {

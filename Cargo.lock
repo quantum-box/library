@@ -3956,6 +3956,7 @@ dependencies = [
  "lambda_http",
  "lambda_runtime",
  "library-api-preview-migrate",
+ "library-notebook",
  "mime",
  "mockall 0.13.1",
  "once_cell",
@@ -4055,6 +4056,25 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "ulid 1.2.1",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "library-notebook"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "library-sql-extract"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

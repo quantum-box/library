@@ -48,6 +48,19 @@ export function tableLayoutStorageKey(org: string, repo: string, viewId?: string
   )
 }
 
+/** Read the old Name-only preference until this view has a set of pins. */
+export function readPinnedColumns(raw: string | null, legacyNamePin: string | null): Set<string> {
+  if (raw !== null) {
+    try {
+      const ids: unknown = JSON.parse(raw)
+      if (Array.isArray(ids) && ids.every((id) => typeof id === 'string')) return new Set(ids)
+    } catch {
+      // An unreadable preference should not prevent the table from opening.
+    }
+  }
+  return new Set(legacyNamePin === 'false' ? [] : [NAME_COLUMN_ID])
+}
+
 function readStoredLayout(key: string): LibraryTableLayout {
   try {
     const raw = window.localStorage.getItem(key)
@@ -97,6 +110,18 @@ export function copyTableLayout(org: string, repo: string, fromId: string, toId:
   const layout = loadTableLayout(org, repo, fromId)
   // Leave automatic layouts responsive to new repository properties.
   if (layout !== emptyTableLayout) saveTableLayout(org, repo, layout, toId)
+  if (typeof window === 'undefined') return
+  try {
+    const source = tableLayoutStorageKey(org, repo, fromId)
+    const target = tableLayoutStorageKey(org, repo, toId)
+    const pins = window.localStorage.getItem(`${source}:pinned-columns`)
+    const legacy = window.localStorage.getItem(`${source}:pin-name`)
+    if (pins !== null || legacy !== null) {
+      window.localStorage.setItem(`${target}:pinned-columns`, JSON.stringify([...readPinnedColumns(pins, legacy)]))
+    }
+  } catch {
+    // Copying a view still works without access to local storage.
+  }
 }
 
 export function clearTableLayout(org: string, repo: string, viewId: string) {
@@ -105,6 +130,7 @@ export function clearTableLayout(org: string, repo: string, viewId: string) {
     const key = tableLayoutStorageKey(org, repo, viewId)
     window.localStorage.removeItem(key)
     window.localStorage.removeItem(`${key}:pin-name`)
+    window.localStorage.removeItem(`${key}:pinned-columns`)
   } catch {
     // Deleting a view still works without access to local storage.
   }

@@ -44,6 +44,7 @@ import {
 import { getActiveLocale, t } from '../i18n'
 import { bodyDictionary } from './blocknote/dictionary'
 import { appKitConfig } from '../app/kitConfig'
+import { useJupyterDocument } from '../lib/desktop/jupyter'
 import { PhotonLiveStatus } from './PhotonLiveStatus'
 import {
   LiveBodySession,
@@ -515,6 +516,7 @@ function BlockRecordBodyEditor({
   const editor = useBodyEditor(
     imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath, onOpenLink,
   )
+  useJupyterDocument(editable ? editor : null)
   const childPageAttempt = useRef<ChildPageAttempt | null>(null)
   const childPagePending = useRef(false)
   const mounted = useRef(false)
@@ -1030,7 +1032,23 @@ function BlockRecordBodyEditor({
         live?.compositionEnded()
       }}
       onClickCapture={handleImageClickCapture}
-      onKeyDownCapture={handleImageKeyDownCapture}
+      onKeyDownCapture={(event) => {
+        // Leave BlockNote's normal Shift+Enter shortcut intact everywhere
+        // except a connected, editable Python block with a caret in it.
+        if (editable && event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey
+          && !event.altKey && !event.nativeEvent.isComposing && !composing.current) {
+          const selection = window.getSelection()
+          const block = selection?.anchorNode?.parentElement?.closest('[data-content-type="codeBlock"]')
+          const controls = block?.querySelector('[data-jupyter-controls]')
+          if (controls && selection?.isCollapsed && event.target instanceof HTMLElement && event.target.contains(controls)) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!event.repeat) controls.querySelector<HTMLButtonElement>('button[data-jupyter-run]')?.click()
+            return
+          }
+        }
+        handleImageKeyDownCapture(event)
+      }}
       onPasteCapture={handlePageLinkPaste}
     >
       <BlockNoteView

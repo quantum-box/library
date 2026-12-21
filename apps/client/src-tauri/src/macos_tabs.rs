@@ -216,7 +216,7 @@ fn show_tab_in_place<R: Runtime>(
     Ok(())
 }
 
-fn activate_tab<R: Runtime>(
+pub(crate) fn activate_tab<R: Runtime>(
     app: &AppHandle<R>,
     label: &str,
 ) -> tauri::Result<()> {
@@ -285,6 +285,9 @@ pub fn close_tab_webview<R: Runtime>(
     app: &AppHandle<R>,
     label: &str,
 ) -> tauri::Result<()> {
+    if crate::local_workspace::guard_close(app, Some(label)) {
+        return Ok(());
+    }
     let tabs_state = app.state::<WindowTabsState>();
     let tabs = sorted_tab_webviews(app);
     if tabs.len() == 1 {
@@ -317,6 +320,9 @@ pub fn close_tab_webview<R: Runtime>(
     }
 
     target.close()?;
+    app.state::<crate::local_workspace::LocalWorkspaceState>()
+        .close_tab(label);
+    app.state::<crate::jupyter::JupyterState>().close_tab(label);
     tabs_state.remove(label);
     emit_tabs_changed(app)
 }

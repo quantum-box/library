@@ -38,6 +38,7 @@ import {
   Check,
   ChevronsUpDown,
   Copy,
+  FlaskConical,
   FolderGit2,
   FolderOpen,
   Home,
@@ -89,6 +90,7 @@ import type { LibraryRepoBackendInput } from '../lib/recordsApi'
 import { OPEN_CREATE_REPOSITORY_EVENT, openCommandPalette } from '../lib/ui/workspaceEvents'
 import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
 import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
+import { openPreviewFeatures, supportsJupyter } from '../lib/desktop/jupyter'
 import { WorkspaceModeSwitch } from './desktop/WorkspaceModeSwitch'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
@@ -221,6 +223,12 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
           <DropdownMenuSeparator />
           <LanguageMenuSection />
           <DropdownMenuSeparator />
+          {supportsJupyter() && (
+            <DropdownMenuItem onSelect={openPreviewFeatures}>
+              <FlaskConical aria-hidden="true" />
+              {t('preview.title')}
+            </DropdownMenuItem>
+          )}
           {supportsLocalWorkspace() && (
             <DropdownMenuItem asChild>
               <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>

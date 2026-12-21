@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { TooltipProvider } from '@tachyon-sdk/native-ui'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
 import { NativeMenuLabels } from './components/desktop/NativeMenuLabels'
+import { PreviewFeatures } from './components/desktop/PreviewFeatures'
+import { supportsJupyter } from './lib/desktop/jupyter'
 import { clearServerMetadata } from './components/public/clearServerMetadata'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { I18nProvider, preloadInitialLocale } from './i18n'
@@ -24,6 +26,7 @@ export function mountClient(application: ReactNode, { automaticUpdates = true } 
               {application}
               <AppUpdateNotice automatic={automaticUpdates} />
               <NativeMenuLabels />
+              {supportsJupyter() && <PreviewFeatures />}
             </TooltipProvider>
           </ThemeProvider>
         </I18nProvider>

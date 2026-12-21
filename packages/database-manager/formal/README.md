@@ -1,8 +1,9 @@
 # Property と Data の形式検証
 
-Lean 4 でドメイン規則を実行可能な関数として定義し、任意の入力や操作列について性質を証明する。Rust との対応は次の二つの方法で確認する。
+Lean 4 でドメイン規則を実行可能な関数として定義し、任意の入力や操作列について性質を証明する。Rust との対応は次の三つの方法で確認する。
 
 - [Aeneas による実装の検証](aeneas/README.md) では、本番の [rules.rs](../domain/src/rules.rs) を Lean に自動変換する。検索・パッチ適用・一括置換のループと、小数・ID・バージョン・空き枠・削除の判定が仕様に従うことを証明する。検査はリポジトリのルートで `packages/database-manager/formal/aeneas/check.sh` を実行する。
+- [SQL とトランザクションの検証](sql-extract/README.md) では、SQLx の呼び出しから SQL とバインド順、レコード更新処理の順序を抽出し、Lean で作用を検証する。DB のロックとロールバックについてはリンク先の前提を置く。
 - [差分テスト](#rust-と-sql-の確認) では、手書きの仕様が計算した期待結果と、判定の前後の処理を含む Rust のドメイン API の結果を比較する。
 
 ## 実行方法
@@ -10,6 +11,7 @@ Lean 4 でドメイン規則を実行可能な関数として定義し、任意�
 リポジトリのルートから次のコマンドで、手書きの仕様の証明、カーネルによる再検査、Rust との照合をまとめて実行できる。Rust の開発環境に加えて [elan](https://github.com/leanprover/elan) が必要。Lean のバージョンは [lean-toolchain](lean-toolchain) で固定し、Aeneas と Mathlib への依存は `aeneas/` のパッケージに分けている。初回はツールチェーンの取得が必要な場合がある。
 
 ```sh
+cargo test --locked -p library-sql-extract
 cargo test --locked -p database_domain --test lean_conformance -- --include-ignored --nocapture
 ```
 
@@ -32,6 +34,10 @@ lake env lean --run Replay.lean LibraryDomain
 | [Record](LibraryDomain/Record.lean) | `history_preserves_shape`、`locked_unchanged`、`blocked_unchanged` | 型とキーの一意性を満たす行は任意回のパッチ後もこれらを満たす。未対応の値や計算結果は上書きされない。 |
 | [Record](LibraryDomain/Record.lean) | `invalid_batch_unchanged`、`replace_keeps_keys`、`replace_protected` | 既存値の一括置換は、重複や不正な入力が 1 件でもあれば行全体を保持する。成功時にもキーの順序、保存済み ID、読み取り専用の値は保たれる。 |
 | [Schema](LibraryDomain/Schema.lean) | `load_covers`、`removal_iff_closed` | 数式と集計の依存関係について、参照元の抽出と削除判定を合わせた結果が「削除後もすべての参照先が存在する」と同値になる。逆方向の関連を使う集計も含む。 |
+| [DependencySql](LibraryDomain/DependencySql.lean) | `predicate`、`contains_dependencies` | 実際の検索条件は両方の読み取り方式で必要な参照元を含む。旧・新の型情報がずれても余分な行を許容できる。 |
+| [PatchSql](LibraryDomain/PatchSql.lean) と [Transaction](LibraryDomain/Transaction.lean) | `compare_and_swap`、`archived_header`、`full_effect` | 対象行の古い版を履歴に記録し、版が一致する 1 行を更新する。指定した項目だけに変更を反映する。 |
+| [HistorySql](LibraryDomain/HistorySql.lean) | `read_back`、`round_trip` | 指定した版の項目を読み、未入力を保持する。値を再利用するときは同じレコード内の同じキーが同じ内容を指すと仮定する。 |
+| [Isolation](LibraryDomain/Isolation.lean) と [Concurrency](LibraryDomain/Concurrency.lean) | `rollback`、`no_second_winner`、`release_in_order` | コミット前の途中失敗では変更が公開されず、同じ版の指定で成功する更新は最大 1 件。行ロックを仮定すると、他の行の操作が交錯しても確定順の逐次実行と同じ結果になる。 |
 | [Decimal](LibraryDomain/Decimal.lean) | `widens_iff`、`boundary_iff`、`formats_iff` | 精度と小数桁数の変更を許す条件は、変更前に収まる整数部・小数部の桁数がすべて変更後も収まることと同値になる。変更で範囲が狭まる場合、元の桁数をすべて使う値で検出できる。 |
 | [Slots](LibraryDomain/Slots.lean) | `firstFree_some`、`firstFree_none`、`reachable_valid`、`allocation_empty` | 任意の容量で最初の空き枠を選び、満杯のときだけ失敗する。割り当て、書き込み、一括解放を繰り返しても新しい項目に以前の値は現れない。 |
 
@@ -49,6 +55,6 @@ lake env lean --run Replay.lean LibraryDomain
 - [作成とパッチ](../domain/src/data/record_mutation.rs) では、成否、結果の行、保存予定の変更を比較する。[一括置換](../domain/src/data/mod.rs) では並び順や読み取り専用の内部値に加え、失敗・空入力時のタイムスタンプも確認する。0〜16 項目の行に逆順で変更を与え、既存項目と追加項目が混在する場合も照合する。
 - [参照の検査](../domain/src/property/schema_mutation.rs) では、テナントと DB の組み合わせごとに項目削除の部分集合を列挙する。[空き枠の選択](../domain/src/property/mod.rs) では 51 枠が満杯の場合と各位置に 1 枠だけ空きがある場合を含める。
 - [小数設定](../domain/src/property/numeric.rs) は、有効な 434 通りの変更前後の全 188,356 組を調べる。`Property::update`、`PropertyDefinition::update_known` の判断に加え、元の各桁を 9 で埋めた値が変更後も変化せず読み取れるかを `TypeDecimal::normalize` で照合する。
-- 実際の SQL は、[逆方向の集計とロールバック](../tests/relation_schema_mutation.rs)、[集計追加と参照先削除の競合・保存枠の再利用](../tests/property_schema_concurrency.rs)、[保存方式ごとの数式・集計](../tests/numeric_properties.rs) の MySQL テストで別途確認する。
+- [PatchCases.lean](PatchCases.lean) から生成した期待値を [MySQL 上の更新](../tests/record_context/patch_sql.rs) と照合する。さらに [逆方向の集計とロールバック](../tests/relation_schema_mutation.rs)、[集計追加と参照先削除の競合・保存枠の再利用](../tests/property_schema_concurrency.rs)、[保存方式ごとの数式・集計](../tests/numeric_properties.rs) を実行する。
 
 差分テストは有限個の入力を調べる。ルールを変えたときは対応する定理の前提と結論を確認し、Rust 固有の表現や分岐が増えた場合は照合ケースも追加する。

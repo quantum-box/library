@@ -69,9 +69,13 @@ CI やサービスからは [Tachyon WIF](docs/specs/integrations/workload-ident
 
 ## ローカルワークスペース
 
-デスクトップ版は起動するとローカルワークスペースを表示します。端末上の Markdown ファイルやフォルダを選ぶだけで、サインインやネット接続なしで閲覧できます。
+デスクトップ版は起動するとローカルワークスペースを表示します。「フォルダを開く」でリポジトリを選ぶと、「ファイル」でツリーをたどったり、ファイル名や相対パスで検索したりできます。次回の起動時には最後に開いた場所とファイルが復元されます。閲覧にサインインやネット接続は不要です。[ファイルの探し方と履歴の管理](apps/client/README.md#ローカルワークスペース) も参照してください。
 
-リポジトリの `library.yaml` で Markdown のルートを指定できます。このリポジトリの設定は `root: docs` です。リポジトリ内で `ly list` や `ly read specs/index.md` を実行するか、`ly mcp serve` で MCP クライアントにつなぎます。デスクトップ版の「フォルダを開く」でリポジトリを選んだ場合も同じ設定が適用されます。
+「新規作成」から Markdown（`.md`）と Jupyter Notebook（`.ipynb`）を作成できます。既存のファイルは「ファイルを開く」で選びます。Markdown ファイルとノートブック内の Markdown セルは BlockNote で編集できます。「プレビュー機能」で[ローカル Jupyter](apps/client/docs/jupyter-preview.md) を有効にすると、[サンプルノートブック](apps/client/docs/jupyter-preview.ipynb) の Python セルを実行してグラフを更新できます。
+
+Cloud 版では、サインイン済みで対象リポジトリの閲覧権限があるユーザーが [Library Git Server のノートブック](apps/client/docs/jupyter-preview.md#cloud-版でノートブックを読む) と保存済みの出力を読めます。更新権限があれば、セルを編集・追加して [`main` にコミット](apps/client/docs/jupyter-preview.md#cloud-版でセルを編集して-git-にコミットする) できます。
+
+リポジトリの `library.yaml` で Markdown のルートを指定できます。このリポジトリの設定は `root: docs` です。リポジトリ内で `ly list` や `ly read specs/index.md` を実行するか、`ly mcp serve` で MCP クライアントにつなぎます。デスクトップ版の「ノート」でも同じ設定が適用されます。
 
 CLI コマンドと MCP の設定例は [ローカルワークスペースの使い方](apps/cli/README.md#ローカルワークスペース) を参照してください。
 

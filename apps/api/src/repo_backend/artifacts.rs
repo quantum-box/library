@@ -12,6 +12,8 @@ use crate::domain::RepoId;
 const BRANCH: &str = "refs/heads/main";
 const LOCAL_REF: &str = "refs/heads/library-edit";
 const MAX_MARKDOWN_BYTES: usize = 1024 * 1024;
+// Leave room for JSON framing and normalized cells in the Cloud response.
+const MAX_NOTEBOOK_BYTES: usize = 4 * 1024 * 1024;
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -42,10 +44,82 @@ struct WriteToken {
     plaintext: String,
 }
 
-#[derive(Serialize, utoipa::ToSchema)]
+#[derive(Default, Serialize, utoipa::ToSchema)]
 pub(crate) struct MarkdownTree {
     head: Option<String>,
     paths: Vec<String>,
+    /// Only present for signed-in readers who request notebook paths.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notebooks: Option<Vec<String>>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct NotebookFile {
+    head: String,
+    notebook: library_notebook::Contents,
+}
+
+/// A complete ordered list of references and inserted cells. Existing
+/// sources are optional. Omitted indices are deletions.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SaveNotebook {
+    path: String,
+    expected_head: String,
+    message: String,
+    cells: Vec<NotebookCellEdit>,
+}
+
+// Unlike the desktop IPC, the Git API never accepts outputs, metadata,
+// attachments, IDs or a client-supplied commit author.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum NotebookCellEdit {
+    Existing {
+        index: usize,
+        source: Option<String>,
+    },
+    Code {
+        source: String,
+    },
+    Markdown {
+        source: String,
+    },
+}
+
+impl From<NotebookCellEdit> for library_notebook::CellEdit {
+    fn from(edit: NotebookCellEdit) -> Self {
+        match edit {
+            NotebookCellEdit::Existing { index, source } => {
+                Self::Existing {
+                    index,
+                    source,
+                    result: None,
+                }
+            }
+            NotebookCellEdit::Code { source } => Self::Code {
+                source,
+                result: None,
+            },
+            NotebookCellEdit::Markdown { source } => {
+                Self::Markdown { source }
+            }
+        }
+    }
+}
+
+impl SaveNotebook {
+    fn validate(&self) -> Result<Oid> {
+        require_notebook_path(&self.path)?;
+        let subject = self.message.trim();
+        if subject.is_empty()
+            || subject.chars().count() > 256
+            || self.message.chars().any(char::is_control)
+        {
+            return Err(Error::bad_request("Enter a single-line commit message of up to 256 characters"));
+        }
+        parse_head(&self.expected_head)
+    }
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -165,48 +239,22 @@ impl Artifacts {
         })
     }
 
-    pub async fn list(&self, repo: &RepoId) -> Result<MarkdownTree> {
+    pub async fn list(
+        &self,
+        repo: &RepoId,
+        include_notebooks: bool,
+    ) -> Result<MarkdownTree> {
         let Some(remote) = self.repository(repo).await? else {
-            return Ok(MarkdownTree {
-                head: None,
-                paths: vec![],
-            });
+            return Ok(MarkdownTree::default());
         };
         let git = self.access(repo, remote, "read").await?;
-        run_git(move || {
-            let checkout = git.fetch()?;
-            let Some(head) = checkout.head else {
-                return Ok(MarkdownTree {
-                    head: None,
-                    paths: vec![],
-                });
-            };
-            let tree = checkout
-                .repo
-                .find_commit(head)
-                .map_err(unavailable)?
-                .tree()
-                .map_err(unavailable)?;
-            let mut paths = Vec::new();
-            tree.walk(git2::TreeWalkMode::PreOrder, |directory, entry| {
-                if matches!(entry.filemode(), 0o100644 | 0o100755) {
-                    if let Some(name) = entry.name() {
-                        let path = format!("{directory}{name}");
-                        if valid_path(&path) {
-                            paths.push(path);
-                        }
-                    }
-                }
-                git2::TreeWalkResult::Ok
-            })
-            .map_err(unavailable)?;
-            paths.sort();
-            Ok(MarkdownTree {
-                head: Some(head.to_string()),
-                paths,
-            })
-        })
-        .await
+        run_git(move || git.fetch()?.list(include_notebooks)).await
+    }
+
+    async fn reader(&self, repo: &RepoId) -> Result<GitRemote> {
+        let remote =
+            self.repository(repo).await?.ok_or_else(file_missing)?;
+        self.access(repo, remote, "read").await
     }
 
     pub async fn read(
@@ -215,45 +263,41 @@ impl Artifacts {
         path: String,
     ) -> Result<MarkdownFile> {
         require_path(&path)?;
-        let remote =
-            self.repository(repo).await?.ok_or_else(file_missing)?;
-        let git = self.access(repo, remote, "read").await?;
+        let git = self.reader(repo).await?;
         run_git(move || {
             let checkout = git.fetch()?;
-            let head = checkout.head.ok_or_else(file_missing)?;
-            let tree = checkout
-                .repo
-                .find_commit(head)
-                .map_err(unavailable)?
-                .tree()
-                .map_err(unavailable)?;
-            let entry =
-                tree.get_path(Path::new(&path)).map_err(|error| {
-                    if error.code() == ErrorCode::NotFound {
-                        file_missing()
-                    } else {
-                        unavailable(error)
-                    }
-                })?;
-            if !matches!(entry.filemode(), 0o100644 | 0o100755) {
-                return Err(file_missing());
-            }
-            let blob =
-                checkout.repo.find_blob(entry.id()).map_err(unavailable)?;
-            if blob.size() > MAX_MARKDOWN_BYTES {
-                return Err(Error::bad_request(
-                    "This Markdown file exceeds 1 MiB",
-                ));
-            }
+            let (head, blob) = checkout.blob(
+                &path,
+                MAX_MARKDOWN_BYTES,
+                "This Markdown file exceeds 1 MiB",
+            )?;
             let markdown = std::str::from_utf8(blob.content())
                 .map_err(|_| Error::bad_request("Markdown must be UTF-8"))?
                 .to_owned();
-            Ok(MarkdownFile {
-                head: head.to_string(),
-                markdown,
-            })
+            Ok(MarkdownFile { head, markdown })
         })
         .await
+    }
+
+    pub async fn read_notebook(
+        &self,
+        repo: &RepoId,
+        path: String,
+    ) -> Result<NotebookFile> {
+        require_notebook_path(&path)?;
+        let git = self.reader(repo).await?;
+        run_git(move || git.fetch()?.notebook(&path)).await
+    }
+
+    pub async fn save_notebook(
+        &self,
+        repo: &RepoId,
+        change: SaveNotebook,
+    ) -> Result<NotebookFile> {
+        let expected = change.validate()?;
+        let remote = self.repository(repo).await?.ok_or_else(stale)?;
+        let git = self.access(repo, remote, "write").await?;
+        run_git(move || git.save_notebook(change, expected)).await
     }
 
     pub async fn save(
@@ -270,16 +314,7 @@ impl Artifacts {
         let expected = change
             .expected_head
             .as_deref()
-            .map(|sha| {
-                if sha.len() == 40 {
-                    Oid::from_str(sha).ok().filter(|oid| !oid.is_zero())
-                } else {
-                    None
-                }
-                .ok_or_else(|| {
-                    Error::bad_request("Expected a full Git commit SHA")
-                })
-            })
+            .map(parse_head)
             .transpose()?;
         let remote = match self.repository(repo).await? {
             Some(remote) => remote,
@@ -300,6 +335,102 @@ struct Checkout {
     repo: Repository,
     head: Option<Oid>,
     _dir: tempfile::TempDir,
+}
+
+impl Checkout {
+    fn tree(&self, head: Oid) -> Result<git2::Tree<'_>> {
+        self.repo
+            .find_commit(head)
+            .map_err(unavailable)?
+            .tree()
+            .map_err(unavailable)
+    }
+
+    fn list(&self, include_notebooks: bool) -> Result<MarkdownTree> {
+        let Some(head) = self.head else {
+            return Ok(MarkdownTree::default());
+        };
+        let tree = self.tree(head)?;
+        let mut files = MarkdownTree {
+            head: Some(head.to_string()),
+            paths: Vec::new(),
+            notebooks: include_notebooks.then(Vec::new),
+        };
+        tree.walk(git2::TreeWalkMode::PreOrder, |directory, entry| {
+            if matches!(entry.filemode(), 0o100644 | 0o100755) {
+                if let Some(name) = entry.name() {
+                    let path = format!("{directory}{name}");
+                    if valid_path(&path) {
+                        files.paths.push(path);
+                    } else if let Some(notebooks) = &mut files.notebooks {
+                        if valid_notebook_path(&path) {
+                            notebooks.push(path);
+                        }
+                    }
+                }
+            }
+            git2::TreeWalkResult::Ok
+        })
+        .map_err(unavailable)?;
+        files.paths.sort();
+        if let Some(notebooks) = &mut files.notebooks {
+            notebooks.sort();
+        }
+        Ok(files)
+    }
+
+    fn blob(
+        &self,
+        path: &str,
+        limit: usize,
+        oversized: &str,
+    ) -> Result<(String, git2::Blob<'_>)> {
+        let head = self.head.ok_or_else(file_missing)?;
+        let entry = self.tree(head)?.get_path(Path::new(path)).map_err(
+            |error| {
+                if error.code() == ErrorCode::NotFound {
+                    file_missing()
+                } else {
+                    unavailable(error)
+                }
+            },
+        )?;
+        if !matches!(entry.filemode(), 0o100644 | 0o100755) {
+            return Err(file_missing());
+        }
+        let (size, kind) = self
+            .repo
+            .odb()
+            .map_err(unavailable)?
+            .read_header(entry.id())
+            .map_err(unavailable)?;
+        if kind != git2::ObjectType::Blob {
+            return Err(file_missing());
+        }
+        if size > limit {
+            return Err(Error::bad_request(oversized));
+        }
+        let blob = self.repo.find_blob(entry.id()).map_err(unavailable)?;
+        Ok((head.to_string(), blob))
+    }
+
+    fn notebook_blob(
+        &self,
+        path: &str,
+    ) -> Result<(String, git2::Blob<'_>)> {
+        self.blob(path, MAX_NOTEBOOK_BYTES, "This notebook exceeds 4 MiB")
+    }
+
+    fn notebook(&self, path: &str) -> Result<NotebookFile> {
+        let (head, blob) = self.notebook_blob(path)?;
+        let notebook =
+            library_notebook::parse(blob.content()).ok_or_else(|| {
+                Error::bad_request(
+                    "Expected a Jupyter notebook in nbformat 4",
+                )
+            })?;
+        Ok(NotebookFile { head, notebook })
+    }
 }
 
 impl GitRemote {
@@ -347,6 +478,70 @@ impl GitRemote {
         if checkout.head != expected {
             return Err(stale());
         }
+        let commit = self.commit_file(
+            &checkout,
+            &change.path,
+            change.markdown.as_bytes(),
+            change.create,
+            &format!("Save {}", change.path),
+        )?;
+        Ok(MarkdownFile {
+            head: commit.to_string(),
+            markdown: change.markdown,
+        })
+    }
+
+    fn save_notebook(
+        &self,
+        change: SaveNotebook,
+        expected: Oid,
+    ) -> Result<NotebookFile> {
+        let checkout = self.fetch()?;
+        if checkout.head != Some(expected) {
+            return Err(stale());
+        }
+        // Reconstruct from this exact Git blob, never the lossy preview.
+        let (_, original) = checkout.notebook_blob(&change.path)?;
+        let invalid =
+            || Error::bad_request("Invalid notebook or cell edits");
+        library_notebook::parse(original.content()).ok_or_else(invalid)?;
+        let bytes = library_notebook::encode(
+            original.content(),
+            change.cells.into_iter().map(Into::into).collect(),
+        )
+        .map_err(|_| invalid())?;
+        if bytes.len() > MAX_NOTEBOOK_BYTES {
+            return Err(Error::bad_request("This notebook exceeds 4 MiB"));
+        }
+        if bytes == original.content() {
+            return Err(Error::bad_request(
+                "No notebook changes to commit",
+            ));
+        }
+        let notebook =
+            library_notebook::parse(&bytes).ok_or_else(invalid)?;
+        let commit = self.commit_file(
+            &checkout,
+            &change.path,
+            &bytes,
+            false,
+            change.message.trim(),
+        )?;
+        Ok(NotebookFile {
+            head: commit.to_string(),
+            notebook,
+        })
+    }
+
+    fn commit_file(
+        &self,
+        checkout: &Checkout,
+        path: &str,
+        bytes: &[u8],
+        create: bool,
+        message: &str,
+    ) -> Result<Oid> {
+        let expected = checkout.head;
         let repo = &checkout.repo;
         let parent = expected
             .map(|oid| repo.find_commit(oid))
@@ -360,7 +555,7 @@ impl GitRemote {
                 .and_then(|id| repo.find_tree(id)),
         }
         .map_err(unavailable)?;
-        let path = Path::new(&change.path);
+        let path = Path::new(path);
         let current = match tree.get_path(path) {
             Ok(entry)
                 if matches!(entry.filemode(), 0o100644 | 0o100755) =>
@@ -375,16 +570,15 @@ impl GitRemote {
             Err(error) if error.code() == ErrorCode::NotFound => None,
             Err(error) => return Err(unavailable(error)),
         };
-        if change.create && current.is_some() {
+        if create && current.is_some() {
             return Err(Error::conflict(
                 "A Markdown file already exists at this path",
             ));
         }
-        if !change.create && current.is_none() {
+        if !create && current.is_none() {
             return Err(file_missing());
         }
-        let blob =
-            repo.blob(change.markdown.as_bytes()).map_err(unavailable)?;
+        let blob = repo.blob(bytes).map_err(unavailable)?;
         let mode = match &current {
             Some(entry) if entry.filemode() == 0o100755 => {
                 FileMode::BlobExecutable
@@ -396,7 +590,7 @@ impl GitRemote {
             .create_updated(repo, &tree)
             .map_err(|_| {
                 Error::conflict(
-                    "The Markdown path conflicts with another Git entry",
+                    "The file path conflicts with another Git entry",
                 )
             })?;
         let updated = repo.find_tree(updated).map_err(unavailable)?;
@@ -409,16 +603,13 @@ impl GitRemote {
                 Some(LOCAL_REF),
                 &author,
                 &author,
-                &format!("Save {}", change.path),
+                message,
                 &updated,
                 &parents,
             )
             .map_err(unavailable)?;
         self.push(repo, expected)?;
-        Ok(MarkdownFile {
-            head: commit.to_string(),
-            markdown: change.markdown,
-        })
+        Ok(commit)
     }
 
     fn push(&self, repo: &Repository, expected: Option<Oid>) -> Result<()> {
@@ -497,16 +688,45 @@ async fn run_git<T: Send + 'static>(
 }
 
 fn valid_path(path: &str) -> bool {
+    valid_document_path(path, ".md")
+}
+
+fn valid_notebook_path(path: &str) -> bool {
+    valid_document_path(path, ".ipynb")
+}
+
+fn valid_document_path(path: &str, extension: &str) -> bool {
     path.len() <= 1024
         && path
-            .get(path.len().saturating_sub(3)..)
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(".md"))
+            .get(path.len().saturating_sub(extension.len())..)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
         && !path.contains('\\')
         && !path.chars().any(char::is_control)
         && path.split('/').all(|part| {
             !matches!(part, "" | "." | "..")
                 && !part.eq_ignore_ascii_case(".git")
         })
+}
+
+fn parse_head(sha: &str) -> Result<Oid> {
+    let invalid = || Error::bad_request("Expected a full Git commit SHA");
+    if sha.len() != 40 {
+        return Err(invalid());
+    }
+    Oid::from_str(sha)
+        .ok()
+        .filter(|oid| !oid.is_zero())
+        .ok_or_else(invalid)
+}
+
+fn require_notebook_path(path: &str) -> Result<()> {
+    if valid_notebook_path(path) {
+        Ok(())
+    } else {
+        Err(Error::bad_request(
+            "Enter a relative notebook path ending in .ipynb",
+        ))
+    }
 }
 
 fn require_path(path: &str) -> Result<()> {
@@ -528,7 +748,7 @@ fn unavailable(_cause: impl std::fmt::Display) -> Error {
 }
 
 fn file_missing() -> Error {
-    Error::not_found("Markdown file not found")
+    Error::not_found("Git file not found")
 }
 
 fn stale() -> Error {
@@ -550,6 +770,120 @@ mod tests {
         process::{Command, Stdio},
         sync::Arc,
     };
+
+    #[test]
+    fn notebook_paths_never_pass_the_markdown_read_or_write_guards() {
+        assert!(valid_notebook_path("docs/計算.IPYNB"));
+        assert!(require_path("docs/計算.IPYNB").is_err());
+        for path in [
+            "note.md",
+            "/a.ipynb",
+            "a/../b.ipynb",
+            ".GIT/a.ipynb",
+            "a//b.ipynb",
+            "a\\b.ipynb",
+            "a\0.ipynb",
+            "a.ipynb.html",
+        ] {
+            assert!(!valid_notebook_path(path), "{path}");
+        }
+        assert!(!valid_notebook_path(&format!(
+            "{}.ipynb",
+            "n".repeat(1024)
+        )));
+    }
+
+    #[test]
+    fn notebook_listing_and_passive_preview_respect_the_git_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init_bare(dir.path()).unwrap();
+        let notebook = serde_json::json!({
+            "nbformat":4, "metadata":{"private":"hidden"},
+            "cells":[{"cell_type":"code","source":["x = 2\n","x"],
+                "execution_count":3,"metadata":{"hidden":true},
+                "outputs":[{"output_type":"execute_result",
+                   "data":{"text/plain":"2","text/html":"hidden"}},
+                   {"output_type":"display_data", "data":{"image/png":"iVBORw==","image/svg+xml":"hidden"}},
+                   {"output_type":"display_data", "data":{"application/javascript":"hidden"}}]
+            }]
+        });
+        let head = {
+            let mut folder = repo.treebuilder(None).unwrap();
+            let blob = repo.blob(notebook.to_string().as_bytes()).unwrap();
+            folder.insert("計算.IPYNB", blob, 0o100755).unwrap();
+            folder.insert("alias.ipynb", blob, 0o120000).unwrap();
+            folder.insert("ignore.py", blob, 0o100644).unwrap();
+            let mut tree = repo.treebuilder(None).unwrap();
+            tree.insert("docs", folder.write().unwrap(), 0o040000)
+                .unwrap();
+            tree.insert(
+                "guide.md",
+                repo.blob(b"# Test").unwrap(),
+                0o100644,
+            )
+            .unwrap();
+            tree.insert(
+                "broken.ipynb",
+                repo.blob(b"{}").unwrap(),
+                0o100644,
+            )
+            .unwrap();
+            tree.insert(
+                "large.ipynb",
+                repo.blob(&vec![b' '; MAX_NOTEBOOK_BYTES + 1]).unwrap(),
+                0o100644,
+            )
+            .unwrap();
+            let sig = git2::Signature::now("Test", "test@example.invalid")
+                .unwrap();
+            repo.commit(
+                Some(BRANCH),
+                &sig,
+                &sig,
+                "sample",
+                &repo.find_tree(tree.write().unwrap()).unwrap(),
+                &[],
+            )
+            .unwrap()
+        };
+        let checkout = Checkout {
+            repo,
+            head: Some(head),
+            _dir: dir,
+        };
+        let public =
+            serde_json::to_value(checkout.list(false).unwrap()).unwrap();
+        assert_eq!(public["paths"], serde_json::json!(["guide.md"]));
+        assert!(!public.to_string().contains("ipynb"));
+        assert!(public.get("notebooks").is_none());
+        let user = checkout.list(true).unwrap();
+        assert_eq!(user.paths, ["guide.md"]);
+        assert_eq!(
+            user.notebooks.unwrap(),
+            ["broken.ipynb", "docs/計算.IPYNB", "large.ipynb"]
+        );
+        let file = checkout.notebook("docs/計算.IPYNB").unwrap();
+        assert_eq!(file.head, head.to_string());
+        let preview = serde_json::to_value(file.notebook).unwrap();
+        assert!(!preview.to_string().contains("hidden"));
+        let cell = &preview["cells"][0];
+        assert_eq!(cell["source"], "x = 2\nx");
+        assert_eq!(cell["outputs"]["outputs"][0]["value"], "2\n");
+        assert_eq!(cell["outputs"]["outputs"][1]["kind"], "png");
+        assert_eq!(cell["outputs"]["unsupported"], true);
+        for path in ["broken.ipynb", "large.ipynb"] {
+            assert!(matches!(
+                checkout.notebook(path),
+                Err(Error::BadRequest { .. })
+            ));
+        }
+        for path in ["docs/alias.ipynb", "missing.ipynb"] {
+            assert!(matches!(
+                checkout.notebook(path),
+                Err(Error::NotFound { .. })
+            ));
+        }
+    }
 
     // Use Git's HTTP server so the same fetch, receive-pack, and ref CAS used
     // with Cloudflare are exercised without an account or production data.
@@ -615,19 +949,17 @@ mod tests {
         .unwrap()
     }
 
-    #[tokio::test]
-    async fn git_round_trip_preserves_nested_markdown_and_rejects_stale_saves(
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let remote =
-            Repository::init_bare(dir.path().join("repo.git")).unwrap();
+    async fn serve_git(
+        dir: &Path,
+    ) -> (GitRemote, tokio::task::JoinHandle<()>) {
+        let remote = Repository::init_bare(dir.join("repo.git")).unwrap();
         remote
             .config()
             .unwrap()
             .set_bool("http.receivepack", true)
             .unwrap();
         drop(remote);
-        let root = Arc::new(dir.path().to_path_buf());
+        let root = Arc::new(dir.to_path_buf());
         let app = axum::Router::new().fallback(
             move |uri, method, headers, body| {
                 git_http(root.clone(), uri, method, headers, body)
@@ -639,11 +971,188 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap()
         });
-        let saved_head = run_git(move || {
-            let git = GitRemote {
-                url: format!("http://{address}/repo.git"),
-                token: "test-only".into(),
+        let git = GitRemote {
+            url: format!("http://{address}/repo.git"),
+            token: "test-only".into(),
+        };
+        (git, server)
+    }
+
+    #[test]
+    fn notebook_commit_accepts_only_sources_and_a_valid_base() {
+        use serde_json::{from_value, json};
+        let valid = json!({
+            "path":"docs/計算.ipynb", "expected_head":"a".repeat(40),
+            "message":"  集計を更新  ", "cells":[{"kind":"existing","index":0}]
+        });
+        let parse = |input| from_value::<SaveNotebook>(input);
+        assert!(parse(valid.clone()).unwrap().validate().is_ok());
+        for (key, bad) in [
+            ("expected_head", "abc1234"),
+            ("expected_head", &"0".repeat(40)),
+            ("expected_head", &"z".repeat(40)),
+            ("path", "../repo.ipynb"),
+            ("path", "README.md"),
+            ("message", " "),
+            ("message", "a\nb"),
+            ("message", "a\0b"),
+            ("message", &"あ".repeat(257)),
+        ] {
+            let mut input = valid.clone();
+            input[key] = json!(bad);
+            assert!(parse(input).unwrap().validate().is_err(), "{key}");
+        }
+        for cell in [
+            json!({"kind":"existing","index":0,"result":{"outputs":[]}}),
+            json!({"kind":"code","source":"","outputs":[]}),
+            json!({"kind":"markdown","source":"","metadata":{}}),
+            json!({"kind":"raw","source":""}),
+            json!({"kind":"existing","index":-1}),
+        ] {
+            let mut input = valid.clone();
+            input["cells"] = json!([cell]);
+            assert!(parse(input).is_err());
+        }
+        let mut input = valid.clone();
+        input["author"] = json!("someone else");
+        assert!(parse(input).is_err());
+        let mut input = valid;
+        input.as_object_mut().unwrap().remove("expected_head");
+        assert!(parse(input).is_err());
+    }
+
+    #[tokio::test]
+    async fn notebook_commit_preserves_the_original_git_blob_and_checks_head(
+    ) {
+        use serde_json::{json, Value};
+        const PATH: &str = "docs/計算.IPYNB";
+        let dir = tempfile::tempdir().unwrap();
+        let (git, server) = serve_git(dir.path()).await;
+        let repo =
+            Repository::open_bare(dir.path().join("repo.git")).unwrap();
+        let original = json!({
+            "nbformat":4, "nbformat_minor":5, "metadata":{"custom":42},
+            "cells":[
+                {"cell_type":"code","id":"a","source":"2","metadata":{"tags":["keep"]},
+                 "execution_count":1,"outputs":[{"output_type":"stream","name":"stdout","text":"2"}]},
+                {"cell_type":"markdown","id":"b","source":["old"],"metadata":{},
+                 "attachments":{"image.png":{"image/png":"iVBORw=="}}},
+                {"cell_type":"code","id":"c","source":"3","metadata":{},"execution_count":2,
+                 "outputs":[{"output_type":"display_data","metadata":{},
+                     "data":{"text/plain":"3","text/html":"opaque"}}]},
+                {"cell_type":"raw","id":"d","source":"omit","metadata":{}}
+            ]
+        });
+        let base = {
+            let author =
+                git2::Signature::now("Test", "test@example.org").unwrap();
+            let mut docs = repo.treebuilder(None).unwrap();
+            docs.insert(
+                "計算.IPYNB",
+                repo.blob(original.to_string().as_bytes()).unwrap(),
+                0o100755,
+            )
+            .unwrap();
+            docs.insert(
+                "link.ipynb",
+                repo.blob(PATH.as_bytes()).unwrap(),
+                0o120000,
+            )
+            .unwrap();
+            let mut root = repo.treebuilder(None).unwrap();
+            root.insert("docs", docs.write().unwrap(), 0o040000)
+                .unwrap();
+            root.insert("guide.md", repo.blob(b"guide").unwrap(), 0o100644)
+                .unwrap();
+            let tree = repo.find_tree(root.write().unwrap()).unwrap();
+            repo.commit(Some(BRANCH), &author, &author, "Seed", &tree, &[])
+                .unwrap()
+        };
+        let head = run_git(move || {
+            let save = |path: &str, expected: Oid, cells: Value| {
+                let request: SaveNotebook = serde_json::from_value(json!({
+                    "path":path, "expected_head":expected.to_string(),
+                    "message":"  集計を更新  ", "cells":cells,
+                })).unwrap();
+                let oid = request.validate()?;
+                git.save_notebook(request, oid)
             };
+            let existing = |index| json!({"kind":"existing","index":index});
+            for cells in [
+                json!([existing(0),existing(0)]),
+                json!([existing(99)]),
+                json!([{"kind":"existing","index":0,"source":"2"},existing(1),existing(2),existing(3)]),
+                json!([{"kind":"code","source":"x".repeat(MAX_NOTEBOOK_BYTES)}]),
+            ] {
+                assert!(matches!(save(PATH, base, cells), Err(Error::BadRequest{..})));
+            }
+            for path in ["docs/link.ipynb","missing.ipynb"] {
+                assert!(matches!(save(path, base, json!([])), Err(Error::NotFound{..})));
+            }
+            let stale_checkout = git.fetch()?;
+            let file = save(PATH,base,json!([
+                {"kind":"existing","index":1,"source":"# Results\n"},
+                {"kind":"existing","index":0,"source":"4"},
+                {"kind":"code","source":"print(4)"},
+                {"kind":"markdown","source":"Done"},
+                existing(2)
+            ]))?;
+            let response = serde_json::to_value(&file).unwrap();
+            assert!(!response.to_string().contains("opaque"));
+            assert_eq!(response["notebook"]["cells"][0]["source"], "# Results\n");
+            assert!(matches!(save(PATH,base,json!([])), Err(Error::Conflict{..})));
+            // The branch can advance after fetch and before push too.
+            assert!(matches!(
+                git.commit_file(&stale_checkout, PATH, b"{}", false, "Race"),
+                Err(Error::Conflict{..})
+            ));
+            let latest = git.fetch()?.notebook(PATH)?;
+            assert_eq!(latest.head, file.head);
+            Ok(Oid::from_str(&file.head).unwrap())
+        }).await.unwrap();
+        server.abort();
+        assert_eq!(repo.refname_to_id(BRANCH).unwrap(), head);
+        let commit = repo.find_commit(head).unwrap();
+        assert_eq!(commit.parent_id(0).unwrap(), base);
+        assert_eq!(commit.message(), Some("集計を更新"));
+        assert_eq!(commit.author().name(), Some("Library"));
+        let tree = commit.tree().unwrap();
+        assert_eq!(
+            tree.get_name("guide.md").unwrap().id(),
+            repo.blob(b"guide").unwrap()
+        );
+        let entry = tree.get_path(Path::new(PATH)).unwrap();
+        assert_eq!(entry.filemode(), 0o100755);
+        let saved: Value = serde_json::from_slice(
+            repo.find_blob(entry.id()).unwrap().content(),
+        )
+        .unwrap();
+        assert_eq!(saved["metadata"], original["metadata"]);
+        let cells = saved["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 5);
+        assert_eq!(cells[0]["id"], "b");
+        assert_eq!(
+            cells[0]["attachments"],
+            original["cells"][1]["attachments"]
+        );
+        assert_eq!(cells[1]["id"], "a");
+        assert_eq!(cells[1]["metadata"], original["cells"][0]["metadata"]);
+        assert_eq!(cells[1]["source"], "4");
+        assert_eq!(cells[1]["outputs"], json!([]));
+        assert!(cells[1]["execution_count"].is_null());
+        assert_eq!(cells[2]["source"], json!(["print(4)"]));
+        assert_eq!(cells[3]["source"], json!(["Done"]));
+        assert!(cells[2]["id"].is_string() && cells[3]["id"].is_string());
+        assert_ne!(cells[2]["id"], cells[3]["id"]);
+        assert_eq!(cells[4], original["cells"][2]);
+    }
+
+    #[tokio::test]
+    async fn git_round_trip_preserves_nested_markdown_and_rejects_stale_saves(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (git, server) = serve_git(dir.path()).await;
+        let saved_head = run_git(move || {
             let path = "docs/日本語.md";
             let change = |text: &str, create| SaveMarkdown {
                 path: path.into(),

@@ -344,6 +344,55 @@ components:
       - createdAt
       - updatedAt
       type: object
+    Cell:
+      oneOf:
+      - properties:
+          attachments:
+            additionalProperties:
+              $ref: '#/components/schemas/Output'
+            propertyNames:
+              type: string
+            type: object
+          cell_type:
+            enum:
+            - markdown
+            type: string
+          source:
+            type: string
+        required:
+        - source
+        - cell_type
+        type: object
+      - properties:
+          cell_type:
+            enum:
+            - code
+            type: string
+          execution_count:
+            format: int64
+            minimum: 0
+            type:
+            - integer
+            - 'null'
+          outputs:
+            $ref: '#/components/schemas/Execution'
+          source:
+            type: string
+        required:
+        - source
+        - cell_type
+        type: object
+      - properties:
+          cell_type:
+            enum:
+            - raw
+            type: string
+          source:
+            type: string
+        required:
+        - source
+        - cell_type
+        type: object
     ChangeRepoUsernameRequest:
       properties:
         new_username:
@@ -413,6 +462,19 @@ components:
       - main
       - branch
       type: string
+    Contents:
+      properties:
+        cells:
+          items:
+            $ref: '#/components/schemas/Cell'
+          type: array
+        language:
+          type:
+          - string
+          - 'null'
+      required:
+      - cells
+      type: object
     CreateBranchRequest:
       additionalProperties: false
       properties:
@@ -810,6 +872,34 @@ components:
       - id
       - name
       - updated_at
+      type: object
+    Execution:
+      properties:
+        execution_count:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        failed:
+          type: boolean
+        formats:
+          items:
+            $ref: '#/components/schemas/OutputFormat'
+          type: array
+        outputs:
+          items:
+            $ref: '#/components/schemas/Output'
+          type: array
+        truncated:
+          type: boolean
+        unsupported:
+          type: boolean
+      required:
+      - outputs
+      - failed
+      - truncated
+      - unsupported
       type: object
     GlobalIdMappingResponse:
       properties:
@@ -1239,6 +1329,13 @@ components:
           type:
           - string
           - 'null'
+        notebooks:
+          description: Only present for signed-in readers who request notebook paths.
+          items:
+            type: string
+          type:
+          - array
+          - 'null'
         paths:
           items:
             type: string
@@ -1246,6 +1343,66 @@ components:
       required:
       - paths
       type: object
+    NotebookCellEdit:
+      oneOf:
+      - properties:
+          index:
+            minimum: 0
+            type: integer
+          kind:
+            enum:
+            - existing
+            type: string
+          source:
+            type:
+            - string
+            - 'null'
+        required:
+        - index
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - code
+            type: string
+          source:
+            type: string
+        required:
+        - source
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - markdown
+            type: string
+          source:
+            type: string
+        required:
+        - source
+        - kind
+        type: object
+    NotebookFile:
+      properties:
+        head:
+          type: string
+        notebook:
+          $ref: '#/components/schemas/Contents'
+      required:
+      - head
+      - notebook
+      type: object
+    NotebookResponse:
+      allOf:
+      - $ref: '#/components/schemas/NotebookFile'
+      - properties:
+          can_edit:
+            description: A hint for the editor. The server checks the policy again on PUT.
+            type: boolean
+        required:
+        - can_edit
+        type: object
     NutrientResponse:
       properties:
         basis:
@@ -1355,6 +1512,92 @@ components:
       - username
       - repos
       type: object
+    Output:
+      oneOf:
+      - properties:
+          kind:
+            enum:
+            - text
+            type: string
+          value:
+            type: string
+        required:
+        - value
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - stderr
+            type: string
+          value:
+            type: string
+        required:
+        - value
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - png
+            type: string
+          value:
+            type: string
+        required:
+        - value
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - jpeg
+            type: string
+          value:
+            type: string
+        required:
+        - value
+        - kind
+        type: object
+    OutputFormat:
+      oneOf:
+      - properties:
+          kind:
+            enum:
+            - stream
+            type: string
+        required:
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - display
+            type: string
+        required:
+        - kind
+        type: object
+      - properties:
+          kind:
+            enum:
+            - result
+            type: string
+        required:
+        - kind
+        type: object
+      - properties:
+          ename:
+            type: string
+          evalue:
+            type: string
+          kind:
+            enum:
+            - error
+            type: string
+        required:
+        - ename
+        - evalue
+        - kind
+        type: object
     ParquetResponse:
       properties:
         presigned_url:
@@ -1989,6 +2232,28 @@ components:
       required:
       - path
       - markdown
+      type: object
+    SaveNotebook:
+      additionalProperties: false
+      description: |-
+        A complete ordered list of references and inserted cells. Existing
+        sources are optional. Omitted indices are deletions.
+      properties:
+        cells:
+          items:
+            $ref: '#/components/schemas/NotebookCellEdit'
+          type: array
+        expected_head:
+          type: string
+        message:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - expected_head
+      - message
+      - cells
       type: object
     Schema:
       properties:
@@ -4905,6 +5170,12 @@ paths:
         required: true
         schema:
           type: string
+      - description: Include notebook paths for signed-in users with repository access
+        in: query
+        name: include_notebooks
+        required: false
+        schema:
+          type: boolean
       responses:
         '200':
           content:
@@ -4968,6 +5239,82 @@ paths:
           description: ''
         '409':
           description: Branch changed or the file path is occupied
+      tags: []
+  /v1beta/repos/{org}/{repo}/notebook:
+    get:
+      operationId: read_notebook
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotebookResponse'
+          description: ''
+        '400':
+          description: Invalid path, invalid notebook or file over 4 MiB
+        '401':
+          description: A signed-in user is required
+        '403':
+          description: Repository access denied
+        '404':
+          description: Repository or notebook not found
+      summary: Read a passive preview of an nbformat 4 notebook on the main branch.
+      tags: []
+    put:
+      operationId: save_notebook
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveNotebook'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotebookResponse'
+          description: ''
+        '400':
+          description: Invalid edits, message, revision or notebook
+        '401':
+          description: A signed-in user is required
+        '403':
+          description: Repository read and update access required
+        '404':
+          description: Repository or notebook not found
+        '409':
+          description: The main branch has changed
+        '413':
+          description: The request body is too large
+      summary: Commit source edits to an existing notebook on main.
       tags: []
   /v1beta/repos/{org}/{repo}/properties:
     get:

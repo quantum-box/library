@@ -7,6 +7,7 @@ import {
   emptyTableLayout,
   loadTableLayout,
   orderedProperties,
+  readPinnedColumns,
   reorderProperties,
   resetTableLayout,
   saveTableLayout,
@@ -25,6 +26,25 @@ const properties: LibraryProperty[] = [
 describe('tableLayout', () => {
   beforeEach(() => {
     window.localStorage.clear()
+  })
+
+  it('preserves the old Name preference until the reader chooses columns', () => {
+    expect(readPinnedColumns(null, null)).toEqual(new Set(['name']))
+    expect(readPinnedColumns(null, 'false')).toEqual(new Set())
+    expect(readPinnedColumns('[]', 'true')).toEqual(new Set())
+    expect(readPinnedColumns('["property:a","updatedAt"]', 'false')).toEqual(new Set(['property:a', 'updatedAt']))
+    expect(readPinnedColumns('invalid', null)).toEqual(new Set(['name']))
+    expect(readPinnedColumns('[1]', 'false')).toEqual(new Set())
+  })
+
+  it('copies and clears pins independently of the shared layout', () => {
+    const key = (id: string) => tableLayoutStorageKey('acme', 'docs', id)
+    window.localStorage.setItem(`${key('source')}:pinned-columns`, '["property:b"]')
+    copyTableLayout('acme', 'docs', 'source', 'target')
+    expect(window.localStorage.getItem(`${key('target')}:pinned-columns`)).toBe('["property:b"]')
+    clearTableLayout('acme', 'docs', 'target')
+    expect(window.localStorage.getItem(`${key('target')}:pinned-columns`)).toBeNull()
+    expect(window.localStorage.getItem(`${key('source')}:pinned-columns`)).toBe('["property:b"]')
   })
 
   it('copies a customized default layout independently and only clears the deleted copy', () => {

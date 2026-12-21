@@ -7,6 +7,8 @@
 | [`strategy-projection.md`](./strategy-projection.md) | Initiative・Projectのオンライン一覧、共有関係、Library補足の編集 |
 | [`app-platforms.md`](./app-platforms.md) | web / desktop / mobile の各シェルと、プラットフォームごとの差異 |
 | [`desktop-release.md`](./desktop-release.md) | desktop アプリの配布と自動更新（署名鍵の扱いを含む） |
+| [`jupyter-preview.md`](./jupyter-preview.md) | ローカルファイルの新規作成、BlockNote 編集、Jupyter の実行例、Cloud 版でのノートブック閲覧、編集と Git コミット |
+| [`jupyter-preview.ipynb`](./jupyter-preview.ipynb) | ローカル画面でセルの編集・実行・保存を試せる Jupyter Notebook |
 | [`ios-testflight.md`](./ios-testflight.md) | iOS ビルドの TestFlight 自動アップロード（App Store Connect API キーと署名） |
 | [`android-firebase-distribution.md`](./android-firebase-distribution.md) | Android ビルドの Firebase App Distribution 自動配布（署名鍵とサービスアカウント） |
 | [`macos-window-tabs.md`](./macos-window-tabs.md) | macOS のウィンドウタブ（単一ウィンドウの子 WebView として実装） |

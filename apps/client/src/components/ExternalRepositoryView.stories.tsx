@@ -7,15 +7,26 @@ import {
 } from '@tanstack/react-router'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ComponentProps } from 'react'
-import { expect, userEvent, within } from 'storybook/test'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
 import { ja } from '../i18n/messages/ja'
-import type { RepositoryDataset, RepositoryDatasetPreview } from '../lib/recordsApi'
+import type { NotebookContents } from '../lib/notebook'
+import { emptyOutput } from './notebook/draft'
+import type { RepositoryDataset, RepositoryDatasetPreview, RepositoryNotebookCommit } from '../lib/recordsApi'
 import { ExternalRepositoryView } from './ExternalRepositoryView'
 
 type Props = ComponentProps<typeof ExternalRepositoryView>
 const organization = 'demo'
 const artifactsRepo = 'team-handbook'
 const dataRepo = 'product-catalogue'
+const notebookPath = 'notebooks/team.ipynb'
+const notebook: NotebookContents = {
+  language: 'python',
+  cells: [
+    { cell_type: 'markdown', source: '## 週別のレビュー件数\n\n3週間の合計を集計します。' },
+    { cell_type: 'code', source: 'reviews = [8, 12, 15]\nsum(reviews)', execution_count: 1,
+      outputs: { outputs: [{ kind: 'text', value: '35' }], failed: false, truncated: false, unsupported: false } },
+  ],
+}
 
 const markdownFiles = [
   ['README.md', [
@@ -65,12 +76,13 @@ const datasetPreview = {
   truncated: false,
 } satisfies RepositoryDatasetPreview
 
-function stubBackend({ empty = false, conflict = false } = {}) {
+function stubBackend({ empty = false, conflict = false, editable = false } = {}) {
   return () => {
     const original = window.fetch
     const files = new Map<string, string>(empty ? [] : markdownFiles)
+    let current = notebook
     let revision = 1
-    const head = () => files.size === 0 ? null : revision.toString(16).padStart(40, '0')
+    const head = () => files.size === 0 ? null : revision.toString(16).padEnd(40, '0')
     const gitPath = `/v1beta/repos/${organization}/${artifactsRepo}/markdown`
     const dataPath = `/v1beta/repos/${organization}/${dataRepo}/dataset`
 
@@ -79,7 +91,28 @@ function stubBackend({ empty = false, conflict = false } = {}) {
       const method = init?.method ?? 'GET'
       init?.signal?.throwIfAborted()
       if (url.pathname === gitPath && method === 'GET') {
-        return Response.json({ head: head(), paths: [...files.keys()].sort() })
+        const notebooks = !empty && url.searchParams.has('include_notebooks') ? [notebookPath] : undefined
+        return Response.json({ head: head(), paths: [...files.keys()].sort(), notebooks })
+      }
+      if (url.pathname === gitPath.replace(/markdown$/, 'notebook')) {
+        if (method === 'PUT') {
+          if (!editable) return Response.json({}, { status: 403 })
+          const change = JSON.parse(String(init?.body)) as RepositoryNotebookCommit
+          if (change.path !== notebookPath || !change.message.trim()) return Response.json({}, { status: 400 })
+          if (conflict || change.expected_head !== head()) return Response.json({}, { status: 409 })
+          current = { ...current, cells: change.cells.map((edit) => {
+            if (edit.kind === 'existing') {
+              const cell = current.cells[edit.index]
+              if (edit.source === undefined) return cell
+              if (cell.cell_type !== 'code') return { ...cell, source: edit.source }
+              return { ...cell, source: edit.source, execution_count: null, outputs: emptyOutput }
+            }
+            if (edit.kind === 'markdown') return { cell_type: 'markdown', source: edit.source }
+            return { cell_type: 'code', source: edit.source, execution_count: null, outputs: emptyOutput }
+          }) }
+          revision++
+        } else if (url.searchParams.get('path') !== notebookPath) return Response.json({}, { status: 404 })
+        return Response.json({ head: head(), notebook: current, can_edit: editable })
       }
       if (url.pathname === `${gitPath}/file` && method === 'GET') {
         const markdown = files.get(url.searchParams.get('path') ?? '')
@@ -163,6 +196,77 @@ export const ArtifactsReading: Story = {
   },
 }
 
+export const ArtifactsNotebook: Story = {
+  name: 'Library Git Server のノートブック閲覧',
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(await page.findByRole('button', { name: notebookPath }))
+    // The read-only viewer is loaded on the first notebook selection.
+    await expect(await page.findByText(ja['notebook.savedOutput'], {}, { timeout: 15000 })).toBeVisible()
+    await expect(page.getByText('35')).toBeVisible()
+    await expect(page.queryByRole('button', { name: ja['common.edit'] })).toBeNull()
+  },
+}
+
+async function editNotebook(canvasElement: HTMLElement) {
+  const page = within(canvasElement)
+  await userEvent.click(await page.findByRole('button', { name: notebookPath }))
+  await userEvent.click(await page.findByRole('button', { name: ja['common.edit'] }, { timeout: 15000 }))
+  const name = ja['notebook.editCell'].replace('{number}', '2')
+  await userEvent.click(await page.findByRole('button', { name }, { timeout: 15000 }))
+  const input = page.getByRole('textbox', { name })
+  await userEvent.clear(input)
+  await userEvent.type(input, 'sum(range(10))')
+  await expect(page.queryByText('35')).toBeNull()
+  await expect(page.getByText(ja['repoBackend.staleOutput'])).toBeVisible()
+  return page
+}
+
+export const ArtifactsNotebookEditing: Story = {
+  name: 'Library Git Server のノートブック編集',
+  beforeEach: stubBackend({ editable: true }),
+  play: async ({ canvasElement }) => {
+    const page = await editNotebook(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: ja['notebook.markdown'] }))
+    const name = ja['notebook.editCell'].replace('{number}', '3')
+    const blocks = await page.findByRole('textbox', { name }, { timeout: 20000 })
+    await expect(blocks).toHaveClass('bn-editor')
+    await userEvent.type(blocks, '集計結果')
+    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commit'] }))
+    const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog'))
+    const summary = ja['repoBackend.cellChanges'].replace('{edited}', '1').replace('{added}', '1').replace('{removed}', '0')
+    await waitFor(() => expect(dialog.getByText(summary)).toBeVisible())
+    await expect(dialog.getByText(ja['repoBackend.clearResults'].replace('{count}', '1'))).toBeVisible()
+    await userEvent.click(dialog.getByRole('button', { name: ja['repoBackend.commitMain'] }))
+    await expect(await page.findByText(ja['repoBackend.committed'].replace('{sha}', '20000000'))).toBeVisible()
+    await expect(page.getByRole('article')).toHaveTextContent('sum(range(10))')
+    await expect(page.getByText('集計結果')).toBeVisible()
+  },
+}
+
+export const ArtifactsNotebookConflict: Story = {
+  name: 'Library Git Server のノートブック競合',
+  beforeEach: stubBackend({ editable: true, conflict: true }),
+  play: async ({ canvasElement }) => {
+    const page = await editNotebook(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: ja['repoBackend.commit'] }))
+    const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog'))
+    await userEvent.click(dialog.getByRole('button', { name: ja['repoBackend.commitMain'] }))
+    await expect(await page.findByRole('alert')).toHaveTextContent(ja['repoBackend.commitConflict'])
+    await expect(page.getByRole('textbox')).toHaveValue('sum(range(10))')
+  },
+}
+
+export const ArtifactsPublic: Story = {
+  name: 'Library Git Server の公開ページ',
+  args: { anonymous: true },
+  play: async ({ canvasElement }) => {
+    const page = await openMarkdown(canvasElement)
+    await expect(page.queryByText(notebookPath)).toBeNull()
+    await expect(page.queryByRole('button', { name: ja['common.edit'] })).toBeNull()
+  },
+}
+
 export const ArtifactsEditing: Story = {
   name: 'Library Git Server の Markdown 編集',
   play: async ({ canvasElement }) => {
@@ -178,7 +282,7 @@ export const EmptyArtifacts: Story = {
   beforeEach: stubBackend({ empty: true }),
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
-    await page.findByText(ja['repoBackend.noFiles'])
+    await page.findByText(ja['repoBackend.noDocuments'])
     await userEvent.click(page.getByRole('button', { name: ja['repoBackend.newFile'] }))
     await expect(page.getByRole('textbox', { name: ja['repoBackend.path'] })).toBeVisible()
   },
