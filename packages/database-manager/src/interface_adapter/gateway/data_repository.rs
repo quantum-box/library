@@ -999,11 +999,10 @@ impl DataRepository for DataRepositoryImpl {
             .bind(id.to_string())
             .fetch_optional(read.conn())
             .await?;
+        let canonical = read.values(row.as_slice(), None).await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let canonical =
-            read.values(std::slice::from_ref(&row), None).await?;
         Ok(Some(hydrate_data_row(
             row,
             &fields,
@@ -1122,10 +1121,10 @@ impl DataRepository for DataRepositoryImpl {
         };
         let count = || {
             sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM data WHERE object_id = ? AND tenant_id = ?",
-        )
-        .bind(database_id.as_str())
-        .bind(tenant_id.as_str())
+                "SELECT COUNT(*) FROM data WHERE object_id = ? AND tenant_id = ?",
+            )
+            .bind(database_id.as_str())
+            .bind(tenant_id.as_str())
         };
         let (fields, data_rows, total, canonical) = if self
             .property_value_mode

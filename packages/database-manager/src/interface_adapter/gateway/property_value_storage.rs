@@ -1,7 +1,7 @@
 use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
-use sqlx::{MySql, MySqlConnection, QueryBuilder};
+use sqlx::{Executor as _, MySql, MySqlConnection, QueryBuilder};
 use std::collections::HashMap;
 
 const CANONICAL_VALUE_DATA_ID_BATCH_SIZE: usize = 1_000;
@@ -109,18 +109,24 @@ async fn load_canonical_columns(
     Ok(values)
 }
 
-enum RecordConnection {
-    Legacy(sqlx::pool::PoolConnection<MySql>),
-    Snapshot(sqlx::Transaction<'static, MySql>),
-}
-
 /// Keep definitions, headers, counts and canonical cells on the same
 /// snapshot. A dedicated lease also works with a single-connection host pool.
 pub(super) struct RecordRead<'a> {
     tenant: &'a TenantId,
     database: &'a DatabaseId,
     mode: PropertyValueStorageMode,
-    connection: RecordConnection,
+    connection: sqlx::pool::PoolConnection<MySql>,
+    snapshot_open: bool,
+}
+
+impl Drop for RecordRead<'_> {
+    fn drop(&mut self) {
+        // A cancelled SET or BEGIN must not leave the next pool user
+        // with pending isolation settings or an open transaction.
+        if self.snapshot_open {
+            self.connection.close_on_drop();
+        }
+    }
 }
 
 impl<'a> RecordRead<'a> {
@@ -130,29 +136,25 @@ impl<'a> RecordRead<'a> {
         database: &'a DatabaseId,
         mode: PropertyValueStorageMode,
     ) -> errors::Result<Self> {
-        let pool = db.pool();
-        let connection = if mode.reads_canonical_first() {
-            // SET TRANSACTION applies only to the following transaction.
-            // Do not change the embedding application's session default.
-            RecordConnection::Snapshot(pool.begin_with(
-                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; START TRANSACTION"
-            ).await?)
-        } else {
-            RecordConnection::Legacy(pool.acquire().await?)
-        };
-        Ok(Self {
+        let mut read = Self {
             tenant,
             database,
             mode,
-            connection,
-        })
+            connection: db.pool().acquire().await?,
+            snapshot_open: mode.reads_canonical_first(),
+        };
+        if read.snapshot_open {
+            // MySQL transaction commands use the text protocol.
+            read.conn()
+                .execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
+            read.conn().execute("START TRANSACTION").await?;
+        }
+        Ok(read)
     }
 
     pub(super) fn conn(&mut self) -> &mut MySqlConnection {
-        match &mut self.connection {
-            RecordConnection::Legacy(c) => c,
-            RecordConnection::Snapshot(tx) => tx,
-        }
+        &mut self.connection
     }
 
     pub(super) async fn fields(&mut self) -> errors::Result<Vec<FieldRow>> {
@@ -183,8 +185,9 @@ impl<'a> RecordRead<'a> {
             columns,
         )
         .await?;
-        if let RecordConnection::Snapshot(tx) = self.connection {
-            tx.commit().await?;
+        if self.snapshot_open {
+            self.conn().execute("COMMIT").await?;
+            self.snapshot_open = false;
         }
         Ok(values)
     }
