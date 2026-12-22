@@ -87,21 +87,10 @@ const RecordsContext = createContext<RecordsContextValue | null>(null)
 // Helpers
 // ---------------------------------------------------------------------------
 
+// `recordsArray.get(i)` walks the array from a marker, so looking records up one
+// at a time costs the square of their number. Read it once with `toArray()`.
 function findYMap(id: string): Y.Map<string> | null {
-  for (let i = 0; i < recordsArray.length; i++) {
-    const ymap = recordsArray.get(i)
-    if (ymap.get('id') === id) return ymap
-  }
-  return null
-}
-
-function removeDuplicateYRecords(id: string, keep: Y.Map<string>) {
-  for (let i = recordsArray.length - 1; i >= 0; i--) {
-    const ymap = recordsArray.get(i)
-    if (ymap !== keep && ymap.get('id') === id) {
-      recordsArray.delete(i, 1)
-    }
-  }
+  return recordsArray.toArray().find((ymap) => ymap.get('id') === id) ?? null
 }
 
 function writeRecordToYMap(ymap: Y.Map<string>, record: DatabaseRecord) {
@@ -121,38 +110,64 @@ function writeRecordToYMap(ymap: Y.Map<string>, record: DatabaseRecord) {
   if (record.operatorId) setIfChanged(ymap, 'operatorId', record.operatorId)
 }
 
-function upsertYDatabaseRecord(record: DatabaseRecord) {
-  const existing = findYMap(record.id)
-  if (existing) {
-    writeRecordToYMap(existing, record)
-    removeDuplicateYRecords(record.id, existing)
-    return
+/**
+ * Write many records with one pass over the array. `onlyMissing` leaves the
+ * records already there untouched, for a partial or stale snapshot.
+ */
+function upsertYDatabaseRecords(
+  records: readonly DatabaseRecord[],
+  { onlyMissing = false }: { onlyMissing?: boolean } = {}
+) {
+  const held = new Map<string, { ymap: Y.Map<string>; duplicates: number[] }>()
+  recordsArray.toArray().forEach((ymap, index) => {
+    const id = ymap.get('id')
+    if (id === undefined) return
+    const entry = held.get(id)
+    if (entry) entry.duplicates.push(index)
+    else held.set(id, { ymap, duplicates: [] })
+  })
+
+  const added: Y.Map<string>[] = []
+  const duplicates: number[] = []
+  for (const record of new Map(records.map((record) => [record.id, record])).values()) {
+    const entry = held.get(record.id)
+    if (entry) {
+      if (onlyMissing) continue
+      writeRecordToYMap(entry.ymap, record)
+      duplicates.push(...entry.duplicates)
+    } else {
+      const ymap = new Y.Map<string>()
+      writeRecordToYMap(ymap, record)
+      added.push(ymap)
+    }
   }
 
-  const ymap = new Y.Map<string>()
-  writeRecordToYMap(ymap, record)
-  recordsArray.push([ymap])
+  // Last first, so that the indexes still to be deleted do not move.
+  for (const index of duplicates.sort((a, b) => b - a)) recordsArray.delete(index, 1)
+  if (added.length > 0) recordsArray.push(added)
+}
+
+function upsertYDatabaseRecord(record: DatabaseRecord) {
+  upsertYDatabaseRecords([record])
 }
 
 function removeYDatabaseRecord(recordId: string) {
-  for (let i = 0; i < recordsArray.length; i++) {
-    if (recordsArray.get(i).get('id') === recordId) {
-      recordsArray.delete(i, 1)
-      return
-    }
+  const index = recordsArray.toArray().findIndex((ymap) => ymap.get('id') === recordId)
+  if (index >= 0) recordsArray.delete(index, 1)
+}
+
+function removeYRecordsWhere(matches: (ymap: Y.Map<string>) => boolean) {
+  const records = recordsArray.toArray()
+  for (let index = records.length - 1; index >= 0; index--) {
+    if (matches(records[index])) recordsArray.delete(index, 1)
   }
 }
 
 function removeYRepositoryRecords(orgUsername: string, repoUsername: string) {
-  for (let index = recordsArray.length - 1; index >= 0; index--) {
-    const record = recordsArray.get(index)
-    if (
-      record.get('orgUsername') === orgUsername &&
-      record.get('repoUsername') === repoUsername
-    ) {
-      recordsArray.delete(index, 1)
-    }
-  }
+  removeYRecordsWhere((record) =>
+    record.get('orgUsername') === orgUsername &&
+    record.get('repoUsername') === repoUsername
+  )
 }
 
 function reconcileYRecords(
@@ -160,20 +175,15 @@ function reconcileYRecords(
   protectedRecordIds: ReadonlySet<string> = new Set()
 ) {
   const serverRecordIds = new Set(serverRecords.map((record) => record.id))
-  for (let index = recordsArray.length - 1; index >= 0; index--) {
-    const recordId = recordsArray.get(index).get('id')
-    if (
+  removeYRecordsWhere((record) => {
+    const recordId = record.get('id')
+    return (
       typeof recordId === 'string' &&
       !serverRecordIds.has(recordId) &&
       !protectedRecordIds.has(recordId)
-    ) {
-      recordsArray.delete(index, 1)
-    }
-  }
-
-  for (const record of serverRecords) {
-    upsertYDatabaseRecord(record)
-  }
+    )
+  })
+  upsertYDatabaseRecords(serverRecords)
 }
 
 function parseLabels(value: string): string[] {
@@ -404,9 +414,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
             cachedRecords.length === 0
           ) return
           ydoc.transact(() => {
-            for (const record of cachedRecords) {
-              if (!findYMap(record.id)) upsertYDatabaseRecord(record)
-            }
+            upsertYDatabaseRecords(cachedRecords, { onlyMissing: true })
           })
         }).catch(() => undefined)
       }
@@ -419,9 +427,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
             // not already present, and leave removals and edits to the full
             // response below. This also preserves any local optimistic write.
             ydoc.transact(() => {
-              for (const record of firstPageRecords) {
-                if (!findYMap(record.id)) upsertYDatabaseRecord(record)
-              }
+              upsertYDatabaseRecords(firstPageRecords, { onlyMissing: true })
             })
           },
         }).then((serverRecords) => {
