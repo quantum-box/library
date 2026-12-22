@@ -54,7 +54,10 @@ jobs:
   upload:
     needs: credentials
     if: needs.credentials.outputs.ready == 'true'
-    runs-on: macos-latest
+    # App Store Connect requires the iOS 27 SDK from April 2027, and
+    # `macos-latest` still defaults to Xcode 26. A standard runner, so it is
+    # free for this public repository.
+    runs-on: xcode-27
     timeout-minutes: 90
     defaults:
       run:
@@ -74,6 +77,18 @@ jobs:
       # manual signing is ever needed, add them to the build step then.
     steps:
       - uses: actions/checkout@v4
+
+      # Fail here rather than upload a build made with an older SDK.
+      - name: Check the iOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: ${sdk}"
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "TestFlight builds need the iOS 27 SDK or later, got ${sdk}." >&2
+            exit 1
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -170,6 +185,9 @@ jobs:
             exit 1
           fi
           echo "path=${path}" >> "$GITHUB_OUTPUT"
+          unzip -p "$path" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/Info.plist"
+          sdk_name="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$RUNNER_TEMP/Info.plist")"
+          echo "DTSDKName: ${sdk_name}"
 
       - name: Upload to TestFlight
         env:

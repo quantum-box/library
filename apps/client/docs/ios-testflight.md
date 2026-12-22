@@ -36,6 +36,29 @@ manual run if a specific commit has to reach TestFlight.
 The IPA is also attached to the run as an artifact for 14 days, so a build that
 uploaded but failed processing can still be inspected.
 
+## Xcode and the iOS SDK
+
+The upload job runs on the `xcode-27` runner label (Apple Silicon, macOS 27,
+Xcode 27). App Store Connect stops accepting builds made with an SDK older than
+iOS 27 in April 2027, and `macos-latest` still defaults to Xcode 26. It is a
+standard GitHub-hosted runner, so it costs nothing for this public repository.
+The job fails before building if the SDK is older than 27, and the *Locate IPA*
+step logs the `DTSDKName` of the IPA it is about to upload.
+
+Building with the iOS 27 SDK changes two things for this app:
+
+- **Scene life cycle.** An app without it does not launch
+  ([TN3187](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle)).
+  `src-tauri/Info.ios.plist` declares `UIApplicationSceneManifest`, and tao
+  0.37 or later supplies the scene delegate. Tauri 2.11 ships tao 0.35, so do
+  not go back below Tauri 2.12. iOS may disconnect a backgrounded scene, which
+  destroys the window, so `src-tauri/src/lib.rs` keeps the process alive and
+  recreates the window when the next scene is requested.
+- **`UIDesignRequiresCompatibility` is ignored.** The app never set it, so it
+  already uses the current system design.
+
+The minimum iOS version is unchanged (`bundle.iOS.minimumSystemVersion`).
+
 ## App icon
 
 `tauri ios init` renders the asset catalog from the CLI's own template, which
@@ -169,8 +192,7 @@ sends it down the manual-signing path and it dies in `security import`.
   than a credentials problem.
 - **`MinimumOSVersion too low`** (warning, code 90068) — from Spring 2027 Apple
   refuses uploads below iOS 15.0. `bundle.iOS.minimumSystemVersion` in
-  `tauri.conf.json` is 14.0; raising it drops iOS 14 devices, so it is a product
-  call rather than a build fix.
+  `tauri.conf.json` is 16.4, so this should not appear.
 - **Signing asks for a device-provisioning profile** — the export method
   defaulted away from `app-store-connect`; check the build step's flags.
 - **`Undefined symbols ... __swift_FORCE_LOAD_$_swiftCompatibility56`** — the
