@@ -45,7 +45,7 @@ standard GitHub-hosted runner, so it costs nothing for this public repository.
 The job fails before building if the SDK is older than 27, and the *Locate IPA*
 step logs the `DTSDKName` of the IPA it is about to upload.
 
-Building with the iOS 27 SDK changes two things for this app:
+Building with the iOS 27 SDK changes these things for this app:
 
 - **Scene life cycle.** An app without it does not launch
   ([TN3187](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle)).
@@ -54,6 +54,9 @@ Building with the iOS 27 SDK changes two things for this app:
   not go back below Tauri 2.12. iOS may disconnect a backgrounded scene, which
   destroys the window, so `src-tauri/src/lib.rs` keeps the process alive and
   recreates the window when the next scene is requested.
+- **Swift plugins need `llvm-tools`.** Xcode 27 builds their exports as local
+  symbols, and `swift-rs` fixes that with the toolchain's `llvm-objcopy`. The
+  workflow and `rust-toolchain.toml` install the component.
 - **`UIDesignRequiresCompatibility` is ignored.** The app never set it, so it
   already uses the current system design.
 
