@@ -671,6 +671,57 @@ describe('recordsApi', () => {
     }
   })
 
+  it('fetches only the records a later start is behind on', async () => {
+    vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
+    vi.stubEnv('VITE_LIBRARY_REPO', 'delta')
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    const item = (id: string, name: string, updatedAt: string) =>
+      ({ id, name, createdAt: updatedAt, updatedAt, propertyData: [] })
+    const local = [
+      { id: 'kept', title: 'Kept', updatedAt: '2026-05-01T00:00:00+00:00' },
+      { id: 'edited', title: 'Before', updatedAt: '2026-05-01T00:00:00+00:00' },
+      { id: 'deleted', title: 'Deleted', updatedAt: '2026-05-01T00:00:00+00:00' },
+    ]
+    const repo = { id: 'repo-delta', name: 'Docs', properties: [] }
+    const request = vi.fn(async (_url: string, init?: RequestInit) => {
+      const query = String(init?.body ?? '')
+      const data = query.includes('LibraryClientRecordStamps')
+        ? { r0: { ...repo, recordStamps: [
+            { id: 'kept', updatedAt: '2026-05-01T00:00:00+00:00' },
+            { id: 'edited', updatedAt: '2026-05-02T00:00:00+00:00' },
+          ] } }
+        : query.includes('LibraryClientChangedData')
+          ? { d0: item('edited', 'After', '2026-05-02T00:00:00+00:00') }
+          : query.includes('LibraryClientRepoData')
+            ? { repo: { ...repo, dataList: {
+                items: local.map((record) => item(record.id, record.title, record.updatedAt)),
+              } } }
+            : { organization: { id: 'operator-1', repos: [{ id: 'repo-delta', username: 'delta', name: 'delta' }] } }
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', request)
+    await fetchServerRecords()
+    vi.mocked(photonEngine.listClientEngineRecords).mockResolvedValue(
+      local.map((value) => ({ recordId: value.id, value })) as never
+    )
+    request.mockClear()
+
+    try {
+      await expect(fetchServerRecords()).resolves.toMatchObject([
+        { id: 'kept', title: 'Kept' },
+        { id: 'edited', title: 'After' },
+      ])
+      expect(request.mock.calls.some(([, init]) =>
+        String(init?.body).includes('LibraryClientRepoData'))).toBe(false)
+    } finally {
+      vi.mocked(photonEngine.listClientEngineRecords).mockReset().mockResolvedValue([])
+      localStorage.clear()
+    }
+  })
+
   it('fetches a pinned build\'s repo data through the GraphQL API contract', async () => {
     vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
     vi.stubEnv('VITE_LIBRARY_REPO', 'docs')
