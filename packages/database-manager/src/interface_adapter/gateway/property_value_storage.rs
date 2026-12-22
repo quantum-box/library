@@ -161,6 +161,7 @@ pub async fn load_canonical_values_for_page(
         return Ok(CanonicalPage::default());
     }
     let order_by = data_page_order_by(order);
+    let index_hint = data_page_index_hint(order);
     let rows = sqlx::query_as::<_, CanonicalPageRow>(&format!(
         r#"
         SELECT
@@ -171,7 +172,7 @@ pub async fn load_canonical_values_for_page(
             pv.type_key, pv.type_version, pv.value_encoding_version, pv.value
         FROM (
             SELECT id, record_version, updated_at
-            FROM data
+            FROM data {index_hint}
             WHERE object_id = ? and tenant_id = ?
             ORDER BY {order_by}
             LIMIT ? OFFSET ?
