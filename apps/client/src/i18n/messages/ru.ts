@@ -1122,6 +1122,8 @@ export const ru: LocaleMessages = {
   'auth.usernameLabel': 'Эл. почта или имя пользователя',
   'auth.mfaCodeLabel': 'Код подтверждения',
   'auth.mfaBack': 'Вернуться ко входу',
+  'auth.continueWithGoogle': 'Продолжить с Google',
+  'auth.continueWithPasskey': 'Продолжить с ключом доступа',
   'auth.passwordLabel': 'Пароль',
   'auth.developmentOnly': 'Только для разработки',
   'auth.accessToken': 'Токен доступа',

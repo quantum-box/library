@@ -1110,6 +1110,8 @@ export const ja: LocaleMessages = {
   'auth.usernameLabel': 'メールアドレスまたはユーザー名',
   'auth.mfaCodeLabel': '認証アプリの6桁コード',
   'auth.mfaBack': 'サインインに戻る',
+  'auth.continueWithGoogle': 'Google で続行',
+  'auth.continueWithPasskey': 'パスキーで続行',
   'auth.passwordLabel': 'パスワード',
   'auth.developmentOnly': '開発用',
   'auth.accessToken': 'アクセストークン',

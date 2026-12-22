@@ -1103,6 +1103,8 @@ export const ko: LocaleMessages = {
   'auth.usernameLabel': '이메일 또는 사용자 이름',
   'auth.mfaCodeLabel': '인증 코드',
   'auth.mfaBack': '로그인으로 돌아가기',
+  'auth.continueWithGoogle': 'Google로 계속하기',
+  'auth.continueWithPasskey': '패스키로 계속하기',
   'auth.passwordLabel': '비밀번호',
   'auth.developmentOnly': '개발 전용',
   'auth.accessToken': '액세스 토큰',

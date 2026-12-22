@@ -9,6 +9,7 @@ import {
   type MfaChallenge,
 } from '../lib/auth'
 import { useI18n } from '../i18n'
+import { HostedSignInButtons } from './HostedSignInButtons'
 
 interface SignInFormProps {
   /**
@@ -21,7 +22,7 @@ interface SignInFormProps {
   autoFocus?: boolean
 }
 
-/** Email-or-username and password sign-in, with the MFA code step, shared by AuthGate and "Add account". */
+/** Password (with the MFA code step), Google, and passkey sign-in, shared by AuthGate and "Add account". */
 export function SignInForm({ onSignedIn, idPrefix = 'library', autoFocus = false }: SignInFormProps) {
   const { t } = useI18n()
   const [username, setUsername] = useState('')
@@ -149,6 +150,8 @@ export function SignInForm({ onSignedIn, idPrefix = 'library', autoFocus = false
           {t('auth.mfaBack')}
         </Button>
       )}
+
+      {!challenge && <HostedSignInButtons disabled={busy} />}
     </form>
   )
 }
