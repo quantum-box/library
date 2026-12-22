@@ -670,15 +670,39 @@ export function reloadWhenActiveAccountChanges(
   return () => window.removeEventListener('storage', handleStorage)
 }
 
+/**
+ * The password was accepted and Cognito now asks for the authenticator app's
+ * code. Pass `challenge` to {@link completeMfaSignIn} with that code.
+ */
+export class MfaRequiredError extends Error {
+  readonly challenge: MfaChallenge
+
+  constructor(challenge: MfaChallenge) {
+    super('Cognito sign-in requires a verification code')
+    this.name = 'MfaRequiredError'
+    this.challenge = challenge
+  }
+}
+
+export interface MfaChallenge {
+  session: string
+  /** The name Cognito expects the answer under; an email alias is not always it. */
+  username: string
+}
+
+interface CognitoAuthResponse {
+  AuthenticationResult?: CognitoAuthenticationResult
+  ChallengeName?: string
+  ChallengeParameters?: { USER_ID_FOR_SRP?: string }
+  Session?: string
+}
+
 export async function signInWithCredentials(
   username: string,
   password: string,
 ): Promise<AuthTokens> {
   const clientId = configuredCognitoClientId()
-  const auth = await requestCognito<{
-    AuthenticationResult?: CognitoAuthenticationResult
-    ChallengeName?: string
-  }>('InitiateAuth', {
+  const auth = await requestCognito<CognitoAuthResponse>('InitiateAuth', {
     AuthFlow: 'USER_PASSWORD_AUTH',
     ClientId: clientId,
     AuthParameters: {
@@ -687,6 +711,37 @@ export async function signInWithCredentials(
     },
   })
 
+  if (auth.ChallengeName === 'SOFTWARE_TOKEN_MFA' && auth.Session) {
+    throw new MfaRequiredError({
+      session: auth.Session,
+      username: auth.ChallengeParameters?.USER_ID_FOR_SRP ?? username,
+    })
+  }
+
+  return finishSignIn(auth, username)
+}
+
+export async function completeMfaSignIn(
+  challenge: MfaChallenge,
+  code: string,
+): Promise<AuthTokens> {
+  const auth = await requestCognito<CognitoAuthResponse>('RespondToAuthChallenge', {
+    ChallengeName: 'SOFTWARE_TOKEN_MFA',
+    ClientId: configuredCognitoClientId(),
+    Session: challenge.session,
+    ChallengeResponses: {
+      USERNAME: challenge.username,
+      SOFTWARE_TOKEN_MFA_CODE: code,
+    },
+  })
+
+  return finishSignIn(auth, challenge.username)
+}
+
+async function finishSignIn(
+  auth: CognitoAuthResponse,
+  username: string,
+): Promise<AuthTokens> {
   const accessToken = auth.AuthenticationResult?.AccessToken
   if (!accessToken) {
     if (auth.ChallengeName) {

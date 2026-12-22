@@ -22,6 +22,14 @@ export const authTranslations = {
 					'Google and Passkey sign-in are not configured in this environment.',
 				error: 'Could not start Google or Passkey sign-in. Please try again.',
 			},
+			mfa: {
+				title: 'Two-step verification',
+				description: 'Enter the 6-digit code from your authenticator app',
+				codeLabel: 'Authentication code',
+				submit: 'Verify',
+				submitting: 'Verifying...',
+				back: 'Back to sign in',
+			},
 			errors: {
 				invalidCredentials: 'Invalid username or password',
 				failed: 'Sign in failed. Please try again.',
@@ -163,6 +171,14 @@ export const authTranslations = {
 					'この環境では Google / Passkey サインインが設定されていません。',
 				error:
 					'Google / Passkey サインインを開始できませんでした。もう一度お試しください。',
+			},
+			mfa: {
+				title: '2段階認証',
+				description: '認証アプリに表示されている6桁のコードを入力してください',
+				codeLabel: '認証コード',
+				submit: '確認',
+				submitting: '確認中...',
+				back: 'サインインに戻る',
 			},
 			errors: {
 				invalidCredentials: 'ユーザー名またはパスワードが正しくありません',

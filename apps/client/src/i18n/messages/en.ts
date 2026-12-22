@@ -1179,6 +1179,8 @@ export const en = {
   'auth.otherAccounts': 'Other signed-in accounts',
   'auth.checkingSession': 'Checking session',
   'auth.usernameLabel': 'Email or username',
+  'auth.mfaCodeLabel': 'Authentication code',
+  'auth.mfaBack': 'Back to sign in',
   'auth.passwordLabel': 'Password',
   'auth.developmentOnly': 'Development only',
   'auth.accessToken': 'Access token',

@@ -405,8 +405,18 @@ pub struct McpOAuthAuthorizeForm {
     scope: Option<String>,
     #[serde(default)]
     resource: Option<String>,
+    #[serde(default)]
     username: String,
+    #[serde(default)]
     password: String,
+    /// Set by the authenticator app step, which carries these three instead
+    /// of the username and password.
+    #[serde(default)]
+    mfa_session: Option<String>,
+    #[serde(default)]
+    mfa_username: Option<String>,
+    #[serde(default)]
+    mfa_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -449,9 +459,43 @@ struct McpOAuthCode {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct CognitoInitiateAuthResponse {
+struct CognitoAuthResponse {
     authentication_result: Option<CognitoAuthenticationResult>,
     challenge_name: Option<String>,
+    challenge_parameters: Option<HashMap<String, String>>,
+    session: Option<String>,
+}
+
+/// Where a Cognito sign-in step ended up.
+#[derive(Debug)]
+enum CognitoSignIn {
+    Tokens(CognitoAuthenticationResult),
+    /// The password was accepted; the authenticator app's code is next.
+    MfaRequired(CognitoMfaChallenge),
+}
+
+#[derive(Debug)]
+struct CognitoMfaChallenge {
+    session: String,
+    /// The name Cognito expects the answer under; an email alias is not
+    /// always it.
+    username: String,
+}
+
+#[derive(Debug)]
+struct CognitoFailure {
+    message: String,
+    /// The code was wrong but the challenge session can still be answered.
+    code_mismatch: bool,
+}
+
+impl From<String> for CognitoFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            code_mismatch: false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -4453,16 +4497,40 @@ pub async fn mcp_oauth_authorize_submit(
             .into_response();
     }
 
-    let auth =
-        match cognito_user_password_auth(&form.username, &form.password)
-            .await
-        {
-            Ok(auth) => auth,
-            Err(message) => {
-                return Html(render_login_page(&query, Some(&message)))
+    let step = match (&form.mfa_session, &form.mfa_username) {
+        (Some(session), Some(username)) => {
+            let challenge = CognitoMfaChallenge {
+                session: session.clone(),
+                username: username.clone(),
+            };
+            let code = form.mfa_code.as_deref().unwrap_or_default().trim();
+            match cognito_software_token_mfa(&challenge, code).await {
+                Err(failure) if failure.code_mismatch => {
+                    return Html(render_mfa_page(
+                        &query,
+                        &challenge,
+                        Some(&failure.message),
+                    ))
                     .into_response()
+                }
+                result => result,
             }
-        };
+        }
+        _ => {
+            cognito_user_password_auth(&form.username, &form.password).await
+        }
+    };
+    let auth = match step {
+        Ok(CognitoSignIn::Tokens(auth)) => auth,
+        Ok(CognitoSignIn::MfaRequired(challenge)) => {
+            return Html(render_mfa_page(&query, &challenge, None))
+                .into_response()
+        }
+        Err(failure) => {
+            return Html(render_login_page(&query, Some(&failure.message)))
+                .into_response()
+        }
+    };
 
     let code = format!("mcp_code_{}", Uuid::new_v4().simple());
     MCP_OAUTH_STORE.lock().await.codes.insert(
@@ -4665,10 +4733,13 @@ async fn validate_authorize_request(
     Ok(())
 }
 
-async fn cognito_user_password_auth(
-    username: &str,
-    password: &str,
-) -> Result<CognitoAuthenticationResult, String> {
+struct CognitoConfig {
+    client_id: String,
+    client_secret: Option<String>,
+    region: String,
+}
+
+fn cognito_config() -> Result<CognitoConfig, String> {
     let client_id = env_first(&[
         "MCP_COGNITO_CLIENT_ID",
         "COGNITO_CLIENT_ID",
@@ -4686,30 +4757,100 @@ async fn cognito_user_password_auth(
     ])
     .unwrap_or_else(|| "ap-northeast-1".to_string());
 
+    Ok(CognitoConfig {
+        client_id,
+        client_secret,
+        region,
+    })
+}
+
+/// Adds `SECRET_HASH` for app clients that have a secret.
+fn add_secret_hash(
+    parameters: &mut Value,
+    username: &str,
+    config: &CognitoConfig,
+) -> Result<(), String> {
+    if let Some(secret) = config
+        .client_secret
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        parameters["SECRET_HASH"] = json!(cognito_secret_hash(
+            username,
+            &config.client_id,
+            secret
+        )?);
+    }
+    Ok(())
+}
+
+async fn cognito_user_password_auth(
+    username: &str,
+    password: &str,
+) -> Result<CognitoSignIn, CognitoFailure> {
+    let config = cognito_config()?;
     let mut auth_parameters = json!({
         "USERNAME": username,
         "PASSWORD": password
     });
-    if let Some(secret) =
-        client_secret.as_deref().filter(|value| !value.is_empty())
-    {
-        auth_parameters["SECRET_HASH"] =
-            json!(cognito_secret_hash(username, &client_id, secret)?);
-    }
+    add_secret_hash(&mut auth_parameters, username, &config)?;
 
+    let response = cognito_request(
+        &config.region,
+        "InitiateAuth",
+        json!({
+            "AuthFlow": "USER_PASSWORD_AUTH",
+            "ClientId": config.client_id,
+            "AuthParameters": auth_parameters
+        }),
+    )
+    .await?;
+    Ok(cognito_sign_in_step(response, username)?)
+}
+
+async fn cognito_software_token_mfa(
+    challenge: &CognitoMfaChallenge,
+    code: &str,
+) -> Result<CognitoSignIn, CognitoFailure> {
+    let config = cognito_config()?;
+    let mut challenge_responses = json!({
+        "USERNAME": challenge.username,
+        "SOFTWARE_TOKEN_MFA_CODE": code
+    });
+    add_secret_hash(
+        &mut challenge_responses,
+        &challenge.username,
+        &config,
+    )?;
+
+    let response = cognito_request(
+        &config.region,
+        "RespondToAuthChallenge",
+        json!({
+            "ChallengeName": "SOFTWARE_TOKEN_MFA",
+            "ClientId": config.client_id,
+            "Session": challenge.session,
+            "ChallengeResponses": challenge_responses
+        }),
+    )
+    .await?;
+    Ok(cognito_sign_in_step(response, &challenge.username)?)
+}
+
+async fn cognito_request(
+    region: &str,
+    target: &str,
+    request: Value,
+) -> Result<CognitoAuthResponse, CognitoFailure> {
     let endpoint = format!("https://cognito-idp.{region}.amazonaws.com/");
     let response = reqwest::Client::new()
         .post(endpoint)
         .header(
             "X-Amz-Target",
-            "AWSCognitoIdentityProviderService.InitiateAuth",
+            format!("AWSCognitoIdentityProviderService.{target}"),
         )
         .header("Content-Type", "application/x-amz-json-1.1")
-        .json(&json!({
-            "AuthFlow": "USER_PASSWORD_AUTH",
-            "ClientId": client_id,
-            "AuthParameters": auth_parameters
-        }))
+        .json(&request)
         .send()
         .await
         .map_err(|error| format!("Cognito request failed: {error}"))?;
@@ -4719,38 +4860,64 @@ async fn cognito_user_password_auth(
         format!("Cognito response read failed: {error}")
     })?;
     if !status.is_success() {
-        let detail = serde_json::from_str::<CognitoErrorResponse>(&body)
-            .ok()
-            .and_then(|error| {
-                error
-                    .message
-                    .or(error.error_type)
-                    .filter(|value| !value.is_empty())
-            })
-            .unwrap_or_else(|| {
-                "Cognito authentication failed.".to_string()
-            });
-        return Err(detail);
+        return Err(cognito_failure(&body));
     }
 
-    let response: CognitoInitiateAuthResponse = serde_json::from_str(&body)
-        .map_err(|error| {
-            format!("Cognito response parse failed: {error}")
-        })?;
-    let auth = response.authentication_result.ok_or_else(|| {
-        response
-            .challenge_name
-            .map(|challenge| {
-                format!(
-                    "Cognito returned unsupported challenge: {challenge}"
-                )
-            })
-            .unwrap_or_else(|| "Cognito did not return tokens.".to_string())
-    })?;
-    if auth.access_token.is_none() {
-        return Err("Cognito did not return an access token.".to_string());
+    serde_json::from_str(&body).map_err(|error| {
+        format!("Cognito response parse failed: {error}").into()
+    })
+}
+
+fn cognito_failure(body: &str) -> CognitoFailure {
+    let error = serde_json::from_str::<CognitoErrorResponse>(body).ok();
+    let code_mismatch = error
+        .as_ref()
+        .and_then(|error| error.error_type.as_deref())
+        .is_some_and(|kind| kind.ends_with("CodeMismatchException"));
+    let message = error
+        .and_then(|error| {
+            error
+                .message
+                .or(error.error_type)
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "Cognito authentication failed.".to_string());
+    CognitoFailure {
+        message,
+        code_mismatch,
     }
-    Ok(auth)
+}
+
+fn cognito_sign_in_step(
+    response: CognitoAuthResponse,
+    username: &str,
+) -> Result<CognitoSignIn, String> {
+    if let Some(auth) = response.authentication_result {
+        if auth.access_token.is_none() {
+            return Err(
+                "Cognito did not return an access token.".to_string()
+            );
+        }
+        return Ok(CognitoSignIn::Tokens(auth));
+    }
+    match (response.challenge_name.as_deref(), response.session) {
+        (Some("SOFTWARE_TOKEN_MFA"), Some(session)) => {
+            let username = response
+                .challenge_parameters
+                .and_then(|mut parameters| {
+                    parameters.remove("USER_ID_FOR_SRP")
+                })
+                .unwrap_or_else(|| username.to_string());
+            Ok(CognitoSignIn::MfaRequired(CognitoMfaChallenge {
+                session,
+                username,
+            }))
+        }
+        (Some(challenge), _) => Err(format!(
+            "Cognito returned unsupported challenge: {challenge}"
+        )),
+        (None, _) => Err("Cognito did not return tokens.".to_string()),
+    }
 }
 
 fn env_first(names: &[&str]) -> Option<String> {
@@ -4811,6 +4978,46 @@ fn render_login_page(
     query: &McpOAuthAuthorizeQuery,
     error: Option<&str>,
 ) -> String {
+    render_authorize_page(
+        query,
+        error,
+        "Sign in with your Library account to authorize this MCP client.",
+        r#"<label for="username">Username or email</label>
+      <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>"#,
+    )
+}
+
+fn render_mfa_page(
+    query: &McpOAuthAuthorizeQuery,
+    challenge: &CognitoMfaChallenge,
+    error: Option<&str>,
+) -> String {
+    let fields = format!(
+        r#"<input type="hidden" name="mfa_session" value="{}">
+      <input type="hidden" name="mfa_username" value="{}">
+      <label for="mfa_code">Authentication code</label>
+      <input id="mfa_code" name="mfa_code" type="text" inputmode="numeric" pattern="[0-9]{{6}}" maxlength="6" autocomplete="one-time-code" required autofocus>
+      <button type="submit">Verify</button>"#,
+        html_escape(&challenge.session),
+        html_escape(&challenge.username),
+    );
+    render_authorize_page(
+        query,
+        error,
+        "Enter the 6-digit code from your authenticator app.",
+        &fields,
+    )
+}
+
+fn render_authorize_page(
+    query: &McpOAuthAuthorizeQuery,
+    error: Option<&str>,
+    lead: &str,
+    fields: &str,
+) -> String {
     let error_html = error
         .map(|message| {
             format!("<p class=\"error\">{}</p>", html_escape(message))
@@ -4852,7 +5059,7 @@ fn render_login_page(
 <body>
   <main>
     <h1>Library MCP</h1>
-    <p>Sign in with your Library account to authorize this MCP client.</p>
+    <p>{lead}</p>
     {error_html}
     <form method="post" action="/mcp/oauth/authorize">
       {}
@@ -4863,11 +5070,7 @@ fn render_login_page(
       {}
       {}
       {}
-      <label for="username">Username or email</label>
-      <input id="username" name="username" type="text" autocomplete="username" required autofocus>
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required>
-      <button type="submit">Sign in</button>
+      {fields}
     </form>
   </main>
 </body>
@@ -4895,6 +5098,68 @@ fn html_escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cognito_response(body: Value) -> CognitoAuthResponse {
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn a_software_token_challenge_asks_for_the_authenticator_code() {
+        let step = cognito_sign_in_step(
+            cognito_response(json!({
+                "ChallengeName": "SOFTWARE_TOKEN_MFA",
+                "Session": "cognito\"session",
+                "ChallengeParameters": { "USER_ID_FOR_SRP": "person" }
+            })),
+            "person@example.test",
+        )
+        .unwrap();
+        let CognitoSignIn::MfaRequired(challenge) = step else {
+            panic!("expected an MFA challenge, got {step:?}");
+        };
+        assert_eq!(challenge.username, "person");
+
+        let query: McpOAuthAuthorizeQuery = serde_json::from_value(json!({
+            "response_type": "code",
+            "client_id": "client",
+            "redirect_uri": "https://client.example.test/callback",
+            "code_challenge": "challenge",
+            "code_challenge_method": "S256"
+        }))
+        .unwrap();
+        let page = render_mfa_page(&query, &challenge, None);
+        assert!(page.contains(
+            "name=\"mfa_session\" value=\"cognito&quot;session\""
+        ));
+        assert!(page.contains("name=\"mfa_code\""));
+        assert!(page.contains("name=\"client_id\" value=\"client\""));
+        assert!(!page.contains("name=\"password\""));
+    }
+
+    #[test]
+    fn other_challenges_stay_unsupported() {
+        let error = cognito_sign_in_step(
+            cognito_response(json!({
+                "ChallengeName": "NEW_PASSWORD_REQUIRED",
+                "Session": "session"
+            })),
+            "person",
+        )
+        .unwrap_err();
+        assert!(error.contains("NEW_PASSWORD_REQUIRED"));
+    }
+
+    #[test]
+    fn only_a_wrong_code_keeps_the_challenge_open() {
+        assert!(
+            cognito_failure(r#"{"__type":"CodeMismatchException"}"#)
+                .code_mismatch
+        );
+        assert!(
+            !cognito_failure(r#"{"__type":"NotAuthorizedException"}"#)
+                .code_mismatch
+        );
+    }
 
     #[tokio::test]
     async fn notification_http_response_is_accepted_without_body() {

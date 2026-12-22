@@ -1101,6 +1101,8 @@ export const ko: LocaleMessages = {
   'auth.otherAccounts': '로그인된 다른 계정',
   'auth.checkingSession': '세션 확인 중',
   'auth.usernameLabel': '이메일 또는 사용자 이름',
+  'auth.mfaCodeLabel': '인증 코드',
+  'auth.mfaBack': '로그인으로 돌아가기',
   'auth.passwordLabel': '비밀번호',
   'auth.developmentOnly': '개발 전용',
   'auth.accessToken': '액세스 토큰',

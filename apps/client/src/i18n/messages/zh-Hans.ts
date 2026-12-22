@@ -1101,6 +1101,8 @@ export const zhHans: LocaleMessages = {
   'auth.otherAccounts': '其他已登录的账户',
   'auth.checkingSession': '正在检查会话',
   'auth.usernameLabel': '邮箱或用户名',
+  'auth.mfaCodeLabel': '验证码',
+  'auth.mfaBack': '返回登录',
   'auth.passwordLabel': '密码',
   'auth.developmentOnly': '仅限开发',
   'auth.accessToken': '访问令牌',

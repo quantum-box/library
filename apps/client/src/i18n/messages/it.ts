@@ -1101,6 +1101,8 @@ export const it: LocaleMessages = {
   'auth.otherAccounts': 'Altri account connessi',
   'auth.checkingSession': 'Verifica della sessione',
   'auth.usernameLabel': 'E-mail o nome utente',
+  'auth.mfaCodeLabel': 'Codice di autenticazione',
+  'auth.mfaBack': 'Torna all’accesso',
   'auth.passwordLabel': 'Password',
   'auth.developmentOnly': 'Solo per lo sviluppo',
   'auth.accessToken': 'Token di accesso',
