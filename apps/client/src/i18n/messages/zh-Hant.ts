@@ -1103,6 +1103,8 @@ export const zhHant: LocaleMessages = {
   'auth.usernameLabel': '電子郵件或使用者名稱',
   'auth.mfaCodeLabel': '驗證碼',
   'auth.mfaBack': '返回登入',
+  'auth.continueWithGoogle': '使用 Google 繼續',
+  'auth.continueWithPasskey': '使用密碼金鑰繼續',
   'auth.passwordLabel': '密碼',
   'auth.developmentOnly': '僅限開發',
   'auth.accessToken': '存取權杖',

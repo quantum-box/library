@@ -1181,6 +1181,8 @@ export const en = {
   'auth.usernameLabel': 'Email or username',
   'auth.mfaCodeLabel': 'Authentication code',
   'auth.mfaBack': 'Back to sign in',
+  'auth.continueWithGoogle': 'Continue with Google',
+  'auth.continueWithPasskey': 'Continue with passkey',
   'auth.passwordLabel': 'Password',
   'auth.developmentOnly': 'Development only',
   'auth.accessToken': 'Access token',

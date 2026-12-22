@@ -771,6 +771,38 @@ async function finishSignIn(
   }
 }
 
+/**
+ * The session for tokens the Cognito Hosted UI issued. Their scopes do not
+ * reach `GetUser`, so the profile comes from the Hosted UI's own endpoint.
+ */
+export async function signInWithHostedTokens(
+  domain: string,
+  tokens: { accessToken: string; refreshToken: string; expiresIn: number },
+): Promise<AuthTokens> {
+  const response = await fetch(`https://${domain}/oauth2/userInfo`, {
+    headers: { Authorization: `Bearer ${tokens.accessToken}` },
+  })
+  const profile = (await response.json().catch(() => null)) as {
+    sub?: string
+    username?: string
+    email?: string
+  } | null
+  if (!response.ok || !profile) {
+    throw new Error('Hosted UI user info request failed')
+  }
+
+  const libraryUser = await signInToLibrary(tokens.accessToken)
+  const email = profile.email || libraryUser.email || ''
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: Math.floor(Date.now() / 1000 + tokens.expiresIn),
+    userId: libraryUser.id,
+    email,
+    username: profile.username || email || profile.sub || '',
+  }
+}
+
 export async function refreshAccessToken(
   refreshToken: string,
   username: string,

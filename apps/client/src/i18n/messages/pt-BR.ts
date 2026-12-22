@@ -1103,6 +1103,8 @@ export const ptBR: LocaleMessages = {
   'auth.usernameLabel': 'E-mail ou nome de usuário',
   'auth.mfaCodeLabel': 'Código de autenticação',
   'auth.mfaBack': 'Voltar ao login',
+  'auth.continueWithGoogle': 'Continuar com o Google',
+  'auth.continueWithPasskey': 'Continuar com chave de acesso',
   'auth.passwordLabel': 'Senha',
   'auth.developmentOnly': 'Apenas desenvolvimento',
   'auth.accessToken': 'Token de acesso',

@@ -1103,6 +1103,8 @@ export const fr: LocaleMessages = {
   'auth.usernameLabel': 'E-mail ou nom d’utilisateur',
   'auth.mfaCodeLabel': 'Code d’authentification',
   'auth.mfaBack': 'Retour à la connexion',
+  'auth.continueWithGoogle': 'Continuer avec Google',
+  'auth.continueWithPasskey': 'Continuer avec une clé d’accès',
   'auth.passwordLabel': 'Mot de passe',
   'auth.developmentOnly': 'Développement uniquement',
   'auth.accessToken': 'Jeton d’accès',
