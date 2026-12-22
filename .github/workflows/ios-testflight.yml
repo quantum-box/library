@@ -101,6 +101,10 @@ jobs:
         with:
           toolchain: nightly-2026-06-04
           targets: aarch64-apple-ios
+          # Xcode 27 leaves the Swift plugins' exports local; swift-rs makes
+          # them linkable with llvm-objcopy from this component. Without it the
+          # link fails with `Undefined symbols: _init_plugin_opener`.
+          components: llvm-tools
 
       - uses: Swatinem/rust-cache@v2
         with:
