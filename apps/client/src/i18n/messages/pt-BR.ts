@@ -1101,6 +1101,8 @@ export const ptBR: LocaleMessages = {
   'auth.otherAccounts': 'Outras contas conectadas',
   'auth.checkingSession': 'Verificando a sessão',
   'auth.usernameLabel': 'E-mail ou nome de usuário',
+  'auth.mfaCodeLabel': 'Código de autenticação',
+  'auth.mfaBack': 'Voltar ao login',
   'auth.passwordLabel': 'Senha',
   'auth.developmentOnly': 'Apenas desenvolvimento',
   'auth.accessToken': 'Token de acesso',

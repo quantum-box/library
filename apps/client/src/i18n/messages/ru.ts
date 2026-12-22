@@ -1120,6 +1120,8 @@ export const ru: LocaleMessages = {
   'auth.otherAccounts': 'Другие аккаунты, в которые выполнен вход',
   'auth.checkingSession': 'Проверка сессии',
   'auth.usernameLabel': 'Эл. почта или имя пользователя',
+  'auth.mfaCodeLabel': 'Код подтверждения',
+  'auth.mfaBack': 'Вернуться ко входу',
   'auth.passwordLabel': 'Пароль',
   'auth.developmentOnly': 'Только для разработки',
   'auth.accessToken': 'Токен доступа',

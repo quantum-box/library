@@ -9,7 +9,7 @@ export const Route = createFileRoute('/_auth/sign_in')({
 })
 
 function SignInPage() {
-  const { session, signIn } = useAuth()
+  const { session, signIn, completeMfa } = useAuth()
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -22,5 +22,5 @@ function SignInPage() {
     await signIn(data.username, data.password)
   }
 
-  return <SignInForm signInAction={handleSignIn} />
+  return <SignInForm signInAction={handleSignIn} verifyMfaAction={completeMfa} />
 }
