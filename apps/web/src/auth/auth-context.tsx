@@ -7,7 +7,12 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { signInWithHostedUiCode, signInWithCredentials } from './cognito'
+import {
+  completeMfaSignIn,
+  signInWithHostedUiCode,
+  signInWithCredentials,
+  type MfaChallenge,
+} from './cognito'
 import {
   clearTokens,
   getValidAccessToken,
@@ -36,6 +41,7 @@ interface AuthContextValue {
   session: AuthSession | null
   isLoading: boolean
   signIn: (username: string, password: string) => Promise<void>
+  completeMfa: (challenge: MfaChallenge, code: string) => Promise<void>
   signInWithHostedUiCode: (
     code: string,
     codeVerifier: string,
@@ -88,6 +94,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     storeTokens(tokens, 'signed-in')
   }, [])
 
+  const completeMfa = useCallback(async (challenge: MfaChallenge, code: string) => {
+    const tokens = await completeMfaSignIn(challenge, code)
+    storeTokens(tokens, 'signed-in')
+  }, [])
+
   const signInHostedUiCode = useCallback(
     async (code: string, codeVerifier: string, redirectUri: string) => {
       const tokens = await signInWithHostedUiCode(code, codeVerifier, redirectUri)
@@ -105,10 +116,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       isLoading,
       signIn,
+      completeMfa,
       signInWithHostedUiCode: signInHostedUiCode,
       signOut,
     }),
-    [session, isLoading, signIn, signInHostedUiCode, signOut],
+    [session, isLoading, signIn, completeMfa, signInHostedUiCode, signOut],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

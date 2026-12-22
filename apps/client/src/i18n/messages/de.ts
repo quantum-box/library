@@ -1101,6 +1101,8 @@ export const de: LocaleMessages = {
   'auth.otherAccounts': 'Weitere angemeldete Konten',
   'auth.checkingSession': 'Sitzung wird geprüft',
   'auth.usernameLabel': 'E-Mail oder Benutzername',
+  'auth.mfaCodeLabel': 'Authentifizierungscode',
+  'auth.mfaBack': 'Zurück zur Anmeldung',
   'auth.passwordLabel': 'Passwort',
   'auth.developmentOnly': 'Nur für die Entwicklung',
   'auth.accessToken': 'Zugriffstoken',

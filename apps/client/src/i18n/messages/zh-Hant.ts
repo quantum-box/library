@@ -1101,6 +1101,8 @@ export const zhHant: LocaleMessages = {
   'auth.otherAccounts': '其他已登入的帳戶',
   'auth.checkingSession': '檢查工作階段中',
   'auth.usernameLabel': '電子郵件或使用者名稱',
+  'auth.mfaCodeLabel': '驗證碼',
+  'auth.mfaBack': '返回登入',
   'auth.passwordLabel': '密碼',
   'auth.developmentOnly': '僅限開發',
   'auth.accessToken': '存取權杖',

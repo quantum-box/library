@@ -1108,6 +1108,8 @@ export const ja: LocaleMessages = {
   'auth.otherAccounts': 'サインイン済みのほかのアカウント',
   'auth.checkingSession': 'セッションを確認中',
   'auth.usernameLabel': 'メールアドレスまたはユーザー名',
+  'auth.mfaCodeLabel': '認証アプリの6桁コード',
+  'auth.mfaBack': 'サインインに戻る',
   'auth.passwordLabel': 'パスワード',
   'auth.developmentOnly': '開発用',
   'auth.accessToken': 'アクセストークン',

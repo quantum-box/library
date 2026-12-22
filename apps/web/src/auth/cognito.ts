@@ -6,12 +6,34 @@ import {
   SignUpCommand,
   ForgotPasswordCommand,
   ConfirmForgotPasswordCommand,
+  RespondToAuthChallengeCommand,
+  type AuthenticationResultType,
 } from '@aws-sdk/client-cognito-identity-provider'
 import { getSdkPlatformWithToken, platformId } from '@/lib/apiClient'
 import { cognitoClient, getCognitoConfig } from './config'
 import type { AuthTokens } from './token-manager'
 
 export type { AuthTokens }
+
+/**
+ * The password was accepted and Cognito now asks for the authenticator app's
+ * code. Pass `challenge` to {@link completeMfaSignIn} with that code.
+ */
+export class MfaRequiredError extends Error {
+  readonly challenge: MfaChallenge
+
+  constructor(challenge: MfaChallenge) {
+    super('Cognito sign-in requires a verification code')
+    this.name = 'MfaRequiredError'
+    this.challenge = challenge
+  }
+}
+
+export interface MfaChallenge {
+  session: string
+  /** The name Cognito expects the answer under; an email alias is not always it. */
+  username: string
+}
 
 export async function signInWithCredentials(
   username: string,
@@ -31,11 +53,45 @@ export async function signInWithCredentials(
     }),
   )
 
-  if (!response.AuthenticationResult?.AccessToken) {
+  if (response.ChallengeName === 'SOFTWARE_TOKEN_MFA' && response.Session) {
+    throw new MfaRequiredError({
+      session: response.Session,
+      username: response.ChallengeParameters?.USER_ID_FOR_SRP ?? username,
+    })
+  }
+
+  return finishSignIn(response.AuthenticationResult, username)
+}
+
+export async function completeMfaSignIn(
+  challenge: MfaChallenge,
+  code: string,
+): Promise<AuthTokens> {
+  const response = await cognitoClient().send(
+    new RespondToAuthChallengeCommand({
+      ChallengeName: 'SOFTWARE_TOKEN_MFA',
+      ClientId: getCognitoConfig().clientId,
+      Session: challenge.session,
+      ChallengeResponses: {
+        USERNAME: challenge.username,
+        SOFTWARE_TOKEN_MFA_CODE: code,
+      },
+    }),
+  )
+
+  return finishSignIn(response.AuthenticationResult, challenge.username)
+}
+
+async function finishSignIn(
+  result: AuthenticationResultType | undefined,
+  username: string,
+): Promise<AuthTokens> {
+  if (!result?.AccessToken) {
     throw new Error('No Access Token')
   }
 
-  const { AccessToken, ExpiresIn, RefreshToken } = response.AuthenticationResult
+  const client = cognitoClient()
+  const { AccessToken, ExpiresIn, RefreshToken } = result
 
   // Get user info
   const userResponse = await client.send(

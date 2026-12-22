@@ -2,12 +2,15 @@ export { AuthProvider, useAuth, useSession } from './auth-context'
 export type { AuthSession } from './auth-context'
 export {
   signInWithCredentials,
+  completeMfaSignIn,
+  MfaRequiredError,
   signUpWithCredentials,
   confirmSignUpWithCode,
   resendSignUpConfirmationCode,
   forgotPassword,
   resetPasswordWithToken,
 } from './cognito'
+export type { MfaChallenge } from './cognito'
 export {
   clearTokens,
   getValidAccessToken,
