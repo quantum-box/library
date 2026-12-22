@@ -186,7 +186,8 @@ jobs:
           fi
           echo "path=${path}" >> "$GITHUB_OUTPUT"
           unzip -p "$path" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/Info.plist"
-          echo "DTSDKName: $(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$RUNNER_TEMP/Info.plist")"
+          sdk_name="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$RUNNER_TEMP/Info.plist")"
+          echo "DTSDKName: ${sdk_name}"
 
       - name: Upload to TestFlight
         env:

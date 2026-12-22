@@ -51,7 +51,9 @@ Building with the iOS 27 SDK changes two things for this app:
   ([TN3187](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle)).
   `src-tauri/Info.ios.plist` declares `UIApplicationSceneManifest`, and tao
   0.37 or later supplies the scene delegate. Tauri 2.11 ships tao 0.35, so do
-  not go back below Tauri 2.12.
+  not go back below Tauri 2.12. iOS may disconnect a backgrounded scene, which
+  destroys the window, so `src-tauri/src/lib.rs` keeps the process alive and
+  recreates the window when the next scene is requested.
 - **`UIDesignRequiresCompatibility` is ignored.** The app never set it, so it
   already uses the current system design.
 

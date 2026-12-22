@@ -172,6 +172,21 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
+            // iOS may disconnect a backgrounded scene to free memory, which
+            // destroys the only window. Stay alive and give the next scene a
+            // new one, or the app comes back blank.
+            #[cfg(target_os = "ios")]
+            match _event {
+                tauri::RunEvent::ExitRequested {
+                    code: None,
+                    ref api,
+                    ..
+                } => api.prevent_exit(),
+                tauri::RunEvent::SceneRequested { .. } => {
+                    ios_webview::restore_main_window(_app)
+                }
+                _ => {}
+            }
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested { ref api, .. } = _event {
                 if local_workspace::guard_close(_app, None) {
