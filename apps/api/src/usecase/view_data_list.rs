@@ -170,10 +170,19 @@ impl ViewDataListInputPort for ViewDataList {
         input: &ViewDataListInputData,
     ) -> errors::Result<Vec<Data>> {
         let (org, database_id) = self.authorize(input).await?;
-        self.database
+        let mut records = self
+            .database
             .data_snapshot()
             .load_columns(org.id(), &database_id, &[])
-            .await
+            .await?;
+        // The snapshot is unordered; match the listing (newest first).
+        records.sort_by_cached_key(|record| {
+            std::cmp::Reverse((
+                *record.created_at(),
+                record.id().to_string(),
+            ))
+        });
+        Ok(records)
     }
 }
 
