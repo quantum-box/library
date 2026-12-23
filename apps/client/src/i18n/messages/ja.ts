@@ -608,6 +608,7 @@ export const ja: LocaleMessages = {
   'createOrg.alreadyInLibrary': 'Library に取り込み済み',
   'createOrg.noImportPermission': '取り込む権限がありません',
   'createOrg.import': '組織を取り込む',
+  'createOrg.refreshAccess': 'アクセス設定を更新',
   'createOrg.importing': '取り込み中…',
   'createOrg.importFailed': '組織を取り込めませんでした。',
   'createOrg.nameLabel': '組織名',

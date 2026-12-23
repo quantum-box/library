@@ -10,7 +10,7 @@
 | 2 | client が送る `x-platform-id` | GraphQL でそのまま上流へ | `x-operator-id` が Library の組織を指すときは、組織の platform で上書き |
 | 3 | `x-operator-id` と作成先の照合 | 食い違えば書き込み前に拒否 | 同じ（Verus で証明） |
 | 4 | 取り込み時の policy 付与失敗 | warn して組織を作る | 取り込みを失敗させ、組織を保存しない |
-| 5 | 委任 grant の自動付与 | 手作業 | **保留**（下記） |
+| 5 | 委任の許可 | 手作業の grant | 取り込み時に、取り込む組織の同意を記録する（下記） |
 
 - B1: 未記録の組織は初回利用時に記録する（自動 backfill）。全行が埋まったら、確定できない場合を拒否に切り替え、列を `NOT NULL` にする
 - C1: Verus を導入（`packages/verified_org_scope`）
@@ -23,12 +23,22 @@
 - `seedLibraryTenant`: tenant scope を組織の platform から作る（従来は Library 固定で、取り込み組織の `/v1/auth/users` が 403 だった）。policy 付与は失敗で中断し、組織の保存は最後
 - 上流 403 のとき、送った platform と operator を `upstream refused the request's scope` として記録
 
-## 保留: 委任 grant の自動付与（D4）
+## 委任の同意（D4、2026-12-23）
 
 tachyon の `authorize_evaluation_tenant`（`packages/auth/src/usecase/delegated_user_subject.rs`）は、
 委任 grant を呼び出し元サービスアカウントの acting tenant（Library platform tenant）で評価する。
 取り込み先の組織側に置いた grant は参照されないため、合意した A1 は tachyon の変更なしには成立しない。
-方式（tachyon 側で同意 grant を評価する / Library に自己付与権限を持たせる / 手作業のまま検出だけ）を改めて決める。
+
+tachyon が「対象組織の同意」（tachyon ADR-0177、`POST /v1/auth/delegation-consents`）を評価するようになったので、
+`seedLibraryTenant` は取り込みを実行する管理者として、Library の実行用サービスアカウント
+（`LIBRARY_WIF_SERVICE_ACCOUNT_ID`）への同意をその組織に記録する。
+
+- 対象は Library の platform の外にある組織だけ。platform 内の組織は descendant なので同意は要らない
+- 失敗したら取り込みを失敗させ、組織を保存しない
+- 同意が無い組織では、MCP と CLI のログインで使う Library 向け OAuth token の利用者が、本人の権限に関係なく
+  `Upstream authorization rejected` になり、`list_orgs` にも出ない。Web と v2 は本人の token を転送するので影響しない
+- この変更より前に取り込んだ組織は、v2 の「組織を追加」→「既存を取り込む」で取り込み済みの組織を選び、
+  「アクセス設定を更新」を実行すると同意が記録される
 
 ## 形式検証
 
@@ -44,7 +54,7 @@ python3 scripts/verus/verify.py --all --self-test --mutations
 
 - [ ] 本番で `SELECT COUNT(*) FROM library.organizations WHERE home_platform_id IS NULL` が 0 になったら、B1 のフォールバックを拒否に切り替え、列を `NOT NULL` にする
 - [ ] client の `platformForOperator` / `operatorPlatforms`（`apps/client/src/lib/recordsApi.ts`）を削除する（server が上書きするので動作には影響しない）
-- [ ] D4 の方式決定
+- [x] D4 の方式決定（対象組織の同意）
 - [ ] 失敗した作成で残った database_manager の行の掃除（範囲外の「部分作成のロールバック」）
 
 ## 外部 Repo バックエンド

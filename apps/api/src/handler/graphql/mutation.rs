@@ -543,6 +543,15 @@ impl LibraryMutation {
             }
         }
 
+        // A tenant on Library's own platform is a descendant Library may
+        // already ask about. Any other has to consent, or MCP and CLI
+        // callers are refused in the organization being imported.
+        if home_platform != *crate::domain::LIBRARY_TENANT {
+            sdk.consent_to_delegated_evaluation(executor, &tenant_scope)
+                .await
+                .map_err(|e| e.extend())?;
+        }
+
         // An existing organization only gains its platform: saving the
         // snapshot read before the grants would overwrite a profile edit made
         // meanwhile.
@@ -2465,6 +2474,27 @@ mod tests {
             "the member listing must be scoped to the tenant being \
              imported, not the request's operator scope"
         );
+    }
+
+    /// An organization stored without its tenant's consent looks imported
+    /// but refuses every MCP and CLI caller, so the consent comes first.
+    #[test]
+    fn seed_library_tenant_consents_before_storing_the_organization() {
+        let source = include_str!("mutation.rs");
+        let impl_source =
+            source.split("#[cfg(test)]").next().unwrap_or(source);
+        let seed_source = impl_source
+            .split("async fn seed_library_tenant")
+            .nth(1)
+            .and_then(|rest| rest.split("async fn create_operator").next())
+            .expect("the seed mutation must exist");
+        let consent = seed_source
+            .find("consent_to_delegated_evaluation(")
+            .expect("an import must record the tenant's consent");
+        let stored = seed_source
+            .find("organization_repo.insert(")
+            .expect("an import must store the organization");
+        assert!(consent < stored);
     }
 
     #[tokio::test]

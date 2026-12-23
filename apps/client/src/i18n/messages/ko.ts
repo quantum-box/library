@@ -605,6 +605,7 @@ export const ko: LocaleMessages = {
   'createOrg.alreadyInLibrary': '이미 Library에 있음',
   'createOrg.noImportPermission': '가져올 권한 없음',
   'createOrg.import': '조직 가져오기',
+  'createOrg.refreshAccess': '접근 설정 새로고침',
   'createOrg.importing': '가져오는 중…',
   'createOrg.importFailed': '조직을 가져오지 못했습니다.',
   'createOrg.nameLabel': '조직 이름',
