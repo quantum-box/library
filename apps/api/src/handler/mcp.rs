@@ -4667,8 +4667,7 @@ fn mcp_oauth_issuer() -> String {
 
 fn mcp_scopes_supported() -> Vec<String> {
     if oauth_resource::enabled() {
-        // Must match library-mcp's scopes in
-        // .tachyon/manifests/library-oauth2-resources.yml so DCR clients can request OIDC scopes.
+        // Must match tachyon.yaml library-mcp scopes so DCR clients can request OIDC scopes.
         return vec![
             "openid".into(),
             "profile".into(),

@@ -652,10 +652,11 @@ fn the_registered_resources_match_this_workload() {
         )
         .unwrap()
     };
-    let manifests = read(".tachyon/manifests/library-oauth2-resources.yml");
+    let manifests = read("tachyon.yaml");
     let resources: Vec<Value> =
         serde_yaml::Deserializer::from_str(&manifests)
             .map(|document| Value::deserialize(document).unwrap())
+            .filter(|manifest| manifest["kind"] == "OAuth2Resource")
             .collect();
     let [target, mcp] = resources.as_slice() else {
         panic!("the exchange target comes first, then the MCP resource");

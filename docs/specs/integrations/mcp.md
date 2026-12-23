@@ -145,23 +145,7 @@ MCP クライアントと CLI の token は Library を宛先とし、Tachyon �
 
 この表は `packages/verified_org_scope` の `caller_route` で、Verus で証明している。
 
-登録の正本は [library-oauth2-resources.yml](../../../.tachyon/manifests/library-oauth2-resources.yml)。登録するまでは同意画面に会社が出ず、すべての接続が最後の行になる。
-
-1. Tachyon に `library` を交換 token の対象にする変更が出ていることと、この版の library-api が本番に出ていることを確かめる。
-2. Library の管理者として `tachyon auth login` し、差分を見てから登録する。CLI は 0.6.89 以降を使う（古い版は `exchange` を送らない）。
-
-```bash
-tachyon --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b manifest plan -f .tachyon/manifests/library-oauth2-resources.yml
-```
-
-```bash
-tachyon --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b manifest apply -f .tachyon/manifests/library-oauth2-resources.yml
-```
-
-3. もう一度 plan を流し、2 つとも Unchanged になることを確かめる。
-4. 登録前からの接続で読み書きできること、つなぎ直した接続で会社を選べることを確かめる。
-
-元に戻すには、`library-mcp` から `exchange` を外して apply する。
+交換の登録は [tachyon.yaml](../../../tachyon.yaml) の `library-api` と `library-mcp`（`OAuth2Resource`）。main に入ると本番のデプロイが適用する。元に戻すには `library-mcp` から `exchange` を外す。以後のサインインは会社を選ばず、表の最後の行になる。
 
 委任評価に頼る従来の経路は、会社を選ぶ前の接続が残っている間だけ使う。`/v1/auth/policies/check-for-user` を MCP と CLI の利用者について呼ばなくなったことを確かめてから消す。
 
