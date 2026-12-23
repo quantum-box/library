@@ -21,6 +21,8 @@ pub struct ServiceEndpoint {
     /// The service account the credential authenticates as. Known only for
     /// workload identity, the only credential a deployment may use.
     account: Option<ServiceAccountId>,
+    #[cfg(test)]
+    proof: Option<Arc<dyn SubjectTokenProvider>>,
 }
 
 #[derive(Clone)]
@@ -40,6 +42,8 @@ impl ServiceEndpoint {
             operator_id: operator.to_string(),
             credential: Credential::Static(token),
             account: None,
+            #[cfg(test)]
+            proof: None,
         }
     }
 
@@ -66,6 +70,39 @@ impl ServiceEndpoint {
     ) -> Self {
         self.account = Some(account);
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_proof(
+        mut self,
+        proof: Arc<dyn SubjectTokenProvider>,
+    ) -> Self {
+        self.proof = Some(proof);
+        self
+    }
+
+    /// A fresh proof that this is Library's workload, for one token
+    /// exchange. A static key cannot give one.
+    pub(crate) async fn workload_proof(&self) -> errors::Result<String> {
+        #[cfg(test)]
+        if let Some(proof) = &self.proof {
+            return Ok(proof.subject_token("test").await.unwrap());
+        }
+        match &self.credential {
+            Credential::Static(_) => {
+                Err(errors::Error::service_unavailable(
+                    "Token exchange requires workload identity",
+                ))
+            }
+            Credential::Workload(credentials) => {
+                credentials.subject_token().await.map_err(|error| {
+                    let message =
+                        "Library's workload identity is unavailable";
+                    tracing::warn!(%error, "{message}");
+                    errors::Error::service_unavailable(message)
+                })
+            }
+        }
     }
 
     pub(crate) async fn token(&self) -> errors::Result<String> {
@@ -136,6 +173,8 @@ impl SdkAuthApp {
                 account: std::env::var("LIBRARY_WIF_SERVICE_ACCOUNT_ID")
                     .ok()
                     .and_then(|id| id.parse().ok()),
+                #[cfg(test)]
+                proof: None,
             },
             caller_token: None,
         })

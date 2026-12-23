@@ -292,7 +292,7 @@ spec:
         # /mcp/oauth/{register,authorize,token} は retired 応答になるため、
         # そこに登録済みの MCP クライアントは再登録・再認可が必要になる。
         # 対応する OAuth2Resource は Tachyon 側に登録済み
-        # (tenant tn_01j91h09tpj5ehwbwfwfxpak2b, resource
+        # (正本は .tachyon/manifests/library-oauth2-resources.yml。tenant tn_01j91h09tpj5ehwbwfwfxpak2b, resource
         # https://library-api.txcloud.app/mcp)。先に Library だけ切り替えると
         # 宛先が未登録で MCP 認証が全断するので、順序を入れ替えないこと。
         - name: MCP_AUTHORIZATION_SERVERS
@@ -520,24 +520,3 @@ spec:
               value: "true"
             - name: EXTERNAL_SYNC_SCANNER_ENABLED
               value: "false"
----
-# Library MCP を RFC 8707 の resource indicator の宛先として Tachyon に登録する
-# (PLT-4373 / ADR-0104)。resource は Library の Protected Resource Metadata が
-# 返す値と完全一致させること。MCP クライアントは Tachyon の動的登録を通るため
-# allowDynamicRegistration を有効にする。
-apiVersion: apps.tachy.one/v1alpha
-kind: OAuth2Resource
-metadata:
-  name: library-mcp
-  tenantId: tn_01j91h09tpj5ehwbwfwfxpak2b
-spec:
-  resource: https://library-api.txcloud.app/mcp
-  displayName: Library MCP
-  scopes:
-    - openid
-    - profile
-    - email
-    - mcp:read
-    - mcp:write
-  clients:
-    allowDynamicRegistration: true

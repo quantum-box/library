@@ -126,6 +126,45 @@ JWKSは最大5分キャッシュする。未知のkidや期限切れキャッシ
 4. 本番設定を切り替える。外部モードではLibraryの旧discoveryと `/mcp/oauth/register`・`authorize`・`token` は410になる。旧Cognito tokenは新しい検証条件を満たさず拒否されるため、再認可が必要。
 5. 本番の接続確認後に旧OAuth実装を削除する。切戻しは外部モードの環境変数を解除するが、旧プロセス内登録情報は復元されないため再登録する。
 
+### 会社の選択と token の交換
+
+MCP クライアントと CLI の token は Library を宛先とし、Tachyon の API には送らない。Library は会社（組織のテナント）ごとに、この token と自分の workload の証明を Tachyon の `/oauth2/token` で 5 分以内の token に交換し、その token で本人の権限を確かめる（tachyon ADR-0166、TACHYON Field と同じ方式）。
+
+- 使える会社は、サインインの同意画面で選んだ会社だけ。候補には、本人が所属し、`tachyon` の配下（何階層下でも）にある会社が出る。
+- Tachyon は交換のたびに同意と所属を確かめ、権限の確認のたびに所属とポリシーを確かめる。会社ごとの委任の同意（tachyon ADR-0177）や個別の許可は要らない。
+- 選んでいない会社の操作は `Forbidden` で断り、`list_orgs` にも出さない。後から会社を足すには、接続し直して選ぶ。
+- 所属を外されると次の確認から断られる。交換済みの token が残っていても使えない。
+- 交換できないときに、Library のサービスアカウントで代わりに確かめることはしない。
+
+| token | 操作する会社 | 確かめ方 |
+| --- | --- | --- |
+| Library 宛てではない（Web、v2、API キー、WIF） | 問わない | 本人の credential をそのまま使う |
+| Library 宛て、会社を選んでいる | 選んだ会社 | 交換した token |
+| Library 宛て、会社を選んでいる | それ以外 | 断る |
+| Library 宛て、会社を選ぶ前の接続 | 問わない | 従来どおり Library が委任評価で確かめる |
+
+この表は `packages/verified_org_scope` の `caller_route` で、Verus で証明している。
+
+登録の正本は [library-oauth2-resources.yml](../../../.tachyon/manifests/library-oauth2-resources.yml)。登録するまでは同意画面に会社が出ず、すべての接続が最後の行になる。
+
+1. Tachyon に `library` を交換 token の対象にする変更が出ていることと、この版の library-api が本番に出ていることを確かめる。
+2. Library の管理者として `tachyon auth login` し、差分を見てから登録する。CLI は 0.6.89 以降を使う（古い版は `exchange` を送らない）。
+
+```bash
+tachyon --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b manifest plan -f .tachyon/manifests/library-oauth2-resources.yml
+```
+
+```bash
+tachyon --tenant-id tn_01j91h09tpj5ehwbwfwfxpak2b manifest apply -f .tachyon/manifests/library-oauth2-resources.yml
+```
+
+3. もう一度 plan を流し、2 つとも Unchanged になることを確かめる。
+4. 登録前からの接続で読み書きできること、つなぎ直した接続で会社を選べることを確かめる。
+
+元に戻すには、`library-mcp` から `exchange` を外して apply する。
+
+委任評価に頼る従来の経路は、会社を選ぶ前の接続が残っている間だけ使う。`/v1/auth/policies/check-for-user` を MCP と CLI の利用者について呼ばなくなったことを確かめてから消す。
+
 以下は未切替環境にのみ残す従来経路である。
 
 Library MCP OAuth facade は Dynamic Client Registration を受け付け、`/mcp/oauth/authorize` で Library login form を出す。入力された credential は Cognito `USER_PASSWORD_AUTH` で検証し、token endpoint は Cognito の実 access token を MCP client に返す。
