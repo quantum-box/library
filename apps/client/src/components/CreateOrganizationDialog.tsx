@@ -193,7 +193,9 @@ export function CreateOrganizationDialog({
     return (
       <ul className="max-h-56 space-y-1 overflow-y-auto py-1">
         {tenants.map((tenant) => {
-          const selectable = !tenant.hasLibraryOrg && tenant.canImportToLibrary
+          // Importing again repairs an organization imported before Library
+          // recorded everything MCP and CLI access needs.
+          const selectable = tenant.canImportToLibrary
           const selected = tenant.tenantId === selectedTenantId
           // A tenant whose members could not be listed shows a dash rather
           // than `0 members`, which read as "this tenant is empty".
@@ -313,7 +315,11 @@ export function CreateOrganizationDialog({
                 disabled={busy || !selectedTenant}
                 onClick={() => void handleImport()}
               >
-                {busy ? t('createOrg.importing') : t('createOrg.import')}
+                {busy
+                  ? t('createOrg.importing')
+                  : selectedTenant?.hasLibraryOrg
+                    ? t('createOrg.refreshAccess')
+                    : t('createOrg.import')}
               </Button>
             </DialogFooter>
           </div>

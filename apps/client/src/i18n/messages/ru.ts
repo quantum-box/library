@@ -614,6 +614,7 @@ export const ru: LocaleMessages = {
   'createOrg.alreadyInLibrary': 'Уже в Library',
   'createOrg.noImportPermission': 'Нет прав на импорт',
   'createOrg.import': 'Импортировать организацию',
+  'createOrg.refreshAccess': 'Обновить доступ',
   'createOrg.importing': 'Импорт…',
   'createOrg.importFailed': 'Не удалось импортировать организацию.',
   'createOrg.nameLabel': 'Название организации',

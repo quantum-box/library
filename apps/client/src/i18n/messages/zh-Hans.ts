@@ -605,6 +605,7 @@ export const zhHans: LocaleMessages = {
   'createOrg.alreadyInLibrary': '已在 Library 中',
   'createOrg.noImportPermission': '没有导入权限',
   'createOrg.import': '导入组织',
+  'createOrg.refreshAccess': '更新访问设置',
   'createOrg.importing': '正在导入…',
   'createOrg.importFailed': '无法导入组织。',
   'createOrg.nameLabel': '组织名称',

@@ -1683,6 +1683,57 @@ impl SdkAuthApp {
         }
     }
 
+    /// Record that the tenant in `scope` lets Library evaluate policies
+    /// for its users (tachyon ADR-0177), as the signed-in administrator
+    /// importing it.
+    ///
+    /// An OAuth token issued for Library (MCP, CLI sign-in) is never
+    /// forwarded: Library asks tachyon about its user with its own
+    /// credential. For a tenant on another platform tachyon answers only
+    /// once that tenant has consented, and without it every such caller is
+    /// refused there, whatever their own permissions are. Idempotent.
+    pub async fn consent_to_delegated_evaluation(
+        &self,
+        executor: &dyn tachyon_sdk::auth::ExecutorAction,
+        scope: &dyn tachyon_sdk::auth::MultiTenancyAction,
+    ) -> errors::Result<()> {
+        const OPERATION: &str = "consent_to_delegated_evaluation";
+        let Some(account) = self.service.account()? else {
+            tracing::warn!(
+                "Library runs on a static key; delegation consent skipped"
+            );
+            return Ok(());
+        };
+        let config = self.sdk_config_with_context(executor, scope).await?;
+        let response = config
+            .client
+            .post(format!(
+                "{}/v1/auth/delegation-consents",
+                config.base_path
+            ))
+            .json(&serde_json::json!({
+                "serviceAccountId": account.to_string(),
+            }))
+            .send_with(&config)
+            .await;
+        // Success is `204` with no body to decode.
+        let (error, correlation_id) = match response {
+            Ok(response) if response.status().is_success() => return Ok(()),
+            Ok(response) => (
+                SdkRequestError::http_status(response.status()),
+                downstream_correlation_id(response.headers()),
+            ),
+            Err(error) => (SdkRequestError::transport(&error), None),
+        };
+        observe_scope_rejection(OPERATION, error, scope);
+        observe_sdk_request_failure(
+            OPERATION,
+            error,
+            correlation_id.as_deref(),
+        );
+        Err(error.into_public_error())
+    }
+
     pub async fn get_user_by_id_full(
         &self,
         operator_id: &TenantId,
@@ -5043,6 +5094,80 @@ mod caller_token_scope_tests {
 
         insert_bearer(&mut headers, "caller-jwt");
         assert_eq!(headers["Authorization"], "Bearer caller-jwt");
+    }
+
+    /// Importing a tenant records its consent as the importing
+    /// administrator, in that tenant, for the account Library runs as.
+    /// Without the record tachyon refuses every MCP and CLI caller there.
+    #[tokio::test]
+    async fn importing_a_tenant_consents_to_the_library_account() {
+        const IMPORTED: &str = "tn_01kshr165k3wwr8xyk0e6vy36c";
+        const ACCOUNT: &str = "sa_01ma8zzajzdrfjayfxyz2fhbyk";
+
+        for (status, expected) in [
+            (axum::http::StatusCode::NO_CONTENT, true),
+            (axum::http::StatusCode::FORBIDDEN, false),
+        ] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorder = seen.clone();
+            let app = axum::Router::new().route(
+                "/v1/auth/delegation-consents",
+                axum::routing::post(
+                    move |headers: axum::http::HeaderMap,
+                          axum::Json(body): axum::Json<
+                        serde_json::Value,
+                    >| {
+                        recorder.lock().unwrap().push((
+                            headers["authorization"]
+                                .to_str()
+                                .unwrap()
+                                .to_string(),
+                            headers["x-operator-id"]
+                                .to_str()
+                                .unwrap()
+                                .to_string(),
+                            body,
+                        ));
+                        async move { status }
+                    },
+                ),
+            );
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+
+            let library: TenantId = TEST_TENANT_ID.parse().unwrap();
+            let mut sdk = SdkAuthApp::new(
+                format!("http://{addr}"),
+                &library,
+                "process-level-token",
+            );
+            sdk.service =
+                sdk.service.with_account(ACCOUNT.parse().unwrap());
+            let scope = auth::MultiTenancy::new(
+                None,
+                Some(IMPORTED.parse().unwrap()),
+            );
+
+            let result = caller_token_scope(
+                Some("caller-jwt".to_string()),
+                sdk.consent_to_delegated_evaluation(&UserExecutor, &scope),
+            )
+            .await;
+
+            assert_eq!(result.is_ok(), expected, "{result:?}");
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [(
+                    "Bearer caller-jwt".to_string(),
+                    IMPORTED.to_string(),
+                    serde_json::json!({ "serviceAccountId": ACCOUNT }),
+                )]
+            );
+        }
     }
 
     type PolicyCall = for<'a> fn(

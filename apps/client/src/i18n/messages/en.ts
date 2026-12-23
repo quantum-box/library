@@ -653,6 +653,7 @@ export const en = {
   'createOrg.alreadyInLibrary': 'Already in Library',
   'createOrg.noImportPermission': 'No permission to import',
   'createOrg.import': 'Import organization',
+  'createOrg.refreshAccess': 'Refresh access',
   'createOrg.importing': 'Importing…',
   'createOrg.importFailed': 'Organization could not be imported.',
   'createOrg.nameLabel': 'Organization name',

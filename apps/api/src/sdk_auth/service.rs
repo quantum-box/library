@@ -10,7 +10,7 @@ use tachyon_sdk::workload_identity::{
 };
 use tokio::sync::OnceCell;
 
-use super::{SdkAuthApp, TenantId};
+use super::{SdkAuthApp, ServiceAccountId, TenantId};
 use crate::{config::Config, LIBRARY_TENANT};
 
 #[derive(Clone)]
@@ -18,6 +18,9 @@ pub struct ServiceEndpoint {
     pub base_url: String,
     pub operator_id: String,
     credential: Credential,
+    /// The service account the credential authenticates as. Known only for
+    /// workload identity, the only credential a deployment may use.
+    account: Option<ServiceAccountId>,
 }
 
 #[derive(Clone)]
@@ -36,7 +39,33 @@ impl ServiceEndpoint {
             base_url: base_url.trim_end_matches('/').to_owned(),
             operator_id: operator.to_string(),
             credential: Credential::Static(token),
+            account: None,
         }
+    }
+
+    /// The account Library asks tachyon-api about its users as. `None` for
+    /// a static key, which only local development uses.
+    pub(crate) fn account(
+        &self,
+    ) -> errors::Result<Option<ServiceAccountId>> {
+        match (&self.account, &self.credential) {
+            (Some(account), _) => Ok(Some(account.clone())),
+            (None, Credential::Static(_)) => Ok(None),
+            (None, Credential::Workload(_)) => {
+                Err(errors::Error::service_unavailable(
+                    "Missing or invalid LIBRARY_WIF_SERVICE_ACCOUNT_ID",
+                ))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_account(
+        mut self,
+        account: ServiceAccountId,
+    ) -> Self {
+        self.account = Some(account);
+        self
     }
 
     pub(crate) async fn token(&self) -> errors::Result<String> {
@@ -67,14 +96,11 @@ impl SdkAuthApp {
                 "Candidate requires keyless workload identity",
             ));
         }
-        let expected = std::env::var("LIBRARY_WIF_SERVICE_ACCOUNT_ID")
-            .ok()
-            .and_then(|id| id.parse().ok())
-            .ok_or_else(|| {
-                errors::Error::service_unavailable(
-                    "Missing or invalid LIBRARY_WIF_SERVICE_ACCOUNT_ID",
-                )
-            })?;
+        let expected = self.service.account()?.ok_or_else(|| {
+            errors::Error::service_unavailable(
+                "Candidate requires keyless workload identity",
+            )
+        })?;
         let environment =
             std::env::var("TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT")
                 .unwrap_or_default();
@@ -107,6 +133,9 @@ impl SdkAuthApp {
                     .to_owned(),
                 operator_id: LIBRARY_TENANT.to_string(),
                 credential: Credential::Workload(Arc::new(credentials)),
+                account: std::env::var("LIBRARY_WIF_SERVICE_ACCOUNT_ID")
+                    .ok()
+                    .and_then(|id| id.parse().ok()),
             },
             caller_token: None,
         })

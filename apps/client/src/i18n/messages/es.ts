@@ -605,6 +605,7 @@ export const es: LocaleMessages = {
   'createOrg.alreadyInLibrary': 'Ya está en Library',
   'createOrg.noImportPermission': 'Sin permiso para importar',
   'createOrg.import': 'Importar organización',
+  'createOrg.refreshAccess': 'Actualizar el acceso',
   'createOrg.importing': 'Importando…',
   'createOrg.importFailed': 'No se pudo importar la organización.',
   'createOrg.nameLabel': 'Nombre de la organización',
