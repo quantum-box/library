@@ -79,6 +79,7 @@ import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
+import { countRecordsByRepository } from '../lib/repositoryRecordCounts'
 import { listAuthAccounts, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
 import { signOutActiveAccount, switchToAccount } from '../lib/accountSwitching'
 import { AccountSwitchItems, AddAccountDialog } from './AccountSwitcher'
@@ -357,13 +358,10 @@ export function Sidebar() {
     ? databases.filter((database) => database.operatorId === selectedOrganizationId)
     : databases
 
-  const recordCountByProject = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const record of records) {
-      counts.set(record.project, (counts.get(record.project) ?? 0) + 1)
-    }
-    return counts
-  }, [records])
+  const recordCountByRepository = useMemo(
+    () => countRecordsByRepository(records, databases),
+    [records, databases],
+  )
 
   const organizationOptions = useMemo(
     () => [
@@ -797,7 +795,7 @@ export function Sidebar() {
                         <FolderGit2 className="size-4 shrink-0" aria-hidden="true" />
                         <span className="truncate">{name}</span>
                         {isDatabaseRepo ? <span className="ml-auto text-2xs text-subtle-foreground">
-                          {recordCountByProject.get(database.label) ?? 0}
+                          {recordCountByRepository.get(database.id) ?? 0}
                         </span> : null}
                       </button>
                     )
@@ -1106,7 +1104,7 @@ export function Sidebar() {
               visibleDatabases.map((database) => {
                 const { name, path } = sidebarRepositoryLabel(database)
                 const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
-                const count = recordCountByProject.get(database.label) ?? 0
+                const count = recordCountByRepository.get(database.id) ?? 0
 
                 const row = (
                   <SidebarItemRow>
