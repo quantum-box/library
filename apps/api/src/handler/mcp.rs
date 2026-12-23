@@ -1104,18 +1104,27 @@ async fn list_orgs(
         &executor,
     )
     .await?;
-    // A token issued for Library carries only its client's tenant. Look the
-    // caller's other memberships up as Library, and list those whose
-    // private repositories delegated evaluation lets the caller read.
+    // A token issued for Library carries at most its client's tenant. List
+    // the companies the caller chose for this client or, for a connection
+    // from before they were chosen, the memberships Library looks up; of
+    // those, the ones whose private repositories the caller may read.
     if let LibraryExecutorKind::User(user) = &executor.inner {
         let listed: BTreeSet<String> =
             organizations.iter().map(|org| org.id.clone()).collect();
-        let others: Vec<value_object::TenantId> = library_app
-            .org_scopes
-            .service_sdk()
-            .memberships_as_service(user.id().as_ref())
-            .await
-            .map_err(tool_execution_error)?
+        let chosen = executor
+            .original_token
+            .as_deref()
+            .and_then(crate::sdk_auth::chosen_companies);
+        let companies = match chosen {
+            Some(chosen) => chosen,
+            None => library_app
+                .org_scopes
+                .service_sdk()
+                .memberships_as_service(user.id().as_ref())
+                .await
+                .map_err(tool_execution_error)?,
+        };
+        let others: Vec<value_object::TenantId> = companies
             .into_iter()
             .filter(|tenant| !listed.contains(&tenant.to_string()))
             .collect();
@@ -5947,3 +5956,7 @@ mod tests {
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
 mod workflow_tests;
+
+#[cfg(test)]
+#[path = "mcp_exchange_db_tests.rs"]
+mod mcp_exchange_db_tests;

@@ -40,21 +40,38 @@ tachyon が「対象組織の同意」（tachyon ADR-0177、`POST /v1/auth/deleg
 - この変更より前に取り込んだ組織は、v2 の「組織を追加」→「既存を取り込む」で取り込み済みの組織を選び、
   「アクセス設定を更新」を実行すると同意が記録される
 
+## 委任の同意から token の交換へ（2026-12-23）
+
+委任の同意（D4）は、対象組織が Library の兄弟（どちらも `tachyon` の直下）のときしか効かない。
+ほかの会社の下にある会社では、同意を記録しても MCP と CLI の利用者が断られた。会社の階層を
+Tachyon の委任の規則に足していくのをやめ、TACHYON Field と同じ token の交換（tachyon ADR-0166）に移した。
+
+- 正本: [会社の選択と token の交換](../../../specs/integrations/mcp.md)
+- 判定: `verified_org_scope::caller_route`。交換は `apps/api/src/sdk_auth/mcp_exchange.rs`
+- 使える会社の規則（所属、`tachyon` の配下、同意）は Tachyon 側の `admit_operator` / `admit_exchange` /
+  `admit_consent` で証明済み。Library は規則を持たない
+- メンバーの指定（Member プロパティ）は、交換した token では `auth:FindAllUsers` を聞けないため、
+  同じ LibraryUserPolicy だけが持つ `library:CreateRepo` で確かめる
+- 会社を選ぶ前の接続は、これまでの委任評価のまま動く
+
 ## 形式検証
 
 ```bash
 python3 scripts/verus/verify.py --all --self-test --mutations
 ```
 
-- 対象: `scope_platform`、`creation_tenant_matches`、`may_reuse_owner_access`（本番コードが同じ関数を呼ぶ）
+- 対象: `scope_platform`、`creation_tenant_matches`、`may_reuse_owner_access`、`caller_route`、`exchange_reusable`（本番コードが同じ関数を呼ぶ）
 - 2026-11-19: verified 6 / errors 0、false postcondition と mutation 7 件すべて拒否
+- 2026-12-23: `caller_route` と `exchange_reusable` を追加。verified 12 / errors 0、mutation 14 件すべて拒否。
+  証明の外にある前提は、token の署名と宛先の検証、claim の読み取り、Tachyon の応答（いずれも単体テスト）
 - toolchain は tachyon-apps の `scripts/verus/toolchain.json` と同じ版に固定。CI には入れていない
 
 ## 残作業
 
 - [ ] 本番で `SELECT COUNT(*) FROM library.organizations WHERE home_platform_id IS NULL` が 0 になったら、B1 のフォールバックを拒否に切り替え、列を `NOT NULL` にする
 - [ ] client の `platformForOperator` / `operatorPlatforms`（`apps/client/src/lib/recordsApi.ts`）を削除する（server が上書きするので動作には影響しない）
-- [x] D4 の方式決定（対象組織の同意）
+- [x] D4 の方式決定（対象組織の同意。その後 token の交換に置き換え）
+- [ ] 会社を選ぶ前の接続が無くなったら、委任評価の経路と取り込み時の同意の記録を消す
 - [ ] 失敗した作成で残った database_manager の行の掃除（範囲外の「部分作成のロールバック」）
 
 ## 外部 Repo バックエンド
