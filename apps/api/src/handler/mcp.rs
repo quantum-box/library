@@ -3050,7 +3050,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
         tools.extend([
             json!({
                 "name": "rename_repo",
-                "description": "Change a repository's username (slug), preserving its identity and content.",
+                "description": "Change a repository's username (slug), preserving its identity and content. Its URLs change with it.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3063,7 +3063,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "upsert_data",
-                "description": "Create or update a record at a caller-supplied valid data_id, from typed property_data or from a Markdown document with YAML frontmatter. When property_data sets a Parent relation, a child-page link is appended to the parent's RichText body. Reusing the same id avoids duplicate records on retry; this is not a compare-and-swap operation.",
+                "description": "Create or update a record at a caller-supplied valid data_id, from typed property_data or from a Markdown document with YAML frontmatter. When property_data sets a Parent relation, a child-page link is appended to the parent's RichText body. Reusing the same id avoids duplicate records on retry; this is not a compare-and-swap operation. In a public repository anyone on the web can read the record.",
                 "inputSchema": upsert_data_schema(["org", "repo", "data_id"])
             }),
             json!({
@@ -3136,7 +3136,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "create_repo",
-                "description": "Create a Library repository.",
+                "description": "Create a Library repository. With is_public true, anyone on the web can read every record in it without signing in; with false, only people with access can.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3152,7 +3152,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "update_repo",
-                "description": "Update repository settings.",
+                "description": "Update a repository's name, description, tags or visibility. Setting is_public to true publishes every record in it to anyone on the web; false makes it private again. Omitted fields are preserved.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3168,12 +3168,12 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "delete_repo",
-                "description": "Delete a Library repository.",
+                "description": "Delete a repository. Its records and properties can no longer be opened, and no tool can undo this.",
                 "inputSchema": org_repo_schema()
             }),
             json!({
                 "name": "create_data",
-                "description": "Create a Library data record, from typed property_data or from a Markdown document with YAML frontmatter. When property_data sets a Parent relation, a child-page link is appended to the parent's RichText body.",
+                "description": "Create a Library data record, from typed property_data or from a Markdown document with YAML frontmatter. When property_data sets a Parent relation, a child-page link is appended to the parent's RichText body. In a public repository anyone on the web can read the record.",
                 "inputSchema": data_write_schema(["org", "repo"])
             }),
             json!({
@@ -3183,7 +3183,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "delete_data",
-                "description": "Delete a Library data record.",
+                "description": "Delete one data record. No tool can undo this.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3206,7 +3206,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "delete_property",
-                "description": "Delete a repository property.",
+                "description": "Delete a repository property together with its value in every record. No tool can undo this.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3229,7 +3229,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "upload_image",
-                "description": "Store an image (PNG, JPEG, GIF, WebP or AVIF, up to 10 MiB) in a repository and get a URL to embed in a record body. Put the returned markdown, ![alt](url), in the Markdown body of create_data, update_data or upsert_data to show it as an image block; append #w=<pixels> to the url to set its width. Requires write access to the repository.",
+                "description": "Store an image (PNG, JPEG, GIF, WebP or AVIF, up to 10 MiB) in a repository and get a URL to embed in a record body. Put the returned markdown, ![alt](url), in the Markdown body of create_data, update_data or upsert_data to show it as an image block; append #w=<pixels> to the url to set its width. Anyone who has the returned url can open the image, even when the repository is private. Requires write access to the repository.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3244,7 +3244,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "upload_media",
-                "description": "Copy a file from a public https URL into a repository and get a URL to embed in a record body: an image, an MP4 video (up to 50 MiB) or WebVTT captions for a video. Use it for files too large to send as base64. Embed a video as a video block whose url is the returned url. To add captions, upload the .vtt with captions_for set to the video's id: it is stored next to the video under the same name with .vtt, which is where players look for it. Requires write access to the repository.",
+                "description": "Copy a file from a public https URL into a repository and get a URL to embed in a record body: an image, an MP4 video (up to 50 MiB) or WebVTT captions for a video. Use it for files too large to send as base64. Embed a video as a video block whose url is the returned url. To add captions, upload the .vtt with captions_for set to the video's id: it is stored next to the video under the same name with .vtt, which is where players look for it. Anyone who has the returned url can open the file, even when the repository is private. Requires write access to the repository.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -3259,7 +3259,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "delete_source",
-                "description": "Delete a repository source.",
+                "description": "Delete a repository source. No tool can undo this.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -5300,6 +5300,30 @@ mod tests {
             annotations("revoke_share_link")["destructiveHint"],
             true
         );
+    }
+
+    /// Connector directories refuse a publish, share or permanent delete that
+    /// reads like a routine edit, and people approve a call by this text.
+    #[test]
+    fn tools_that_publish_or_delete_say_so() {
+        let tools = tools_list_result(true);
+        let tools = tools["tools"].as_array().unwrap();
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap();
+            let description = tool["description"].as_str().unwrap();
+            if tool["inputSchema"]["properties"]["is_public"].is_object() {
+                assert!(
+                    description.contains("anyone on the web"),
+                    "{name}"
+                );
+            }
+            if name.starts_with("delete_") {
+                assert!(description.contains("undo"), "{name}");
+            }
+            if name.starts_with("upload_") {
+                assert!(description.contains("Anyone who has"), "{name}");
+            }
+        }
     }
 
     #[test]
