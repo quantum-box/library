@@ -39,6 +39,7 @@ import {
   ChevronsUpDown,
   Copy,
   FlaskConical,
+  KeyRound,
   FolderGit2,
   FolderOpen,
   Home,
@@ -82,6 +83,8 @@ import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
 import { listAuthAccounts, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
 import { signOutActiveAccount, switchToAccount } from '../lib/accountSwitching'
 import { AccountSwitchItems, AddAccountDialog } from './AccountSwitcher'
+import { AddPasskeyDialog } from './AddPasskeyDialog'
+import { inAppPasskeyEnabled } from '../lib/passkey'
 import { shareableUrl } from '../lib/shareUrl'
 import { useConnectionStatus } from '../lib/yjs/useYjsRecords'
 import { CreateOrganizationDialog } from './CreateOrganizationDialog'
@@ -145,6 +148,7 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
   const [session, setSession] = useState(() => loadAuthTokens())
   const [accounts, setAccounts] = useState(listAuthAccounts)
   const [addingAccount, setAddingAccount] = useState(false)
+  const [addingPasskey, setAddingPasskey] = useState(false)
   const { mode, setMode } = useTheme()
   const { t } = useI18n()
   const safeArea = useSafeAreaInsets()
@@ -205,6 +209,12 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
             onSwitch={(userId) => switchToAccount(userId)}
             onAdd={() => setAddingAccount(true)}
           />
+          {inAppPasskeyEnabled() && (
+            <DropdownMenuItem data-testid="account-add-passkey" onSelect={() => setAddingPasskey(true)}>
+              <KeyRound aria-hidden="true" />
+              {t('account.addPasskey')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <SidebarGuideLinks />
           <DropdownMenuSeparator />
@@ -250,6 +260,7 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <AddAccountDialog open={addingAccount} onOpenChange={setAddingAccount} />
+      <AddPasskeyDialog open={addingPasskey} onOpenChange={setAddingPasskey} />
     </>
   )
 }

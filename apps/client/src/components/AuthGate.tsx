@@ -152,6 +152,7 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
           </div>
 
           <SignInForm
+            prefillUsername
             onSignedIn={(tokens) => {
               storeAuthTokens(tokens)
               // appKitConfig scopes local databases at module initialization.

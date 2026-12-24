@@ -1,14 +1,22 @@
 import { Button, Input, Label } from '@tachyon-sdk/native-ui'
-import { LoaderCircle } from 'lucide-react'
+import { KeyRound, LoaderCircle } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import {
   completeMfaSignIn,
   MfaRequiredError,
+  PasskeyUnavailableError,
   signInWithCredentials,
+  signInWithPasskey,
   type AuthTokens,
   type MfaChallenge,
 } from '../lib/auth'
 import { useI18n } from '../i18n'
+import {
+  inAppPasskeyEnabled,
+  isPasskeyPromptDismissed,
+  lastSignInUsername,
+  rememberSignInUsername,
+} from '../lib/passkey'
 import { HostedSignInButtons } from './HostedSignInButtons'
 
 interface SignInFormProps {
@@ -20,12 +28,21 @@ interface SignInFormProps {
   /** Keeps label ids unique when a second form is on the page. */
   idPrefix?: string
   autoFocus?: boolean
+  /** Starts with the last username, so a passkey takes one click. Not for "Add account". */
+  prefillUsername?: boolean
 }
 
-/** Password (with the MFA code step), Google, and passkey sign-in, shared by AuthGate and "Add account". */
-export function SignInForm({ onSignedIn, idPrefix = 'library', autoFocus = false }: SignInFormProps) {
+/** Password (with the MFA code step), passkey, and Google sign-in, shared by AuthGate and "Add account". */
+export function SignInForm({
+  onSignedIn,
+  idPrefix = 'library',
+  autoFocus = false,
+  prefillUsername = false,
+}: SignInFormProps) {
   const { t } = useI18n()
-  const [username, setUsername] = useState('')
+  const [username, setUsername] = useState(() =>
+    prefillUsername && inAppPasskeyEnabled() ? lastSignInUsername() : '',
+  )
   const [password, setPassword] = useState('')
   const [challenge, setChallenge] = useState<MfaChallenge | null>(null)
   const [code, setCode] = useState('')
@@ -40,6 +57,35 @@ export function SignInForm({ onSignedIn, idPrefix = 'library', autoFocus = false
     setPassword('')
   }
 
+  // Kept only where the passkey button can use it.
+  const remember = () => {
+    if (inAppPasskeyEnabled()) rememberSignInUsername(username.trim())
+  }
+
+  const handlePasskey = async () => {
+    if (!username.trim()) {
+      setError(t('auth.passkeyNeedsUsername'))
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    try {
+      const tokens = await signInWithPasskey(username.trim())
+      remember()
+      onSignedIn(tokens)
+    } catch (passkeyError) {
+      if (passkeyError instanceof PasskeyUnavailableError) {
+        setError(t('auth.passkeyUnavailable'))
+      } else if (isPasskeyPromptDismissed(passkeyError)) {
+        setError(t('auth.passkeyCancelled'))
+      } else {
+        setError(passkeyError instanceof Error ? passkeyError.message : t('auth.signInFailed'))
+      }
+      setBusy(false)
+    }
+  }
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!canSubmit) return
@@ -51,6 +97,7 @@ export function SignInForm({ onSignedIn, idPrefix = 'library', autoFocus = false
         ? await completeMfaSignIn(challenge, code)
         : await signInWithCredentials(username.trim(), password)
       setPassword('')
+      remember()
       onSignedIn(tokens)
     } catch (signInError) {
       if (signInError instanceof MfaRequiredError) {
@@ -148,6 +195,19 @@ export function SignInForm({ onSignedIn, idPrefix = 'library', autoFocus = false
           }}
         >
           {t('auth.mfaBack')}
+        </Button>
+      )}
+
+      {!challenge && inAppPasskeyEnabled() && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full"
+          disabled={busy}
+          onClick={() => void handlePasskey()}
+        >
+          <KeyRound aria-hidden="true" />
+          {t('auth.continueWithPasskey')}
         </Button>
       )}
 

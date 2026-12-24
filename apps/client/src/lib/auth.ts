@@ -684,6 +684,14 @@ export class MfaRequiredError extends Error {
   }
 }
 
+/** This account has no passkey that can sign it in. */
+export class PasskeyUnavailableError extends Error {
+  constructor() {
+    super('No passkey is available for this account')
+    this.name = 'PasskeyUnavailableError'
+  }
+}
+
 export interface MfaChallenge {
   session: string
   /** The name Cognito expects the answer under; an email alias is not always it. */
@@ -693,7 +701,11 @@ export interface MfaChallenge {
 interface CognitoAuthResponse {
   AuthenticationResult?: CognitoAuthenticationResult
   ChallengeName?: string
-  ChallengeParameters?: { USER_ID_FOR_SRP?: string }
+  ChallengeParameters?: {
+    USER_ID_FOR_SRP?: string
+    USERNAME?: string
+    CREDENTIAL_REQUEST_OPTIONS?: string
+  }
   Session?: string
 }
 
@@ -769,6 +781,57 @@ async function finishSignIn(
     // Sign-in accepts an email alias, so trust Cognito for the account's username.
     username: cognitoUser.Username ?? username,
   }
+}
+
+/**
+ * Signs in with a passkey through the browser's own WebAuthn prompt. Cognito
+ * has no username-less passkey sign-in, so the account has to be named first.
+ */
+export async function signInWithPasskey(username: string): Promise<AuthTokens> {
+  const clientId = configuredCognitoClientId()
+  const start = await requestCognito<CognitoAuthResponse>('InitiateAuth', {
+    AuthFlow: 'USER_AUTH',
+    ClientId: clientId,
+    AuthParameters: { USERNAME: username, PREFERRED_CHALLENGE: 'WEB_AUTHN' },
+  })
+  const options = start.ChallengeParameters?.CREDENTIAL_REQUEST_OPTIONS
+  // Cognito offers another challenge when this account has no passkey to use.
+  if (start.ChallengeName !== 'WEB_AUTHN' || !start.Session || !options) {
+    throw new PasskeyUnavailableError()
+  }
+
+  const credential = (await navigator.credentials.get({
+    publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(JSON.parse(options)),
+  })) as PublicKeyCredential
+  const name = start.ChallengeParameters?.USERNAME ?? username
+  const auth = await requestCognito<CognitoAuthResponse>('RespondToAuthChallenge', {
+    ChallengeName: 'WEB_AUTHN',
+    ClientId: clientId,
+    Session: start.Session,
+    ChallengeResponses: {
+      USERNAME: name,
+      CREDENTIAL: JSON.stringify(credential.toJSON()),
+    },
+  })
+
+  return finishSignIn(auth, name)
+}
+
+/** Enrolls a passkey for the signed-in account. */
+export async function registerPasskey(): Promise<void> {
+  const tokens = await getValidAuthTokens()
+  if (!tokens) throw new Error('Sign in again to add a passkey')
+
+  const { CredentialCreationOptions } = await requestCognito<{
+    CredentialCreationOptions: PublicKeyCredentialCreationOptionsJSON
+  }>('StartWebAuthnRegistration', { AccessToken: tokens.accessToken })
+  const credential = (await navigator.credentials.create({
+    publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(CredentialCreationOptions),
+  })) as PublicKeyCredential
+  await requestCognito('CompleteWebAuthnRegistration', {
+    AccessToken: tokens.accessToken,
+    Credential: credential.toJSON(),
+  })
 }
 
 /**

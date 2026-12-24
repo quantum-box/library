@@ -8,6 +8,7 @@ import {
   startHostedSignIn,
   type HostedSignInKind,
 } from '../lib/hostedSignIn'
+import { isTauriRuntime } from '../lib/desktop/windowTabs'
 
 export function HostedSignInButtons({ disabled }: { disabled: boolean }) {
   const { t } = useI18n()
@@ -29,10 +30,13 @@ export function HostedSignInButtons({ disabled }: { disabled: boolean }) {
       <Button type="button" variant="secondary" className="w-full" disabled={disabled} onClick={() => start('google')}>
         {t('auth.continueWithGoogle')}
       </Button>
-      <Button type="button" variant="secondary" className="w-full" disabled={disabled} onClick={() => start('passkey')}>
-        <KeyRound aria-hidden="true" />
-        {t('auth.continueWithPasskey')}
-      </Button>
+      {/* The web app signs in with a passkey itself, without leaving the page. */}
+      {isTauriRuntime() && (
+        <Button type="button" variant="secondary" className="w-full" disabled={disabled} onClick={() => start('passkey')}>
+          <KeyRound aria-hidden="true" />
+          {t('auth.continueWithPasskey')}
+        </Button>
+      )}
       {failure && (
         <div
           className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive"
