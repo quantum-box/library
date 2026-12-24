@@ -273,6 +273,19 @@ pub async fn canonical_values_for_rows(
     load_canonical_values(db, tenant_id, database_id, &data_ids).await
 }
 
+/// Whether a read has any use for canonical values.
+///
+/// Legacy-first reads return only legacy values. Their canonical copy feeds
+/// nothing but the parity log in [`hydrate_data_row`], so loading it while
+/// that log is off reads and transfers every value twice for no output.
+pub(super) fn uses_canonical_values(
+    mode: PropertyValueStorageMode,
+) -> bool {
+    mode.reads_canonical_first()
+        || (mode.reads_or_shadows_canonical()
+            && tracing::enabled!(tracing::Level::DEBUG))
+}
+
 pub async fn load_canonical_values_for_mode(
     db: &Db,
     tenant_id: &TenantId,
@@ -280,7 +293,7 @@ pub async fn load_canonical_values_for_mode(
     data_ids: &[String],
     mode: PropertyValueStorageMode,
 ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
-    if !mode.reads_or_shadows_canonical() {
+    if !uses_canonical_values(mode) {
         return Ok(HashMap::new());
     }
     load_canonical_values(db, tenant_id, database_id, data_ids).await
@@ -434,6 +447,26 @@ pub fn hydrate_data_row(
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    #[test]
+    fn legacy_first_reads_load_canonical_values_only_for_the_parity_log() {
+        let uses = |level: tracing::Level| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(level)
+                .with_writer(std::io::sink)
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                [
+                    PropertyValueStorageMode::LegacyOnly,
+                    PropertyValueStorageMode::DualWriteLegacyRead,
+                    PropertyValueStorageMode::DualWriteCanonicalRead,
+                ]
+                .map(uses_canonical_values)
+            })
+        };
+        assert_eq!(uses(tracing::Level::INFO), [false, false, true]);
+        assert_eq!(uses(tracing::Level::DEBUG), [false, true, true]);
+    }
 
     fn field(property_type: PropertyType) -> FieldRow {
         FieldRow {

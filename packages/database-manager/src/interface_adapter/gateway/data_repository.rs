@@ -841,19 +841,18 @@ impl DataRepositoryImpl {
             .iter()
             .map(|row| row.id.clone())
             .collect::<Vec<_>>();
-        let canonical =
-            if self.property_value_mode.reads_or_shadows_canonical() {
-                load_canonical_columns(
-                    self.db.as_ref(),
-                    tenant_id,
-                    id,
-                    &data_ids,
-                    columns.map(|_| fields.as_slice()),
-                )
-                .await?
-            } else {
-                Default::default()
-            };
+        let canonical = if uses_canonical_values(self.property_value_mode) {
+            load_canonical_columns(
+                self.db.as_ref(),
+                tenant_id,
+                id,
+                &data_ids,
+                columns.map(|_| fields.as_slice()),
+            )
+            .await?
+        } else {
+            Default::default()
+        };
         let mut data_vec = vec![];
         for data_row in data_rows {
             let data = hydrate_data_row(
@@ -1150,6 +1149,10 @@ impl DataRepository for DataRepositoryImpl {
             };
             let (total, canonical) = tokio::try_join!(total, canonical)?;
             (fields, data_rows, total, canonical)
+        } else if !uses_canonical_values(self.property_value_mode) {
+            let ((fields, data_rows), total) =
+                page_then_count(fields_then_rows, total).await?;
+            (fields, data_rows, total, Default::default())
         } else {
             // Legacy-first reads only shadow canonical values for the
             // parity log, so they may select the page again concurrently.
