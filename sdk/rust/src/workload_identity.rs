@@ -318,7 +318,10 @@ impl WorkloadIdentityCredentials {
         })
     }
 
-    async fn subject_token(&self) -> Result<String, Error> {
+    /// A fresh OIDC token of this workload. Tachyon accepts each one once,
+    /// here as the subject of [`Self::access_token`] and elsewhere as the
+    /// `actor_token` of a token exchange; never cache or resend it.
+    pub async fn subject_token(&self) -> Result<String, Error> {
         #[derive(Deserialize)]
         struct GithubToken {
             value: String,

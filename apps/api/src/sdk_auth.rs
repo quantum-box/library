@@ -28,7 +28,10 @@ use tachyon_sdk::auth::UserPolicy;
 use tachyon_sdk::auth::UserQuery;
 
 mod github_oauth;
+pub(crate) mod mcp_exchange;
 mod service;
+pub(crate) use mcp_exchange::chosen_companies;
+use mcp_exchange::PolicyAsker;
 pub use service::ServiceEndpoint;
 mod workload;
 pub use github_oauth::github_oauth_broker_enabled;
@@ -522,6 +525,22 @@ pub(crate) fn request_caller_token() -> Option<String> {
         .flatten()
 }
 
+/// The claims of a JWT, read without checking its signature: enough to
+/// choose how to ask tachyon-api, never to decide who the caller is.
+fn unverified_claims<T: serde::de::DeserializeOwned>(
+    token: &str,
+) -> Option<T> {
+    let mut parts = token.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let bytes =
+        URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// Whether `token` is an OAuth access token issued for a resource
 /// (RFC 8707) rather than to its client.
 ///
@@ -540,17 +559,7 @@ pub(crate) fn is_resource_bound_token(token: &str) -> bool {
         client_id: Option<String>,
     }
 
-    let mut parts = token.split('.');
-    let (Some(_), Some(payload), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    let Ok(bytes) = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('='))
-    else {
-        return false;
-    };
-    let Ok(claims) = serde_json::from_slice::<Claims>(&bytes) else {
+    let Some(claims) = unverified_claims::<Claims>(token) else {
         return false;
     };
     // Cognito tokens and API keys carry no client_id claim of this kind.
@@ -572,6 +581,15 @@ pub(crate) fn is_resource_bound_token(token: &str) -> bool {
 fn forwardable(token: &str) -> Option<&str> {
     (!is_resource_bound_token(token)).then_some(token)
 }
+
+/// What a per-call token must be allowed before Library confirms that a
+/// chosen user is a member of the organization.
+///
+/// Tachyon never lets such a token attempt an `auth:` action, so the
+/// directory's own `auth:FindAllUsers` cannot be asked. The policy that
+/// grants it to an organization's members (LibraryUserPolicy) also grants
+/// this one, and no repository role grants either.
+const MEMBER_LOOKUP_ACTION: &str = "library:CreateRepo";
 
 /// The tenant a delegated decision is evaluated in: the caller's
 /// organization. `None` leaves it to tachyon-api, which then evaluates in
@@ -879,23 +897,6 @@ impl SdkAuthApp {
                 }
             }
         }
-    }
-
-    /// The verified user a policy decision is for, when the caller's
-    /// token must not be forwarded and Library has to ask on the user's
-    /// behalf with its own credential.
-    fn delegated_policy_subject(
-        &self,
-        executor: &dyn tachyon_sdk::auth::ExecutorAction,
-    ) -> Option<String> {
-        if !executor.is_user() {
-            return None;
-        }
-        let bearer = self.caller_bearer()?;
-        if !is_resource_bound_token(&bearer) {
-            return None;
-        }
-        executor.get_user_id().ok().map(|id| id.to_string())
     }
 
     /// Library's own credential, for asking tachyon-api about a verified
@@ -1359,7 +1360,7 @@ impl SdkAuthApp {
             user.tenants = self.memberships_for(&user).await;
         }
 
-        Ok(user)
+        Ok(mcp_exchange::within_grant(user, token))
     }
 
     /// Tenant memberships for `user`, or an empty list when they cannot
@@ -1447,7 +1448,10 @@ impl SdkAuthApp {
             error.into_public_error()
         })?;
 
-        let user = user_from_bootstrap_response(&resp)?;
+        let user = mcp_exchange::within_grant(
+            user_from_bootstrap_response(&resp)?,
+            token,
+        );
         // Only a verification that succeeded is reused. Caching a
         // failure would hold an upstream hiccup against the caller for
         // the rest of the window.
@@ -2396,21 +2400,28 @@ impl crate::usecase::record_context::RecordAuth for SdkAuthApp {
                 "Member lookup scope mismatch",
             ));
         }
-        if self.delegated_policy_subject(input.executor).is_none() {
-            return crate::usecase::record_context::directory_contains(
-                self, input, requested,
-            )
-            .await;
-        }
-
-        // The OAuth credential names Library and must stay here. Ask for the
-        // same permission as the directory endpoint, as the verified caller,
-        // before checking only the requested IDs. No profile or membership
-        // list crosses this boundary. A denial never falls back to service access.
+        // The OAuth credential names Library and must stay here. Ask, as the
+        // verified caller, for a permission no wider than the directory
+        // endpoint's, before checking only the requested IDs. No profile or
+        // membership list crosses this boundary. A denial never falls back
+        // to service access.
+        let action = match self
+            .policy_asker(input.executor, input.multi_tenancy)
+            .await?
+        {
+            PolicyAsker::Caller(_) => {
+                return crate::usecase::record_context::directory_contains(
+                    self, input, requested,
+                )
+                .await;
+            }
+            PolicyAsker::Service { .. } => "auth:FindAllUsers",
+            PolicyAsker::Exchanged(_) => MEMBER_LOOKUP_ACTION,
+        };
         self.check_policy(&auth::CheckPolicyInput {
             executor: input.executor,
             multi_tenancy: input.multi_tenancy,
-            action: "auth:FindAllUsers",
+            action,
         })
         .await?;
         for id in requested {
@@ -2434,10 +2445,11 @@ impl AuthApp for SdkAuthApp {
     ) -> errors::Result<()> {
         workload::require_action(input.executor, input.action)?;
         let (config, path, req) = match self
-            .delegated_policy_subject(input.executor)
+            .policy_asker(input.executor, input.multi_tenancy)
+            .await?
         {
-            Some(user_id) => (
-                self.sdk_config_as_service().await?,
+            PolicyAsker::Service { config, user_id } => (
+                config,
                 CHECK_POLICIES_FOR_USER_PATH,
                 serde_json::json!({
                     "userId": user_id,
@@ -2445,12 +2457,9 @@ impl AuthApp for SdkAuthApp {
                     "actions": [input.action.to_string()],
                 }),
             ),
-            None => (
-                self.sdk_config_with_context(
-                    input.executor,
-                    input.multi_tenancy,
-                )
-                .await?,
+            PolicyAsker::Caller(config)
+            | PolicyAsker::Exchanged(config) => (
+                config,
                 "/v1/auth/policies/check",
                 serde_json::json!({ "actions": [input.action.to_string()] }),
             ),
@@ -2491,10 +2500,13 @@ impl AuthApp for SdkAuthApp {
         let actions: Vec<String> =
             input.actions.iter().map(|a| a.to_string()).collect();
         let resp: tachyon_sdk::models::EvaluatePoliciesBatchResponse =
-            match self.delegated_policy_subject(input.executor) {
-                Some(user_id) => {
+            match self
+                .policy_asker(input.executor, input.multi_tenancy)
+                .await?
+            {
+                PolicyAsker::Service { config, user_id } => {
                     Self::rest_post(
-                        &self.sdk_config_as_service().await?,
+                        &config,
                         CHECK_POLICIES_FOR_USER_PATH,
                         &serde_json::json!({
                             "userId": user_id,
@@ -2504,11 +2516,8 @@ impl AuthApp for SdkAuthApp {
                     )
                     .await?
                 }
-                None => {
-                    let config = self.sdk_config_with_context(
-                        input.executor,
-                        input.multi_tenancy,
-                    ).await?;
+                PolicyAsker::Caller(config)
+                | PolicyAsker::Exchanged(config) => {
                     let req =
                         tachyon_sdk::models::EvaluatePoliciesBatchRequest {
                             actions,
@@ -2979,10 +2988,11 @@ impl AuthApp for SdkAuthApp {
     ) -> errors::Result<()> {
         workload::require_action(input.executor, input.action)?;
         let (config, path, body) = match self
-            .delegated_policy_subject(input.executor)
+            .policy_asker(input.executor, input.multi_tenancy)
+            .await?
         {
-            Some(user_id) => (
-                self.sdk_config_as_service().await?,
+            PolicyAsker::Service { config, user_id } => (
+                config,
                 CHECK_RESOURCE_POLICY_FOR_USER_PATH,
                 serde_json::json!({
                     "userId": user_id,
@@ -2991,18 +3001,26 @@ impl AuthApp for SdkAuthApp {
                     "resourceTrn": input.resource_trn.to_string(),
                 }),
             ),
-            None => (
-                self.sdk_config_with_context(
-                    input.executor,
-                    input.multi_tenancy,
-                )
-                .await?,
+            PolicyAsker::Caller(config) => (
+                config,
                 "/v1/auth/policies/check-for-resource",
                 serde_json::json!({
                     "action": input.action.to_string(),
                     "resourceTrn": input.resource_trn.to_string(),
                 }),
             ),
+            // A per-call token is answered here instead: 204 when allowed.
+            PolicyAsker::Exchanged(config) => {
+                return Self::rest_post_no_content(
+                    &config,
+                    "/v1/auth/policies/authorize",
+                    &serde_json::json!({
+                        "action": input.action.to_string(),
+                        "resourceTrn": input.resource_trn.to_string(),
+                    }),
+                )
+                .await;
+            }
         };
 
         #[derive(Deserialize)]
