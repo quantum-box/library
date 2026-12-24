@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-24 - v2 の Google とパスキーのログインを有効にする
+
+- 本番の Web 版とネイティブ版に「Google で続行」と「パスキーで続行」を表示する
+  (`VITE_COGNITO_HOSTED_UI_DOMAIN=auth-pool.n1.tachy.one`)。
+- Cognito の `planet-library-client` に、コールバック URL、認可コードフロー、
+  `openid email profile`、Google、`ALLOW_USER_AUTH` を設定した。ユーザープール全体の
+  設定は変えていないため、認証アプリの MFA を使うアカウントはパスキーでログインできない。
+
 ## 2026-12-23 - v2 の Web 版で、画面を移動せずにパスキーでログインする
 
 - ログイン画面の「パスキーで続行」と、アカウントメニューの「パスキーを追加」を追加した。
