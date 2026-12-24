@@ -55,6 +55,19 @@ mod oauth_resource;
 pub(crate) use oauth_resource::Scopes as OAuthScopes;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+const MCP_WEBSITE_URL: &str = "https://planetlibrary.txcloud.app";
+/// Sent to every client on `initialize`, including anonymous ones on
+/// `/mcp/public`, so it must not promise tools that need a sign-in.
+const MCP_INSTRUCTIONS: &str = "Library stores a team's documents and structured records. \
+An organization (org) owns repositories (repo); a repository holds data records, \
+each with a Markdown body and typed properties. \
+Tools take org and repo as slugs, not display names. \
+When signed in, call list_orgs first if the org is unknown, then list_repos or \
+search_repos. Call list_properties before writing records. \
+search_data matches record names exactly and is not full-text search; use \
+list_data to browse. Before updating a record, read it with get_data and pass its \
+record_version as expected_record_version. \
+Without a sign-in, only public repositories are readable.";
 const MCP_DEFAULT_SCOPES: &[&str] = &["openid", "email", "profile"];
 type HmacSha256 = Hmac<Sha256>;
 
@@ -2861,8 +2874,16 @@ fn initialize_result() -> Value {
         },
         "serverInfo": {
             "name": "library-mcp",
-            "version": env!("CARGO_PKG_VERSION")
-        }
+            "title": "Library",
+            "version": env!("CARGO_PKG_VERSION"),
+            "websiteUrl": MCP_WEBSITE_URL,
+            "icons": [{
+                "src": format!("{MCP_WEBSITE_URL}/apple-touch-icon.png"),
+                "mimeType": "image/png",
+                "sizes": ["180x180"]
+            }]
+        },
+        "instructions": MCP_INSTRUCTIONS
     })
 }
 
@@ -5937,6 +5958,15 @@ mod tests {
         let result = initialize_result();
 
         assert_eq!(result["serverInfo"]["name"], "library-mcp");
+        assert_eq!(result["serverInfo"]["title"], "Library");
+        assert_eq!(
+            result["serverInfo"]["icons"][0]["src"],
+            "https://planetlibrary.txcloud.app/apple-touch-icon.png"
+        );
+        assert!(!result["instructions"]
+            .as_str()
+            .expect("instructions")
+            .is_empty());
         assert!(result["capabilities"]["tools"].is_object());
     }
 
