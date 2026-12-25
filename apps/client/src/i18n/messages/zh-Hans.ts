@@ -372,6 +372,8 @@ export const zhHans: LocaleMessages = {
   'sidebar.repositories.actionsFor': '{name} 的仓库操作',
   'sidebar.repositories.open': '打开仓库',
   'sidebar.repositories.copyLink': '复制链接',
+  'sidebar.repositories.moveUp': '上移',
+  'sidebar.repositories.moveDown': '下移',
   'palette.title': '搜索 Library',
   'palette.placeholder': '搜索页面、数据和仓库…',
   'palette.close': '关闭搜索',
