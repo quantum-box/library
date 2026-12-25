@@ -1,23 +1,26 @@
 import Foundation
 
 /// One of a record's typed fields, besides its title and body.
-public struct RecordProperty: Equatable, Identifiable, Sendable {
-    public enum Kind: String, Sendable {
+public struct RecordProperty: Codable, Equatable, Identifiable, Sendable {
+    public enum Kind: String, Codable, Sendable {
         case string, integer, decimal, quantity, markdown, select, multiselect, boolean, date, image
-        case id, relation, parent, location, formula, rollup, html, richtext, unknown
+        case id, relation, parent, location, formula, rollup, html, richtext, member, unknown
     }
 
-    public struct Option: Equatable, Identifiable, Sendable {
+    public struct Option: Codable, Equatable, Identifiable, Sendable {
         public let id: String
         public let name: String
+        /// The name clients recognise it by, such as `in_progress`.
+        public var key: String?
 
-        public init(id: String, name: String) {
+        public init(id: String, name: String, key: String? = nil) {
             self.id = id
             self.name = name
+            self.key = key
         }
     }
 
-    public enum Value: Equatable, Sendable {
+    public enum Value: Codable, Equatable, Sendable {
         case empty
         case text(String)
         case flag(Bool)
@@ -28,11 +31,19 @@ public struct RecordProperty: Equatable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let kind: Kind
-    /// The choices of a select property.
+    /// The name programs use for it.
+    public var key: String?
+    /// The choices of a select property, or the people of a member property.
     public var options: [Option] = []
     /// The units of a quantity, its default first.
     public var units: [String] = []
     public var includesTime = false
+    /// How many digits the server keeps, in all and after the point.
+    public var precision: Int?
+    public var scale: Int?
+    /// The database a relation points at, and the titles known of its records.
+    public var databaseID: String?
+    public var linkedTitles: [String: String] = [:]
     public var value: Value
 
     public init(
@@ -53,6 +64,8 @@ public struct RecordProperty: Equatable, Identifiable, Sendable {
     public var editable: Bool {
         switch kind {
         case .string, .integer, .decimal, .quantity, .markdown, .select, .multiselect, .boolean, .date, .image: true
+        case .relation: databaseID != nil
+        case .member: !options.isEmpty
         default: false
         }
     }
@@ -61,9 +74,12 @@ public struct RecordProperty: Equatable, Identifiable, Sendable {
     public var summary: String {
         switch value {
         case .empty: ""
+        // An ID alone says nothing to a reader.
+        case .text(let id) where kind == .member: options.first { $0.id == id }?.name ?? "メンバー"
         case .flag(let on): on ? "オン" : "オフ"
         case .quantity(let number, let unit): "\(number) \(unit)"
         case .list(let ids) where kind == .multiselect: ids.map(optionName).joined(separator: ", ")
+        case .list(let ids) where ids.contains { linkedTitles[$0] != nil }: chosen.joined(separator: ", ")
         case .list(let ids): "\(ids.count) 件"
         case .text(let id) where kind == .select: optionName(id)
         case .text(let text) where kind == .date: Self.date(text)?.formatted(
@@ -77,11 +93,53 @@ public struct RecordProperty: Equatable, Identifiable, Sendable {
         switch (kind, value) {
         case (.select, .text(let id)): [optionName(id)]
         case (.multiselect, .list(let ids)): ids.map(optionName)
+        case (.relation, .list(let ids)), (.parent, .list(let ids)):
+            ids.contains { linkedTitles[$0] != nil } ? ids.map { linkedTitles[$0] ?? "開けないページ" } : []
         default: []
         }
     }
 
     private func optionName(_ id: String) -> String { options.first { $0.id == id }?.name ?? id }
+
+    // MARK: Numbers
+
+    /// A typed number the way the server takes it, or nil when it would
+    /// refuse it. A Japanese keyboard types full-width digits.
+    public func number(_ typed: String) -> String? {
+        let text = (typed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? typed)
+            .trimmingCharacters(in: .whitespaces)
+        if kind == .integer { return text.wholeMatch(of: #/-?[0-9]+/#) != nil && Int32(text) != nil ? text : nil }
+        guard let match = text.wholeMatch(of: #/-?([0-9]+)(?:\.([0-9]+))?/#) else { return nil }
+        let whole = match.1.drop { $0 == "0" }.count
+        // Zeros at the end hold nothing, so they do not count.
+        let decimals = String(match.2 ?? "").replacing(#/0+$/#, with: "").count
+        if let scale, decimals > scale { return nil }
+        if let precision, whole > precision - (scale ?? 0) { return nil }
+        return text
+    }
+
+    /// Whether both hold the same value, however the server spells it.
+    public func holdsSame(as other: RecordProperty) -> Bool {
+        func same(_ a: String, _ b: String) -> Bool {
+            if a == b { return true }
+            switch kind {
+            case .date:
+                guard a.contains("T"), b.contains("T"), let a = Self.date(a), let b = Self.date(b) else { return false }
+                return a == b
+            case .integer, .decimal, .quantity:
+                guard let a = Decimal(string: a), let b = Decimal(string: b) else { return false }
+                return a == b
+            default: return false
+            }
+        }
+        switch (value, other.value) {
+        case (.text(let a), .text(let b)): return same(a, b)
+        case (.quantity(let a, let unit), .quantity(let b, let otherUnit)): return unit == otherUnit && same(a, b)
+        // An unchecked box may be stored as nothing.
+        case (.flag(false), .empty), (.empty, .flag(false)): return true
+        default: return value == other.value
+        }
+    }
 
     // MARK: Dates
 
@@ -109,7 +167,7 @@ public struct RecordProperty: Equatable, Identifiable, Sendable {
     var wire: [String: Any] {
         let type = kind == .multiselect ? "multi_select" : kind.rawValue
         let encoded: Any = switch value {
-        case .empty where kind == .multiselect: [String]()
+        case .empty where kind == .multiselect || kind == .relation: [String]()
         case .empty where kind == .quantity: NSNull()
         case .empty: ""
         case .text(let text): text
@@ -145,11 +203,11 @@ public struct RecordProperty: Equatable, Identifiable, Sendable {
 
 extension PropertyDefinition {
     func property(stored: Any?) -> RecordProperty {
-        RecordProperty(
+        var property = RecordProperty(
             id: id,
             name: displayName.flatMap { $0.isEmpty ? nil : $0 } ?? name,
             kind: RecordProperty.Kind(rawValue: type) ?? .unknown,
-            options: (meta?.items ?? []).map { .init(id: $0.id, name: $0.name) },
+            options: (meta?.items ?? []).map { .init(id: $0.id, name: $0.name, key: $0.key) },
             units: {
                 let units = meta?.allowedUnits ?? []
                 guard let first = meta?.defaultUnit, !first.isEmpty else { return units }
@@ -157,5 +215,10 @@ extension PropertyDefinition {
             }(),
             includesTime: meta?.includeTime ?? false,
             value: RecordProperty.value(stored))
+        property.key = name
+        property.databaseID = meta?.databaseID
+        property.precision = meta?.decimal?.precision ?? meta?.precision
+        property.scale = meta?.decimal?.scale ?? meta?.scale
+        return property
     }
 }

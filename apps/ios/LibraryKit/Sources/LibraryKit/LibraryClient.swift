@@ -7,27 +7,50 @@ public struct Org: Codable, Hashable, Identifiable, Sendable {
     public var displayName: String { name.isEmpty ? username : name }
 }
 
-public struct Repo: Decodable, Hashable, Identifiable, Sendable {
+public struct Repo: Codable, Hashable, Identifiable, Sendable {
     public let username: String
     public let name: String
     public let description: String?
     public let isPublic: Bool
+    /// The databases a relation property can point at.
+    public var databases: [String]?
     public var id: String { username }
+    public var displayName: String { name.isEmpty ? username : name }
 
     enum CodingKeys: String, CodingKey {
-        case username, name, description
+        case username, name, description, databases
         case isPublic = "is_public"
     }
 }
 
-public struct DataSummary: Decodable, Hashable, Identifiable, Sendable {
+public struct DataSummary: Codable, Hashable, Identifiable, Sendable {
     public let id: String
-    public let title: String
+    public var title: String
+    public var url: String?
+
+    public init(id: String, title: String, url: String? = nil) {
+        self.id = id
+        self.title = title
+        self.url = url
+    }
+
+    public var displayTitle: String {
+        title.trimmingCharacters(in: .whitespaces).isEmpty ? "無題" : title
+    }
 }
 
 public struct DataPage: Sendable {
-    public let items: [DataSummary]
-    public let total: Int
+    public var items: [DataSummary]
+    public var total: Int
+}
+
+/// Who is signed in.
+public struct Me: Decodable, Sendable {
+    public let id: String
+    /// Missing for an account without a display name.
+    public let name: String?
+    public let username: String?
+    public var displayName: String { name.flatMap { $0.isEmpty ? nil : $0 } ?? "名前未設定" }
 }
 
 /// A record as the editor needs it.
@@ -46,6 +69,8 @@ public struct Document: Equatable, Sendable {
     public var properties: [RecordProperty]
     /// Sent back on save so an edit made elsewhere is not overwritten.
     public var version: String
+    /// The record's page in the web client.
+    public var url: URL?
 
     public init(
         title: String, body: String, format: Format, property: BodyProperty?,
@@ -60,7 +85,7 @@ public struct Document: Equatable, Sendable {
     }
 }
 
-public struct BodyProperty: Equatable, Sendable {
+public struct BodyProperty: Codable, Equatable, Sendable {
     public let id: String
     /// The `value_type` `update_data` expects.
     public let valueType: String
@@ -89,14 +114,26 @@ struct PropertyDefinition: Decodable {
         struct Item: Decodable {
             let id: String
             let name: String
+            var key: String?
         }
         var items: [Item]?
         var includeTime: Bool?
         var allowedUnits: [String]?
         var defaultUnit: String?
+        var databaseID: String?
+        var precision: Int?
+        var scale: Int?
+        /// The number settings of a quantity.
+        var decimal: Digits?
+
+        struct Digits: Decodable {
+            let precision: Int
+            let scale: Int
+        }
 
         enum CodingKeys: String, CodingKey {
-            case items
+            case items, precision, scale, decimal
+            case databaseID = "database_id"
             case includeTime = "include_time"
             case allowedUnits = "allowed_units"
             case defaultUnit = "default_unit"
@@ -109,48 +146,118 @@ struct PropertyDefinition: Decodable {
             includeTime = try? values.decode(Bool.self, forKey: .includeTime)
             allowedUnits = try? values.decode([String].self, forKey: .allowedUnits)
             defaultUnit = try? values.decode(String.self, forKey: .defaultUnit)
+            databaseID = try? values.decode(String.self, forKey: .databaseID)
+            precision = try? values.decode(Int.self, forKey: .precision)
+            scale = try? values.decode(Int.self, forKey: .scale)
+            decimal = try? values.decode(Digits.self, forKey: .decimal)
         }
     }
 
     var type: String { propertyType.lowercased().replacingOccurrences(of: "_", with: "") }
 }
 
-/// The Library calls the screens make. The sign-in token is issued for the
-/// MCP resource and library-api only accepts it at `/mcp` (the CLI sends it
-/// nowhere else), so every call goes through the MCP tools over their plain
-/// JSON-RPC transport.
+/// The Library calls the screens make, through the MCP tools over their plain
+/// JSON-RPC transport. `RecordReader` has the reads the tools do not offer.
 public struct LibraryClient: Sendable {
     /// The largest page the MCP list tools serve.
-    static let pageSize = 100
+    public static let pageSize = 100
 
-    /// A token good for at least another minute.
-    let token: @Sendable () async throws -> String
-    /// Called when the server rejects the token.
-    let unauthorized: @Sendable () async -> Void
+    /// Runs one MCP tool and returns its JSON.
+    public typealias Transport = @Sendable (_ tool: String, _ arguments: [String: Any]) async throws -> Any
+    let callTool: Transport
 
-    public init(
-        token: @escaping @Sendable () async throws -> String,
-        unauthorized: @escaping @Sendable () async -> Void
-    ) {
-        self.token = token
-        self.unauthorized = unauthorized
+    public init(transport: @escaping Transport) { callTool = transport }
+
+    public func me() async throws -> Me {
+        try Self.field(["me": try await callTool("get_me", [:])], "me")
     }
 
     public func organizations() async throws -> [Org] {
-        let value = try await callTool("list_orgs", ["page_size": Self.pageSize])
-        return try Self.field(value, "organizations")
+        try await allPages("list_orgs", [:], "organizations")
     }
 
     public func repos(org: String) async throws -> [Repo] {
-        let value = try await callTool("list_repos", ["org": org, "page_size": Self.pageSize])
-        let repos: [Repo] = try Self.field(value, "repos")
-        return repos.sorted { $0.name.lowercased() < $1.name.lowercased() }
+        let repos: [Repo] = try await allPages("list_repos", ["org": org], "repos")
+        return repos.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
-    public func dataList(org: String, repo: String) async throws -> DataPage {
+    /// Every page of a list tool.
+    private func allPages<T: Decodable>(_ tool: String, _ arguments: [String: Any], _ name: String) async throws -> [T] {
+        var all: [T] = []
+        var page = 1
+        while true {
+            var arguments = arguments
+            arguments["page"] = page
+            arguments["page_size"] = Self.pageSize
+            let value = try await callTool(tool, arguments)
+            let items: [T] = try Self.field(value, name)
+            all += items
+            guard !items.isEmpty, all.count < Self.total(value) ?? 0 else { return all }
+            page += 1
+        }
+    }
+
+    public func dataList(org: String, repo: String, page: Int = 1) async throws -> DataPage {
         let value = try await callTool(
-            "list_data", ["org": org, "repo": repo, "page": 1, "page_size": Self.pageSize])
+            "list_data", ["org": org, "repo": repo, "page": page, "page_size": Self.pageSize])
         return try Self.dataPage(value)
+    }
+
+    public func createRepo(
+        org: String, name: String, username: String, description: String, isPublic: Bool
+    ) async throws -> Repo {
+        var arguments: [String: Any] = [
+            "org": org, "name": name, "username": username, "is_public": isPublic, "skip_sample_data": true,
+        ]
+        if !description.isEmpty { arguments["description"] = description }
+        return try Self.field(try await callTool("create_repo", arguments), "repo")
+    }
+
+    public func createDocument(
+        org: String, repo: String, title: String, properties: [RecordProperty] = []
+    ) async throws -> DataSummary {
+        var arguments: [String: Any] = ["org": org, "repo": repo, "name": try Self.recordName(title)]
+        if !properties.isEmpty { arguments["property_data"] = properties.map(\.wire) }
+        return try Self.field(try await callTool("create_data", arguments), "data")
+    }
+
+    public func deleteDocument(org: String, repo: String, id: String) async throws {
+        _ = try await callTool("delete_data", ["org": org, "repo": repo, "data_id": id])
+    }
+
+    /// Stores an image in the repository and returns the URL documents embed.
+    public func uploadImage(org: String, repo: String, jpeg: Data) async throws -> String {
+        let value = try await callTool("upload_image", [
+            "org": org, "repo": repo, "content_type": "image/jpeg", "data": jpeg.base64EncodedString(),
+        ])
+        return try Self.field(value, "url")
+    }
+
+    /// The server takes no blank names and at most 191 characters.
+    static func recordName(_ title: String) throws -> String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.unicodeScalars.count <= 191 else {
+            throw LibraryError("タイトルが長すぎます。191文字までにしてください。")
+        }
+        return name.isEmpty ? "無題" : name
+    }
+
+    /// Why the server would refuse a repository address, or nil when it takes it.
+    public static func addressProblem(_ address: String) -> String? {
+        if address.contains(where: { !$0.isASCII || !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) {
+            return "半角の英数字と - _ だけを使えます。"
+        }
+        if !(3...40).contains(address.count) { return "3〜40文字にしてください。" }
+        if "-_".contains(address.first!) || "-_".contains(address.last!) { return "先頭と末尾に - や _ は使えません。" }
+        if address.contains("--") || address.contains("__") { return "- や _ は続けて使えません。" }
+        return nil
+    }
+
+    /// An address made from a name in Latin letters.
+    public static func address(from name: String) -> String {
+        let words = name.lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }.split(separator: "-")
+        let whole = words.map { String($0) }.joined(separator: "-").prefix(40)
+        return String(whole.last == "-" ? whole.dropLast() : whole)
     }
 
     public func document(org: String, repo: String, id: String) async throws -> Document {
@@ -172,7 +279,7 @@ public struct LibraryClient: Sendable {
         }
         var arguments: [String: Any] = [
             "org": org, "repo": repo, "data_id": id,
-            "name": title.trimmingCharacters(in: .whitespacesAndNewlines),
+            "name": try Self.recordName(title),
             "property_data": values,
         ]
         if !expectedVersion.isEmpty { arguments["expected_record_version"] = expectedVersion }
@@ -184,22 +291,28 @@ public struct LibraryClient: Sendable {
 
     // MARK: Transport
 
-    func callTool(_ name: String, _ arguments: [String: Any]) async throws -> Any {
-        let token = try await token()
-        let (data, status) = try await HTTP.post(
-            OAuth.apiBase.appending(path: "mcp"),
-            json: [
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": ["name": name, "arguments": arguments],
-            ],
-            headers: ["Authorization": "Bearer \(token)"])
-        if status == 401 { await unauthorized() }
-        guard (200..<300).contains(status) else {
-            throw LibraryError(HTTP.describe(status: status, body: data))
+    /// The server's `/mcp` endpoint. `unauthorized` runs with the token it rejects.
+    public static func server(
+        token: @escaping @Sendable () async throws -> String,
+        unauthorized: @escaping @Sendable (String) async -> Void
+    ) -> Transport {
+        { name, arguments in
+            let token = try await token()
+            let (data, status) = try await HTTP.post(
+                OAuth.apiBase.appending(path: "mcp"),
+                json: [
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": ["name": name, "arguments": arguments],
+                ],
+                headers: ["Authorization": "Bearer \(token)"])
+            if status == 401 { await unauthorized(token) }
+            guard (200..<300).contains(status) else {
+                throw LibraryError(HTTP.describe(status: status, body: data), kind: status == 401 ? .signedOut : .other)
+            }
+            return try toolResult(data)
         }
-        return try Self.toolResult(data)
     }
 
     /// The tool's own JSON, or the error the server or the tool reported.
@@ -209,7 +322,7 @@ public struct LibraryClient: Sendable {
         }
         if let error = envelope["error"] {
             let message = (error as? [String: Any])?["message"] as? String
-            throw LibraryError(message ?? "\(error)")
+            throw LibraryError(tool: message ?? "\(error)")
         }
         guard let result = envelope["result"] as? [String: Any] else {
             throw LibraryError("MCP の応答に結果がありません")
@@ -217,7 +330,7 @@ public struct LibraryClient: Sendable {
         guard let content = result["content"] as? [[String: Any]],
               let text = content.first?["text"] as? String
         else { throw LibraryError("MCP の応答に本文がありません") }
-        if result["isError"] as? Bool == true { throw LibraryError(text) }
+        if result["isError"] as? Bool == true { throw LibraryError(tool: text) }
         guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed) else {
             throw LibraryError("MCP の本文を読めませんでした")
         }
@@ -236,24 +349,30 @@ public struct LibraryClient: Sendable {
 
     static func dataPage(_ value: Any) throws -> DataPage {
         let items: [DataSummary] = try field(value, "data")
+        return DataPage(items: items, total: total(value) ?? items.count)
+    }
+
+    static func total(_ value: Any) -> Int? {
         let paginator = (value as? [String: Any])?["paginator"] as? [String: Any]
-        let total = (paginator?["total_items"] as? NSNumber)?.intValue ?? items.count
-        return DataPage(items: items, total: total)
+        return (paginator?["total_items"] as? NSNumber)?.intValue
     }
 
     /// The property the body lives in, picked the way the server's markdown
     /// composer picks it: one named `content` first, then by type.
     static func bodyProperty(_ properties: [PropertyDefinition]) -> PropertyDefinition? {
-        let types = ["richtext", "markdown", "html"]
-        if let content = properties.first(where: {
-            $0.name.lowercased() == "content" && (types + ["string"]).contains($0.type)
-        }) {
-            return content
-        }
-        return types.lazy.compactMap { type in properties.first { $0.type == type } }.first
+        // By type, as in the web client, so that both open and share the same one.
+        ["richtext", "markdown", "html"].lazy.compactMap { type in properties.first { $0.type == type } }.first
+            ?? properties.first { $0.name.lowercased() == "content" && $0.type == "string" }
     }
 
     static func document(_ value: Any, properties: [PropertyDefinition]) throws -> Document {
+        var document = try content(value, properties: properties)
+        let data = (value as? [String: Any])?["data"] as? [String: Any]
+        document.url = (data?["url"] as? String).flatMap(URL.init(string:))
+        return document
+    }
+
+    private static func content(_ value: Any, properties: [PropertyDefinition]) throws -> Document {
         guard let data = (value as? [String: Any])?["data"] as? [String: Any] else {
             throw LibraryError("ドキュメントがありません")
         }
@@ -286,7 +405,7 @@ public struct LibraryClient: Sendable {
         }
         var property: BodyProperty? = BodyProperty(id: definition.id, valueType: valueType)
         // Real HTML is shown, not edited: blocks cannot hold all of it.
-        if definition.type == "html" && body.drop(while: \.isWhitespace).hasPrefix("<") {
+        if definition.type == "html", Artifact.isMarkup(body) {
             format = .html
             property = nil
         }

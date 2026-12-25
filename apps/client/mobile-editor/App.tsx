@@ -1,7 +1,7 @@
 // The body editor the iOS app (apps/ios) embeds in a web view: the same
 // BlockNote schema as the web client, so a document keeps the same blocks on
 // both. The app owns loading and saving; this page only edits.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { SuggestionMenu } from '@blocknote/core/extensions'
 import {
@@ -25,16 +25,21 @@ import {
   richTextDocumentBlocks,
 } from '../src/lib/libraryTable/childPageLink'
 import { BlockPress, type Phase, type Press } from './BlockPress'
+import { createLive, type LiveTarget } from './live'
 import { Properties, type PropertyRow } from './Properties'
 import { choose } from './sheet'
 import { TableTools } from './TableTools'
 import { currentCell, insert, remove, step } from './tableOps'
 
-type Format = 'markdown' | 'richText' | 'html'
+type Format = 'markdown' | 'richText'
 
 interface Payload {
   title: string
   body: string
+  /** What the server holds; `body` differs while an edit waits on the device. */
+  savedBody?: string
+  /** Set when others may edit the body at the same time. */
+  live?: LiveTarget | null
   format: Format
   editable: boolean
   properties?: PropertyRow[]
@@ -48,9 +53,19 @@ declare global {
       load: (payload: Payload) => void
       command: (name: string, argument?: string) => void
       properties: (rows: PropertyRow[]) => void
+      title: (title: string) => void
+      flush: () => Promise<void>
+      suspend: () => Promise<void>
+      resume: () => void
+      close: () => Promise<void>
       press: (phase: Phase, x: number, y: number) => boolean
     }
-    webkit?: { messageHandlers: { library: { postMessage: (message: unknown) => void } } }
+    webkit?: {
+      messageHandlers: {
+        library: { postMessage: (message: unknown) => void }
+        libraryAsk: { postMessage: (message: unknown) => Promise<unknown> }
+      }
+    }
   }
 }
 
@@ -58,7 +73,14 @@ function post(message: Record<string, unknown>) {
   window.webkit?.messageHandlers.library.postMessage(message)
 }
 
+/** A message the app answers. */
+function ask(message: Record<string, unknown>): Promise<unknown> {
+  return window.webkit?.messageHandlers.libraryAsk.postMessage(message) ?? Promise.resolve(false)
+}
+
 let activeEditor: Editor | null = null
+let activeLive: { flush(): Promise<void>; suspend(): Promise<void>; resume(): void; close(): Promise<void> } | null = null
+let showTitle: (title: string) => void = () => {}
 let activePress: Press | null = null
 const registerPress = (press: Press | null) => { activePress = press }
 const tick = () => post({ type: 'tick' })
@@ -88,8 +110,6 @@ function initialBlocks(editor: Editor, { body, format }: Payload) {
     const blocks = richTextDocumentBlocks(parseRichTextDocument(body))
     if (blocks) return blocks as Editor['document']
   }
-  // Real HTML opens read-only: saving it back as blocks would rewrite it.
-  if (format === 'html') return editor.tryParseHTMLToBlocks(body) as Editor['document']
   return takeImageWidthFragments(editor.tryParseMarkdownToBlocks(body)) as Editor['document']
 }
 
@@ -143,6 +163,17 @@ function command(editor: Editor, name: string, argument?: string) {
       } as Parameters<Editor['updateBlock']>[1])
       break
     }
+    case 'image': {
+      const image = { type: 'image', props: { url: argument! } } as Parameters<Editor['insertBlocks']>[0][number]
+      // An empty line gives way to the picture; a new one below keeps typing possible.
+      const empty = block.type === 'paragraph' && Array.isArray(block.content) && !block.content.length
+        && !block.children.length
+      const [added] = editor.insertBlocks([image], block, 'after')
+      const [below] = editor.insertBlocks([{ type: 'paragraph' }], added, 'after')
+      if (empty) editor.removeBlocks([block])
+      editor.setTextCursorPosition(below)
+      break
+    }
     case 'indent':
       if (editor.canNestBlock()) editor.nestBlock()
       break
@@ -167,10 +198,36 @@ function command(editor: Editor, name: string, argument?: string) {
   }
 }
 
+// Whether the keyboard was up when the finger went down.
+let wasTyping = false
+
+/** A tap on a link opens it, or, while typing, only puts the cursor in it. */
+function openLink(event: MouseEvent) {
+  const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
+  const href = anchor?.getAttribute('href')
+  if (!href) return false
+  if (!wasTyping) {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    post({ type: 'open', href })
+  }
+  return true
+}
+
 function Body({ payload, rows }: { payload: Payload; rows: PropertyRow[] }) {
+  // Decided once: the editor is made either on a shared document or on its own.
+  const [live] = useState(() => {
+    if (!payload.live || !payload.editable) return null
+    const made = createLive(payload.live, payload.savedBody ?? payload.body, payload.format, post, ask)
+    if (!made) post({ type: 'live', mode: 'unavailable', connected: false, dirty: false, recordVersion: '', peers: [] })
+    return made
+  })
   const editor = useCreateBlockNote({
+    collaboration: live
+      ? { fragment: live.fragment, user: live.user, showCursorLabels: 'activity' }
+      : undefined,
     schema: recordBodySchema,
     dictionary: bodyDictionary('ja', '入力するか「/」でブロックを追加'),
+    links: { onClick: openLink },
   }) as unknown as Editor
   const [title, setTitle] = useState(payload.title)
   const [ready, setReady] = useState(false)
@@ -179,8 +236,18 @@ function Body({ payload, rows }: { payload: Payload; rows: PropertyRow[] }) {
   useEffect(() => {
     // Fill the document before listening, so opening a page never saves it.
     try {
-      const blocks = initialBlocks(editor, payload)
-      if (blocks.length) editor.replaceBlocks(editor.document, blocks)
+      if (live) {
+        const unsaved = payload.savedBody !== undefined && payload.savedBody !== payload.body
+        activeLive = live.attach(editor, unsaved ? payload.body : null, (body, mine) => {
+          post({ type: 'change', body, mine })
+        })
+      } else {
+        const blocks = initialBlocks(editor, payload)
+        if (blocks.length) editor.replaceBlocks(editor.document, blocks)
+      }
+      // Filling leaves the last block selected, which draws a frame around a picture.
+      const text = editor.document.find((block) => Array.isArray(block.content))
+      if (text && !editor.isFocused()) editor.setTextCursorPosition(text, 'start')
     } catch (error) {
       // Whether the body opens is only known once the editor has taken it.
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -190,17 +257,24 @@ function Body({ payload, rows }: { payload: Payload; rows: PropertyRow[] }) {
     activeEditor = editor
     setReady(true)
     return () => { activeEditor = null }
-  }, [editor, payload])
+  }, [editor, live, payload])
 
-  const titleRef = useRef(payload.title)
+  // The app covers the page until the document is on it.
+  useEffect(() => {
+    if (ready || failure) post({ type: 'opened' })
+  }, [ready, failure])
+
   const [blocks, setBlocks] = useState<HTMLDivElement | null>(null)
-  const report = () => post({
-    type: 'change', title: titleRef.current, body: serialize(editor, payload.format),
+  // The title goes along only when it was typed here: the app may be about to
+  // replace the one on the page.
+  const report = (title?: string) => post({
+    type: 'change', body: serialize(editor, payload.format), mine: true, ...(title === undefined ? {} : { title }),
   })
 
   useEffect(() => {
-    if (!ready || !payload.editable) return
-    return editor.onChange(report)
+    // A shared body reports its own changes, a peer's among them.
+    if (!ready || !payload.editable || live) return
+    return editor.onChange(() => report())
   })
 
   useEffect(() => {
@@ -208,15 +282,20 @@ function Body({ payload, rows }: { payload: Payload; rows: PropertyRow[] }) {
     return editor.onSelectionChange(() => reportContext(editor))
   }, [editor, ready, payload])
 
+  // A title changed elsewhere.
+  useEffect(() => {
+    showTitle = setTitle
+    return () => { showTitle = () => {} }
+  }, [])
+
   // The tap that opens the keyboard can lose to ProseMirror putting its old
   // cursor back on focus, so place the cursor where the finger was.
   useEffect(() => {
     if (!blocks || !payload.editable) return
-    let wasFocused = false
-    const down = () => { wasFocused = editor.isFocused() }
+    const down = () => { wasTyping = editor.isFocused() }
     const click = (event: MouseEvent) => {
       const target = event.target as HTMLElement
-      if (wasFocused || !target.closest('.bn-inline-content, td, th') || target.closest('a')) return
+      if (wasTyping || !target.closest('.bn-inline-content, td, th') || target.closest('a')) return
       const at = editor.prosemirrorView?.posAtCoords({ left: event.clientX, top: event.clientY })
       if (at) editor._tiptapEditor.commands.setTextSelection(at.pos)
     }
@@ -243,8 +322,7 @@ function Body({ payload, rows }: { payload: Payload; rows: PropertyRow[] }) {
         onChange={(event) => {
           const next = event.target.value.replace(/\n/g, '')
           setTitle(next)
-          titleRef.current = next
-          report()
+          report(next)
         }}
       />
       <Properties rows={rows} open={(id) => post({ type: 'property', id })} />
@@ -297,6 +375,15 @@ export function App() {
         setPayload(next)
       },
       properties: setRows,
+      title: (next) => showTitle(next),
+      flush: async () => { await activeLive?.flush() },
+      suspend: async () => { await activeLive?.suspend() },
+      resume: () => activeLive?.resume(),
+      close: async () => {
+        const live = activeLive
+        activeLive = null
+        await live?.close()
+      },
       command: (name, argument) => { if (activeEditor) command(activeEditor, name, argument) },
       press: (phase, x, y) => activePress?.(phase, x, y) ?? false,
     }

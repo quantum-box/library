@@ -3,8 +3,30 @@ import Foundation
 import Security
 
 public struct LibraryError: LocalizedError, Equatable, Sendable {
+    public enum Kind: Sendable {
+        case other
+        /// The server was not reached.
+        case offline
+        /// The session is over.
+        case signedOut
+        /// Someone else changed the record first.
+        case conflict
+    }
+
     public let message: String
-    public init(_ message: String) { self.message = message }
+    public let kind: Kind
+
+    public init(_ message: String, kind: Kind = .other) {
+        self.message = message
+        self.kind = kind
+    }
+
+    /// An error an MCP tool reported, which carries only text.
+    init(tool message: String) {
+        let conflict = message.contains("modified concurrently") || message.lowercased().contains("conflict")
+        self.init(message, kind: conflict ? .conflict : .other)
+    }
+
     public var errorDescription: String? { message }
 }
 
@@ -158,7 +180,7 @@ public enum OAuth {
 
     public static func refresh(_ session: Session) async throws -> Session {
         guard let refreshToken = session.refreshToken else {
-            throw LibraryError("ログインの有効期限が切れました")
+            throw LibraryError("ログインの有効期限が切れました", kind: .signedOut)
         }
         let tokens = try await tokenRequest(session.tokenEndpoint, [
             "grant_type": "refresh_token",
@@ -188,7 +210,10 @@ public enum OAuth {
     static func tokenRequest(_ endpoint: URL, _ form: [String: String]) async throws -> Tokens {
         let (data, status) = try await HTTP.post(endpoint, form: form)
         guard (200..<300).contains(status) else {
-            throw LibraryError("トークンを取得できませんでした (HTTP \(status))")
+            // 4xx rejects the grant; a 5xx says nothing about it.
+            throw LibraryError(
+                "トークンを取得できませんでした (HTTP \(status))",
+                kind: (400..<500).contains(status) && status != 408 && status != 429 ? .signedOut : .other)
         }
         return try JSONDecoder().decode(Tokens.self, from: data)
     }
