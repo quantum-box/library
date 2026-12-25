@@ -8,7 +8,7 @@ import {
   listenWindowTabsChanged,
   markWindowTabContentReady,
   tabTitleForPath,
-  updateWindowTabTitle,
+  updateWindowTab,
   type WindowTab,
 } from '../../lib/desktop/windowTabs'
 import { useMacosDesktopShell } from '../../lib/desktop/useMacosDesktopShell'
@@ -47,7 +47,8 @@ function useModifierClickOpensTab(enabled: boolean) {
   }, [enabled])
 }
 
-export function WindowTabStrip({ pathname }: { pathname: string }) {
+/** `href` also carries the search and hash, so a restart reopens the same view. */
+export function WindowTabStrip({ pathname, href = pathname }: { pathname: string; href?: string }) {
   const { t, locale } = useI18n()
   const enabled = useMacosDesktopShell()
   const [tabs, setTabs] = useState<WindowTab[]>([])
@@ -113,10 +114,10 @@ export function WindowTabStrip({ pathname }: { pathname: string }) {
   // route has not moved.
   useEffect(() => {
     if (!enabled) return
-    updateWindowTabTitle(tabTitleForPath(pathname))
+    updateWindowTab(tabTitleForPath(pathname), href)
       .then(refreshTabs)
       .catch(console.error)
-  }, [enabled, locale, pathname, refreshTabs])
+  }, [enabled, href, locale, pathname, refreshTabs])
 
   // Render as soon as the shell is known to be macOS, before the first tab list
   // arrives. The window has no titlebar of its own, so a late strip would drop

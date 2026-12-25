@@ -12,6 +12,7 @@ import {
 } from '../lib/auth'
 import { useI18n } from '../i18n'
 import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
+import { saveWorkspaceMode } from '../lib/desktop/workspaceMode'
 import { accountDisplayName, switchToAccount } from '../lib/accountSwitching'
 import { SignInForm } from './SignInForm'
 
@@ -181,7 +182,7 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
 
           {supportsLocalWorkspace() && (
             <Button asChild variant="secondary" className="mt-3 w-full">
-              <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>
+              <a href="/local" onClick={() => saveWorkspaceMode('local')}><FolderOpen aria-hidden="true" />{t('local.title')}</a>
             </Button>
           )}
 

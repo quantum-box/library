@@ -70,7 +70,7 @@ export function supportsLocalWorkspace() {
 }
 
 export function isLocalWorkspaceEntry(pathname: string) {
-  return supportsLocalWorkspace() && ['/', '/local', '/local/'].includes(pathname)
+  return supportsLocalWorkspace() && ['/local', '/local/'].includes(pathname)
 }
 
 export function chooseLocalFolder() {

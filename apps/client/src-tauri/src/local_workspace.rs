@@ -3,6 +3,8 @@ mod history;
 mod notebook;
 
 use create::{Destination, DocumentKind};
+#[cfg(target_os = "macos")]
+pub use history::TabPlace;
 use history::{History, Kind, Place, Recents, Selection};
 use std::{
     collections::HashMap,
@@ -214,7 +216,11 @@ pub async fn local_workspace(
     }
     let tab = webview.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        handle_request(&app, &tab, request)
+        let response = handle_request(&app, &tab, request);
+        // Opening a folder or file moves the tab without a navigation.
+        #[cfg(target_os = "macos")]
+        crate::macos_tabs::save_tabs(&app);
+        response
     })
     .await
     .map_err(|_| WorkspaceError::Unavailable)?
@@ -230,8 +236,7 @@ fn local_entry(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
     );
     let development = cfg!(debug_assertions)
         && dev.is_some_and(|origin| url.origin() == origin.origin());
-    (packaged || development)
-        && matches!(url.path(), "" | "/" | "/local" | "/local/")
+    (packaged || development) && matches!(url.path(), "/local" | "/local/")
 }
 
 fn handle_request(
@@ -483,6 +488,19 @@ impl LocalWorkspaceState {
         if let Ok(mut state) = self.lock() {
             state.release(tab);
             state.history.closed(tab);
+        }
+    }
+
+    /// The folder or file a tab would resume.
+    #[cfg(target_os = "macos")]
+    pub fn tab_place(&self, tab: &str) -> Option<TabPlace> {
+        self.lock().ok()?.history.tab(tab)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn restore_tab(&self, tab: &str, place: Option<TabPlace>) {
+        if let (Ok(mut state), Some(place)) = (self.lock(), place) {
+            state.history.restore_tab(tab, place);
         }
     }
 
@@ -813,14 +831,13 @@ mod tests {
 
     #[test]
     fn only_the_desktop_local_entry_can_resume_a_workspace() {
-        for url in [
-            "tauri://localhost",
-            "tauri://localhost/local/",
-            "http://tauri.localhost/local",
-        ] {
+        for url in
+            ["tauri://localhost/local/", "http://tauri.localhost/local"]
+        {
             assert!(local_entry(&url.parse().unwrap(), None), "{url}");
         }
         for url in [
+            "tauri://localhost",
             "tauri://localhost/home",
             "tauri://localhost/public/page",
             "https://example.org/local",
