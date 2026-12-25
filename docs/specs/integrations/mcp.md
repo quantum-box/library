@@ -135,6 +135,7 @@ MCP クライアントと CLI の token は Library を宛先とし、Tachyon �
 - 選んでいない会社の操作は `Forbidden` で断り、`list_orgs` にも出さない。後から会社を足すには、接続し直して選ぶ。
 - 所属を外されると次の確認から断られる。交換済みの token が残っていても使えない。
 - 交換できないときに、Library のサービスアカウントで代わりに確かめることはしない。
+- 組織は作れない。作る権限の確認は会社を指定しないので、会社を選んだ接続では断られる。確認を通っても、Tachyon は作る操作に本人の credential を求めるが、この token は Tachyon に送らず、交換した token も権限の確認にしか使えない。会社を選ぶ前の接続でも同じ。そのため `create_org` を `tools/list` から外し、直接呼ばれたときは Library の画面で作るよう案内する。
 
 | token | 操作する会社 | 確かめ方 |
 | --- | --- | --- |
@@ -183,7 +184,7 @@ MCP server 情報と tools capability を返す。
 
 書き込み可能な接続では次のツールも表示される。
 
-- `create_org`
+- `create_org`（MCP クライアントのサインインでつないだ接続には表示しない。[会社の選択と token の交換](#会社の選択と-token-の交換)）
 - `update_org`
 - `create_repo`
 - `update_repo`
@@ -337,7 +338,7 @@ Data を作成する。認証必須。
 - `get_me` は認証された user / service account の ID・種別・名前を返す。WIF は `type=workload_identity`、サービスアカウントの `id`、`tenantId` を返す。引数不要。認証必須。
 - `list_orgs`: 検証済み所属先のうちLibraryに登録済みのorg一覧。任意`page` / `page_size`。API keyは発行orgのみ。認証必須。
 - `get_org`: organization と配下repoを取得する。必須`org`。匿名・非メンバーには公開repoのみ。
-- `create_org`: organization を作成する。必須 `name`, `username`。任意 `description`, `website`。
+- `create_org`: organization を作成する。必須 `name`, `username`。任意 `description`, `website`。使えるのは Library 宛てではない credential だけ。Library 宛ての token では何も作らず、`https://planetlibrary.txcloud.app` で作ってから接続し直してその組織を選ぶよう案内するエラー（`-32000`）を返す。
 - `update_org`: organizationをpatchする。必須`org`。省略した`name` / `description` / `website`は保持する。説明・URLの明示nullはクリア。
 
 ### Repository tools
