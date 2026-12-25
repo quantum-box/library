@@ -4249,6 +4249,21 @@ pub(crate) async fn verify_library_resource_token(
     Ok((verified.subject, verified.scopes))
 }
 
+/// The user and company of a per-call token addressed to Library's own
+/// resource. A product such as Field trades the token it was given for one
+/// of these to read on the same user's behalf.
+pub(crate) async fn verify_exchanged_library_token(
+    token: &str,
+) -> Result<(String, String), &'static str> {
+    if !oauth_resource::enabled() {
+        return Err("resource-bound tokens need external OAuth configured");
+    }
+    oauth_resource::Config::for_exchanged_token()?
+        .verify(token)
+        .await?
+        .exchange_identity()
+}
+
 pub(crate) async fn verify_workflow_context_token(
     token: &str,
 ) -> Result<(String, String), &'static str> {
