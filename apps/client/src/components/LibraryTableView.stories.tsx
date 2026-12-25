@@ -85,7 +85,12 @@ const items = [
   })),
 ]
 
-function repoPayload(rows: LibraryDataItem[], repoProperties: typeof properties = properties) {
+function repoPayload(
+  rows: LibraryDataItem[],
+  repoProperties: typeof properties = properties,
+  totalItems = rows.length,
+  pageSize = 100,
+) {
   return {
     data: {
       repo: {
@@ -94,7 +99,7 @@ function repoPayload(rows: LibraryDataItem[], repoProperties: typeof properties 
         properties: repoProperties,
         dataList: {
           items: rows,
-          paginator: { totalPages: 1, totalItems: rows.length },
+          paginator: { totalPages: Math.max(1, Math.ceil(totalItems / pageSize)), totalItems },
         },
       },
     },
@@ -138,6 +143,8 @@ function stubRepository(rows: LibraryDataItem[], schema: typeof properties = pro
           dataId?: string
           parentId?: string | null
           includeProperties?: boolean
+          page?: number
+          pageSize?: number
           // The Property mutations name their fields this way on the wire.
           input?: {
             propertyName?: string
@@ -226,7 +233,11 @@ function stubRepository(rows: LibraryDataItem[], schema: typeof properties = pro
         return jsonResponse({ data: { deleteData: variables.dataId ?? '' } })
       }
 
-      return jsonResponse(repoPayload(liveRows, liveProperties))
+      const { page = 1, pageSize = 100 } = variables
+      if (page > 1) await new Promise((resolve) => setTimeout(resolve, 400))
+      return jsonResponse(repoPayload(
+        liveRows.slice((page - 1) * pageSize, page * pageSize), liveProperties, liveRows.length, pageSize,
+      ))
     }
 
     window.fetch = stub
@@ -314,6 +325,22 @@ export const Empty: Story = {
     await expect(await canvas.findByTestId('library-table-empty')).toHaveTextContent(
       en['libraryTable.empty']
     )
+  },
+}
+
+/** Scrolling towards the end brings in the next hundred rows. */
+export const Paged: Story = {
+  args: { repo: 'paged', repoLabel: 'quantumbox/paged', selectedDataId: null },
+  beforeEach: stubRepository(Array.from({ length: 250 }, (_, index) => ({
+    id: `data_paged_${index + 1}`,
+    name: `Record ${index + 1}`,
+    updatedAt: '2026-07-14T10:00:00.000Z',
+    propertyData: [{ propertyId: 'prop-owner', value: { string: 'quantumbox' } }],
+  }))),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await canvas.findByText('Record 1')
+    await expect(canvas.getByTestId('library-table-load-more')).toBeVisible()
   },
 }
 
