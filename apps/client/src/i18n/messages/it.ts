@@ -372,6 +372,8 @@ export const it: LocaleMessages = {
   'sidebar.repositories.actionsFor': 'Azioni del repository {name}',
   'sidebar.repositories.open': 'Apri il repository',
   'sidebar.repositories.copyLink': 'Copia il link',
+  'sidebar.repositories.moveUp': 'Sposta in alto',
+  'sidebar.repositories.moveDown': 'Sposta in basso',
   'palette.title': 'Cerca in Library',
   'palette.placeholder': 'Cerca pagine, dati e repository…',
   'palette.close': 'Chiudi la ricerca',
