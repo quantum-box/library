@@ -135,6 +135,7 @@ import { Kbd } from './Kbd'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 import { useLibraryTableTree, type LibraryTableRow } from '../lib/libraryTable/useLibraryTableTree'
+import { useLoadMoreOnScroll } from '../lib/libraryTable/useLoadMoreOnScroll'
 import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
 import { useI18n, t as translate, collator } from '../i18n'
 
@@ -1665,6 +1666,25 @@ function RepositoryTable({
   const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : changingFilters ? null : nextPage
   const pageLoading = treeEnabled ? Boolean(rootBranch?.loadingMore) : loadingMore
   const pageError = treeEnabled ? rootBranch?.failedPage ? t('libraryTable.loadFailed') : null : loadMoreError
+  const pageBlocked = pageLoading || viewRefreshing || stale || deleteBusy
+  const loadNextPage = useCallback(() => {
+    if (treeEnabled) loadTreePage(null)
+    else void loadMoreFlat()
+  }, [loadMoreFlat, loadTreePage, treeEnabled])
+  // The board and the timeline scroll in two directions, so they keep the
+  // button alone. A failed page waits for the button too, not for a scroll.
+  const scroller = loading || listingFailed ? 'none'
+    : mode === 'list' ? 'list'
+      : mode !== 'table' ? 'none'
+        : !isMobileViewport ? 'table' : rows.length > 0 ? 'cards' : 'none'
+  useLoadMoreOnScroll(
+    () => scroller === 'list' ? contentsRef.current
+      : scroller === 'table' ? parentRef.current
+        : scroller === 'cards' ? cardScrollRef.current : null,
+    `${scroller}:${positionKey}`,
+    displayedNextPage !== null && !pageBlocked && !pageError,
+    loadNextPage,
+  )
 
   /** Which Property, if any, a table column stands for. */
   const propertyByColumnId = useMemo(
@@ -2219,8 +2239,8 @@ function RepositoryTable({
             variant="secondary"
             size="sm"
             data-testid="library-table-load-more"
-            disabled={pageLoading || viewRefreshing || stale || deleteBusy}
-            onClick={() => treeEnabled ? loadTreePage(null) : void loadMoreFlat()}
+            disabled={pageBlocked}
+            onClick={loadNextPage}
           >
             {pageLoading ? t('common.loading') : t('libraryTable.loadMore')}
           </Button>

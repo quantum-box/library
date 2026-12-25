@@ -565,6 +565,74 @@ describe('LibraryTableView', () => {
     expect(screen.queryByTestId('library-table-load-more')).not.toBeInTheDocument()
   })
 
+  /** jsdom lays nothing out, so the test says where the reader is. */
+  const scrollTo = (element: HTMLElement, scrollTop: number, scrollHeight = 4000) => {
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, value: scrollHeight })
+    Object.defineProperty(element, 'clientHeight', { configurable: true, value: 500 })
+    element.scrollTop = scrollTop
+    fireEvent.scroll(element)
+  }
+  const pageOf = (page: number, last: number) => ({
+    items: [{ id: `data-${page}`, name: `Item ${page}`, propertyData: [] }],
+    properties: [], repoName: 'docs', totalItems: last,
+    ...(page < last ? { nextPage: page + 1 } : {}),
+  })
+  const tableScroller = () => screen.getByRole('table').parentElement!
+
+  it('loads one page for each scroll near the end', async () => {
+    mocks.fetchLibraryRepoTableData.mockImplementation(async (_target: unknown, page = 1) => pageOf(page, 3))
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    await screen.findByText('Item 1')
+
+    scrollTo(tableScroller(), 100)
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenCalledTimes(1)
+
+    scrollTo(tableScroller(), 3400)
+    fireEvent.scroll(tableScroller())
+    await screen.findByText('Item 2')
+    // The end is still in sight and one scroll arrived during the request.
+    await screen.findByText('Item 3')
+    expect(mocks.fetchLibraryRepoTableData.mock.calls.map((call) => call[1])).toEqual([undefined, 2, 3])
+  })
+
+  it('does not walk the repository while the end stays in sight', async () => {
+    mocks.fetchLibraryRepoTableData.mockImplementation(async (_target: unknown, page = 1) => pageOf(page, 9))
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    await screen.findByText('Item 1')
+    scrollTo(tableScroller(), 0, 400)
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenCalledTimes(1)
+    scrollTo(tableScroller(), 3400)
+    await screen.findByText('Item 2')
+    await waitFor(() => expect(screen.getByTestId('library-table-load-more')).toBeEnabled())
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves a failed page to the button', async () => {
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce(pageOf(1, 2))
+      .mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce(pageOf(2, 2))
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    await screen.findByText('Item 1')
+    scrollTo(tableScroller(), 3400)
+    await screen.findByRole('alert')
+    scrollTo(tableScroller(), 3450)
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByTestId('library-table-load-more'))
+    await screen.findByText('Item 2')
+  })
+
+  it('loads the next root page as the list scrolls', async () => {
+    const tree = (page: number) => ({
+      items: [{ item: { id: `data-${page}`, name: `Item ${page}`, propertyData: [] }, hasChildren: false }],
+      properties: [], nextPage: page < 2 ? page + 1 : undefined,
+    })
+    mocks.fetchLibraryRepoTreeData.mockImplementation(async (_target: unknown, _parent: unknown, page = 1) => tree(page))
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined}
+      view={createNewDatabaseView('db', 'list', 0, 'Pages')} />)
+    await screen.findByText('Item 1')
+    scrollTo(screen.getByTestId('repository-contents'), 3400)
+    await screen.findByText('Item 2')
+  })
+
   it('advances when an insertion at the top makes pages overlap', async () => {
     mocks.libraryPageSize.mockReturnValue(2)
     const pages = [[1, 2], [2, 3], [4]]
