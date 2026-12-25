@@ -13,8 +13,8 @@ OpenAI Platform の plugin submission portal へ `With MCP` で入力する内�
 | Long description | Library connects ChatGPT and Codex to public and authorized private knowledge repositories. Find records and their sources, inspect typed properties, create or update authorized content, manage repository metadata, and publish self-contained HTML reports with stable Library URLs. |
 | Website | https://planet-library.txcloud.app/ |
 | Support | https://www.quantum-box.com/contact |
-| Privacy policy | 未確定。Library MCPが返すuser-related dataを網羅した公開URLを用意する。 |
-| Terms of service | 未確定。Library向けの公開URLを用意する。 |
+| Privacy policy | https://quantum-box.com/privacy |
+| Terms of service | https://quantum-box.com/terms |
 | Logo source | `apps/client/src/assets/brand/library-logo/png/app-icon-512.png` |
 
 プライバシーポリシーには少なくとも、Library organization/repository/data、ユーザー識別子とemail、source URL、property metadata、共有リンク、認証・操作ログ、保存期間、削除・問い合わせ方法を含める。MCPレスポンスからauth secret、debug payload、不要な内部識別子を返さないことを再確認する。
@@ -115,7 +115,7 @@ Initial public submission of Library for ChatGPT and Codex. The plugin connects 
 - [x] submitterはorganization Ownerで、plugin draftを作成できる
 - [ ] projectがglobal data residency（EU projectではない）
 - [x] Quantum Box管理下の公開support URLを確認済み
-- [ ] Library用privacy / terms URLが公開済み
+- [x] Library用privacy / terms URLが公開済み（法務の確認は未実施）
 - [ ] demo accountとfixtureを作成し、8件をChatGPTとCodexで実行済み
 - [ ] OAuth UserInfoがdemo userの`email`と`email_verified: true`を返す
 - [ ] annotation修正とchallenge endpointを本番デプロイ済み
@@ -134,3 +134,27 @@ Initial public submission of Library for ChatGPT and Codex. The plugin connects 
 - Info: name、subtitle、description、Productivity、Business identity、author、website、supportを保存済み
 - MCP: production URLとOAuthを保存済み。domain challenge tokenはportal外へ公開・commitしない
 - Scan Tools: OAuth authorization成功。本番32 toolを取得し、未デプロイの旧annotationsが表示されることを確認済み
+
+## Claude Connectors Directory
+
+[申請画面](https://claude.ai/directory/manage)の「MCP connector」へ入力する内容。条件は[申請手順](https://claude.com/docs/connectors/building/submission)と[審査基準](https://claude.com/docs/connectors/building/review-criteria.md)を参照。
+
+| Field | Value |
+| --- | --- |
+| Server name | Library |
+| One-liner | Find, read, and update your team's documents and records in Library. |
+| Description | Library stores a team's documents and structured records. Connect it to Claude to find and read records, create and update them with typed properties, manage repositories, and share read-only links. Claude can only do what the signed-in user is allowed to do in Library. |
+| Server URL | https://library-api.txcloud.app/mcp |
+| Authentication | OAuth 2.0 Authorization Code + PKCE（Dynamic Client Registration） |
+| Documentation | https://library-user-guide.txcloud.app/claude |
+| Support | https://quantum-box.com/contact |
+| Privacy policy | https://quantum-box.com/privacy |
+| Terms of service | https://quantum-box.com/terms |
+| Example prompts | Documentationの「頼んでみる」の4件 |
+
+- [x] 全ツールが `title` と該当する `readOnlyHint` / `destructiveHint` を返す
+- [x] privacy / terms がClaudeとの連携を含む（法務の確認は未実施）
+- [ ] Documentation URLを本番で公開済み
+- [ ] MFA不要の審査用アカウントとサンプルデータを用意済み（認証情報は申請画面にもこのリポジトリにも書かない）
+- [ ] 例文4件を審査用アカウントで実行済み
+- [ ] 申請する組織のOwner権限で提出
