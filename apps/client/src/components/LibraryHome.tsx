@@ -23,6 +23,9 @@ import type { CreateRecordData } from '../contexts/RecordsContext'
 import { useCreateModal } from '../contexts/CreateModalContext'
 import { priorityConfig, statusConfig, type DatabaseRecord } from '../data/mock'
 import { navigateToData } from '../lib/ui/dataLocation'
+import { loadStoredAuthIdentity } from '../lib/auth'
+import { isMacPlatform } from '../lib/ui/platform'
+import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { CreateRecordModal } from './CreateRecordModal'
 import { isPendingRecordId } from '../lib/pendingRecordId'
@@ -90,6 +93,7 @@ export function LibraryHome() {
   const navigate = useNavigate()
   const i18n = useI18n()
   const { t, tPlural } = i18n
+  const [sidebarPinned] = useSidebarPinned(loadStoredAuthIdentity()?.userId)
   const todayLabel = i18n.formatDate(new Date(), {
     weekday: 'long',
     month: 'long',
@@ -187,18 +191,21 @@ export function LibraryHome() {
           <span className="truncate text-muted-foreground">{t('home.title')}</span>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto hidden w-64 justify-start border border-border bg-surface text-muted-foreground shadow-none lg:inline-flex"
-          onClick={openCommandPalette}
-        >
-          <Search aria-hidden="true" />
-          <span>{t('palette.title')}</span>
-          <Kbd className="ml-auto">⌘ K</Kbd>
-        </Button>
+        {/* A pinned sidebar has its own search row; an unpinned one is out of sight. */}
+        {!sidebarPinned && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto w-64 justify-start border border-border bg-surface text-muted-foreground shadow-none"
+            onClick={openCommandPalette}
+          >
+            <Search aria-hidden="true" />
+            <span>{t('palette.title')}</span>
+            {isMacPlatform() && <Kbd className="ml-auto">⌘ K</Kbd>}
+          </Button>
+        )}
 
-        <Badge variant="outline" className="hidden sm:inline-flex">
+        <Badge variant="outline" className={`hidden sm:inline-flex ${sidebarPinned ? 'ml-auto' : ''}`}>
           {tPlural('home.organizationCount', organizations.length)}
         </Badge>
         <Button variant="primary" size="sm" onClick={openCreateData}>

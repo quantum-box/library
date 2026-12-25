@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DatabaseRecord } from '../data/mock'
+import { appKitConfig } from '../app/kitConfig'
 import { CommandPalette } from './CommandPalette'
 
 const mocks = vi.hoisted(() => ({
@@ -26,8 +27,14 @@ vi.mock('../contexts/DatabasesContext', () => ({
 }))
 
 describe('CommandPalette', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    appKitConfig.chat.stream.mode = 'mock'
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
+    appKitConfig.chat.stream.mode = 'backend'
     mocks.records = []
     mocks.databases = []
     mocks.location = { pathname: '/home', search: {} }
@@ -68,6 +75,23 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/chat' })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves demo chat out while keeping the other destinations', () => {
+    appKitConfig.chat.stream.mode = 'mock'
+    render(<CommandPalette open onClose={vi.fn()} />)
+
+    expect(screen.queryByRole('option', { name: /Ask Library/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Home/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Sync status/ })).toBeInTheDocument()
+  })
+
+  it('leaves sync diagnostics out of a production build', () => {
+    vi.stubEnv('PROD', true)
+    render(<CommandPalette open onClose={vi.fn()} />)
+
+    expect(screen.queryByRole('option', { name: /Sync status/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Ask Library/ })).toBeInTheDocument()
   })
 
   it('offers database views only inside a repository data page', () => {
