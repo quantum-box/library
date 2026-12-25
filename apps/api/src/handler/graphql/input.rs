@@ -38,6 +38,8 @@ pub struct DataListViewInput {
     #[graphql(default)]
     pub order_by: String,
     #[graphql(default)]
+    pub locale: String,
+    #[graphql(default)]
     pub descending: bool,
     #[graphql(default)]
     pub offset_minutes: i32,
@@ -64,6 +66,7 @@ impl From<DataListViewInput> for crate::usecase::data_search::ListView {
             match_any: v.match_any,
             search: v.search,
             order_by: v.order_by,
+            locale: v.locale,
             descending: v.descending,
             offset_minutes: v.offset_minutes,
             member_order: v.member_order,

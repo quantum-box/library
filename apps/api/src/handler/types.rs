@@ -174,7 +174,7 @@ pub struct TextPreviewResponse {
 }
 
 /// How many characters a list endpoint's rich text preview holds.
-pub const RICH_TEXT_PREVIEW_LIMIT: usize = 200;
+pub use crate::usecase::data_search::RICH_TEXT_PREVIEW_LIMIT;
 
 impl PropertyDataValue {
     /// Convert a stored value for a list response.

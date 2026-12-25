@@ -37,6 +37,7 @@ export function reverseMove(move: Move, current: Item, properties: LibraryProper
 export function useRepositoryMove(
   scope: string, items: Item[], properties: LibraryProperty[], pending: ReturnType<RowEdits['snapshot']>,
   commit: (previous: Item, next: Item) => void,
+  suspended = false,
 ) {
   const [last, setLast] = useState<Move | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -50,7 +51,7 @@ export function useRepositoryMove(
   // A second change to the same field, a conflict or switching views
   // retires the action. Never replay a stale inverse on a later revision.
   if (last && !restored) setLast(null)
-  const undo = restored && current ? {
+  const undo = !suspended && restored && current ? {
     name: current.name,
     run: () => {
       setLast(null)
