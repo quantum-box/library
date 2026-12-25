@@ -40,6 +40,17 @@ import {
   legacyRecordsCollectionPending,
 } from './photonEngine/recordsCollectionMigration'
 import {
+  canReuseRecords,
+  changedRecordIds,
+  hasComputedProperty,
+  MAX_DELTA_RECORDS,
+  readRecordSyncState,
+  recordSchemaSignature,
+  writeRecordSyncState,
+  type RecordStamp,
+  type RecordSyncState,
+} from './recordDelta'
+import {
   getValidAuthTokens,
   loadAuthTokens,
   loadStoredAuthIdentity,
@@ -3063,6 +3074,151 @@ export function readCachedLibraryRecords(): Promise<DatabaseRecord[]> {
  * fetched, cached and reconciled on its own, and its `list()` is complete by
  * construction.
  */
+type StoredTarget = LibraryRepoTarget & { databaseId: string }
+
+interface RepositoryStampsResponse {
+  id: string
+  name: string
+  recordStamps: RecordStamp[]
+  properties: LibraryProperty[]
+}
+
+/** Repositories named in one stamp request, to keep its server work bounded. */
+const STAMP_REPOSITORIES_PER_REQUEST = 10
+/**
+ * Records named in one request. The API caps a document at 500 selected fields
+ * and each record selects about 31.
+ */
+const CHANGED_RECORDS_PER_REQUEST = 12
+
+const libraryRepoStampsQuery = (count: number) => `
+  query LibraryClientRecordStamps(${Array.from({ length: count }, (_, i) => `$org${i}: String!, $repo${i}: String!`).join(', ')}) {
+    ${Array.from({ length: count }, (_, i) => `
+    r${i}: repo(orgUsername: $org${i}, repoUsername: $repo${i}) {
+      id
+      name
+      recordStamps { id updatedAt }
+      properties { ${libraryListingPropertyFields} }
+    }`).join('')}
+  }
+`
+
+const libraryChangedDataQuery = (count: number) => `
+  query LibraryClientChangedData($org: String!, $repo: String!, ${Array.from({ length: count }, (_, i) => `$id${i}: String!`).join(', ')}) {
+    ${Array.from({ length: count }, (_, i) => `
+    d${i}: data(orgUsername: $org, repoUsername: $repo, dataId: $id${i}) { ${libraryListingItemFields} }`).join('')}
+  }
+`
+
+async function fetchRepositoryStamps(
+  targets: readonly StoredTarget[],
+): Promise<Array<[StoredTarget, RepositoryStampsResponse]>> {
+  const byOperator = new Map<string | undefined, StoredTarget[]>()
+  for (const target of targets) {
+    byOperator.set(target.operatorId, [...(byOperator.get(target.operatorId) ?? []), target])
+  }
+  const chunks = [...byOperator.values()].flatMap((group) =>
+    Array.from({ length: Math.ceil(group.length / STAMP_REPOSITORIES_PER_REQUEST) }, (_, i) =>
+      group.slice(i * STAMP_REPOSITORIES_PER_REQUEST, (i + 1) * STAMP_REPOSITORIES_PER_REQUEST))
+  )
+  const answered = await Promise.all(chunks.map(async (chunk) => {
+    try {
+      const payload = await requestLibraryGraphQL<Record<string, RepositoryStampsResponse | null>>(
+        libraryRepoStampsQuery(chunk.length),
+        Object.fromEntries(chunk.flatMap((target, i) => [[`org${i}`, target.org], [`repo${i}`, target.repo]])),
+        { operatorId: chunk[0].operatorId },
+      )
+      return chunk.flatMap((target, i): Array<[StoredTarget, RepositoryStampsResponse]> => {
+        const repo = payload[`r${i}`]
+        return Array.isArray(repo?.recordStamps) ? [[target, repo]] : []
+      })
+    } catch (error) {
+      // An API without stamps, or one unreadable repository in the chunk:
+      // each of these is listed in full, which reports its own error.
+      console.warn('Failed to compare Library records, listing them in full', error)
+      return []
+    }
+  }))
+  return answered.flat()
+}
+
+async function syncRepositoryDelta(
+  target: StoredTarget,
+  listed: RepositoryStampsResponse,
+  state: RecordSyncState,
+): Promise<DatabaseRecord[] | undefined> {
+  const properties = listed.properties.map(normalizeLibraryProperty)
+  const repoName = target.repoName ?? listed.name
+  if (hasComputedProperty(properties)) return undefined
+  if (!canReuseRecords(state, recordSchemaSignature(repoName, properties), Date.now())) return undefined
+
+  const collection = libraryRecordsCollection(target.databaseId)
+  const local = new Map(
+    (await listClientEngineRecords<DatabaseRecord>(collection))
+      .map((record) => [record.value.id, record.value])
+  )
+  const changed = changedRecordIds(listed.recordStamps, local)
+  if (changed.length > MAX_DELTA_RECORDS) return undefined
+
+  for (let offset = 0; offset < changed.length; offset += CHANGED_RECORDS_PER_REQUEST) {
+    const ids = changed.slice(offset, offset + CHANGED_RECORDS_PER_REQUEST)
+    const payload = await requestLibraryGraphQL<Record<string, LibraryDataItem>>(
+      libraryChangedDataQuery(ids.length),
+      {
+        org: target.org,
+        repo: target.repo,
+        ...Object.fromEntries(ids.map((id, i) => [`id${i}`, id])),
+      },
+      { operatorId: target.operatorId },
+    )
+    const fetched = ids.map((_, i) => libraryDataToRecord(payload[`d${i}`], properties, repoName, {
+      orgUsername: target.org,
+      repoUsername: target.repo,
+      operatorId: target.operatorId,
+    }))
+    for (const record of fetched) local.set(record.id, record)
+    await ingestClientEngineRecords(
+      collection,
+      fetched.map((record) => ({ recordId: record.id, value: record })),
+    )
+  }
+
+  // Listed order, and only listed records: a deleted one drops out here.
+  return listed.recordStamps.flatMap((stamp) => local.get(stamp.id) ?? [])
+}
+
+/**
+ * The repositories that can be brought up to date from the local copy.
+ * Anything missing from the result has to be listed in full.
+ */
+async function reuseRepositoryRecords(
+  targets: readonly LibraryRepoTarget[],
+): Promise<Map<string, DatabaseRecord[]>> {
+  const states = new Map<LibraryRepoTarget, RecordSyncState>()
+  const stored = targets.flatMap((target): StoredTarget[] => {
+    // A build pinned to one repository names it without an id.
+    const databaseId = target.databaseId ?? libraryRepositoryByName(target.org, target.repo)?.databaseId
+    const state = databaseId ? readRecordSyncState(databaseId) : undefined
+    if (!databaseId || !state) return []
+    const resolved = { ...target, databaseId }
+    states.set(resolved, state)
+    return [resolved]
+  })
+  const reused = new Map<string, DatabaseRecord[]>()
+  if (stored.length === 0) return reused
+
+  const listed = await fetchRepositoryStamps(stored)
+  await Promise.all(listed.map(async ([target, repo]) => {
+    try {
+      const records = await syncRepositoryDelta(target, repo, states.get(target)!)
+      if (records) reused.set(`${target.org}/${target.repo}`, records)
+    } catch (error) {
+      console.warn(`Failed to sync ${target.org}/${target.repo} incrementally`, error)
+    }
+  }))
+  return reused
+}
+
 async function fetchRepositoryRecords(
   targets: readonly LibraryRepoTarget[],
   onFirstPage?: (records: DatabaseRecord[]) => void,
@@ -3071,8 +3227,15 @@ async function fetchRepositoryRecords(
   // with it: an organization whose upstream scope is refused (a 403 for that
   // repository alone) used to fail the whole home screen. Each repository
   // settles on its own, and only when none can be read does the error stand.
+  const reused = await reuseRepositoryRecords(targets)
+  const fullListings = new Map<string, RecordSyncState>()
   const settled = await Promise.allSettled(
     targets.map(async (target) => {
+      const unchanged = reused.get(`${target.org}/${target.repo}`)
+      if (unchanged) {
+        if (unchanged.length > 0) onFirstPage?.(unchanged)
+        return { repository: undefined, records: unchanged }
+      }
       const firstPage = await fetchLibraryRepoTableData(target)
       const mapRecords = (items: readonly LibraryDataItem[]) => items.map((item) =>
         libraryDataToRecord(item, firstPage.properties, firstPage.repoName, {
@@ -3103,6 +3266,12 @@ async function fetchRepositoryRecords(
       }
       const table = { ...firstPage, items, hasMore: false, nextPage: undefined }
       const records = mapRecords(table.items)
+      if (table.repoId && !hasComputedProperty(table.properties)) {
+        fullListings.set(table.repoId, {
+          schema: recordSchemaSignature(table.repoName, table.properties),
+          fullAt: Date.now(),
+        })
+      }
       const repository: LibraryRecordsRepository | undefined = table.repoId
         ? {
             databaseId: table.repoId,
@@ -3151,7 +3320,10 @@ async function fetchRepositoryRecords(
     await carryLegacyLibraryRecords(knownLibraryRepositories())
 
     for (const entry of fetched) {
-      if (entry.repository) await cacheLibraryRecords(entry.repository, entry.records)
+      if (!entry.repository) continue
+      await cacheLibraryRecords(entry.repository, entry.records)
+      // Only a copy that was actually written can be compared against later.
+      writeRecordSyncState(entry.repository.databaseId, fullListings.get(entry.repository.databaseId))
     }
   } catch (error) {
     console.warn('Failed to cache Library records on this device', error)

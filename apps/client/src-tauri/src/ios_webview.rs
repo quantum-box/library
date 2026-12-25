@@ -22,7 +22,24 @@ use objc2_ui_kit::{
     UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UIView,
     UIViewAutoresizing,
 };
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+
+/// Recreates the configured window after iOS has discarded it with its scene.
+pub fn restore_main_window(app: &AppHandle) {
+    if app.get_webview_window("main").is_some() {
+        return;
+    }
+    let Some(config) = app.config().app.windows.first() else {
+        log::error!("no window is configured to restore");
+        return;
+    };
+    match WebviewWindowBuilder::from_config(app, config)
+        .and_then(|builder| builder.build())
+    {
+        Ok(window) => configure_for_window(&window),
+        Err(error) => log::error!("could not restore the window: {error}"),
+    }
+}
 
 /// Enables native history gestures and lays the WebView over the whole screen.
 ///

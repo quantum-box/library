@@ -172,6 +172,53 @@ fn token_access(
     }
 }
 
+/// The reads a per-call token of a token exchange may make: the ones a
+/// product needs to show what a strategy points at. Nothing else, and no
+/// write. `resolve` is a POST that only looks a record up.
+fn is_exchanged_read(method: &axum::http::Method, path: &str) -> bool {
+    let segments: Vec<&str> =
+        path.trim_start_matches('/').split('/').collect();
+    let ["v1beta", "repos", org, repo, rest @ ..] = segments.as_slice()
+    else {
+        return false;
+    };
+    if org.is_empty() || repo.is_empty() {
+        return false;
+    }
+    if method == axum::http::Method::GET {
+        matches!(
+            rest,
+            ["releases", _] | ["pm-projection"] | ["pm-projection", _]
+        )
+    } else {
+        method == axum::http::Method::POST
+            && matches!(rest, ["pm-projection", "resolve"])
+    }
+}
+
+/// Whether `token` is an exchanged per-call token that may make this
+/// request as `user_id`: addressed to Library, naming that user and the
+/// company in `x-operator-id`, on one of [`is_exchanged_read`].
+async fn allows_exchanged_read(
+    parts: &Parts,
+    token: &str,
+    user_id: &str,
+) -> bool {
+    if !is_exchanged_read(&parts.method, parts.uri.path()) {
+        return false;
+    }
+    let operator = parts
+        .headers
+        .get("x-operator-id")
+        .and_then(|value| value.to_str().ok());
+    match crate::handler::mcp::verify_exchanged_library_token(token).await {
+        Ok((subject, tenant)) => {
+            subject == user_id && operator == Some(tenant.as_str())
+        }
+        Err(_) => false,
+    }
+}
+
 /// Executor resolved from the incoming request's
 /// Authorization header. Optionally carries the original
 /// Bearer token so it can be forwarded to tachyon-api for
@@ -619,6 +666,13 @@ where
                             &parts.method,
                             parts.uri.path(),
                         ),
+                        None if allows_exchanged_read(
+                            parts, &token, &user.id,
+                        )
+                        .await =>
+                        {
+                            TokenAccess::Allowed
+                        }
                         None => TokenAccess::Anonymous,
                     };
                     match access {
@@ -676,6 +730,41 @@ where
                 );
                 Ok(executor)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod exchanged_read_tests {
+    use super::is_exchanged_read;
+    use axum::http::Method;
+
+    #[test]
+    fn only_the_strategy_reads_are_open_to_an_exchanged_token() {
+        for (method, path) in [
+            (Method::GET, "/v1beta/repos/o/r/releases/rel_1"),
+            (Method::GET, "/v1beta/repos/o/r/pm-projection"),
+            (Method::GET, "/v1beta/repos/o/r/pm-projection/data_1"),
+            (Method::POST, "/v1beta/repos/o/r/pm-projection/resolve"),
+        ] {
+            assert!(is_exchanged_read(&method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            (Method::GET, "/v1beta/repos/o/r/releases"),
+            (Method::GET, "/v1beta/repos/o/r/data"),
+            (Method::GET, "/v1beta/repos/o/r/data/data_1/md"),
+            (Method::GET, "/v1beta/repos/o/r/pm-projection/migrations/p"),
+            (Method::POST, "/v1beta/repos/o/r/releases/rel_1/revoke"),
+            (Method::POST, "/v1beta/repos/o/r/pm-projection"),
+            (
+                Method::PUT,
+                "/v1beta/repos/o/r/pm-projection/records/data_1",
+            ),
+            (Method::DELETE, "/v1beta/repos/o/r/pm-projection/data_1"),
+            (Method::POST, "/v1/graphql"),
+            (Method::GET, "/v1beta/repos//r/pm-projection"),
+        ] {
+            assert!(!is_exchanged_read(&method, path), "{method} {path}");
         }
     }
 }

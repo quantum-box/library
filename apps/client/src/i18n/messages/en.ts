@@ -334,6 +334,9 @@ export const en = {
   'account.addAccount': 'Add account',
   'account.addAccountTitle': 'Add another account',
   'account.addAccountDescription': 'Sign in to another account. You stay signed in to this one and can switch back from this menu.',
+  'account.addPasskey': 'Add a passkey',
+  'account.addPasskeyDescription': 'Sign in next time with your device instead of a password.',
+  'account.passkeyAdded': 'Passkey added.',
 
   // --------------------------------------------------------------- sidebar
   'sidebar.navigationLabel': 'Library navigation',
@@ -389,6 +392,8 @@ export const en = {
   'sidebar.repositories.actionsFor': 'Repository actions for {name}',
   'sidebar.repositories.open': 'Open repository',
   'sidebar.repositories.copyLink': 'Copy link',
+  'sidebar.repositories.moveUp': 'Move up',
+  'sidebar.repositories.moveDown': 'Move down',
 
   // -------------------------------------------------------- command palette
   'palette.title': 'Search Library',
@@ -696,6 +701,7 @@ export const en = {
   'createOrg.alreadyInLibrary': 'Already in Library',
   'createOrg.noImportPermission': 'No permission to import',
   'createOrg.import': 'Import organization',
+  'createOrg.refreshAccess': 'Refresh access',
   'createOrg.importing': 'Importing…',
   'createOrg.importFailed': 'Organization could not be imported.',
   'createOrg.nameLabel': 'Organization name',
@@ -1222,6 +1228,13 @@ export const en = {
   'auth.otherAccounts': 'Other signed-in accounts',
   'auth.checkingSession': 'Checking session',
   'auth.usernameLabel': 'Email or username',
+  'auth.mfaCodeLabel': 'Authentication code',
+  'auth.mfaBack': 'Back to sign in',
+  'auth.continueWithGoogle': 'Continue with Google',
+  'auth.continueWithPasskey': 'Continue with passkey',
+  'auth.passkeyNeedsUsername': 'Enter your email or username first.',
+  'auth.passkeyUnavailable': 'This account has no passkey yet. Sign in with your password and add one from the account menu.',
+  'auth.passkeyCancelled': 'The passkey prompt was closed or timed out.',
   'auth.passwordLabel': 'Password',
   'auth.developmentOnly': 'Development only',
   'auth.accessToken': 'Access token',

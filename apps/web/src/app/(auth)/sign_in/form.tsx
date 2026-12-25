@@ -14,6 +14,7 @@ import {
 	getHostedUiConfig,
 	type HostedUiSignInKind,
 } from '@/auth/hosted-ui'
+import { MfaRequiredError, type MfaChallenge } from '@/auth/cognito'
 import { useToastWithError } from '@/lib/error-toast'
 import { useTranslation } from '@/lib/i18n/useTranslation'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -21,13 +22,17 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { KeyRound, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
+import { MfaForm } from './mfa-form'
 import { SignInFormData, schema } from './type'
 
 export function SignInForm({
 	signInAction,
+	verifyMfaAction,
 }: {
-	signInAction: (data: SignInFormData) => void
+	signInAction: (data: SignInFormData) => Promise<void>
+	verifyMfaAction: (challenge: MfaChallenge, code: string) => Promise<void>
 }) {
+	const [mfaChallenge, setMfaChallenge] = useState<MfaChallenge | null>(null)
 	const navigate = useNavigate()
 	const { errorToast, toast } = useToastWithError()
 	const { t } = useTranslation()
@@ -43,16 +48,25 @@ export function SignInForm({
 		},
 	})
 
+	const onSignedIn = () => {
+		navigate({ to: '/' })
+		toast({
+			variant: 'success',
+			title: 'Sign-in success',
+			description: 'Welcome back!',
+		})
+	}
+
 	const onSubmit = async (data: SignInFormData) => {
 		try {
 			await signInAction(data)
-			navigate({ to: '/' })
-			toast({
-				variant: 'success',
-				title: 'Sign-in success',
-				description: 'Welcome back!',
-			})
+			onSignedIn()
 		} catch (error) {
+			if (error instanceof MfaRequiredError) {
+				form.resetField('password')
+				setMfaChallenge(error.challenge)
+				return
+			}
 			console.error('Sign-in error:', error)
 			errorToast(error)
 		}
@@ -76,6 +90,30 @@ export function SignInForm({
 			setHostedUiLoading(null)
 			setHostedUiError(t.auth.signIn.hostedUi.error)
 		}
+	}
+
+	const onVerify = async (challenge: MfaChallenge, code: string) => {
+		try {
+			await verifyMfaAction(challenge, code)
+			onSignedIn()
+		} catch (error) {
+			console.error('MFA sign-in error:', error)
+			errorToast(error)
+			// Cognito ends the session after a few minutes; only the password
+			// step can start another.
+			if (error instanceof Error && error.name === 'NotAuthorizedException') {
+				setMfaChallenge(null)
+			}
+		}
+	}
+
+	if (mfaChallenge) {
+		return (
+			<MfaForm
+				onSubmit={(code) => onVerify(mfaChallenge, code)}
+				onBack={() => setMfaChallenge(null)}
+			/>
+		)
 	}
 
 	return (

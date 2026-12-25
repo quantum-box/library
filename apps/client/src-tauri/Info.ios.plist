@@ -11,5 +11,14 @@
 	     the app ever encrypts data itself. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- An app built with the iOS 27 SDK does not launch without the UIKit
+	     scene life cycle (Apple TN3187). Declaring the manifest is what turns
+	     it on: tao then installs its own scene delegate, so no configuration
+	     is listed here. The app keeps a single window. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
 </dict>
 </plist>

@@ -520,6 +520,13 @@ pub struct Data {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Enough of a record to tell whether a client's copy is current.
+#[derive(SimpleObject, Debug, Clone)]
+pub struct RecordStamp {
+    pub id: String,
+    pub updated_at: DateTime<Utc>,
+}
+
 #[derive(SimpleObject, Debug, Clone)]
 pub struct PropertyData {
     pub property_id: String,

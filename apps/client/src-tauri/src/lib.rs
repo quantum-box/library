@@ -29,7 +29,18 @@ fn app_target_os() -> String {
 pub fn run() {
     // The WebView has no browser chrome, so `target="_blank"` is inert there;
     // external links go through this plugin to the OS default browser instead.
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must be the first plugin.
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(
+        |app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_focus();
+            }
+        },
+    ));
+    let builder = builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             #[cfg(desktop)]
@@ -172,6 +183,21 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
+            // iOS may disconnect a backgrounded scene to free memory, which
+            // destroys the only window. Stay alive and give the next scene a
+            // new one, or the app comes back blank.
+            #[cfg(target_os = "ios")]
+            match _event {
+                tauri::RunEvent::ExitRequested {
+                    code: None,
+                    ref api,
+                    ..
+                } => api.prevent_exit(),
+                tauri::RunEvent::SceneRequested { .. } => {
+                    ios_webview::restore_main_window(_app)
+                }
+                _ => {}
+            }
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested { ref api, .. } = _event {
                 if local_workspace::guard_close(_app, None) {

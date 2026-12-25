@@ -1338,6 +1338,36 @@ impl Repo {
         .await
     }
 
+    /// Identity and last change of every record, for incremental sync.
+    async fn record_stamps(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Vec<RecordStamp>> {
+        let app = ctx.data::<Arc<LibraryApp>>()?;
+        let input = usecase::ViewDataListInputData {
+            executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+            multi_tenancy: ctx.data::<tachyon_sdk::auth::MultiTenancy>()?,
+            org_username: self.org_username.clone(),
+            repo_username: self.username.clone(),
+            page: None,
+            page_size: None,
+        };
+        let records =
+            app.view_data_list.record_stamps(&input).await.map_err(
+                |e| {
+                    super::log_graphql_operation_error("library_query", &e);
+                    e.extend()
+                },
+            )?;
+        Ok(records
+            .iter()
+            .map(|record| RecordStamp {
+                id: record.id().to_string(),
+                updated_at: *record.updated_at(),
+            })
+            .collect())
+    }
+
     /// Discover readable incoming relations or summarize a page of records.
     async fn incoming_relations(
         &self,

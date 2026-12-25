@@ -2239,6 +2239,14 @@ type Query {
 	syncOperations(endpointId: String!, limit: Int, offset: Int): [GqlSyncOperation!]!
 }
 
+"""
+Enough of a record to tell whether a client's copy is current.
+"""
+type RecordStamp {
+	id: String!
+	updatedAt: DateTime!
+}
+
 type RelatedRecordSummary {
 	recordId: String!
 	total: Int!
@@ -2297,6 +2305,10 @@ type Repo {
 	sidebarPageOrder: String
 	tags: [String!]!
 	dataList(pageSize: Int, page: Int, filters: [DataListFilterInput!], view: DataListViewInput): DataList!
+	"""
+	Identity and last change of every record, for incremental sync.
+	"""
+	recordStamps: [RecordStamp!]!
 	"""
 	Discover readable incoming relations or summarize a page of records.
 	"""

@@ -55,6 +55,19 @@ mod oauth_resource;
 pub(crate) use oauth_resource::Scopes as OAuthScopes;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+const MCP_WEBSITE_URL: &str = "https://planetlibrary.txcloud.app";
+/// Sent to every client on `initialize`, including anonymous ones on
+/// `/mcp/public`, so it must not promise tools that need a sign-in.
+const MCP_INSTRUCTIONS: &str = "Library stores a team's documents and structured records. \
+An organization (org) owns repositories (repo); a repository holds data records, \
+each with a Markdown body and typed properties. \
+Tools take org and repo as slugs, not display names. \
+When signed in, call list_orgs first if the org is unknown, then list_repos or \
+search_repos. Call list_properties before writing records. \
+search_data matches record names exactly and is not full-text search; use \
+list_data to browse. Before updating a record, read it with get_data and pass its \
+record_version as expected_record_version. \
+Without a sign-in, only public repositories are readable.";
 const MCP_DEFAULT_SCOPES: &[&str] = &["openid", "email", "profile"];
 type HmacSha256 = Hmac<Sha256>;
 
@@ -405,8 +418,18 @@ pub struct McpOAuthAuthorizeForm {
     scope: Option<String>,
     #[serde(default)]
     resource: Option<String>,
+    #[serde(default)]
     username: String,
+    #[serde(default)]
     password: String,
+    /// Set by the authenticator app step, which carries these three instead
+    /// of the username and password.
+    #[serde(default)]
+    mfa_session: Option<String>,
+    #[serde(default)]
+    mfa_username: Option<String>,
+    #[serde(default)]
+    mfa_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -449,9 +472,43 @@ struct McpOAuthCode {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct CognitoInitiateAuthResponse {
+struct CognitoAuthResponse {
     authentication_result: Option<CognitoAuthenticationResult>,
     challenge_name: Option<String>,
+    challenge_parameters: Option<HashMap<String, String>>,
+    session: Option<String>,
+}
+
+/// Where a Cognito sign-in step ended up.
+#[derive(Debug)]
+enum CognitoSignIn {
+    Tokens(CognitoAuthenticationResult),
+    /// The password was accepted; the authenticator app's code is next.
+    MfaRequired(CognitoMfaChallenge),
+}
+
+#[derive(Debug)]
+struct CognitoMfaChallenge {
+    session: String,
+    /// The name Cognito expects the answer under; an email alias is not
+    /// always it.
+    username: String,
+}
+
+#[derive(Debug)]
+struct CognitoFailure {
+    message: String,
+    /// The code was wrong but the challenge session can still be answered.
+    code_mismatch: bool,
+}
+
+impl From<String> for CognitoFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            code_mismatch: false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -781,8 +838,8 @@ async fn call_tool(
     )
     .map_err(|err| json_rpc_error(-32602, err.to_string()))?;
 
-    if !auth.allows_tool(&params.name) {
-        return Err(json_rpc_error(-32001, "Insufficient OAuth scope"));
+    if let Some(refusal) = auth.refusal(&params.name) {
+        return Err(refusal);
     }
     match params.name.as_str() {
         "get_me" => Ok(tool_text_result(get_me(auth)?)),
@@ -1060,18 +1117,27 @@ async fn list_orgs(
         &executor,
     )
     .await?;
-    // A token issued for Library carries only its client's tenant. Look the
-    // caller's other memberships up as Library, and list those whose
-    // private repositories delegated evaluation lets the caller read.
+    // A token issued for Library carries at most its client's tenant. List
+    // the companies the caller chose for this client or, for a connection
+    // from before they were chosen, the memberships Library looks up; of
+    // those, the ones whose private repositories the caller may read.
     if let LibraryExecutorKind::User(user) = &executor.inner {
         let listed: BTreeSet<String> =
             organizations.iter().map(|org| org.id.clone()).collect();
-        let others: Vec<value_object::TenantId> = library_app
-            .org_scopes
-            .service_sdk()
-            .memberships_as_service(user.id().as_ref())
-            .await
-            .map_err(tool_execution_error)?
+        let chosen = executor
+            .original_token
+            .as_deref()
+            .and_then(crate::sdk_auth::chosen_companies);
+        let companies = match chosen {
+            Some(chosen) => chosen,
+            None => library_app
+                .org_scopes
+                .service_sdk()
+                .memberships_as_service(user.id().as_ref())
+                .await
+                .map_err(tool_execution_error)?,
+        };
+        let others: Vec<value_object::TenantId> = companies
             .into_iter()
             .filter(|tenant| !listed.contains(&tenant.to_string()))
             .collect();
@@ -2808,8 +2874,16 @@ fn initialize_result() -> Value {
         },
         "serverInfo": {
             "name": "library-mcp",
-            "version": env!("CARGO_PKG_VERSION")
-        }
+            "title": "Library",
+            "version": env!("CARGO_PKG_VERSION"),
+            "websiteUrl": MCP_WEBSITE_URL,
+            "icons": [{
+                "src": format!("{MCP_WEBSITE_URL}/apple-touch-icon.png"),
+                "mimeType": "image/png",
+                "sizes": ["180x180"]
+            }]
+        },
+        "instructions": MCP_INSTRUCTIONS
     })
 }
 
@@ -2817,7 +2891,8 @@ fn scoped_tools_list(auth: &McpAuthContext) -> Value {
     let mut result = tools_list_result(auth.can_use_write_tools());
     if let Some(tools) = result["tools"].as_array_mut() {
         tools.retain(|tool| {
-            auth.allows_tool(tool["name"].as_str().unwrap_or_default())
+            auth.refusal(tool["name"].as_str().unwrap_or_default())
+                .is_none()
         });
     }
     result
@@ -3203,7 +3278,12 @@ fn tools_list_result(is_authenticated: bool) -> Value {
         let name = tool["name"].as_str().unwrap_or_default().to_owned();
         tool["outputSchema"] = output_schema_for_tool(&name);
         let read_only = is_read_tool(&name);
+        let title = tool_title(&name);
+        // Clients read the title from either place: `title` on the tool is
+        // the newer field, `annotations.title` the one directories require.
+        tool["title"] = json!(title);
         tool["annotations"] = json!({
+            "title": title,
             "readOnlyHint": read_only,
             "destructiveHint": is_destructive_tool(&name),
             "openWorldHint": is_open_world_tool(&name),
@@ -3611,6 +3691,54 @@ fn deleted_output_schema() -> Value {
     schema_object(json!({ "deleted": { "type": "boolean" } }), &["deleted"])
 }
 
+/// Human-readable tool name shown by clients in place of the identifier.
+fn tool_title(name: &str) -> &str {
+    match name {
+        "get_me" => "Get current user",
+        "list_orgs" => "List organizations",
+        "get_org" => "Get organization",
+        "create_org" => "Create organization",
+        "update_org" => "Update organization",
+        "list_repos" => "List repositories",
+        "search_repos" => "Search repositories",
+        "get_repo" => "Get repository",
+        "create_repo" => "Create repository",
+        "update_repo" => "Update repository",
+        "rename_repo" => "Rename repository",
+        "delete_repo" => "Delete repository",
+        "list_data" => "List records",
+        "search_data" => "Find records by name",
+        "get_data" => "Get record",
+        "create_data" => "Create record",
+        "update_data" => "Update record",
+        "upsert_data" => "Create or update record",
+        "delete_data" => "Delete record",
+        "list_record_branches" => "List record branches",
+        "get_record_branch" => "Get record branch",
+        "create_record_branch" => "Create record branch",
+        "edit_record_branch" => "Edit record branch",
+        "review_record_branch" => "Review record branch",
+        "list_properties" => "List properties",
+        "get_property" => "Get property",
+        "create_property" => "Create property",
+        "update_property" => "Update property",
+        "delete_property" => "Delete property",
+        "list_sources" => "List sources",
+        "get_source" => "Get source",
+        "create_source" => "Create source",
+        "update_source" => "Update source",
+        "delete_source" => "Delete source",
+        "list_share_links" => "List share links",
+        "create_share_link" => "Create share link",
+        "revoke_share_link" => "Revoke share link",
+        "upload_image" => "Upload image",
+        "upload_media" => "Upload media",
+        // A tool without a title fails
+        // `every_tool_has_a_unique_human_readable_title`.
+        _ => name,
+    }
+}
+
 fn is_read_tool(name: &str) -> bool {
     matches!(
         name,
@@ -3972,6 +4100,40 @@ impl McpAuthContext {
         self.oauth_scopes
             .is_none_or(|scopes| scopes.allows(is_read_tool(name)))
     }
+
+    /// Why this connection cannot call `name`. A tool refused here is also
+    /// left out of `tools/list`.
+    fn refusal(&self, name: &str) -> Option<Value> {
+        if !self.allows_tool(name) {
+            return Some(json_rpc_error(
+                -32001,
+                "Insufficient OAuth scope",
+            ));
+        }
+        if name == "create_org" && self.holds_client_token() {
+            return Some(json_rpc_error(
+                -32000,
+                format!(
+                    "Organizations cannot be created from this \
+                     connection. Ask the user to create it at \
+                     {MCP_WEBSITE_URL} and then reconnect Library, \
+                     choosing the new organization."
+                ),
+            ));
+        }
+        None
+    }
+
+    /// Whether the caller signed in through an external client. Tachyon
+    /// creates an organization only for its own user's credential, and such
+    /// a token is addressed to Library and never sent there. A per-call
+    /// token it is exchanged for answers policy questions only.
+    fn holds_client_token(&self) -> bool {
+        self.executor
+            .as_ref()
+            .and_then(|executor| executor.original_token.as_deref())
+            .is_some_and(crate::sdk_auth::is_resource_bound_token)
+    }
 }
 
 async fn resolve_auth_context(
@@ -4120,6 +4282,21 @@ pub(crate) async fn verify_library_resource_token(
     let config = oauth_resource::Config::from_env()?;
     let verified = config.verify(token).await?;
     Ok((verified.subject, verified.scopes))
+}
+
+/// The user and company of a per-call token addressed to Library's own
+/// resource. A product such as Field trades the token it was given for one
+/// of these to read on the same user's behalf.
+pub(crate) async fn verify_exchanged_library_token(
+    token: &str,
+) -> Result<(String, String), &'static str> {
+    if !oauth_resource::enabled() {
+        return Err("resource-bound tokens need external OAuth configured");
+    }
+    oauth_resource::Config::for_exchanged_token()?
+        .verify(token)
+        .await?
+        .exchange_identity()
 }
 
 pub(crate) async fn verify_workflow_context_token(
@@ -4453,16 +4630,40 @@ pub async fn mcp_oauth_authorize_submit(
             .into_response();
     }
 
-    let auth =
-        match cognito_user_password_auth(&form.username, &form.password)
-            .await
-        {
-            Ok(auth) => auth,
-            Err(message) => {
-                return Html(render_login_page(&query, Some(&message)))
+    let step = match (&form.mfa_session, &form.mfa_username) {
+        (Some(session), Some(username)) => {
+            let challenge = CognitoMfaChallenge {
+                session: session.clone(),
+                username: username.clone(),
+            };
+            let code = form.mfa_code.as_deref().unwrap_or_default().trim();
+            match cognito_software_token_mfa(&challenge, code).await {
+                Err(failure) if failure.code_mismatch => {
+                    return Html(render_mfa_page(
+                        &query,
+                        &challenge,
+                        Some(&failure.message),
+                    ))
                     .into_response()
+                }
+                result => result,
             }
-        };
+        }
+        _ => {
+            cognito_user_password_auth(&form.username, &form.password).await
+        }
+    };
+    let auth = match step {
+        Ok(CognitoSignIn::Tokens(auth)) => auth,
+        Ok(CognitoSignIn::MfaRequired(challenge)) => {
+            return Html(render_mfa_page(&query, &challenge, None))
+                .into_response()
+        }
+        Err(failure) => {
+            return Html(render_login_page(&query, Some(&failure.message)))
+                .into_response()
+        }
+    };
 
     let code = format!("mcp_code_{}", Uuid::new_v4().simple());
     MCP_OAUTH_STORE.lock().await.codes.insert(
@@ -4665,10 +4866,13 @@ async fn validate_authorize_request(
     Ok(())
 }
 
-async fn cognito_user_password_auth(
-    username: &str,
-    password: &str,
-) -> Result<CognitoAuthenticationResult, String> {
+struct CognitoConfig {
+    client_id: String,
+    client_secret: Option<String>,
+    region: String,
+}
+
+fn cognito_config() -> Result<CognitoConfig, String> {
     let client_id = env_first(&[
         "MCP_COGNITO_CLIENT_ID",
         "COGNITO_CLIENT_ID",
@@ -4686,30 +4890,100 @@ async fn cognito_user_password_auth(
     ])
     .unwrap_or_else(|| "ap-northeast-1".to_string());
 
+    Ok(CognitoConfig {
+        client_id,
+        client_secret,
+        region,
+    })
+}
+
+/// Adds `SECRET_HASH` for app clients that have a secret.
+fn add_secret_hash(
+    parameters: &mut Value,
+    username: &str,
+    config: &CognitoConfig,
+) -> Result<(), String> {
+    if let Some(secret) = config
+        .client_secret
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        parameters["SECRET_HASH"] = json!(cognito_secret_hash(
+            username,
+            &config.client_id,
+            secret
+        )?);
+    }
+    Ok(())
+}
+
+async fn cognito_user_password_auth(
+    username: &str,
+    password: &str,
+) -> Result<CognitoSignIn, CognitoFailure> {
+    let config = cognito_config()?;
     let mut auth_parameters = json!({
         "USERNAME": username,
         "PASSWORD": password
     });
-    if let Some(secret) =
-        client_secret.as_deref().filter(|value| !value.is_empty())
-    {
-        auth_parameters["SECRET_HASH"] =
-            json!(cognito_secret_hash(username, &client_id, secret)?);
-    }
+    add_secret_hash(&mut auth_parameters, username, &config)?;
 
+    let response = cognito_request(
+        &config.region,
+        "InitiateAuth",
+        json!({
+            "AuthFlow": "USER_PASSWORD_AUTH",
+            "ClientId": config.client_id,
+            "AuthParameters": auth_parameters
+        }),
+    )
+    .await?;
+    Ok(cognito_sign_in_step(response, username)?)
+}
+
+async fn cognito_software_token_mfa(
+    challenge: &CognitoMfaChallenge,
+    code: &str,
+) -> Result<CognitoSignIn, CognitoFailure> {
+    let config = cognito_config()?;
+    let mut challenge_responses = json!({
+        "USERNAME": challenge.username,
+        "SOFTWARE_TOKEN_MFA_CODE": code
+    });
+    add_secret_hash(
+        &mut challenge_responses,
+        &challenge.username,
+        &config,
+    )?;
+
+    let response = cognito_request(
+        &config.region,
+        "RespondToAuthChallenge",
+        json!({
+            "ChallengeName": "SOFTWARE_TOKEN_MFA",
+            "ClientId": config.client_id,
+            "Session": challenge.session,
+            "ChallengeResponses": challenge_responses
+        }),
+    )
+    .await?;
+    Ok(cognito_sign_in_step(response, &challenge.username)?)
+}
+
+async fn cognito_request(
+    region: &str,
+    target: &str,
+    request: Value,
+) -> Result<CognitoAuthResponse, CognitoFailure> {
     let endpoint = format!("https://cognito-idp.{region}.amazonaws.com/");
     let response = reqwest::Client::new()
         .post(endpoint)
         .header(
             "X-Amz-Target",
-            "AWSCognitoIdentityProviderService.InitiateAuth",
+            format!("AWSCognitoIdentityProviderService.{target}"),
         )
         .header("Content-Type", "application/x-amz-json-1.1")
-        .json(&json!({
-            "AuthFlow": "USER_PASSWORD_AUTH",
-            "ClientId": client_id,
-            "AuthParameters": auth_parameters
-        }))
+        .json(&request)
         .send()
         .await
         .map_err(|error| format!("Cognito request failed: {error}"))?;
@@ -4719,38 +4993,64 @@ async fn cognito_user_password_auth(
         format!("Cognito response read failed: {error}")
     })?;
     if !status.is_success() {
-        let detail = serde_json::from_str::<CognitoErrorResponse>(&body)
-            .ok()
-            .and_then(|error| {
-                error
-                    .message
-                    .or(error.error_type)
-                    .filter(|value| !value.is_empty())
-            })
-            .unwrap_or_else(|| {
-                "Cognito authentication failed.".to_string()
-            });
-        return Err(detail);
+        return Err(cognito_failure(&body));
     }
 
-    let response: CognitoInitiateAuthResponse = serde_json::from_str(&body)
-        .map_err(|error| {
-            format!("Cognito response parse failed: {error}")
-        })?;
-    let auth = response.authentication_result.ok_or_else(|| {
-        response
-            .challenge_name
-            .map(|challenge| {
-                format!(
-                    "Cognito returned unsupported challenge: {challenge}"
-                )
-            })
-            .unwrap_or_else(|| "Cognito did not return tokens.".to_string())
-    })?;
-    if auth.access_token.is_none() {
-        return Err("Cognito did not return an access token.".to_string());
+    serde_json::from_str(&body).map_err(|error| {
+        format!("Cognito response parse failed: {error}").into()
+    })
+}
+
+fn cognito_failure(body: &str) -> CognitoFailure {
+    let error = serde_json::from_str::<CognitoErrorResponse>(body).ok();
+    let code_mismatch = error
+        .as_ref()
+        .and_then(|error| error.error_type.as_deref())
+        .is_some_and(|kind| kind.ends_with("CodeMismatchException"));
+    let message = error
+        .and_then(|error| {
+            error
+                .message
+                .or(error.error_type)
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "Cognito authentication failed.".to_string());
+    CognitoFailure {
+        message,
+        code_mismatch,
     }
-    Ok(auth)
+}
+
+fn cognito_sign_in_step(
+    response: CognitoAuthResponse,
+    username: &str,
+) -> Result<CognitoSignIn, String> {
+    if let Some(auth) = response.authentication_result {
+        if auth.access_token.is_none() {
+            return Err(
+                "Cognito did not return an access token.".to_string()
+            );
+        }
+        return Ok(CognitoSignIn::Tokens(auth));
+    }
+    match (response.challenge_name.as_deref(), response.session) {
+        (Some("SOFTWARE_TOKEN_MFA"), Some(session)) => {
+            let username = response
+                .challenge_parameters
+                .and_then(|mut parameters| {
+                    parameters.remove("USER_ID_FOR_SRP")
+                })
+                .unwrap_or_else(|| username.to_string());
+            Ok(CognitoSignIn::MfaRequired(CognitoMfaChallenge {
+                session,
+                username,
+            }))
+        }
+        (Some(challenge), _) => Err(format!(
+            "Cognito returned unsupported challenge: {challenge}"
+        )),
+        (None, _) => Err("Cognito did not return tokens.".to_string()),
+    }
 }
 
 fn env_first(names: &[&str]) -> Option<String> {
@@ -4811,6 +5111,46 @@ fn render_login_page(
     query: &McpOAuthAuthorizeQuery,
     error: Option<&str>,
 ) -> String {
+    render_authorize_page(
+        query,
+        error,
+        "Sign in with your Library account to authorize this MCP client.",
+        r#"<label for="username">Username or email</label>
+      <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>"#,
+    )
+}
+
+fn render_mfa_page(
+    query: &McpOAuthAuthorizeQuery,
+    challenge: &CognitoMfaChallenge,
+    error: Option<&str>,
+) -> String {
+    let fields = format!(
+        r#"<input type="hidden" name="mfa_session" value="{}">
+      <input type="hidden" name="mfa_username" value="{}">
+      <label for="mfa_code">Authentication code</label>
+      <input id="mfa_code" name="mfa_code" type="text" inputmode="numeric" pattern="[0-9]{{6}}" maxlength="6" autocomplete="one-time-code" required autofocus>
+      <button type="submit">Verify</button>"#,
+        html_escape(&challenge.session),
+        html_escape(&challenge.username),
+    );
+    render_authorize_page(
+        query,
+        error,
+        "Enter the 6-digit code from your authenticator app.",
+        &fields,
+    )
+}
+
+fn render_authorize_page(
+    query: &McpOAuthAuthorizeQuery,
+    error: Option<&str>,
+    lead: &str,
+    fields: &str,
+) -> String {
     let error_html = error
         .map(|message| {
             format!("<p class=\"error\">{}</p>", html_escape(message))
@@ -4852,7 +5192,7 @@ fn render_login_page(
 <body>
   <main>
     <h1>Library MCP</h1>
-    <p>Sign in with your Library account to authorize this MCP client.</p>
+    <p>{lead}</p>
     {error_html}
     <form method="post" action="/mcp/oauth/authorize">
       {}
@@ -4863,11 +5203,7 @@ fn render_login_page(
       {}
       {}
       {}
-      <label for="username">Username or email</label>
-      <input id="username" name="username" type="text" autocomplete="username" required autofocus>
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required>
-      <button type="submit">Sign in</button>
+      {fields}
     </form>
   </main>
 </body>
@@ -4895,6 +5231,68 @@ fn html_escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cognito_response(body: Value) -> CognitoAuthResponse {
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn a_software_token_challenge_asks_for_the_authenticator_code() {
+        let step = cognito_sign_in_step(
+            cognito_response(json!({
+                "ChallengeName": "SOFTWARE_TOKEN_MFA",
+                "Session": "cognito\"session",
+                "ChallengeParameters": { "USER_ID_FOR_SRP": "person" }
+            })),
+            "person@example.test",
+        )
+        .unwrap();
+        let CognitoSignIn::MfaRequired(challenge) = step else {
+            panic!("expected an MFA challenge, got {step:?}");
+        };
+        assert_eq!(challenge.username, "person");
+
+        let query: McpOAuthAuthorizeQuery = serde_json::from_value(json!({
+            "response_type": "code",
+            "client_id": "client",
+            "redirect_uri": "https://client.example.test/callback",
+            "code_challenge": "challenge",
+            "code_challenge_method": "S256"
+        }))
+        .unwrap();
+        let page = render_mfa_page(&query, &challenge, None);
+        assert!(page.contains(
+            "name=\"mfa_session\" value=\"cognito&quot;session\""
+        ));
+        assert!(page.contains("name=\"mfa_code\""));
+        assert!(page.contains("name=\"client_id\" value=\"client\""));
+        assert!(!page.contains("name=\"password\""));
+    }
+
+    #[test]
+    fn other_challenges_stay_unsupported() {
+        let error = cognito_sign_in_step(
+            cognito_response(json!({
+                "ChallengeName": "NEW_PASSWORD_REQUIRED",
+                "Session": "session"
+            })),
+            "person",
+        )
+        .unwrap_err();
+        assert!(error.contains("NEW_PASSWORD_REQUIRED"));
+    }
+
+    #[test]
+    fn only_a_wrong_code_keeps_the_challenge_open() {
+        assert!(
+            cognito_failure(r#"{"__type":"CodeMismatchException"}"#)
+                .code_mismatch
+        );
+        assert!(
+            !cognito_failure(r#"{"__type":"NotAuthorizedException"}"#)
+                .code_mismatch
+        );
+    }
 
     #[tokio::test]
     async fn notification_http_response_is_accepted_without_body() {
@@ -4967,6 +5365,66 @@ mod tests {
             .contains("insufficient_scope"));
         assert!(McpAuthContext::accepted_without_executor(true)
             .can_use_write_tools());
+    }
+
+    /// `create_org` is offered exactly where it can succeed. A client's
+    /// token is addressed to Library, whichever companies it was granted,
+    /// and tachyon creates an organization for its holder only.
+    #[test]
+    fn create_org_is_offered_only_with_a_credential_tachyon_accepts() {
+        use crate::sdk_auth::mcp_exchange::tests::{
+            choosing, older_connection, user, LIBRARY, NESTED,
+        };
+        let sdk = SdkAuthApp::new(
+            "http://localhost".to_string(),
+            &LIBRARY.parse().unwrap(),
+            "service-token",
+        );
+        for (token, offered) in [
+            (choosing(&[NESTED]), false),
+            (choosing(&[LIBRARY]), false),
+            (older_connection(), false),
+            ("session-jwt".to_string(), true),
+        ] {
+            let executor = LibraryExecutor {
+                inner: LibraryExecutorKind::User(Box::new(user(&[]))),
+                original_token: Some(token.clone()),
+            };
+            let caller_auth = executor.caller_auth_app(&sdk).unwrap();
+            let auth = McpAuthContext::authenticated(executor, caller_auth);
+            let listed = scoped_tools_list(&auth);
+            let names: Vec<&str> = listed["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names.contains(&"create_org"), offered, "{token}");
+            // Nothing else is withheld.
+            for name in ["update_org", "create_repo", "list_orgs"] {
+                assert!(names.contains(&name), "{token} {name}");
+                assert!(auth.refusal(name).is_none(), "{token} {name}");
+            }
+            let refusal = auth.refusal("create_org");
+            assert_eq!(refusal.is_none(), offered, "{token}");
+            if let Some(refusal) = refusal {
+                let message = refusal["message"].as_str().unwrap();
+                assert!(message.contains(MCP_WEBSITE_URL), "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_tool_has_a_unique_human_readable_title() {
+        let result = tools_list_result(true);
+        let mut titles = std::collections::HashSet::new();
+        for tool in result["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let title = tool["title"].as_str().unwrap();
+            assert_ne!(title, name, "{name} has no title");
+            assert_eq!(tool["annotations"]["title"], title, "{name}");
+            assert!(titles.insert(title), "duplicate title: {title}");
+        }
     }
 
     #[test]
@@ -5663,6 +6121,15 @@ mod tests {
         let result = initialize_result();
 
         assert_eq!(result["serverInfo"]["name"], "library-mcp");
+        assert_eq!(result["serverInfo"]["title"], "Library");
+        assert_eq!(
+            result["serverInfo"]["icons"][0]["src"],
+            "https://planetlibrary.txcloud.app/apple-touch-icon.png"
+        );
+        assert!(!result["instructions"]
+            .as_str()
+            .expect("instructions")
+            .is_empty());
         assert!(result["capabilities"]["tools"].is_object());
     }
 
@@ -5682,3 +6149,7 @@ mod tests {
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
 mod workflow_tests;
+
+#[cfg(test)]
+#[path = "mcp_exchange_db_tests.rs"]
+mod mcp_exchange_db_tests;

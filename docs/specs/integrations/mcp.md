@@ -126,6 +126,30 @@ JWKSは最大5分キャッシュする。未知のkidや期限切れキャッシ
 4. 本番設定を切り替える。外部モードではLibraryの旧discoveryと `/mcp/oauth/register`・`authorize`・`token` は410になる。旧Cognito tokenは新しい検証条件を満たさず拒否されるため、再認可が必要。
 5. 本番の接続確認後に旧OAuth実装を削除する。切戻しは外部モードの環境変数を解除するが、旧プロセス内登録情報は復元されないため再登録する。
 
+### 会社の選択と token の交換
+
+MCP クライアントと CLI の token は Library を宛先とし、Tachyon の API には送らない。Library は会社（組織のテナント）ごとに、この token と自分の workload の証明を Tachyon の `/oauth2/token` で 5 分以内の token に交換し、その token で本人の権限を確かめる（tachyon ADR-0166、TACHYON Field と同じ方式）。
+
+- 使える会社は、サインインの同意画面で選んだ会社だけ。候補には、本人が所属し、`tachyon` の配下（何階層下でも）にある会社が出る。
+- Tachyon は交換のたびに同意と所属を確かめ、権限の確認のたびに所属とポリシーを確かめる。会社ごとの委任の同意（tachyon ADR-0177）や個別の許可は要らない。
+- 選んでいない会社の操作は `Forbidden` で断り、`list_orgs` にも出さない。後から会社を足すには、接続し直して選ぶ。
+- 所属を外されると次の確認から断られる。交換済みの token が残っていても使えない。
+- 交換できないときに、Library のサービスアカウントで代わりに確かめることはしない。
+- 組織は作れない。作る権限の確認は会社を指定しないので、会社を選んだ接続では断られる。確認を通っても、Tachyon は作る操作に本人の credential を求めるが、この token は Tachyon に送らず、交換した token も権限の確認にしか使えない。会社を選ぶ前の接続でも同じ。そのため `create_org` を `tools/list` から外し、直接呼ばれたときは Library の画面で作るよう案内する。
+
+| token | 操作する会社 | 確かめ方 |
+| --- | --- | --- |
+| Library 宛てではない（Web、v2、API キー、WIF） | 問わない | 本人の credential をそのまま使う |
+| Library 宛て、会社を選んでいる | 選んだ会社 | 交換した token |
+| Library 宛て、会社を選んでいる | それ以外 | 断る |
+| Library 宛て、会社を選ぶ前の接続 | 問わない | 従来どおり Library が委任評価で確かめる |
+
+この表は `packages/verified_org_scope` の `caller_route` で、Verus で証明している。
+
+交換の登録は [tachyon.yaml](../../../tachyon.yaml) の `library-api` と `library-mcp`（`OAuth2Resource`）。main に入ると本番のデプロイが適用する。元に戻すには `library-mcp` から `exchange` を外す。以後のサインインは会社を選ばず、表の最後の行になる。
+
+委任評価に頼る従来の経路は、会社を選ぶ前の接続が残っている間だけ使う。`/v1/auth/policies/check-for-user` を MCP と CLI の利用者について呼ばなくなったことを確かめてから消す。
+
 以下は未切替環境にのみ残す従来経路である。
 
 Library MCP OAuth facade は Dynamic Client Registration を受け付け、`/mcp/oauth/authorize` で Library login form を出す。入力された credential は Cognito `USER_PASSWORD_AUTH` で検証し、token endpoint は Cognito の実 access token を MCP client に返す。
@@ -137,6 +161,8 @@ Library MCP OAuth facade は Dynamic Client Registration を受け付け、`/mcp
 MCP server 情報と tools capability を返す。
 
 ### `tools/list`
+
+各ツールは表示名を `title` と `annotations.title` の両方で返す（Claude の Connectors Directory の掲載条件）。ツールを追加するときは `tool_title` にも表示名を足す。
 
 匿名接続のカタログにも次の読み取りツールが表示される。`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細を実行するには認証が必要。
 
@@ -158,7 +184,7 @@ MCP server 情報と tools capability を返す。
 
 書き込み可能な接続では次のツールも表示される。
 
-- `create_org`
+- `create_org`（MCP クライアントのサインインでつないだ接続には表示しない。[会社の選択と token の交換](#会社の選択と-token-の交換)）
 - `update_org`
 - `create_repo`
 - `update_repo`
@@ -312,7 +338,7 @@ Data を作成する。認証必須。
 - `get_me` は認証された user / service account の ID・種別・名前を返す。WIF は `type=workload_identity`、サービスアカウントの `id`、`tenantId` を返す。引数不要。認証必須。
 - `list_orgs`: 検証済み所属先のうちLibraryに登録済みのorg一覧。任意`page` / `page_size`。API keyは発行orgのみ。認証必須。
 - `get_org`: organization と配下repoを取得する。必須`org`。匿名・非メンバーには公開repoのみ。
-- `create_org`: organization を作成する。必須 `name`, `username`。任意 `description`, `website`。
+- `create_org`: organization を作成する。必須 `name`, `username`。任意 `description`, `website`。使えるのは Library 宛てではない credential だけ。Library 宛ての token では何も作らず、`https://planetlibrary.txcloud.app` で作ってから接続し直してその組織を選ぶよう案内するエラー（`-32000`）を返す。
 - `update_org`: organizationをpatchする。必須`org`。省略した`name` / `description` / `website`は保持する。説明・URLの明示nullはクリア。
 
 ### Repository tools

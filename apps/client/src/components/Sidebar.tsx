@@ -35,10 +35,13 @@ import {
 } from '@tachyon-sdk/native-ui'
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronsUpDown,
   Copy,
   FlaskConical,
+  KeyRound,
   FolderGit2,
   FolderOpen,
   Home,
@@ -60,6 +63,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import type { DraggableSyntheticListeners } from '@dnd-kit/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import libraryAppIcon from '../assets/brand/library-logo/app-icon.svg'
 import libraryAppbarLogoDark from '../assets/brand/library-logo/library-logo-appbar-dark.png'
@@ -79,9 +83,12 @@ import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
+import { countRecordsByRepository } from '../lib/repositoryRecordCounts'
 import { listAuthAccounts, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
 import { signOutActiveAccount, switchToAccount } from '../lib/accountSwitching'
 import { AccountSwitchItems, AddAccountDialog } from './AccountSwitcher'
+import { AddPasskeyDialog } from './AddPasskeyDialog'
+import { inAppPasskeyEnabled } from '../lib/passkey'
 import { shareableUrl } from '../lib/shareUrl'
 import { useConnectionStatus } from '../lib/yjs/useYjsRecords'
 import { CreateOrganizationDialog } from './CreateOrganizationDialog'
@@ -97,6 +104,8 @@ import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
 import { SidebarGuideLinks } from './SidebarGuideLinks'
 import { SidebarRepositoryTree } from './SidebarPageTree'
+import { SidebarRepositoryItem, SidebarRepositoryList } from './SidebarRepositoryList'
+import { sidebarRepositoryId, useSidebarRepositoryOrder } from '../lib/ui/sidebarRepositoryOrder'
 import { useDialogFocus } from './useDialogFocus'
 
 const themeOptions: Array<{ mode: ThemeMode; labelKey: MessageKey; icon: LucideIcon }> = [
@@ -145,6 +154,7 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
   const [session, setSession] = useState(() => loadAuthTokens())
   const [accounts, setAccounts] = useState(listAuthAccounts)
   const [addingAccount, setAddingAccount] = useState(false)
+  const [addingPasskey, setAddingPasskey] = useState(false)
   const { mode, setMode } = useTheme()
   const { t } = useI18n()
   const safeArea = useSafeAreaInsets()
@@ -205,6 +215,12 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
             onSwitch={(userId) => switchToAccount(userId)}
             onAdd={() => setAddingAccount(true)}
           />
+          {inAppPasskeyEnabled() && (
+            <DropdownMenuItem data-testid="account-add-passkey" onSelect={() => setAddingPasskey(true)}>
+              <KeyRound aria-hidden="true" />
+              {t('account.addPasskey')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <SidebarGuideLinks />
           <DropdownMenuSeparator />
@@ -250,6 +266,7 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <AddAccountDialog open={addingAccount} onOpenChange={setAddingAccount} />
+      <AddPasskeyDialog open={addingPasskey} onOpenChange={setAddingPasskey} />
     </>
   )
 }
@@ -353,17 +370,18 @@ export function Sidebar() {
           : 'table'
   const homeActive = pathname.startsWith('/home')
 
+  const { sortRepositories, moveRepository } = useSidebarRepositoryOrder(viewerId)
+  const sortedDatabases = useMemo(() => sortRepositories(databases), [databases, sortRepositories])
   const visibleDatabases = selectedOrganizationId
-    ? databases.filter((database) => database.operatorId === selectedOrganizationId)
-    : databases
+    ? sortedDatabases.filter((database) => database.operatorId === selectedOrganizationId)
+    : sortedDatabases
+  const placeRepository = (sourceId: string, targetId: string, after: boolean) =>
+    moveRepository(sourceId, targetId, after, sortedDatabases.map(sidebarRepositoryId))
 
-  const recordCountByProject = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const record of records) {
-      counts.set(record.project, (counts.get(record.project) ?? 0) + 1)
-    }
-    return counts
-  }, [records])
+  const recordCountByRepository = useMemo(
+    () => countRecordsByRepository(records, databases),
+    [records, databases],
+  )
 
   const organizationOptions = useMemo(
     () => [
@@ -772,56 +790,67 @@ export function Sidebar() {
                   </button>
                 )}
 
-                {!repositoriesError &&
-                  visibleDatabases.map((database) => {
-                    const { name, path } = sidebarRepositoryLabel(database)
-                    const current = selectedDatabaseId === database.id && !currentPageId
-                    const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
-                    const row = (
-                      <button
-                        type="button"
-                        data-testid={`database-${database.id}-mobile`}
-                        title={path}
-                        aria-label={path}
-                        aria-current={current ? 'page' : undefined}
-                        className={`flex h-10 w-full items-center gap-2 rounded-md px-2 text-sm ${
-                          current
-                            ? 'bg-selected font-medium text-foreground'
-                            : 'text-muted-foreground'
-                        }`}
-                        onClick={() => {
-                          closeMobileNav()
-                          handleRepositorySelect(database)
-                        }}
-                      >
-                        <FolderGit2 className="size-4 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{name}</span>
-                        {isDatabaseRepo ? <span className="ml-auto text-2xs text-subtle-foreground">
-                          {recordCountByProject.get(database.label) ?? 0}
-                        </span> : null}
-                      </button>
-                    )
-                    if (!isDatabaseRepo || !database.orgUsername || !database.repoUsername) {
-                      return <div key={database.id}>{row}</div>
-                    }
-                    return (
-                      <SidebarRepositoryTree
-                        key={sidebarRepositoryKey(database, viewerId)}
-                        org={database.orgUsername}
-                        repo={database.repoUsername}
-                        operatorId={database.operatorId}
-                        databaseId={database.databaseId}
-                        viewerId={viewerId}
-                        name={path}
-                        currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
-                        visible={isMobileViewport}
-                        mobile
-                        onNavigate={closeMobileNav}
-                      >
-                        {row}
-                      </SidebarRepositoryTree>
-                    )
-                  })}
+                {!repositoriesError && (
+                  <SidebarRepositoryList mobile onMove={placeRepository}>
+                    {visibleDatabases.map((database) => {
+                      const { name, path } = sidebarRepositoryLabel(database)
+                      const { orgUsername, repoUsername } = database
+                      const current = selectedDatabaseId === database.id && !currentPageId
+                      const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
+                      const repositoryId = sidebarRepositoryId(database)
+                      const renderRow = (listeners: DraggableSyntheticListeners) => (
+                        <button
+                          type="button"
+                          data-testid={`database-${database.id}-mobile`}
+                          title={path}
+                          aria-label={path}
+                          aria-current={current ? 'page' : undefined}
+                          {...listeners}
+                          className={`flex h-10 w-full items-center gap-2 select-none rounded-md px-2 text-sm [-webkit-touch-callout:none] ${
+                            current
+                              ? 'bg-selected font-medium text-foreground'
+                              : 'text-muted-foreground'
+                          }`}
+                          onClick={() => {
+                            closeMobileNav()
+                            handleRepositorySelect(database)
+                          }}
+                        >
+                          <FolderGit2 className="size-4 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{name}</span>
+                          {isDatabaseRepo ? <span className="ml-auto text-2xs text-subtle-foreground">
+                            {recordCountByRepository.get(database.id) ?? 0}
+                          </span> : null}
+                        </button>
+                      )
+                      if (!isDatabaseRepo || !orgUsername || !repoUsername) {
+                        return (
+                          <SidebarRepositoryItem key={database.id} id={repositoryId} name={path}>{renderRow}</SidebarRepositoryItem>
+                        )
+                      }
+                      return (
+                        <SidebarRepositoryItem key={sidebarRepositoryKey(database, viewerId)} id={repositoryId} name={path}>
+                          {(listeners) => (
+                            <SidebarRepositoryTree
+                              org={orgUsername}
+                              repo={repoUsername}
+                              operatorId={database.operatorId}
+                              databaseId={database.databaseId}
+                              viewerId={viewerId}
+                              name={path}
+                              currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
+                              visible={isMobileViewport}
+                              mobile
+                              onNavigate={closeMobileNav}
+                            >
+                              {renderRow(listeners)}
+                            </SidebarRepositoryTree>
+                          )}
+                        </SidebarRepositoryItem>
+                      )
+                    })}
+                  </SidebarRepositoryList>
+                )}
 
                 {!repositoriesLoading && !repositoriesError && visibleDatabases.length === 0 && (
                   <span className="flex h-10 items-center gap-2 px-2 text-sm text-subtle-foreground">
@@ -1102,88 +1131,117 @@ export function Sidebar() {
               </SidebarItem>
             )}
 
-            {!repositoriesError &&
-              visibleDatabases.map((database) => {
-                const { name, path } = sidebarRepositoryLabel(database)
-                const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
-                const count = recordCountByProject.get(database.label) ?? 0
-
-                const row = (
-                  <SidebarItemRow>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <SidebarItem
-                          active={selectedDatabaseId === database.id && !currentPageId}
-                          aria-label={path}
-                          className={denseSidebarItemClass}
-                          onClick={() => handleRepositorySelect(database)}
-                          data-testid={`database-${database.id}`}
-                          title={path}
+            {!repositoriesError && (
+              <SidebarRepositoryList onMove={placeRepository} onDraggingChange={setSidebarDragging}>
+                {visibleDatabases.map((database, index) => {
+                  const { name, path } = sidebarRepositoryLabel(database)
+                  const { orgUsername, repoUsername } = database
+                  const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
+                  const count = recordCountByRepository.get(database.id) ?? 0
+                  const repositoryId = sidebarRepositoryId(database)
+                  const renderRow = (listeners: DraggableSyntheticListeners) => (
+                    <SidebarItemRow>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <SidebarItem
+                            {...listeners}
+                            active={selectedDatabaseId === database.id && !currentPageId}
+                            aria-label={path}
+                            className={denseSidebarItemClass}
+                            onClick={() => handleRepositorySelect(database)}
+                            data-testid={`database-${database.id}`}
+                            title={path}
+                          >
+                            <FolderGit2 aria-hidden="true" />
+                            <SidebarItemLabel>{name}</SidebarItemLabel>
+                            <span className="min-w-5 shrink-0 text-center text-2xs tabular-nums text-subtle-foreground group-hover/row:invisible group-focus-within/row:invisible">
+                              {isDatabaseRepo ? count : null}
+                            </span>
+                          </SidebarItem>
+                        </TooltipTrigger>
+                        {!expanded && <TooltipContent side="right">{path}</TooltipContent>}
+                      </Tooltip>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <SidebarItemAction
+                            data-testid={`database-actions-${database.id}`}
+                            aria-label={t('sidebar.repositories.actionsFor', { name: path })}
+                          >
+                            <MoreHorizontal aria-hidden="true" />
+                          </SidebarItemAction>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          data-testid="database-context-menu"
+                          side="right"
+                          align="start"
                         >
-                          <FolderGit2 aria-hidden="true" />
-                          <SidebarItemLabel>{name}</SidebarItemLabel>
-                          <span className="min-w-5 shrink-0 text-center text-2xs tabular-nums text-subtle-foreground group-hover/row:invisible group-focus-within/row:invisible">
-                            {isDatabaseRepo ? count : null}
-                          </span>
-                        </SidebarItem>
-                      </TooltipTrigger>
-                      {!expanded && <TooltipContent side="right">{path}</TooltipContent>}
-                    </Tooltip>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <SidebarItemAction
-                          data-testid={`database-actions-${database.id}`}
-                          aria-label={t('sidebar.repositories.actionsFor', { name: path })}
+                          <DropdownMenuLabel className="max-w-56 truncate normal-case tracking-normal">
+                            {path}
+                          </DropdownMenuLabel>
+                          <DropdownMenuItem
+                            data-testid="database-context-open"
+                            onSelect={() => handleRepositorySelect(database)}
+                          >
+                            <Check aria-hidden="true" />
+                            {t('sidebar.repositories.open')}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            data-testid="database-context-copy-link"
+                            onSelect={() => void copyDatabaseLink(database.id)}
+                          >
+                            <Copy aria-hidden="true" />
+                            {t('sidebar.repositories.copyLink')}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            disabled={index === 0}
+                            onSelect={() => placeRepository(
+                              repositoryId, sidebarRepositoryId(visibleDatabases[index - 1]), false,
+                            )}
+                          >
+                            <ArrowUp aria-hidden="true" />
+                            {t('sidebar.repositories.moveUp')}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={index === visibleDatabases.length - 1}
+                            onSelect={() => placeRepository(
+                              repositoryId, sidebarRepositoryId(visibleDatabases[index + 1]), true,
+                            )}
+                          >
+                            <ArrowDown aria-hidden="true" />
+                            {t('sidebar.repositories.moveDown')}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </SidebarItemRow>
+                  )
+                  if (!isDatabaseRepo || !orgUsername || !repoUsername) {
+                    return (
+                      <SidebarRepositoryItem key={database.id} id={repositoryId} name={path}>{renderRow}</SidebarRepositoryItem>
+                    )
+                  }
+                  return (
+                    <SidebarRepositoryItem key={sidebarRepositoryKey(database, viewerId)} id={repositoryId} name={path}>
+                      {(listeners) => (
+                        <SidebarRepositoryTree
+                          org={orgUsername}
+                          repo={repoUsername}
+                          operatorId={database.operatorId}
+                          databaseId={database.databaseId}
+                          viewerId={viewerId}
+                          name={path}
+                          currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
+                          visible={expanded && !isMobileViewport}
+                          onDraggingChange={setSidebarDragging}
                         >
-                          <MoreHorizontal aria-hidden="true" />
-                        </SidebarItemAction>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        data-testid="database-context-menu"
-                        side="right"
-                        align="start"
-                      >
-                        <DropdownMenuLabel className="max-w-56 truncate normal-case tracking-normal">
-                          {path}
-                        </DropdownMenuLabel>
-                        <DropdownMenuItem
-                          data-testid="database-context-open"
-                          onSelect={() => handleRepositorySelect(database)}
-                        >
-                          <Check aria-hidden="true" />
-                          {t('sidebar.repositories.open')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          data-testid="database-context-copy-link"
-                          onSelect={() => void copyDatabaseLink(database.id)}
-                        >
-                          <Copy aria-hidden="true" />
-                          {t('sidebar.repositories.copyLink')}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </SidebarItemRow>
-                )
-                if (!isDatabaseRepo || !database.orgUsername || !database.repoUsername) {
-                  return <div key={database.id}>{row}</div>
-                }
-                return (
-                  <SidebarRepositoryTree
-                    key={sidebarRepositoryKey(database, viewerId)}
-                    org={database.orgUsername}
-                    repo={database.repoUsername}
-                    operatorId={database.operatorId}
-                    databaseId={database.databaseId}
-                    viewerId={viewerId}
-                    name={path}
-                    currentPageId={pathDatabase?.id === database.id ? currentPageId : undefined}
-                    visible={expanded && !isMobileViewport}
-                    onDraggingChange={setSidebarDragging}
-                  >
-                    {row}
-                  </SidebarRepositoryTree>
-                )
-              })}
+                          {renderRow(listeners)}
+                        </SidebarRepositoryTree>
+                      )}
+                    </SidebarRepositoryItem>
+                  )
+                })}
+              </SidebarRepositoryList>
+            )}
 
             {!repositoriesLoading && !repositoriesError && visibleDatabases.length === 0 && (
               <SidebarItem disabled className={denseSidebarItemClass}>
