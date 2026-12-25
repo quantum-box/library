@@ -2,20 +2,22 @@ import { act, render, screen } from '@testing-library/react'
 import { TooltipProvider } from '@tachyon-sdk/native-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DataEditorOfflineIndicator,
+  DataEditorSaveStatus,
   LIVE_OFFLINE_HIDE_DELAY_MS,
   LIVE_OFFLINE_SHOW_DELAY_MS,
-} from './DataEditorOfflineIndicator'
+} from './DataEditorSaveStatus'
+
+const clean = { saveState: 'idle', bodyPending: false, liveBody: 'idle', clean: true } as const
 
 function renderIndicator(offline: boolean) {
   return render(
     <TooltipProvider>
-      <DataEditorOfflineIndicator offline={offline} />
+      <DataEditorSaveStatus {...clean} offline={offline} />
     </TooltipProvider>,
   )
 }
 
-describe('DataEditorOfflineIndicator', () => {
+describe('DataEditorSaveStatus', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
@@ -28,20 +30,20 @@ describe('DataEditorOfflineIndicator', () => {
     const view = renderIndicator(false)
     view.rerender(
       <TooltipProvider>
-        <DataEditorOfflineIndicator offline />
+        <DataEditorSaveStatus {...clean} offline />
       </TooltipProvider>,
     )
 
-    expect(screen.queryByTestId('data-editor-offline-indicator')).toBeNull()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Saved')
     act(() => {
       vi.advanceTimersByTime(LIVE_OFFLINE_SHOW_DELAY_MS - 1)
     })
-    expect(screen.queryByTestId('data-editor-offline-indicator')).toBeNull()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Saved')
 
     act(() => {
       vi.advanceTimersByTime(1)
     })
-    const indicator = screen.getByTestId('data-editor-offline-indicator')
+    const indicator = screen.getByTestId('data-editor-save-status')
     expect(indicator).toHaveTextContent('Offline')
     expect(indicator).toHaveAttribute(
       'aria-label',
@@ -53,7 +55,7 @@ describe('DataEditorOfflineIndicator', () => {
     const view = renderIndicator(false)
     view.rerender(
       <TooltipProvider>
-        <DataEditorOfflineIndicator offline />
+        <DataEditorSaveStatus {...clean} offline />
       </TooltipProvider>,
     )
     act(() => {
@@ -61,13 +63,13 @@ describe('DataEditorOfflineIndicator', () => {
     })
     view.rerender(
       <TooltipProvider>
-        <DataEditorOfflineIndicator offline={false} />
+        <DataEditorSaveStatus {...clean} offline={false} />
       </TooltipProvider>,
     )
     act(() => {
       vi.advanceTimersByTime(LIVE_OFFLINE_SHOW_DELAY_MS + LIVE_OFFLINE_HIDE_DELAY_MS)
     })
-    expect(screen.queryByTestId('data-editor-offline-indicator')).toBeNull()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Saved')
   })
 
   it('stays up through a brief return online', () => {
@@ -75,27 +77,27 @@ describe('DataEditorOfflineIndicator', () => {
     act(() => {
       vi.advanceTimersByTime(LIVE_OFFLINE_SHOW_DELAY_MS)
     })
-    expect(screen.getByTestId('data-editor-offline-indicator')).toBeInTheDocument()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Offline')
 
     view.rerender(
       <TooltipProvider>
-        <DataEditorOfflineIndicator offline={false} />
+        <DataEditorSaveStatus {...clean} offline={false} />
       </TooltipProvider>,
     )
     act(() => {
       vi.advanceTimersByTime(LIVE_OFFLINE_HIDE_DELAY_MS - 1)
     })
-    expect(screen.getByTestId('data-editor-offline-indicator')).toBeInTheDocument()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Offline')
 
     view.rerender(
       <TooltipProvider>
-        <DataEditorOfflineIndicator offline />
+        <DataEditorSaveStatus {...clean} offline />
       </TooltipProvider>,
     )
     act(() => {
       vi.advanceTimersByTime(LIVE_OFFLINE_HIDE_DELAY_MS)
     })
-    expect(screen.getByTestId('data-editor-offline-indicator')).toBeInTheDocument()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Offline')
   })
 
   it('leaves once the connection has been back for the hide delay', () => {
@@ -105,16 +107,33 @@ describe('DataEditorOfflineIndicator', () => {
     })
     view.rerender(
       <TooltipProvider>
-        <DataEditorOfflineIndicator offline={false} />
+        <DataEditorSaveStatus {...clean} offline={false} />
       </TooltipProvider>,
     )
     act(() => {
       vi.advanceTimersByTime(LIVE_OFFLINE_HIDE_DELAY_MS - 1)
     })
-    expect(screen.getByTestId('data-editor-offline-indicator')).toBeInTheDocument()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Offline')
     act(() => {
       vi.advanceTimersByTime(1)
     })
-    expect(screen.queryByTestId('data-editor-offline-indicator')).toBeNull()
+    expect(screen.getByTestId('data-editor-save-status')).toHaveTextContent('Saved')
+  })
+
+  it('names the state for a screen reader where only its icon is visible', () => {
+    const view = renderIndicator(false)
+    const show = (input: Partial<Parameters<typeof DataEditorSaveStatus>[0]>) => {
+      view.rerender(
+        <TooltipProvider>
+          <DataEditorSaveStatus {...clean} offline={false} {...input} />
+        </TooltipProvider>,
+      )
+      return screen.getByRole('status')
+    }
+    expect(show({})).toHaveAccessibleName('Saved')
+    expect(show({ bodyPending: true })).toHaveAccessibleName('Saving')
+    expect(show({ liveBody: 'unsaved' })).toHaveAccessibleName('Unsaved')
+    expect(show({ saveState: 'failed', error: 'Rejected' })).toHaveAccessibleName('Save failed')
+    expect(show({ clean: false })).toBeEmptyDOMElement()
   })
 })

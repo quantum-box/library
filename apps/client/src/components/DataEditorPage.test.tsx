@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react'
+import type { ReactElement, ReactNode } from 'react'
+import { TooltipProvider } from '@tachyon-sdk/native-ui'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataEditorPage } from './DataEditorPage'
 import { RowEdits } from '../lib/libraryTable/rowEdits'
@@ -84,9 +85,10 @@ vi.mock('../lib/libraryTable/libraryPropertyEditableCell', () => ({
 }))
 
 vi.mock('./RecordBodyEditor', () => ({
-  RecordBodyEditor: ({ value, editable, onCommit, onOpenLink }: {
+  RecordBodyEditor: ({ value, editable, onCommit, onOpenLink, onPendingChange }: {
     value: string
     editable?: boolean
+    onPendingChange?: (pending: boolean) => void
     onCommit: (value: string, options?: { keepalive?: boolean }) => Promise<boolean>
     onOpenLink?: (href: string) => boolean
   }) => (
@@ -100,6 +102,13 @@ vi.mock('./RecordBodyEditor', () => ({
       </div>
       <button type="button" onClick={() => void onCommit('updated body', { keepalive: true })}>
         Save body urgently
+      </button>
+      <button type="button" onClick={() => onPendingChange?.(true)}>Type in body</button>
+      <button type="button" onClick={() => {
+        onPendingChange?.(false)
+        void onCommit('typed body')
+      }}>
+        Commit typed body
       </button>
       {/* The real editor opens links in an editable body on mouseup. */}
       <div contentEditable="true" suppressContentEditableWarning>
@@ -156,6 +165,11 @@ function deferredDetail() {
     })
   )
   return { resolve: (value: unknown) => resolve(value), reject: (error: unknown) => reject(error) }
+}
+
+/** The app mounts one provider around every route. */
+function render(ui: ReactElement) {
+  return renderBare(ui, { wrapper: TooltipProvider })
 }
 
 function renderPage() {
@@ -406,6 +420,25 @@ describe('DataEditorPage', () => {
     await waitFor(() => {
       expect(screen.queryByText('Saving')).not.toBeInTheDocument()
     })
+  })
+
+  it('does not call the page saved while the body has an edit that is not sent yet', async () => {
+    mocks.fetchLibraryDataDetail.mockResolvedValue({ item: record('Title', 'body'), properties })
+    let finish!: (item: LibraryDataItem) => void
+    mocks.updateLibraryData.mockReturnValue(new Promise<LibraryDataItem>((resolve) => { finish = resolve }))
+    renderPage()
+    await screen.findByRole('heading', { name: 'Title' })
+    const header = screen.getByRole('banner')
+    expect(await within(header).findByText('Saved')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Type in body' }))
+    expect(within(header).queryByText('Saved')).not.toBeInTheDocument()
+    expect(within(header).getByText('Saving')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Commit typed body' }))
+    expect(within(header).getByText('Saving')).toBeInTheDocument()
+    finish(record('Title', 'typed body'))
+    expect(await within(header).findByText('Saved')).toBeInTheDocument()
   })
 
   it('keeps the last confirmed title when two quick renames end in a rejection', async () => {

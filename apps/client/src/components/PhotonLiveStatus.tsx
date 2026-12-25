@@ -1,51 +1,23 @@
-import type { ReactNode } from 'react'
-import { Check, CloudOff, RefreshCw, TriangleAlert } from 'lucide-react'
+import { CloudOff, TriangleAlert } from 'lucide-react'
 import { useI18n } from '../i18n'
-import type { PhotonLiveState } from '../lib/photonLive'
+import type { LiveBodyMode } from '../lib/photonLive/liveBody'
 
 /**
  * What the body editor says about Live.
  *
  * Live is auxiliary: the editor is mounted, editable and saving whether or
- * not a room ever answers, so connection progress is not news. Only two
- * things are worth a line here -- the ordinary save feedback any editor
- * owes the person typing, and the rare states where the room has stopped
- * carrying the body. A lost connection is not one of them: it is a compact
- * indicator in the data screen app bar, so a blip cannot shove the article
- * down. Everything else renders nothing at all.
+ * not a room ever answers, so connection progress is not news. Whether the
+ * body is saved, and a lost connection, are in the data screen app bar with
+ * the rest of the record. What is worth a line here is only that the room
+ * has stopped carrying the body, which the app bar has no space to explain.
  */
-export function PhotonLiveStatus({ state }: { state: PhotonLiveState | null }) {
+export function PhotonLiveStatus({ mode }: { mode: LiveBodyMode }) {
   const { t } = useI18n()
-  if (!state) return null
+  if (mode !== 'conflict' && mode !== 'unavailable') return null
 
-  // A rejected checkpoint is a room that has stopped carrying this body, not
-  // a save still in progress -- without it the line would sit on "saving"
-  // forever over an edit the room already refused.
-  const failed = state.status === 'failed' || state.saveStatus === 'error'
-  const conflict = state.saveStatus === 'conflict'
-  const saving = state.saveStatus === 'saving' || state.hasUnackedChanges
-
-  let message: string
-  let icon: ReactNode
-
-  if (conflict) {
-    message = t('dataEditor.liveConflict')
-    icon = <TriangleAlert className="size-3.5" aria-hidden="true" />
-  } else if (failed) {
-    // Not destructive: the body is still editable and still being saved,
-    // it is simply no longer shared with anyone else on this record.
-    message = t('dataEditor.liveUnavailable')
-    icon = <CloudOff className="size-3.5" aria-hidden="true" />
-  } else if (saving) {
-    message = t('workflow.saving')
-    icon = <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
-  } else if (state.saveStatus === 'saved') {
-    message = t('common.saved')
-    icon = <Check className="size-3.5 text-status-done" aria-hidden="true" />
-  } else {
-    return null
-  }
-
+  // Unavailable is not destructive: the body is still editable and still
+  // being saved, it is simply no longer shared with anyone else.
+  const Icon = mode === 'conflict' ? TriangleAlert : CloudOff
   return (
     <div
       className="mb-2 flex min-h-5 items-center gap-1.5 text-xs text-muted-foreground"
@@ -53,8 +25,8 @@ export function PhotonLiveStatus({ state }: { state: PhotonLiveState | null }) {
       role="status"
       aria-live="polite"
     >
-      {icon}
-      <span>{message}</span>
+      <Icon className="size-3.5" aria-hidden="true" />
+      <span>{t(mode === 'conflict' ? 'dataEditor.liveConflict' : 'dataEditor.liveUnavailable')}</span>
     </div>
   )
 }

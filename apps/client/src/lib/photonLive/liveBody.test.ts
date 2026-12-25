@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
-import { LiveBodySession, type LiveBodyEditorPort, type LiveBodySessionOptions } from './liveBody'
+import { LiveBodySession, liveBodySaveState, type LiveBodyEditorPort, type LiveBodySessionOptions } from './liveBody'
 import { merge3 } from './merge3'
 import { PhotonLiveError, type PhotonLiveProvider, type PhotonLiveState } from './types'
 
@@ -513,6 +513,8 @@ describe('LiveBodySession', () => {
     })
     h.rooms[0].set({ saveStatus: 'conflict' })
     expect(h.session.getView()).toMatchObject({ mode: 'rejoining', holding: false })
+    // No room has decided yet, and nothing is saving the draft meanwhile.
+    expect(liveBodySaveState(h.session.getView())).toBe('unsaved')
 
     h.seedRooms((room) => setBody(room.fragment, 'External body'))
     vi.advanceTimersByTime(1_000)
@@ -592,6 +594,27 @@ describe('LiveBodySession', () => {
     expect(h.rest).toEqual(['Base while disabled'])
     h.type('Base later')
     expect(h.rest).toEqual(['Base while disabled', 'Base later'])
+  })
+
+  it('keeps calling a draft unsaved when Live is given up before a conflict is decided', () => {
+    const h = harness()
+    h.session.start()
+    h.rooms[0].ready()
+    h.type('Base draft')
+    h.rooms[0].set({ status: 'failed', saveStatus: 'conflict' })
+    vi.advanceTimersByTime(1_000)
+    h.rooms[1].set({
+      status: 'failed',
+      error: new PhotonLiveError('disabled', 'disabled', 404),
+    })
+    expect(h.session.getView().mode).toBe('unavailable')
+    expect(h.rest).toEqual([])
+    expect(liveBodySaveState(h.session.getView())).toBe('unsaved')
+
+    // From the next edit on, the ordinary save has it and reports on it.
+    h.type('Base draft, edited')
+    expect(h.rest).toEqual(['Base draft, edited'])
+    expect(liveBodySaveState(h.session.getView())).toBe('idle')
   })
 
   it('retries a refused room a few times before giving up', () => {

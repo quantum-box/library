@@ -98,7 +98,7 @@ for (const format of ['markdown', 'richText'] as const) {
       await page.keyboard.insertText(' First sequential edit.')
       await expect(secondEditor).toContainText('First sequential edit.')
       for (const participant of [page, other]) {
-        await expect(participant.getByTestId('data-editor-live-status'), JSON.stringify(liveErrors)).toHaveText('Saved')
+        await expect(participant.getByTestId('data-editor-save-status'), JSON.stringify(liveErrors)).toHaveText('Saved')
       }
 
       await firstEditor.click()
@@ -170,7 +170,7 @@ for (const format of ['markdown', 'richText'] as const) {
       await expect(other.locator('.record-body-blocknote [contenteditable="true"]').first()).toContainText('Aoi contribution.')
       await expect(other.locator('.record-body-blocknote [contenteditable="true"]').first()).toContainText('Ren contribution.')
       await otherContext.setOffline(true)
-      const offline = other.getByTestId('data-editor-offline-indicator')
+      const offline = other.getByTestId('data-editor-save-status')
       await expect(offline).toHaveText('Offline')
       await expect(offline).toHaveAttribute('aria-label', 'Offline — your edits sync when the connection returns')
       await secondEditor.click()
@@ -188,7 +188,7 @@ for (const format of ['markdown', 'richText'] as const) {
           .propertyData.find((entry: { propertyId: string }) => entry.propertyId === 'prop-description').value[format] as string
       }).toContain('Reconnected contribution.')
       for (const participant of [page, other]) {
-        await expect(participant.getByTestId('data-editor-live-status')).toHaveText('Saved')
+        await expect(participant.getByTestId('data-editor-save-status')).toHaveText('Saved')
       }
       for (const editor of [firstEditor, secondEditor]) {
         await expect(editor).toContainText('Offline contribution.')
@@ -418,7 +418,7 @@ for (const format of ['markdown', 'richText'] as const) {
       await reopenedPage.keyboard.press('ControlOrMeta+End')
       await reopenedPage.keyboard.insertText(recoveryContribution)
       await expect.poll(canonicalBody).toContain(recoveryContribution.trim())
-      await expect(reopenedPage.getByTestId('data-editor-live-status')).toHaveText('Saved')
+      await expect(reopenedPage.getByTestId('data-editor-save-status')).toHaveText('Saved')
 
       const nextContext = await browser.newContext({ storageState: otherAuthState })
       try {
@@ -474,9 +474,9 @@ test('does not merge a retained offline document into a replacement room', async
     await oldPage.keyboard.press('ControlOrMeta+End')
     await oldPage.keyboard.insertText(initialText)
     await expect.poll(canonicalBody).toContain(initialText.trim())
-    await expect(oldPage.getByTestId('data-editor-live-status')).toHaveText('Saved')
+    await expect(oldPage.getByTestId('data-editor-save-status')).toHaveText('Saved')
     await oldContext.setOffline(true)
-    const offline = oldPage.getByTestId('data-editor-offline-indicator')
+    const offline = oldPage.getByTestId('data-editor-save-status')
     await expect(offline).toHaveText('Offline')
     await expect(offline).toHaveAttribute('aria-label', 'Offline — your edits sync when the connection returns')
     await oldEditor.click()
@@ -500,6 +500,7 @@ test('does not merge a retained offline document into a replacement room', async
     await expect(freshEditor).toContainText(externalText)
     await oldContext.setOffline(false)
     await expect(oldPage.getByTestId('data-editor-live-status')).toHaveText('Shared editing stopped after a conflicting change. Edits are saved normally')
+    await expect(oldPage.getByTestId('data-editor-save-status')).toHaveText('Unsaved')
     await expect(oldPage.locator('.record-body-blocknote')).toContainText(initialText.trim())
     await expect(oldPage.locator('.record-body-blocknote')).toContainText('Retained offline draft.')
     await expect(oldPage.locator('.record-body-blocknote')).not.toContainText(externalText)
@@ -551,7 +552,7 @@ test('keeps recovering when an external write restores an earlier body', async (
       await editor.click()
       await participant.keyboard.press('ControlOrMeta+End')
       await participant.keyboard.insertText(` Cycle edit ${index}.`)
-      await expect(participant.getByTestId('data-editor-live-status')).toHaveText('Saved')
+      await expect(participant.getByTestId('data-editor-save-status')).toHaveText('Saved')
     } finally {
       await context.close()
     }
@@ -608,7 +609,7 @@ test('an edit typed before the room answers reaches a participant already in it'
     await expect.poll(canonicalBody).toContain('Reply from the room.')
     expect(await canonicalBody()).toContain(early.trim())
     for (const participant of [page, other]) {
-      await expect(participant.getByTestId('data-editor-live-status')).toHaveText('Saved')
+      await expect(participant.getByTestId('data-editor-save-status')).toHaveText('Saved')
     }
   } finally {
     await otherContext.close()
