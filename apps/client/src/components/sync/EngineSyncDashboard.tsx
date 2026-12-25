@@ -576,7 +576,7 @@ export function EngineSyncDashboard() {
           )}
           <button
             type="button"
-            className="rounded bg-accent px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+            className="rounded bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
             disabled={state.syncing}
             onClick={() => void syncNow()}
           >

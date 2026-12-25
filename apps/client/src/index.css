@@ -900,6 +900,20 @@
 }
 
 /*
+ * React Flow only knows its own `colorMode`, so its zoom buttons and minimap
+ * stayed white in dark mode with the icons inheriting the light text color.
+ */
+.react-flow {
+  --xy-controls-button-background-color: var(--bg-surface);
+  --xy-controls-button-background-color-hover: var(--bg-hover);
+  --xy-controls-button-color: var(--text-primary);
+  --xy-controls-button-color-hover: var(--text-primary);
+  --xy-controls-button-border-color: var(--border-color);
+  --xy-minimap-background-color: var(--bg-hover);
+  --xy-attribution-background-color: transparent;
+}
+
+/*
  * BlockNote's shadcn menus paint hover and keyboard selection with
  * `bg-accent`. Tailwind inlines that utility to `var(--accent)`, and in this
  * app `--accent` is the brand near-black, so a hovered row came out as dark

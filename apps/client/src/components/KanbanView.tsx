@@ -123,7 +123,7 @@ export function KanbanCard({
           )}
           {isVisible('assignee') && record.assignee && (
             <span
-              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 bg-accent text-white"
+              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 bg-primary text-primary-foreground"
               style={{ fontSize: '9px' }}
             >
               {record.assignee[0]}
@@ -175,7 +175,7 @@ export function KanbanCard({
           ))}
         </div>
         {isVisible('assignee') && record.assignee && (
-          <span className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 bg-accent text-white">
+          <span className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 bg-primary text-primary-foreground">
             {record.assignee[0]}
           </span>
         )}
@@ -378,7 +378,7 @@ export function KanbanView({
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 md:px-4">
         <button
           className={`px-2 py-1 rounded text-xs transition-colors border border-border ${
-            compact ? 'bg-accent text-white' : 'bg-surface text-muted'
+            compact ? 'bg-primary text-primary-foreground' : 'bg-surface text-muted'
           }`}
           onClick={() => setCompact(!compact)}
         >
