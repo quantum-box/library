@@ -57,6 +57,7 @@ pub struct LibraryApp {
     pub save_data: Arc<dyn usecase::AddDataInputPort>,
     pub view_data: Arc<dyn usecase::ViewDataInputPort>,
     pub branches: Arc<usecase::branches::Branches>,
+    pub repository_views: Arc<usecase::repository_views::RepositoryViews>,
     pub update_data: Arc<dyn usecase::UpdateDataInputPort>,
     pub upsert_data: Arc<dyn usecase::UpsertDataInputPort>,
     pub delete_data: Arc<dyn usecase::DeleteDataInputPort>,
@@ -239,6 +240,7 @@ impl LibraryApp {
         let view_org = usecase::ViewOrganization::new(
             get_organization_by_username.clone(),
             repo_repo.clone(),
+            auth_app.clone(),
         );
         let create_repo = Arc::new(usecase::CreateRepo::new(
             repo_repo.clone(),
@@ -311,6 +313,7 @@ impl LibraryApp {
         let search_repo = usecase::SearchRepo::new(
             find_all_repo_query,
             get_organization_by_username.clone(),
+            auth_app.clone(),
         );
         // GitHub auto-writeback: wraps the Data mutation ports so that
         // saving a Data item with ext_github.enabled=true pushes its
@@ -327,7 +330,7 @@ impl LibraryApp {
         let add_data: Arc<dyn usecase::AddDataInputPort> =
             usecase::AddDataWithGithubWriteback::new(
                 usecase::AddData::new(
-                    auth_app.clone(),
+                    sdk.clone(),
                     get_repo_by_username.clone(),
                     get_organization_by_username.clone(),
                     database_app.clone(),
@@ -377,6 +380,14 @@ impl LibraryApp {
             share_link_repo.clone(),
             database_app.clone(),
         );
+        let repository_views =
+            Arc::new(usecase::repository_views::RepositoryViews::new(
+                get_organization_by_username.clone(),
+                get_repo_by_username.clone(),
+                Arc::new(interface_adapter::RepositoryViewStore::new(
+                    library_db.clone(),
+                )),
+            ));
         let branches = Arc::new(usecase::branches::Branches::new(
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
@@ -394,14 +405,14 @@ impl LibraryApp {
             usecase::UpdateData::new_with_versioned_record_mutation(
                 get_organization_by_username.clone(),
                 get_repo_by_username.clone(),
-                auth_app.clone(),
+                sdk.clone(),
                 database_app.clone(),
             )
         } else {
             usecase::UpdateData::new(
                 get_organization_by_username.clone(),
                 get_repo_by_username.clone(),
-                auth_app.clone(),
+                sdk.clone(),
                 database_app.clone(),
             )
         };
@@ -415,7 +426,7 @@ impl LibraryApp {
                 usecase::UpsertData::new(
                     get_organization_by_username.clone(),
                     get_repo_by_username.clone(),
-                    auth_app.clone(),
+                    sdk.clone(),
                     database_app.clone(),
                 ),
                 github_writeback.clone(),
@@ -732,6 +743,7 @@ impl LibraryApp {
             view_shared_data: share_links,
             view_data,
             branches,
+            repository_views,
             update_data,
             upsert_data,
             delete_data,

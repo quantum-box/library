@@ -6,11 +6,12 @@ use super::{
     GetRepoByUsernameQuery, PropertyDataValueInputData,
 };
 
+use super::record_context::RecordAuth;
 use database_manager::{
     domain::Data, domain::Property, domain::PropertyValueCommand,
     PropertyDataInputData,
 };
-use tachyon_sdk::auth::{AuthApp, CheckPolicyInput};
+use tachyon_sdk::auth::CheckPolicyInput;
 use value_object::Ulid;
 
 fn property_value_for_database(
@@ -37,7 +38,7 @@ fn property_value_for_database(
 
 #[derive(Debug, Clone)]
 pub struct AddData {
-    auth_ctx: Arc<dyn AuthApp>,
+    auth_ctx: Arc<dyn RecordAuth>,
     get_repo_by_username: Arc<dyn GetRepoByUsernameQuery>,
     get_org_by_username: Arc<dyn GetOrganizationByUsernameQuery>,
     database_client: Arc<database_manager::App>,
@@ -45,7 +46,7 @@ pub struct AddData {
 
 impl AddData {
     pub fn new(
-        auth_ctx: Arc<dyn AuthApp>,
+        auth_ctx: Arc<dyn RecordAuth>,
         get_repo_by_username: Arc<dyn GetRepoByUsernameQuery>,
         get_org_by_username: Arc<dyn GetOrganizationByUsernameQuery>,
         database_client: Arc<database_manager::App>,
@@ -129,6 +130,13 @@ impl AddDataInputPort for AddData {
         // TODO: add English comment
         let property_data =
             self.convert_property_data_value_input_data_to_property_data_input_dto(&input, &properties)?;
+        super::record_context::authorize_members(
+            self.auth_ctx.as_ref(),
+            input.executor,
+            &org,
+            &property_data,
+        )
+        .await?;
         super::record_context::authorize_links(
             self.get_repo_by_username.as_ref(),
             self.auth_ctx.as_ref(),

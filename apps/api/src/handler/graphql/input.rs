@@ -8,6 +8,78 @@ pub use global_id_mapping::{
 };
 pub use source::{CreateSourceInput, UpdateSourceInput};
 
+#[derive(InputObject, Debug)]
+pub struct RelationSummaryInput {
+    pub database_id: String,
+    pub relation_id: String,
+    pub group_id: Option<String>,
+    pub record_ids: Vec<String>,
+}
+
+#[derive(InputObject, Debug)]
+pub struct DataListConditionInput {
+    pub property_id: String,
+    /// is, isNot, empty, notEmpty, me, today, thisWeek, nextWeek, overdue, currentPeriod or nextPeriod.
+    pub op: String,
+    #[graphql(default)]
+    pub values: Vec<String>,
+    pub start_id: Option<String>,
+    pub end_id: Option<String>,
+}
+
+#[derive(InputObject, Debug)]
+pub struct DataListViewInput {
+    #[graphql(default)]
+    pub conditions: Vec<DataListConditionInput>,
+    #[graphql(default)]
+    pub match_any: bool,
+    #[graphql(default)]
+    pub search: String,
+    #[graphql(default)]
+    pub order_by: String,
+    #[graphql(default)]
+    pub descending: bool,
+    #[graphql(default)]
+    pub offset_minutes: i32,
+    #[graphql(default)]
+    pub member_order: Vec<String>,
+    #[graphql(default)]
+    pub member_matches: Vec<String>,
+}
+
+impl From<DataListViewInput> for crate::usecase::data_search::ListView {
+    fn from(v: DataListViewInput) -> Self {
+        Self {
+            conditions: v
+                .conditions
+                .into_iter()
+                .map(|c| crate::domain::repository_view::ViewCondition {
+                    property_id: c.property_id,
+                    op: c.op,
+                    values: c.values,
+                    start_id: c.start_id,
+                    end_id: c.end_id,
+                })
+                .collect(),
+            match_any: v.match_any,
+            search: v.search,
+            order_by: v.order_by,
+            descending: v.descending,
+            offset_minutes: v.offset_minutes,
+            member_order: v.member_order,
+            member_matches: v.member_matches,
+        }
+    }
+}
+
+/// Equality on a saved view's Member, Select or Boolean column.
+#[derive(InputObject, Debug)]
+pub struct DataListFilterInput {
+    pub property_id: String,
+    /// User ID or "unassigned", option ID, or "true"/"false".
+    pub value: String,
+}
+
 #[derive(async_graphql::InputObject, Debug)]
 pub struct UpdateOrganizationInput {
     pub username: String,

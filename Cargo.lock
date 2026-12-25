@@ -3914,6 +3914,8 @@ dependencies = [
  "async-graphql",
  "async-recursion",
  "async-trait",
+ "aws-config",
+ "aws-sdk-sts",
  "axum 0.7.9",
  "axum-extra",
  "axum-macros",
@@ -3942,6 +3944,7 @@ dependencies = [
  "lambda_http",
  "lambda_runtime",
  "library-api-preview-migrate",
+ "library-notebook",
  "mime",
  "mockall 0.13.1",
  "once_cell",
@@ -4008,6 +4011,7 @@ name = "library-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum 0.7.9",
  "base64 0.22.1",
  "calamine",
  "chrono",
@@ -4021,6 +4025,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tachyon-sdk",
+ "tempfile",
  "tokio",
  "ulid 1.2.1",
  "url",
@@ -4038,6 +4044,25 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "ulid 1.2.1",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "library-notebook"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "library-sql-extract"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]
@@ -7791,6 +7816,8 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
+ "axum 0.7.9",
+ "base64 0.22.1",
  "chrono",
  "errors",
  "mockall 0.13.1",
@@ -7799,6 +7826,9 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serde_with",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
  "url",
  "value_object",
 ]

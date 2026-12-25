@@ -112,6 +112,7 @@ pub enum PropertyDataValue {
     /// A block document, carried as JSON text.
     RichText(String),
     Boolean(bool),
+    Member(String),
     Decimal(String),
     Quantity(QuantityValue),
     Formula(ComputedResult),
@@ -500,6 +501,18 @@ pub fn convert_property_value(
                 .map_err(errors::Error::invalid)?,
         ),
         serde_json::Value::Object(mut obj) => {
+            if let Some(value) = obj.remove("member") {
+                if !obj.is_empty() {
+                    return Err(errors::Error::invalid(
+                        "ambiguous Member input",
+                    ));
+                }
+                return Ok(Input::Member(
+                    serde_json::from_value(value).map_err(|_| {
+                        errors::Error::invalid("member must be a user ID")
+                    })?,
+                ));
+            }
             if let Some(value) = obj.remove("relation") {
                 if !obj.is_empty() {
                     return Err(errors::Error::invalid(
@@ -623,6 +636,9 @@ impl From<database_manager::domain::PropertyDataValue>
             }
             database_manager::domain::PropertyDataValue::Rollup(value) => {
                 PropertyDataValue::Rollup(value.into())
+            }
+            database_manager::domain::PropertyDataValue::Member(id) => {
+                PropertyDataValue::Member(id.to_string())
             }
             database_manager::domain::PropertyDataValue::Boolean(flag) => {
                 PropertyDataValue::Boolean(flag)

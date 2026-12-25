@@ -258,6 +258,8 @@ pub enum PropertyType {
     Image,
     RichText,
     Boolean,
+    /// A single user in the repository organization.
+    Member,
     Decimal,
     Quantity,
     Formula,
@@ -336,7 +338,8 @@ impl From<database_manager::domain::Property> for Property {
                 }
                 database_manager::domain::PropertyType::Image => None,
                 database_manager::domain::PropertyType::RichText => None,
-                database_manager::domain::PropertyType::Boolean => None,
+                database_manager::domain::PropertyType::Boolean
+                | database_manager::domain::PropertyType::Member => None,
                 database_manager::domain::PropertyType::Decimal(_) => {
                     Some(PropertyTypeMeta::Json(JsonType {
                         json: value
@@ -436,6 +439,7 @@ impl From<database_manager::domain::PropertyType> for PropertyType {
             database_manager::domain::PropertyType::Rollup(_) => {
                 Self::Rollup
             }
+            database_manager::domain::PropertyType::Member => Self::Member,
             database_manager::domain::PropertyType::Boolean => {
                 Self::Boolean
             }
@@ -516,6 +520,13 @@ pub struct Data {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Enough of a record to tell whether a client's copy is current.
+#[derive(SimpleObject, Debug, Clone)]
+pub struct RecordStamp {
+    pub id: String,
+    pub updated_at: DateTime<Utc>,
+}
+
 #[derive(SimpleObject, Debug, Clone)]
 pub struct PropertyData {
     pub property_id: String,
@@ -537,6 +548,7 @@ pub enum PropertyDataValue {
     Image(ImageValue),
     RichText(RichTextValue),
     Boolean(BooleanValue),
+    Member(MemberValue),
     Decimal(DecimalValue),
     Quantity(QuantityValue),
     Formula(FormulaValue),
@@ -716,6 +728,12 @@ pub struct RollupValue {
 }
 
 #[derive(SimpleObject, Debug, Clone)]
+pub struct MemberValue {
+    /// Resolve names through the organization directory with viewer permissions.
+    pub member: String,
+}
+
+#[derive(SimpleObject, Debug, Clone)]
 pub struct BooleanValue {
     pub boolean: bool,
 }
@@ -842,6 +860,11 @@ impl From<database_manager::domain::PropertyDataValue>
                         .expect("numeric value"),
                 })
             }
+            database_manager::domain::PropertyDataValue::Member(id) => {
+                PropertyDataValue::Member(MemberValue {
+                    member: id.to_string(),
+                })
+            }
             database_manager::domain::PropertyDataValue::Boolean(flag) => {
                 PropertyDataValue::Boolean(BooleanValue { boolean: flag })
             }
@@ -917,8 +940,65 @@ impl From<value_object::OffsetPaginator> for Paginator {
     }
 }
 
+#[derive(SimpleObject)]
+pub struct IncomingRelation {
+    pub database_id: String,
+    pub repo: String,
+    pub name: String,
+    pub relation_id: String,
+    pub label: String,
+    pub groups: Vec<Property>,
+    pub records: Vec<RelatedRecordSummary>,
+}
+
+#[derive(SimpleObject)]
+pub struct RelatedRecordSummary {
+    pub record_id: String,
+    pub total: u32,
+    pub counts: Vec<RelationCount>,
+}
+
+#[derive(SimpleObject)]
+pub struct RelationCount {
+    pub option_id: String,
+    pub count: u32,
+}
+
+impl From<crate::usecase::data_search::IncomingRelation>
+    for IncomingRelation
+{
+    fn from(v: crate::usecase::data_search::IncomingRelation) -> Self {
+        Self {
+            database_id: v.database_id,
+            repo: v.repo,
+            name: v.name,
+            relation_id: v.relation_id,
+            label: v.label,
+            groups: v.groups.into_iter().map(Into::into).collect(),
+            records: v
+                .records
+                .into_iter()
+                .map(|(record_id, r)| RelatedRecordSummary {
+                    record_id,
+                    total: r.total,
+                    counts: r
+                        .counts
+                        .into_iter()
+                        .map(|(option_id, count)| RelationCount {
+                            option_id,
+                            count,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, SimpleObject)]
 pub struct DataList {
+    /// Concrete values for each requested rule, in order. Never persisted.
+    pub resolved: Vec<Vec<String>>,
     pub items: Vec<Data>,
     pub paginator: Paginator,
 }

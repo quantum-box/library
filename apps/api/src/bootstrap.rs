@@ -40,11 +40,7 @@ pub async fn run_api(
         property_definition_mode,
     )?);
 
-    let sdk = Arc::new(sdk_auth::SdkAuthApp::new(
-        &config.tachyon_api_url,
-        &LIBRARY_TENANT,
-        &config.service_auth_token,
-    ));
+    let sdk = Arc::new(sdk_auth::SdkAuthApp::from_config(&config)?);
     tracing::info!(
         "SdkAuthApp configured with base_url={}",
         config.tachyon_api_url

@@ -31,7 +31,7 @@ fn is_ext_property(name: &str) -> bool {
 
 /// Convert property value to YAML value
 fn property_value_to_yaml(
-    value: &Option<database_manager::domain::PropertyDataValue>,
+    value: Option<&database_manager::domain::PropertyDataValue>,
 ) -> YamlValue {
     use database_manager::domain::PropertyDataValue as V;
     match value {
@@ -43,6 +43,7 @@ fn property_value_to_yaml(
             serde_yaml::to_value(value).unwrap_or(YamlValue::Null)
         }
         Some(V::String(s)) => YamlValue::String(s.clone()),
+        Some(V::Member(id)) => YamlValue::String(id.to_string()),
         Some(V::Integer(i)) => {
             serde_yaml::to_value(i).unwrap_or(YamlValue::Null)
         }
@@ -122,80 +123,42 @@ fn pick_body(
     let property_map: HashMap<_, _> =
         properties.iter().map(|p| (p.id(), p)).collect();
 
-    // 1) content property name priority (markdown > html > string)
-    for property_data in data.property_data() {
-        let Some(property) = property_map.get(property_data.property_id())
-        else {
-            continue;
-        };
-        if !is_content_property_name(property.name().as_str()) {
-            continue;
-        }
-        if let Some(value) = property_data.value() {
-            use database_manager::domain::PropertyDataValue as V;
-            return match value {
-                V::RichText(document) => {
-                    database_manager::domain::rich_text::to_markdown(
-                        document,
-                    )
+    use database_manager::domain::{
+        rich_text, PropertyDataValue, PropertyKind,
+    };
+
+    // Prefer an explicitly named body, then the first value of the
+    // highest-priority document kind. Unset and opaque fields are skipped.
+    let body = data
+        .property_data()
+        .iter()
+        .filter_map(|field| {
+            let property = property_map.get(field.property_id())?;
+            let value = field.value()?;
+            let priority = if is_content_property_name(property.name()) {
+                0
+            } else {
+                let kind = property.property_type().kind();
+                if value.kind() != kind {
+                    return None;
                 }
-                V::Markdown(s) => s.clone(),
-                V::Html(s) => s.clone(),
-                V::String(s) => s.clone(),
-                _ => value.string_value(),
+                match kind {
+                    PropertyKind::RichText => 1,
+                    PropertyKind::Markdown => 2,
+                    PropertyKind::Html => 3,
+                    _ => return None,
+                }
             };
+            Some((priority, value))
+        })
+        .min_by_key(|(priority, _)| *priority);
+    match body {
+        Some((_, PropertyDataValue::RichText(document))) => {
+            rich_text::to_markdown(document)
         }
+        Some((_, value)) => value.string_value(),
+        None => format!("# {}\n", data.name()),
     }
-
-    // 2) Type priority (RichText > Markdown > Html)
-    for property_data in data.property_data() {
-        let Some(property) = property_map.get(property_data.property_id())
-        else {
-            continue;
-        };
-        if property.property_type().to_string() == "RICH_TEXT" {
-            if let Some(
-                database_manager::domain::PropertyDataValue::RichText(
-                    document,
-                ),
-            ) = property_data.value()
-            {
-                return database_manager::domain::rich_text::to_markdown(
-                    document,
-                );
-            }
-        }
-    }
-    for property_data in data.property_data() {
-        let Some(property) = property_map.get(property_data.property_id())
-        else {
-            continue;
-        };
-        if property.property_type().to_string() == "MARKDOWN" {
-            if let Some(
-                database_manager::domain::PropertyDataValue::Markdown(s),
-            ) = property_data.value()
-            {
-                return s.clone();
-            }
-        }
-    }
-    for property_data in data.property_data() {
-        let Some(property) = property_map.get(property_data.property_id())
-        else {
-            continue;
-        };
-        if property.property_type().to_string() == "HTML" {
-            if let Some(
-                database_manager::domain::PropertyDataValue::Html(s),
-            ) = property_data.value()
-            {
-                return s.clone();
-            }
-        }
-    }
-
-    format!("# {}\n", data.name())
 }
 
 /// Build YAML frontmatter from data and properties
@@ -374,6 +337,18 @@ mod tests {
             )
             .expect("fixture data should be valid")
         }
+    }
+
+    #[test]
+    fn compose_markdown_exports_a_member_as_a_stable_user_id() {
+        let mut fixture = Fixture::new();
+        let reviewer = fixture.property("reviewer", PropertyType::Member);
+        let data = fixture.data(
+            "Release note",
+            vec![PropertyData::new(&reviewer, "us_alice".into()).unwrap()],
+        );
+        let markdown = compose_markdown(&data, &fixture.properties);
+        assert!(markdown.contains("reviewer: us_alice\n"));
     }
 
     #[test]

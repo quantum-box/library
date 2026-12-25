@@ -14,10 +14,13 @@ import {
 } from '../lib/libraryReadCache'
 import { useI18n } from '../i18n'
 import type { DatabaseRecord } from '../data/mock'
+import type { SharedViewCanvas } from '../lib/databaseViews/types'
 
 /** Repository data stays authoritative; canvas settings only select how it is shown. */
-export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRecordSaved }: {
+export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRecordSaved, sharedCanvas, onSharedCanvasChange }: {
   databaseId: string
+  sharedCanvas?: SharedViewCanvas | null
+  onSharedCanvasChange?: (canvas: SharedViewCanvas) => void
   target: LibraryRepoTarget
   onOpenRecord: (record: DatabaseRecord) => void
   onRecordSaved: (record: DatabaseRecord) => void
@@ -232,6 +235,7 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
       {table?.hasMore && !error && <button type="button" disabled={loading} onClick={() => void loadMore()}>{t('workflow.loadMore')}</button>}
     </div>}
     {table && <div className="min-h-0 flex-1"><WorkflowView
+      sharedCanvas={sharedCanvas} onSharedCanvasChange={onSharedCanvasChange}
       databaseId={databaseId} records={records} properties={table.properties} items={table.items}
       repositoryId={databaseIdForRelations} onOpenRecord={onOpenRecord}
       onChangeRelation={changeRelation} onCreateRecord={createRecord}

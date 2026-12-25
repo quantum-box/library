@@ -167,6 +167,9 @@ export interface AppKitConfig {
     apiBaseUrl?: string
     recordsPath: string
   }
+  desktop: {
+    jupyterPort: number
+  }
   frontendWorker: {
     enabled: true
     runtime: FrontendWorkerRuntime
@@ -177,8 +180,9 @@ export interface AppKitConfig {
   storage: {
     themeKey: string
     localeKey: string
-    /** Key prefix for one repository table's column arrangement. */
+    /** Personal view settings use the same account and workspace as the views. */
     tableLayoutKeyPrefix: string
+    databaseViewDraftKeyPrefix: string
     pagePropertiesKeyPrefix: string
     /** The organization the sidebar was last narrowed to (or "all"). */
     selectedOrganizationKey: string
@@ -676,6 +680,9 @@ export const appKitConfig: AppKitConfig = {
     apiBaseUrl: viteEnv.VITE_LIBRARY_API_BASE_URL ?? viteEnv.VITE_BACKEND_API_URL ?? viteEnv.VITE_PHOTON_API_BASE_URL,
     recordsPath: '/api/records',
   },
+  desktop: {
+    jupyterPort: 8888,
+  },
   frontendWorker: {
     enabled: true,
     runtime: frontendWorkerRuntime,
@@ -686,7 +693,8 @@ export const appKitConfig: AppKitConfig = {
   storage: {
     themeKey: namespacedKey(appProfile.storageNamespace, 'theme'),
     localeKey: namespacedKey(appProfile.storageNamespace, 'locale'),
-    tableLayoutKeyPrefix: namespacedKey(appProfile.storageNamespace, 'table-layout'),
+    tableLayoutKeyPrefix: namespacedKey(appProfile.storageNamespace, `${userStorageScope}:table-layout`),
+    databaseViewDraftKeyPrefix: namespacedKey(appProfile.storageNamespace, `${userStorageScope}:view-draft`),
     pagePropertiesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'page-properties'),
     selectedOrganizationKey: namespacedKey(appProfile.storageNamespace, 'selected-organization'),
     sidebarPreferencesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'sidebar'),

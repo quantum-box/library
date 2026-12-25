@@ -1,14 +1,16 @@
 use std::{sync::Arc, time::Duration};
 
 use database_manager::domain::{
-    DataId, PropertyRepository, PropertyType, RelationCardinality,
+    AddPropertyCommand, DataId, PropertyRepository,
+    PropertySchemaMutationPort, PropertyType, RelationCardinality,
     RelationDefinitionRepository, RelationInverseChange, RelationOnDelete,
-    TypeRelation, RELATION_GENERATION_V1,
+    TypeRelation, TypeRollup, RELATION_GENERATION_V1,
 };
 use database_manager::interface_adapter::gateway::{
     DatabaseRepositoryImpl, PropertyRepositoryImpl,
     RelationDefinitionRepositoryImpl,
 };
+use database_manager::property_definition_rollout::PropertyDefinitionStorageMode;
 use database_manager::usecase::RelationDefinitionMutationInteractor;
 use database_manager::{
     AddPropertyInputData, CreateDatabaseInputData, DeleteDatabaseInputData,
@@ -132,6 +134,142 @@ async fn insert_edge(
     .bind(target_data_id.to_string())
     .execute(db.pool().as_ref())
     .await?;
+    Ok(())
+}
+
+// The SQL must retain remote dependencies when only one tag selects them.
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn either_rollup_tag_protects_the_remote_input() -> anyhow::Result<()>
+{
+    let (db, app, _, _, tenant) = fixture().await?;
+    let lines = create_database(&app, &tenant, "lines").await?;
+    let orders = create_database(&app, &tenant, "orders").await?;
+    let link =
+        add_relation(&app, &tenant, orders.id(), lines.id(), "lines")
+            .await?;
+    let repo = PropertyRepositoryImpl::new_with_definition_mode(
+        db.clone(),
+        PropertyDefinitionStorageMode::DualWriteCanonicalRead,
+    );
+    let price = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            lines.id(),
+            "price",
+            &PropertyType::Integer,
+        ))
+        .await?;
+    let total = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            orders.id(),
+            "total",
+            &PropertyType::Rollup(TypeRollup {
+                relation_property_id: link.id().to_string(),
+                target_property_id: price.id().to_string(),
+                ..Default::default()
+            }),
+        ))
+        .await?;
+
+    // First canonical only, then legacy fallback with a NULL type_key.
+    for sql in [
+        "UPDATE fields SET datatype = 'STRING' WHERE id = ?",
+        "UPDATE fields SET datatype = 'ROLLUP', type_key = NULL,
+         type_version = NULL, type_config = NULL WHERE id = ?",
+    ] {
+        sqlx::query(sql)
+            .bind(total.id().as_str())
+            .execute(db.pool().as_ref())
+            .await?;
+        let result = repo
+            .delete_property_atomically(&tenant, lines.id(), price.id())
+            .await;
+        assert!(
+            matches!(result, Err(errors::Error::Conflict { .. })),
+            "{sql}: {result:?}"
+        );
+    }
+    repo.delete_property_atomically(&tenant, orders.id(), total.id())
+        .await?;
+    repo.delete_property_atomically(&tenant, lines.id(), price.id())
+        .await?;
+    Ok(())
+}
+
+// Exercise the inverse arm of LibraryDomain.Schema.load_covers against
+// the SQL query. There is only a lines -> orders row in relationships.
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn rollup_through_inverse_protects_both_inputs_until_removed(
+) -> anyhow::Result<()> {
+    let (db, app, mutation, definitions, tenant) = fixture().await?;
+    let lines = create_database(&app, &tenant, "lines").await?;
+    let orders = create_database(&app, &tenant, "orders").await?;
+    let link =
+        add_relation(&app, &tenant, lines.id(), orders.id(), "order")
+            .await?;
+    let scope = auth::MultiTenancy::new_operator(tenant.clone());
+    let relation = mutation
+        .reconfigure(ReconfigureRelationDefinitionInputData {
+            executor: &auth::Executor::SystemUser,
+            multi_tenancy: &scope,
+            tenant_id: &tenant,
+            source_database_id: lines.id(),
+            source_property_id: link.id(),
+            expected_generation: RELATION_GENERATION_V1,
+            forward_cardinality: None,
+            reverse_cardinality: None,
+            inverse: RelationInverseChange::SetAlias("lines".into()),
+            on_target_delete: None,
+        })
+        .await?;
+    let inverse = relation.inverse_property_id().as_ref().unwrap();
+    let repo = PropertyRepositoryImpl::new(db);
+    let price = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            lines.id(),
+            "price",
+            &PropertyType::Integer,
+        ))
+        .await?;
+    let total = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            orders.id(),
+            "total",
+            &PropertyType::Rollup(TypeRollup {
+                relation_property_id: inverse.to_string(),
+                target_property_id: price.id().to_string(),
+                ..Default::default()
+            }),
+        ))
+        .await?;
+
+    for input in [price.id(), link.id()] {
+        let result = repo
+            .delete_property_atomically(&tenant, lines.id(), input)
+            .await;
+        assert!(
+            matches!(result, Err(errors::Error::Conflict { .. })),
+            "{result:?}"
+        );
+    }
+    // The attempted Link delete already touched the relationships row.
+    // Its rejection must roll that back together with the field changes.
+    let kept = definitions
+        .find_by_source_property(&tenant, lines.id(), link.id())
+        .await?
+        .expect("the dependent rollup must preserve its relation");
+    assert_eq!(kept.inverse_property_id().as_ref(), Some(inverse));
+    repo.delete_property_atomically(&tenant, orders.id(), total.id())
+        .await?;
+    for input in [price.id(), link.id()] {
+        repo.delete_property_atomically(&tenant, lines.id(), input)
+            .await?;
+    }
     Ok(())
 }
 

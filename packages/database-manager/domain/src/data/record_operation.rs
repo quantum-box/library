@@ -3,9 +3,8 @@ use chrono::{DateTime, Utc};
 use derive_getters::Getters;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
-use value_object::{TenantId, Text, Ulid};
+use value_object::{TenantId, Ulid};
 
 pub const RECORD_REQUEST_FINGERPRINT_VERSION_V1: u16 = 1;
 pub const RECORD_DECISION_VERSION_V1: u16 = 1;
@@ -179,8 +178,8 @@ impl RecordSnapshot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordPropertyPatch {
-    property_id: PropertyId,
-    value: PropertyValueCommand,
+    pub property_id: PropertyId,
+    pub value: PropertyValueCommand,
 }
 
 impl RecordPropertyPatch {
@@ -209,13 +208,13 @@ impl RecordPropertyPatch {
 
 #[derive(Debug, Clone, PartialEq, Getters)]
 pub struct RecordPatch {
-    name: Option<Text>,
+    name: Option<RecordName>,
     properties: Vec<RecordPropertyPatch>,
 }
 
 impl RecordPatch {
     pub fn new(
-        name: Option<Text>,
+        name: Option<RecordName>,
         mut properties: Vec<RecordPropertyPatch>,
     ) -> Self {
         properties.sort_by(|left, right| {
@@ -229,10 +228,10 @@ impl RecordPatch {
     }
 
     pub fn has_duplicate_properties(&self) -> bool {
-        let mut ids = HashSet::with_capacity(self.properties.len());
+        // The constructor sorts by PropertyId before fingerprinting.
         self.properties
-            .iter()
-            .any(|patch| !ids.insert(patch.property_id().to_string()))
+            .windows(2)
+            .any(|pair| pair[0].property_id == pair[1].property_id)
     }
 }
 
@@ -243,13 +242,13 @@ impl RecordPatch {
 /// fingerprinting, and the eventual created-event snapshot deterministic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordCreate {
-    name: Text,
+    name: RecordName,
     properties: Vec<RecordPropertyPatch>,
 }
 
 impl RecordCreate {
     pub fn new(
-        name: Text,
+        name: RecordName,
         mut properties: Vec<RecordPropertyPatch>,
     ) -> Self {
         properties.sort_by(|left, right| {
@@ -258,7 +257,7 @@ impl RecordCreate {
         Self { name, properties }
     }
 
-    pub fn name(&self) -> &Text {
+    pub fn name(&self) -> &RecordName {
         &self.name
     }
 
@@ -267,10 +266,10 @@ impl RecordCreate {
     }
 
     pub fn has_duplicate_properties(&self) -> bool {
-        let mut ids = HashSet::with_capacity(self.properties.len());
+        // The constructor sorts by PropertyId before fingerprinting.
         self.properties
-            .iter()
-            .any(|property| !ids.insert(property.property_id().to_string()))
+            .windows(2)
+            .any(|pair| pair[0].property_id == pair[1].property_id)
     }
 }
 
@@ -441,6 +440,9 @@ fn command_value(value: &PropertyValueCommand) -> serde_json::Value {
         }
         PropertyValueCommand::Integer(value) => {
             serde_json::json!({"kind": "integer", "value": value})
+        }
+        PropertyValueCommand::Member(id) => {
+            serde_json::json!({"kind": "member", "value": id})
         }
         PropertyValueCommand::Boolean(value) => {
             serde_json::json!({"kind": "boolean", "value": value})

@@ -81,6 +81,15 @@ pub fn configure_executor_scope(
         LibraryExecutorKind::ServiceAccount(sa) => {
             configure_service_account_scope(sa);
         }
+        LibraryExecutorKind::WorkloadIdentity(identity) => {
+            sentry::configure_scope(|scope| {
+                scope.set_tag("tenant_id", identity.tenant_id.to_string());
+                scope.set_tag(
+                    "service_account_id",
+                    identity.service_account_id.to_string(),
+                );
+            });
+        }
         LibraryExecutorKind::None => {
             clear_auth_scope();
         }

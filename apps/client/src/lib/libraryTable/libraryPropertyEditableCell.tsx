@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, Pencil } from 'lucide-react'
 import type { LibraryDataItem, LibraryProperty } from '../recordsApi'
 import { getLibraryDataPropertyValue, propertyValueEditText } from './libraryPropertyFormat'
@@ -111,6 +111,7 @@ export function LibraryPropertyEditableCell({
   property,
   disabled,
   activation = 'double',
+  surface,
   relationLoader,
   onSaveOption,
   onCommit,
@@ -123,10 +124,12 @@ export function LibraryPropertyEditableCell({
    * Keep double-click activation for surfaces that reserve a click for navigation.
    */
   activation?: 'single' | 'double'
+  surface?: 'table' | 'list'
   relationLoader?: LibraryRelationRecordLoader
   onSaveOption?: SavePropertyOption
   onCommit: (item: LibraryDataItem, baseVersion?: string) => void
 }) {
+  const valueId = useId()
   const [baseVersion, setBaseVersion] = useState<string>()
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
   const wasOpen = useRef(false)
@@ -162,8 +165,8 @@ export function LibraryPropertyEditableCell({
   if (property.typ === 'Boolean') {
     const checked = currentValue?.boolean === true
     return (
-      <div className="min-w-0" data-testid={`library-editable-cell-${property.id}`}>
-        <span className="relative inline-flex">
+      <div className="flex min-w-0 items-center" data-testid={`library-editable-cell-${property.id}`}>
+        <label className="relative -mx-2 inline-flex size-8 shrink-0 items-center justify-center" onClick={(event) => event.stopPropagation()}>
           <input
             type="checkbox"
             data-testid={`library-editable-input-${property.id}`}
@@ -184,7 +187,7 @@ export function LibraryPropertyEditableCell({
             className="pointer-events-none absolute inset-0 m-auto size-3 text-primary-foreground opacity-0 peer-checked:opacity-100"
             aria-hidden="true"
           />
-        </span>
+        </label>
       </div>
     )
   }
@@ -195,7 +198,8 @@ export function LibraryPropertyEditableCell({
 
   const singleClick = activation === 'single'
   const label = t('common.editNamed', { name: property.displayName ?? property.name })
-  const isOption = property.typ === 'Select' || property.typ === 'MultiSelect'
+  const member = property.typ === 'Member'
+  const isOption = member || property.typ === 'Select' || property.typ === 'MultiSelect'
   const hasPicker = isOption || property.typ === 'Date' || property.typ === 'Quantity'
   const active = anchor !== null && !disabled
   const testId = `library-editable-input-${property.id}`
@@ -213,12 +217,13 @@ export function LibraryPropertyEditableCell({
     const popover = { anchor, label, onCancel }
     if (isOption) {
       const multiple = property.typ === 'MultiSelect'
-      const ids = multiple ? currentValue?.optionIds ?? [] : currentValue?.optionId ? [currentValue.optionId] : []
+      const single = member ? currentValue?.member : currentValue?.optionId
+      const ids = multiple ? currentValue?.optionIds ?? [] : single ? [single] : []
       editor = (
-        <OptionCellEditor {...popover} property={property} value={ids} onSaveOption={onSaveOption} onCommit={(next) => {
+        <OptionCellEditor {...popover} property={property} value={ids} onSaveOption={member ? undefined : onSaveOption} onCommit={(next) => {
           setAnchor(null)
           onCommit(mergeLibraryDataProperty(item, property.id,
-            multiple ? { optionIds: next } : { optionId: next[0] ?? '' }), baseVersion)
+            member ? { member: next[0] ?? '' } : multiple ? { optionIds: next } : { optionId: next[0] ?? '' }), baseVersion)
         }} />
       )
     } else {
@@ -240,7 +245,7 @@ export function LibraryPropertyEditableCell({
             onReturnFocus={() => { restoreFocus.current = true }}
           />
         )
-        if (!multiline) return <div className="-mx-2 min-w-0">{editor}</div>
+        if (!multiline) return <div className={`-mx-2 ${surface === 'list' ? 'min-w-20' : 'min-w-0'}`}>{editor}</div>
       }
     }
   }
@@ -266,10 +271,12 @@ export function LibraryPropertyEditableCell({
           aria-expanded:bg-selected/60 aria-expanded:ring-2 aria-expanded:ring-ring/70
           ${disabled ? 'cursor-default' : 'hover:bg-muted/80'} ${disabled ? '' : hasPicker ? 'cursor-pointer' : 'cursor-text'}`}
         data-testid={`library-editable-cell-${property.id}`}
-        title={disabled ? undefined : t(singleClick ? 'common.clickToEdit' : 'table.doubleClickToEdit')}
+        title={surface === 'list' ? property.displayName ?? property.name
+          : disabled ? undefined : t(singleClick ? 'common.clickToEdit' : 'table.doubleClickToEdit')}
         role={disabled ? undefined : 'button'}
         tabIndex={disabled ? undefined : 0}
         aria-label={disabled ? undefined : label}
+        aria-describedby={disabled ? undefined : valueId}
         aria-haspopup={hasPicker && !disabled ? 'dialog' : undefined}
         aria-expanded={hasPicker && !disabled ? active : active || undefined}
         // Radix dismisses on pointerdown, before the anchor receives its click.
@@ -286,14 +293,25 @@ export function LibraryPropertyEditableCell({
           beginEditing(event)
         }}
       >
-        <div className="min-w-0 flex-1">
+        <div id={valueId} className="min-w-0 flex-1">
           {singleClick && (!currentValue || isEmptyPropertyValue(currentValue)) ? (
-            <span className="block text-sm text-subtle-foreground">{t('libraryTable.emptyValue')}</span>
+            surface === 'list' ? (
+              <span className="block truncate text-xs text-subtle-foreground">
+                <span aria-hidden>{property.displayName ?? property.name}</span>
+                <span className="sr-only">{t('libraryTable.emptyValue')}</span>
+              </span>
+            ) : surface === 'table' ? (
+              <span className="block text-xs text-subtle-foreground before:content-['—'] group-hover/cell:before:content-none group-focus-visible/cell:before:content-none">
+                <span className="sr-only group-hover/cell:not-sr-only group-focus-visible/cell:not-sr-only">{t('libraryTable.emptyValue')}</span>
+              </span>
+            ) : (
+              <span className="block text-sm text-subtle-foreground">{t('libraryTable.emptyValue')}</span>
+            )
           ) : (
             <LibraryPropertyCell item={item} property={property} compact />
           )}
         </div>
-        {isOption && !disabled && (
+        {isOption && !disabled && surface !== 'list' && (
           <ChevronDown className="ml-1 hidden size-3.5 shrink-0 text-muted-foreground group-hover/cell:block group-focus-visible/cell:block group-aria-expanded/cell:block" aria-hidden />
         )}
       </div>

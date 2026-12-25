@@ -28,8 +28,15 @@ use tachyon_sdk::auth::UserPolicy;
 use tachyon_sdk::auth::UserQuery;
 
 mod github_oauth;
+pub(crate) mod mcp_exchange;
+mod service;
+pub(crate) use mcp_exchange::chosen_companies;
+use mcp_exchange::PolicyAsker;
+pub use service::ServiceEndpoint;
+mod workload;
 pub use github_oauth::github_oauth_broker_enabled;
 pub(crate) use github_oauth::github_token_tenant;
+pub(crate) use tachyon_sdk::workload_identity::looks_like_workload_token as is_workload_token;
 
 /// Budgets for GET requests to tachyon-api.
 ///
@@ -98,8 +105,9 @@ const VERIFY_CACHE_EXPIRY_SKEW: Duration = Duration::from_secs(5);
 static TACHYON_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
     reqwest::Client::builder()
         .pool_idle_timeout(CLIENT_POOL_IDLE_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
-        .unwrap_or_default()
+        .expect("Tachyon HTTP client")
 });
 
 /// Send a request built from `config.client` with `config`'s headers, the
@@ -437,24 +445,9 @@ impl GraphqlRespError {
 /// Use `with_caller_token()` to create a request-scoped
 /// instance that carries the user's token.
 pub struct SdkAuthApp {
-    base_url: String,
-    /// Default operator ID sent as `x-operator-id` header.
-    default_operator_id: String,
-    /// Bearer token for authenticating with tachyon-api.
-    /// For request-scoped instances, this is the caller's
-    /// original JWT. For the base instance, this is a
-    /// fallback token (e.g. dummy-token for dev).
-    auth_token: String,
-    /// Process credential retained when creating a caller-scoped instance.
-    service_auth_token: String,
-}
-
-/// Where and as whom the service calls tachyon-api for its own work.
-#[derive(Debug, Clone)]
-pub struct ServiceEndpoint {
-    pub base_url: String,
-    pub operator_id: String,
-    pub auth_token: String,
+    service: ServiceEndpoint,
+    /// An explicit request credential, independent of the process identity.
+    caller_token: Option<String>,
 }
 
 /// tachyon-api evaluates these for a user named in the body, authorized
@@ -532,6 +525,22 @@ pub(crate) fn request_caller_token() -> Option<String> {
         .flatten()
 }
 
+/// The claims of a JWT, read without checking its signature: enough to
+/// choose how to ask tachyon-api, never to decide who the caller is.
+fn unverified_claims<T: serde::de::DeserializeOwned>(
+    token: &str,
+) -> Option<T> {
+    let mut parts = token.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let bytes =
+        URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// Whether `token` is an OAuth access token issued for a resource
 /// (RFC 8707) rather than to its client.
 ///
@@ -550,17 +559,7 @@ pub(crate) fn is_resource_bound_token(token: &str) -> bool {
         client_id: Option<String>,
     }
 
-    let mut parts = token.split('.');
-    let (Some(_), Some(payload), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    let Ok(bytes) = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('='))
-    else {
-        return false;
-    };
-    let Ok(claims) = serde_json::from_slice::<Claims>(&bytes) else {
+    let Some(claims) = unverified_claims::<Claims>(token) else {
         return false;
     };
     // Cognito tokens and API keys carry no client_id claim of this kind.
@@ -582,6 +581,15 @@ pub(crate) fn is_resource_bound_token(token: &str) -> bool {
 fn forwardable(token: &str) -> Option<&str> {
     (!is_resource_bound_token(token)).then_some(token)
 }
+
+/// What a per-call token must be allowed before Library confirms that a
+/// chosen user is a member of the organization.
+///
+/// Tachyon never lets such a token attempt an `auth:` action, so the
+/// directory's own `auth:FindAllUsers` cannot be asked. The policy that
+/// grants it to an organization's members (LibraryUserPolicy) also grants
+/// this one, and no repository role grants either.
+const MEMBER_LOOKUP_ACTION: &str = "library:CreateRepo";
 
 /// The tenant a delegated decision is evaluated in: the caller's
 /// organization. `None` leaves it to tachyon-api, which then evaluates in
@@ -609,7 +617,7 @@ fn insert_bearer(headers: &mut reqwest::header::HeaderMap, token: &str) {
 impl Debug for SdkAuthApp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SdkAuthApp")
-            .field("base_url", &self.base_url)
+            .field("base_url", &self.service.base_url)
             .finish()
     }
 }
@@ -620,12 +628,13 @@ impl SdkAuthApp {
         default_operator_id: &TenantId,
         auth_token: impl Into<String>,
     ) -> Self {
-        let auth_token = auth_token.into();
         Self {
-            base_url: base_url.into(),
-            default_operator_id: default_operator_id.as_str().to_string(),
-            service_auth_token: auth_token.clone(),
-            auth_token,
+            service: ServiceEndpoint::new(
+                base_url.into(),
+                default_operator_id,
+                auth_token.into(),
+            ),
+            caller_token: None,
         }
     }
 
@@ -635,10 +644,8 @@ impl SdkAuthApp {
     /// get_user, etc.) evaluate the correct user's policies.
     pub fn with_caller_token(&self, token: &str) -> Self {
         Self {
-            base_url: self.base_url.clone(),
-            default_operator_id: self.default_operator_id.clone(),
-            auth_token: token.to_string(),
-            service_auth_token: self.service_auth_token.clone(),
+            service: self.service.clone(),
+            caller_token: Some(token.to_string()),
         }
     }
 
@@ -650,15 +657,22 @@ impl SdkAuthApp {
     /// to the platform, and must not run with the permissions of
     /// whoever happened to trigger it.
     pub fn service_endpoint(&self) -> ServiceEndpoint {
-        ServiceEndpoint {
-            base_url: self.base_url.clone(),
-            operator_id: self.default_operator_id.clone(),
-            auth_token: self.service_auth_token.clone(),
+        self.service.clone()
+    }
+
+    fn caller_bearer(&self) -> Option<String> {
+        request_caller_token().or_else(|| self.caller_token.clone())
+    }
+
+    async fn auth_token(&self) -> errors::Result<String> {
+        match &self.caller_token {
+            Some(token) => Ok(token.clone()),
+            None => self.service.token().await,
         }
     }
 
     pub(crate) fn base_url(&self) -> &str {
-        &self.base_url
+        &self.service.base_url
     }
 
     // ---- SDK Configuration builders ----
@@ -671,7 +685,7 @@ impl SdkAuthApp {
         headers: reqwest::header::HeaderMap,
     ) -> Configuration {
         Configuration {
-            base_path: self.base_url.clone(),
+            base_path: self.service.base_url.clone(),
             user_agent: Some(SDK_USER_AGENT.to_string()),
             client: TACHYON_CLIENT.clone(),
             basic_auth: None,
@@ -689,7 +703,10 @@ impl SdkAuthApp {
     /// the response is discarded, and a failure leaves the first request
     /// to connect as it always has.
     pub async fn warm_connection(&self, timeout: Duration) {
-        let url = format!("{}/health", self.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/health",
+            self.service.base_url.trim_end_matches('/')
+        );
         match TACHYON_CLIENT.get(url).timeout(timeout).send().await {
             Ok(response) => {
                 let _ = response.bytes().await;
@@ -710,7 +727,7 @@ impl SdkAuthApp {
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
             "x-operator-id",
-            self.default_operator_id.parse().unwrap(),
+            self.service.operator_id.parse().unwrap(),
         );
 
         self.configuration(headers)
@@ -738,27 +755,25 @@ impl SdkAuthApp {
     /// signature carries no executor to derive it from.
     ///
     /// [`sdk_config_with_context`]: Self::sdk_config_with_context
-    fn sdk_config_as_caller_for_tenant(
+    async fn sdk_config_as_caller_for_tenant(
         &self,
         tenant_id: &TenantId,
-    ) -> Configuration {
-        let token = request_caller_token()
-            .unwrap_or_else(|| self.auth_token.clone());
+    ) -> errors::Result<Configuration> {
+        let token = match self.caller_bearer() {
+            Some(token) => token,
+            None => self.service.token().await?,
+        };
         let mut headers = reqwest::header::HeaderMap::new();
         insert_bearer(&mut headers, &token);
         headers
             .insert("x-operator-id", tenant_id.as_str().parse().unwrap());
-
-        self.configuration(headers)
+        Ok(self.configuration(headers))
     }
 
-    /// Build an SDK Configuration authenticated as the current
-    /// request's caller when one is known, falling back to the
-    /// process-level credential otherwise.
-    fn sdk_config_as_caller(&self) -> Configuration {
-        match request_caller_token() {
-            Some(token) => self.sdk_config_with_token(&token),
-            None => self.sdk_config(),
+    async fn sdk_config_as_caller(&self) -> errors::Result<Configuration> {
+        match self.caller_bearer() {
+            Some(token) => Ok(self.sdk_config_with_token(&token)),
+            None => self.sdk_config_as_service().await,
         }
     }
 
@@ -768,7 +783,7 @@ impl SdkAuthApp {
         insert_bearer(&mut headers, token);
         headers.insert(
             "x-operator-id",
-            self.default_operator_id.parse().unwrap(),
+            self.service.operator_id.parse().unwrap(),
         );
 
         self.configuration(headers)
@@ -777,17 +792,8 @@ impl SdkAuthApp {
     /// Build an SDK Configuration with the default operator
     /// header. Used for methods that don't take
     /// executor/multi-tenancy context.
-    fn sdk_config(&self) -> Configuration {
-        let mut headers = reqwest::header::HeaderMap::new();
-        // `auth_token` is the caller's token on a `with_caller_token`
-        // instance, so it goes through the same check.
-        insert_bearer(&mut headers, &self.auth_token);
-        headers.insert(
-            "x-operator-id",
-            self.default_operator_id.parse().unwrap(),
-        );
-
-        self.configuration(headers)
+    async fn sdk_config(&self) -> errors::Result<Configuration> {
+        Ok(self.sdk_config_with_token(&self.auth_token().await?))
     }
 
     /// Build an SDK Configuration with auth headers derived
@@ -811,44 +817,61 @@ impl SdkAuthApp {
     /// platform tenant. Work that really is Library's own uses
     /// [`sdk_config_as_service`](Self::sdk_config_as_service) or a system
     /// executor, never an absent caller.
-    fn sdk_config_with_context(
+    async fn sdk_config_with_context(
         &self,
         executor: &dyn tachyon_sdk::auth::ExecutorAction,
         multi_tenancy: &dyn tachyon_sdk::auth::MultiTenancyAction,
-    ) -> Configuration {
+    ) -> errors::Result<Configuration> {
         let mut headers = reqwest::header::HeaderMap::new();
-        if let Some(bearer) = self.context_bearer(executor) {
+        if let Some(identity) = executor.workload_identity() {
+            if multi_tenancy.operator_id().as_ref()
+                != Some(&identity.tenant_id)
+            {
+                return Err(errors::Error::forbidden(
+                    "Workload tenant mismatch",
+                ));
+            }
+        }
+        if let Some(bearer) = self.context_bearer(executor).await? {
             insert_bearer(&mut headers, &bearer);
         }
         Self::insert_tenant_headers(&mut headers, multi_tenancy);
 
-        if let Ok(user_id) = executor.get_user_id() {
-            if let Ok(val) = user_id.to_string().parse() {
-                headers.insert("x-user-id", val);
+        if executor.is_user() {
+            if let Ok(user_id) = executor.get_user_id() {
+                if let Ok(val) = user_id.to_string().parse() {
+                    headers.insert("x-user-id", val);
+                }
             }
         }
 
-        self.configuration(headers)
+        Ok(self.configuration(headers))
     }
 
-    /// The credential a call made for `executor` carries: the caller's own
-    /// for a user or an API key, the process credential for a system
-    /// executor, and none for an anonymous one.
-    fn context_bearer(
+    /// An external executor must never borrow the process identity if its
+    /// caller credential was lost, for example across a spawned task.
+    async fn context_bearer(
         &self,
         executor: &dyn tachyon_sdk::auth::ExecutorAction,
-    ) -> Option<String> {
-        // `get_user_id` is not the test here: it succeeds for a system
-        // executor too, whose id is the literal "system".
+    ) -> errors::Result<Option<String>> {
         if executor.is_user() || executor.is_service_account() {
-            Some(
-                request_caller_token()
-                    .unwrap_or_else(|| self.auth_token.clone()),
-            )
-        } else if executor.is_none() {
-            None
+            let token = self.caller_bearer().ok_or_else(|| {
+                errors::Error::unauthenticated(
+                    "Caller credential is missing",
+                )
+            })?;
+            if executor.workload_identity().is_some()
+                && !is_workload_token(&token)
+            {
+                return Err(errors::Error::unauthenticated(
+                    "Workload credential is missing",
+                ));
+            }
+            Ok(Some(token))
+        } else if executor.is_system_user() {
+            Ok(Some(self.service.token().await?))
         } else {
-            Some(self.auth_token.clone())
+            Ok(None)
         }
     }
 
@@ -876,24 +899,6 @@ impl SdkAuthApp {
         }
     }
 
-    /// The verified user a policy decision is for, when the caller's
-    /// token must not be forwarded and Library has to ask on the user's
-    /// behalf with its own credential.
-    fn delegated_policy_subject(
-        &self,
-        executor: &dyn tachyon_sdk::auth::ExecutorAction,
-    ) -> Option<String> {
-        if !executor.is_user() {
-            return None;
-        }
-        let bearer = request_caller_token()
-            .unwrap_or_else(|| self.auth_token.clone());
-        if !is_resource_bound_token(&bearer) {
-            return None;
-        }
-        executor.get_user_id().ok().map(|id| id.to_string())
-    }
-
     /// Library's own credential, for asking tachyon-api about a verified
     /// user without their token.
     ///
@@ -901,32 +906,19 @@ impl SdkAuthApp {
     /// request is scoped there and the organization the decision is for
     /// travels as `tenantId` in the body (see `delegated_tenant_id`);
     /// tachyon-api checks that it descends from this tenant.
-    fn sdk_config_as_service(&self) -> Configuration {
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            "Authorization",
-            format!("Bearer {}", self.service_auth_token)
-                .parse()
-                .unwrap(),
-        );
-        headers.insert(
-            "x-operator-id",
-            self.default_operator_id.parse().unwrap(),
-        );
-        self.configuration(headers)
+    async fn sdk_config_as_service(&self) -> errors::Result<Configuration> {
+        Ok(self.sdk_config_with_token(&self.service.token().await?))
     }
 
-    /// Build an SDK Configuration for a specific tenant.
-    /// Used by SdkOAuthTokenRepository and get_user_by_id_full.
-    fn sdk_config_for_tenant(&self, tenant_id: &TenantId) -> Configuration {
+    async fn sdk_config_for_tenant(
+        &self,
+        tenant_id: &TenantId,
+    ) -> errors::Result<Configuration> {
         let mut headers = reqwest::header::HeaderMap::new();
-        insert_bearer(&mut headers, &self.auth_token);
-        headers.insert(
-            "x-operator-id",
-            tenant_id.to_string().parse().unwrap(),
-        );
-
-        self.configuration(headers)
+        insert_bearer(&mut headers, &self.auth_token().await?);
+        headers
+            .insert("x-operator-id", tenant_id.as_str().parse().unwrap());
+        Ok(self.configuration(headers))
     }
 
     // ---- Raw REST helpers ----
@@ -1147,13 +1139,13 @@ impl SdkAuthApp {
 
     // ---- OAuth bootstrap (raw reqwest - IaC not in SDK) ----
 
-    /// Fetch OAuth provider configurations from tachyon-api.
-    /// Uses public endpoint (no auth required).
+    /// OAuth configuration is shared across the process. Always authenticate
+    /// as Library, including when a user triggers the initial lookup.
     pub async fn fetch_oauth_config(
         &self,
         tenant_id: &TenantId,
     ) -> errors::Result<OAuthBootstrapConfig> {
-        let config = self.sdk_config_public();
+        let config = self.sdk_config_as_service().await?;
         let body: OAuthProvidersResp = Self::rest_get_query(
             &config,
             "/v1/iac/oauth-providers",
@@ -1217,7 +1209,7 @@ impl SdkAuthApp {
         &self,
         operator_id: &str,
     ) -> errors::Result<Option<OperatorResp>> {
-        let config = self.sdk_config();
+        let config = self.sdk_config().await?;
         let path = format!("/v1/auth/operators/{}", operator_id);
         match Self::rest_get::<SdkOperatorResp>(&config, &path).await {
             Ok(resp) => Ok(Some(operator_resp_from_rest(resp))),
@@ -1233,7 +1225,9 @@ impl SdkAuthApp {
         multi_tenancy: &dyn tachyon_sdk::auth::MultiTenancyAction,
         req: &CreateOperatorReq,
     ) -> errors::Result<CreateOperatorResp> {
-        let config = self.sdk_config_with_context(executor, multi_tenancy);
+        let config = self
+            .sdk_config_with_context(executor, multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "platformId": req.platform_id,
             "operatorAlias": req.operator_alias,
@@ -1265,7 +1259,9 @@ impl SdkAuthApp {
         multi_tenancy: &dyn tachyon_sdk::auth::MultiTenancyAction,
         req: &InviteUserReq,
     ) -> errors::Result<InviteUserOutcome> {
-        let config = self.sdk_config_with_context(executor, multi_tenancy);
+        let config = self
+            .sdk_config_with_context(executor, multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "tenantId": req.tenant_id,
             "platformId": req.platform_id,
@@ -1293,7 +1289,7 @@ impl SdkAuthApp {
         platform_id: &TenantId,
         alias: &str,
     ) -> errors::Result<OperatorResp> {
-        let config = self.sdk_config_as_caller();
+        let config = self.sdk_config_as_caller().await?;
         let resp: SdkOperatorResp = Self::rest_get_query_typed(
             &config,
             "/v1/auth/operators/by-alias",
@@ -1325,6 +1321,11 @@ impl SdkAuthApp {
     /// Verify a bearer token via SDK.
     /// Uses public endpoint (no auth required).
     pub async fn verify_token(&self, token: &str) -> errors::Result<User> {
+        if is_workload_token(token) {
+            return Err(errors::Error::unauthenticated(
+                "A workload identity is not a user session",
+            ));
+        }
         match self.bootstrap_token(token).await {
             Ok(user) => return Ok(user),
             Err(err) => {
@@ -1359,14 +1360,14 @@ impl SdkAuthApp {
             user.tenants = self.memberships_for(&user).await;
         }
 
-        Ok(user)
+        Ok(mcp_exchange::within_grant(user, token))
     }
 
     /// Tenant memberships for `user`, or an empty list when they cannot
     /// be resolved. Only used to repair a legacy-verify result, which
     /// carries none of its own.
     async fn memberships_for(&self, user: &User) -> Vec<TenantId> {
-        let operator_id = match TenantId::new(&self.default_operator_id) {
+        let operator_id = match TenantId::new(&self.service.operator_id) {
             Ok(operator_id) => operator_id,
             Err(err) => {
                 tracing::warn!(
@@ -1447,7 +1448,10 @@ impl SdkAuthApp {
             error.into_public_error()
         })?;
 
-        let user = user_from_bootstrap_response(&resp)?;
+        let user = mcp_exchange::within_grant(
+            user_from_bootstrap_response(&resp)?,
+            token,
+        );
         // Only a verification that succeeded is reused. Caching a
         // failure would hold an upstream hiccup against the caller for
         // the rest of the window.
@@ -1468,7 +1472,13 @@ impl SdkAuthApp {
     /// Use this when you need the caller's complete tenant
     /// list (e.g. onboarding wizard seed candidates).
     pub async fn get_caller_user(&self) -> errors::Result<User> {
-        self.bootstrap_token(&self.auth_token).await
+        let token = self.auth_token().await?;
+        if is_workload_token(&token) {
+            return Err(errors::Error::unauthenticated(
+                "A workload identity is not a user session",
+            ));
+        }
+        self.bootstrap_token(&token).await
     }
 
     /// Verify a public API key via REST.
@@ -1477,7 +1487,7 @@ impl SdkAuthApp {
         tenant_id: &TenantId,
         api_key: &str,
     ) -> errors::Result<ServiceAccount> {
-        let config = self.sdk_config();
+        let config = self.sdk_config().await?;
         let body = serde_json::json!({
             "tenantId": tenant_id.as_str(),
             "apiKey": api_key,
@@ -1528,15 +1538,17 @@ impl SdkAuthApp {
         req: tachyon_sdk::models::SignInWithPlatformRequest,
     ) -> errors::Result<tachyon_sdk::models::SignInWithPlatformResponse>
     {
-        let url =
-            format!("{}/auth/v1beta/sign-in-with-platform", self.base_url);
+        let url = format!(
+            "{}/auth/v1beta/sign-in-with-platform",
+            self.service.base_url
+        );
         let resp = TACHYON_CLIENT
             .post(url)
             .header(
                 reqwest::header::AUTHORIZATION,
-                format!("Bearer {}", self.auth_token),
+                format!("Bearer {}", self.auth_token().await?),
             )
-            .header("x-operator-id", self.default_operator_id.as_str())
+            .header("x-operator-id", self.service.operator_id.as_str())
             .json(&req)
             .send()
             .await
@@ -1550,7 +1562,7 @@ impl SdkAuthApp {
         &self,
         username: &str,
     ) -> errors::Result<Option<User>> {
-        let config = self.sdk_config();
+        let config = self.sdk_config().await?;
         let path = format!(
             "/v1/auth/users/search/by-username?username={}",
             username
@@ -1628,7 +1640,8 @@ impl SdkAuthApp {
         user_id: &UserId,
         tenant_id: &TenantId,
     ) -> errors::Result<Vec<PolicyId>> {
-        let config = self.sdk_config_as_caller_for_tenant(tenant_id);
+        let config =
+            self.sdk_config_as_caller_for_tenant(tenant_id).await?;
         let resp =
             tachyon_sdk::apis::auth_user_policies_api::list_user_policies(
                 &config,
@@ -1651,12 +1664,20 @@ impl SdkAuthApp {
         user_id: &str,
     ) -> errors::Result<Vec<TenantId>> {
         match tachyon_sdk::apis::auth_users_api::get_user(
-            &self.sdk_config_as_service(),
+            &self.sdk_config_as_service().await?,
             user_id,
         )
         .await
         {
-            Ok(resp) => Ok(user_from_sdk_user_response(&resp)?.tenants),
+            Ok(resp) => {
+                let user = user_from_sdk_user_response(&resp)?;
+                if user.id().as_str() != user_id {
+                    return Err(
+                        SdkRequestError::decode().into_public_error()
+                    );
+                }
+                Ok(user.tenants)
+            }
             Err(tachyon_sdk::apis::Error::ResponseError(resp))
                 if resp.status == reqwest::StatusCode::NOT_FOUND =>
             {
@@ -1666,12 +1687,63 @@ impl SdkAuthApp {
         }
     }
 
+    /// Record that the tenant in `scope` lets Library evaluate policies
+    /// for its users (tachyon ADR-0177), as the signed-in administrator
+    /// importing it.
+    ///
+    /// An OAuth token issued for Library (MCP, CLI sign-in) is never
+    /// forwarded: Library asks tachyon about its user with its own
+    /// credential. For a tenant on another platform tachyon answers only
+    /// once that tenant has consented, and without it every such caller is
+    /// refused there, whatever their own permissions are. Idempotent.
+    pub async fn consent_to_delegated_evaluation(
+        &self,
+        executor: &dyn tachyon_sdk::auth::ExecutorAction,
+        scope: &dyn tachyon_sdk::auth::MultiTenancyAction,
+    ) -> errors::Result<()> {
+        const OPERATION: &str = "consent_to_delegated_evaluation";
+        let Some(account) = self.service.account()? else {
+            tracing::warn!(
+                "Library runs on a static key; delegation consent skipped"
+            );
+            return Ok(());
+        };
+        let config = self.sdk_config_with_context(executor, scope).await?;
+        let response = config
+            .client
+            .post(format!(
+                "{}/v1/auth/delegation-consents",
+                config.base_path
+            ))
+            .json(&serde_json::json!({
+                "serviceAccountId": account.to_string(),
+            }))
+            .send_with(&config)
+            .await;
+        // Success is `204` with no body to decode.
+        let (error, correlation_id) = match response {
+            Ok(response) if response.status().is_success() => return Ok(()),
+            Ok(response) => (
+                SdkRequestError::http_status(response.status()),
+                downstream_correlation_id(response.headers()),
+            ),
+            Err(error) => (SdkRequestError::transport(&error), None),
+        };
+        observe_scope_rejection(OPERATION, error, scope);
+        observe_sdk_request_failure(
+            OPERATION,
+            error,
+            correlation_id.as_deref(),
+        );
+        Err(error.into_public_error())
+    }
+
     pub async fn get_user_by_id_full(
         &self,
         operator_id: &TenantId,
         user_id: &str,
     ) -> errors::Result<Option<User>> {
-        let config = self.sdk_config_for_tenant(operator_id);
+        let config = self.sdk_config_for_tenant(operator_id).await?;
         match tachyon_sdk::apis::auth_users_api::get_user(&config, user_id)
             .await
         {
@@ -2315,16 +2387,69 @@ fn validate_policy_decisions(
 }
 
 #[async_trait::async_trait]
+impl crate::usecase::record_context::RecordAuth for SdkAuthApp {
+    async fn contains_members(
+        &self,
+        input: &auth::FindUsersByTenantInput<'_>,
+        requested: &std::collections::BTreeSet<&UserId>,
+    ) -> errors::Result<bool> {
+        if input.multi_tenancy.operator_id().as_ref()
+            != Some(input.tenant_id)
+        {
+            return Err(errors::Error::forbidden(
+                "Member lookup scope mismatch",
+            ));
+        }
+        // The OAuth credential names Library and must stay here. Ask, as the
+        // verified caller, for a permission no wider than the directory
+        // endpoint's, before checking only the requested IDs. No profile or
+        // membership list crosses this boundary. A denial never falls back
+        // to service access.
+        let action = match self
+            .policy_asker(input.executor, input.multi_tenancy)
+            .await?
+        {
+            PolicyAsker::Caller(_) => {
+                return crate::usecase::record_context::directory_contains(
+                    self, input, requested,
+                )
+                .await;
+            }
+            PolicyAsker::Service { .. } => "auth:FindAllUsers",
+            PolicyAsker::Exchanged(_) => MEMBER_LOOKUP_ACTION,
+        };
+        self.check_policy(&auth::CheckPolicyInput {
+            executor: input.executor,
+            multi_tenancy: input.multi_tenancy,
+            action,
+        })
+        .await?;
+        for id in requested {
+            if !self
+                .memberships_as_service(id.as_str())
+                .await?
+                .contains(input.tenant_id)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[async_trait::async_trait]
 impl AuthApp for SdkAuthApp {
     async fn check_policy<'a>(
         &self,
         input: &auth::CheckPolicyInput<'a>,
     ) -> errors::Result<()> {
+        workload::require_action(input.executor, input.action)?;
         let (config, path, req) = match self
-            .delegated_policy_subject(input.executor)
+            .policy_asker(input.executor, input.multi_tenancy)
+            .await?
         {
-            Some(user_id) => (
-                self.sdk_config_as_service(),
+            PolicyAsker::Service { config, user_id } => (
+                config,
                 CHECK_POLICIES_FOR_USER_PATH,
                 serde_json::json!({
                     "userId": user_id,
@@ -2332,11 +2457,9 @@ impl AuthApp for SdkAuthApp {
                     "actions": [input.action.to_string()],
                 }),
             ),
-            None => (
-                self.sdk_config_with_context(
-                    input.executor,
-                    input.multi_tenancy,
-                ),
+            PolicyAsker::Caller(config)
+            | PolicyAsker::Exchanged(config) => (
+                config,
                 "/v1/auth/policies/check",
                 serde_json::json!({ "actions": [input.action.to_string()] }),
             ),
@@ -2377,10 +2500,13 @@ impl AuthApp for SdkAuthApp {
         let actions: Vec<String> =
             input.actions.iter().map(|a| a.to_string()).collect();
         let resp: tachyon_sdk::models::EvaluatePoliciesBatchResponse =
-            match self.delegated_policy_subject(input.executor) {
-                Some(user_id) => {
+            match self
+                .policy_asker(input.executor, input.multi_tenancy)
+                .await?
+            {
+                PolicyAsker::Service { config, user_id } => {
                     Self::rest_post(
-                        &self.sdk_config_as_service(),
+                        &config,
                         CHECK_POLICIES_FOR_USER_PATH,
                         &serde_json::json!({
                             "userId": user_id,
@@ -2390,11 +2516,8 @@ impl AuthApp for SdkAuthApp {
                     )
                     .await?
                 }
-                None => {
-                    let config = self.sdk_config_with_context(
-                        input.executor,
-                        input.multi_tenancy,
-                    );
+                PolicyAsker::Caller(config)
+                | PolicyAsker::Exchanged(config) => {
                     let req =
                         tachyon_sdk::models::EvaluatePoliciesBatchRequest {
                             actions,
@@ -2408,12 +2531,16 @@ impl AuthApp for SdkAuthApp {
             };
 
         validate_policy_decisions(input.actions, &resp.results)?;
+        let workload = input.executor.workload_identity();
         Ok(resp
             .results
             .into_iter()
             .map(|o| auth::EvaluatePoliciesBatchOutcome {
+                allowed: o.allowed
+                    && workload
+                        .as_ref()
+                        .is_none_or(|identity| identity.permits(&o.action)),
                 action: o.action,
-                allowed: o.allowed,
                 error: o.error.flatten(),
             })
             .collect())
@@ -2450,7 +2577,8 @@ impl AuthApp for SdkAuthApp {
             Some(input.platform_id.clone()),
             Some(input.operator_id.clone()),
         );
-        let config = self.sdk_config_with_context(input.executor, &scope);
+        let config =
+            self.sdk_config_with_context(input.executor, &scope).await?;
         let path = format!("/v1/auth/operators/{}", input.operator_id);
         Self::rest_delete(&config, &path).await
     }
@@ -2469,7 +2597,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::GetOperatorByIdInput<'a>,
     ) -> errors::Result<Option<Operator>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let path = format!("/v1/auth/operators/{}", input.operator_id);
         match Self::rest_get::<SdkOperatorResp>(&config, &path).await {
             Ok(resp) => operator_from_rest(&resp).map(Some),
@@ -2483,7 +2612,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::CreateOperatorInput<'a>,
     ) -> errors::Result<Operator> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "platformId": input.platform_id.to_string(),
             "operatorAlias": input.operator_alias.to_string(),
@@ -2519,7 +2649,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::OAuthTokenInput<'a>,
     ) -> errors::Result<Vec<auth::OAuthToken>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let resp: RestOAuthTokenListResp =
             Self::rest_get(&config, "/v1/auth/oauth-tokens").await?;
 
@@ -2552,7 +2683,8 @@ impl AuthApp for SdkAuthApp {
                 .await;
         }
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let path = format!("/v1/auth/oauth-tokens/{}", input.provider);
         match Self::rest_get::<RestOAuthTokenDetail>(&config, &path).await {
             Ok(resp) => {
@@ -2585,7 +2717,8 @@ impl AuthApp for SdkAuthApp {
             )?;
         }
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "provider": input.provider,
             "accessToken": input.access_token,
@@ -2613,15 +2746,15 @@ impl AuthApp for SdkAuthApp {
             )?;
         }
         if input.provider == "github" && github_oauth_broker_enabled() {
-            let config = self.github_broker_context(
-                input.executor,
-                input.multi_tenancy,
-            )?;
+            let config = self
+                .github_broker_context(input.executor, input.multi_tenancy)
+                .await?;
             return Self::rest_delete(&config, github_oauth::TOKEN_PATH)
                 .await;
         }
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let path = format!("/v1/auth/oauth-tokens/{}", input.provider);
         Self::rest_delete(&config, &path).await
     }
@@ -2631,7 +2764,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::CreateServiceAccountInput<'a>,
     ) -> errors::Result<ServiceAccount> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let req = tachyon_sdk::models::CreateServiceAccountRequest {
             name: input.name.to_string(),
             tenant_id: input.tenant_id.to_string(),
@@ -2661,7 +2795,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::GetServiceAccountByNameInput<'a>,
     ) -> errors::Result<Option<ServiceAccount>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         let resp =
             tachyon_sdk::apis::auth_service_accounts_api::list_service_accounts(
@@ -2684,7 +2819,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::FindAllServiceAccountsInput<'a>,
     ) -> errors::Result<Vec<ServiceAccount>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         let resp =
             tachyon_sdk::apis::auth_service_accounts_api::list_service_accounts(
@@ -2705,7 +2841,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::DeleteServiceAccountInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         tachyon_sdk::apis::auth_service_accounts_api::delete_service_account(
             &config,
@@ -2722,7 +2859,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::CreatePublicApiKeyInput<'a>,
     ) -> errors::Result<PublicApiKey> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let req = tachyon_sdk::models::CreateApiKeyRequest {
             name: input.name.to_string(),
             operator_id: input.operator_id.to_string(),
@@ -2744,7 +2882,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::FindAllPublicApiKeyInput<'a>,
     ) -> errors::Result<Vec<PublicApiKey>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         let resp = tachyon_sdk::apis::auth_api_keys_api::list_api_keys(
             &config,
@@ -2765,7 +2904,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::RevokePublicApiKeyInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "operatorId": input.operator_id.to_string(),
         });
@@ -2788,7 +2928,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::AttachUserPolicyInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "userId": input.user_id.to_string(),
             "policyId": input.policy_id.to_string(),
@@ -2823,7 +2964,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::DetachUserPolicyInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "userId": input.user_id.to_string(),
             "policyId": input.policy_id.to_string(),
@@ -2844,11 +2986,13 @@ impl AuthApp for SdkAuthApp {
         &self,
         input: &auth::CheckPolicyForResourceInput<'a>,
     ) -> errors::Result<()> {
+        workload::require_action(input.executor, input.action)?;
         let (config, path, body) = match self
-            .delegated_policy_subject(input.executor)
+            .policy_asker(input.executor, input.multi_tenancy)
+            .await?
         {
-            Some(user_id) => (
-                self.sdk_config_as_service(),
+            PolicyAsker::Service { config, user_id } => (
+                config,
                 CHECK_RESOURCE_POLICY_FOR_USER_PATH,
                 serde_json::json!({
                     "userId": user_id,
@@ -2857,17 +3001,26 @@ impl AuthApp for SdkAuthApp {
                     "resourceTrn": input.resource_trn.to_string(),
                 }),
             ),
-            None => (
-                self.sdk_config_with_context(
-                    input.executor,
-                    input.multi_tenancy,
-                ),
+            PolicyAsker::Caller(config) => (
+                config,
                 "/v1/auth/policies/check-for-resource",
                 serde_json::json!({
                     "action": input.action.to_string(),
                     "resourceTrn": input.resource_trn.to_string(),
                 }),
             ),
+            // A per-call token is answered here instead: 204 when allowed.
+            PolicyAsker::Exchanged(config) => {
+                return Self::rest_post_no_content(
+                    &config,
+                    "/v1/auth/policies/authorize",
+                    &serde_json::json!({
+                        "action": input.action.to_string(),
+                        "resourceTrn": input.resource_trn.to_string(),
+                    }),
+                )
+                .await;
+            }
         };
 
         #[derive(Deserialize)]
@@ -2901,7 +3054,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::AttachUserPolicyWithScopeInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "userId": input.user_id.to_string(),
             "policyId": input.policy_id.to_string(),
@@ -2924,7 +3078,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::DetachUserPolicyWithScopeInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "userId": input.user_id.to_string(),
             "policyId": input.policy_id.to_string(),
@@ -2947,7 +3102,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::AddUserToTenantInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         let body = serde_json::json!({
             "tenantId": input.tenant_id.to_string(),
         });
@@ -2964,7 +3120,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::GetUserByIdInput<'a>,
     ) -> errors::Result<Option<User>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         match tachyon_sdk::apis::auth_users_api::get_user(
             &config,
@@ -2987,7 +3144,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::FindUsersByTenantInput<'a>,
     ) -> errors::Result<Vec<User>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         let resp = tachyon_sdk::apis::auth_users_api::list_users(
             &config,
@@ -3004,7 +3162,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::GetPolicyByIdInput<'a>,
     ) -> errors::Result<Option<Policy>> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
 
         match tachyon_sdk::apis::auth_policies_api::get_policy(
             &config,
@@ -3070,7 +3229,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::AttachSaPolicyInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         // tachyon-api exposes this grant only as a GraphQL mutation; there
         // is no REST route for attaching a policy to an existing service
         // account. The attachment is idempotent upstream.
@@ -3114,7 +3274,8 @@ impl AuthApp for SdkAuthApp {
         input: &auth::AttachSaPolicyInput<'a>,
     ) -> errors::Result<()> {
         let config = self
-            .sdk_config_with_context(input.executor, input.multi_tenancy);
+            .sdk_config_with_context(input.executor, input.multi_tenancy)
+            .await?;
         // The counterpart of `attach_sa_policy`, and GraphQL-only for the
         // same reason.
         let body = serde_json::json!({
@@ -3382,7 +3543,7 @@ impl inbound_sync_domain::OAuthTokenRepository for SdkOAuthTokenRepository {
         };
 
         let sdk_tenant_id = TenantId::new(token.tenant_id.as_ref())?;
-        let config = self.sdk.sdk_config_for_tenant(&sdk_tenant_id);
+        let config = self.sdk.sdk_config_for_tenant(&sdk_tenant_id).await?;
         let body = serde_json::json!({
             "provider": token.provider.to_string(),
             "accessToken": token.access_token,
@@ -3412,7 +3573,7 @@ impl inbound_sync_domain::OAuthTokenRepository for SdkOAuthTokenRepository {
         {
             let config = self.sdk.github_broker_tenant(
                 &crate::domain::LIBRARY_TENANT,
-                &self.sdk.service_auth_token,
+                &self.sdk.service.token().await?,
             )?;
             return Ok(SdkAuthApp::github_broker_token(
                 &config,
@@ -3436,7 +3597,7 @@ impl inbound_sync_domain::OAuthTokenRepository for SdkOAuthTokenRepository {
                 }
             }));
         }
-        let config = self.sdk.sdk_config_for_tenant(&sdk_tenant_id);
+        let config = self.sdk.sdk_config_for_tenant(&sdk_tenant_id).await?;
         let path = format!("/v1/auth/oauth-tokens/{}", provider);
         match SdkAuthApp::rest_get::<RestOAuthTokenDetail>(&config, &path)
             .await
@@ -3479,7 +3640,7 @@ impl inbound_sync_domain::OAuthTokenRepository for SdkOAuthTokenRepository {
         {
             let config = self.sdk.github_broker_tenant(
                 &crate::domain::LIBRARY_TENANT,
-                &self.sdk.service_auth_token,
+                &self.sdk.service.token().await?,
             )?;
             return SdkAuthApp::rest_delete(
                 &config,
@@ -3490,7 +3651,7 @@ impl inbound_sync_domain::OAuthTokenRepository for SdkOAuthTokenRepository {
             )
             .await;
         }
-        let config = self.sdk.sdk_config_for_tenant(&sdk_tenant_id);
+        let config = self.sdk.sdk_config_for_tenant(&sdk_tenant_id).await?;
         let path = format!("/v1/auth/oauth-tokens/{}", provider);
         SdkAuthApp::rest_delete(&config, &path).await
     }
@@ -4953,6 +5114,80 @@ mod caller_token_scope_tests {
         assert_eq!(headers["Authorization"], "Bearer caller-jwt");
     }
 
+    /// Importing a tenant records its consent as the importing
+    /// administrator, in that tenant, for the account Library runs as.
+    /// Without the record tachyon refuses every MCP and CLI caller there.
+    #[tokio::test]
+    async fn importing_a_tenant_consents_to_the_library_account() {
+        const IMPORTED: &str = "tn_01kshr165k3wwr8xyk0e6vy36c";
+        const ACCOUNT: &str = "sa_01ma8zzajzdrfjayfxyz2fhbyk";
+
+        for (status, expected) in [
+            (axum::http::StatusCode::NO_CONTENT, true),
+            (axum::http::StatusCode::FORBIDDEN, false),
+        ] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorder = seen.clone();
+            let app = axum::Router::new().route(
+                "/v1/auth/delegation-consents",
+                axum::routing::post(
+                    move |headers: axum::http::HeaderMap,
+                          axum::Json(body): axum::Json<
+                        serde_json::Value,
+                    >| {
+                        recorder.lock().unwrap().push((
+                            headers["authorization"]
+                                .to_str()
+                                .unwrap()
+                                .to_string(),
+                            headers["x-operator-id"]
+                                .to_str()
+                                .unwrap()
+                                .to_string(),
+                            body,
+                        ));
+                        async move { status }
+                    },
+                ),
+            );
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+
+            let library: TenantId = TEST_TENANT_ID.parse().unwrap();
+            let mut sdk = SdkAuthApp::new(
+                format!("http://{addr}"),
+                &library,
+                "process-level-token",
+            );
+            sdk.service =
+                sdk.service.with_account(ACCOUNT.parse().unwrap());
+            let scope = auth::MultiTenancy::new(
+                None,
+                Some(IMPORTED.parse().unwrap()),
+            );
+
+            let result = caller_token_scope(
+                Some("caller-jwt".to_string()),
+                sdk.consent_to_delegated_evaluation(&UserExecutor, &scope),
+            )
+            .await;
+
+            assert_eq!(result.is_ok(), expected, "{result:?}");
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [(
+                    "Bearer caller-jwt".to_string(),
+                    IMPORTED.to_string(),
+                    serde_json::json!({ "serviceAccountId": ACCOUNT }),
+                )]
+            );
+        }
+    }
+
     type PolicyCall = for<'a> fn(
         &'a SdkAuthApp,
         &'a UserExecutor,
@@ -5478,6 +5713,144 @@ mod caller_token_scope_tests {
             .await
             .unwrap();
         })
+    }
+
+    #[tokio::test]
+    async fn member_checks_keep_the_callers_scope_and_directory_permissions(
+    ) {
+        use crate::usecase::record_context::RecordAuth;
+        use axum::http::{HeaderMap, Uri};
+        use serde_json::json;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let other = "tn_01j702qf86pc2j35s0kv0gv3gz";
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let allowed = Arc::new(AtomicBool::new(true));
+        let policy = allowed.clone();
+        let app = axum::Router::new().fallback(axum::routing::any(
+            move |uri: Uri, headers: HeaderMap, body: axum::body::Bytes| {
+                let captured = captured.clone();
+                let allow = policy.load(Ordering::SeqCst);
+                async move {
+                    let path = uri.path();
+                    let payload =
+                        serde_json::from_slice::<serde_json::Value>(&body)
+                            .unwrap_or_default();
+                    captured.lock().unwrap().push((
+                        path.to_owned(),
+                        headers["authorization"]
+                            .to_str()
+                            .unwrap()
+                            .to_owned(),
+                        headers["x-operator-id"]
+                            .to_str()
+                            .unwrap()
+                            .to_owned(),
+                        payload,
+                    ));
+                    let profile = |id: &str, tenant: &str| {
+                        json!({
+                            "id": id, "tenants": [tenant], "role": "general"
+                        })
+                    };
+                    let member = profile("us_alice", TEST_TENANT_ID);
+                    axum::Json(match path {
+                        CHECK_POLICIES_FOR_USER_PATH => json!({
+                            "results": [{
+                                "action": "auth:FindAllUsers",
+                                "allowed": allow,
+                            }],
+                        }),
+                        "/v1/auth/users" => json!({"users":[member]}),
+                        "/v1/auth/users/us_alice"
+                        | "/v1/auth/users/us_mismatch" => member,
+                        "/v1/auth/users/us_outside" => {
+                            profile("us_outside", other)
+                        }
+                        _ => panic!("unexpected member request: {path}"),
+                    })
+                }
+            },
+        ));
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let tenant: TenantId = TEST_TENANT_ID.parse().unwrap();
+        let platform: TenantId = other.parse().unwrap();
+        let scope = auth::MultiTenancy::new(
+            Some(platform.clone()),
+            Some(tenant.clone()),
+        );
+        let input = auth::FindUsersByTenantInput {
+            executor: &UserExecutor,
+            multi_tenancy: &scope,
+            tenant_id: &tenant,
+        };
+        let sdk = SdkAuthApp::new(
+            format!("http://{addr}"),
+            &platform,
+            "process-level-token",
+        );
+        let alice: UserId = "us_alice".parse().unwrap();
+        let outside: UserId = "us_outside".parse().unwrap();
+        let mismatch: UserId = "us_mismatch".parse().unwrap();
+        let targets = std::collections::BTreeSet::from([&alice]);
+        let take = || std::mem::take(&mut *requests.lock().unwrap());
+
+        caller_token_scope(Some(library_resource_token()), async {
+            assert!(sdk.contains_members(&input, &targets).await.unwrap());
+            let calls = take();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].0, CHECK_POLICIES_FOR_USER_PATH);
+            assert_eq!(
+                calls[0].3,
+                json!({
+                    "tenantId": TEST_TENANT_ID,
+                    "userId": "us_01testcaller",
+                    "actions": ["auth:FindAllUsers"]
+                })
+            );
+            assert_eq!(calls[1].0, "/v1/auth/users/us_alice");
+            for (_, token, operator, _) in calls {
+                assert_eq!(token, "Bearer process-level-token");
+                assert_eq!(operator, other);
+            }
+            let mixed = [&alice, &outside].into();
+            assert!(!sdk.contains_members(&input, &mixed).await.unwrap());
+            let wrong_id = [&mismatch].into();
+            assert!(sdk.contains_members(&input, &wrong_id).await.is_err());
+            let _ = take();
+
+            allowed.store(false, Ordering::SeqCst);
+            assert!(sdk.contains_members(&input, &targets).await.is_err());
+            let calls = take();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, CHECK_POLICIES_FOR_USER_PATH);
+            let wrong_scope = auth::FindUsersByTenantInput {
+                tenant_id: &platform,
+                ..input.clone()
+            };
+            assert!(sdk
+                .contains_members(&wrong_scope, &targets)
+                .await
+                .is_err());
+            assert!(take().is_empty());
+        })
+        .await;
+
+        caller_token_scope(Some("caller-jwt".to_owned()), async {
+            assert!(sdk.contains_members(&input, &targets).await.unwrap());
+            let calls = take();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, "/v1/auth/users");
+            assert_eq!(calls[0].1, "Bearer caller-jwt");
+            assert_eq!(calls[0].2, TEST_TENANT_ID);
+        })
+        .await;
     }
 
     #[tokio::test]

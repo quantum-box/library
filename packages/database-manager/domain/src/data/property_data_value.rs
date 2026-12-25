@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ComputedValue, QuantityValue, TypeDecimal, TypeQuantity};
+use crate::{ComputedValue, QuantityValue};
 use std::fmt;
 use value_object::Location;
 
@@ -19,6 +19,7 @@ pub enum PropertyDataValue {
     /// A block document, stored as the editor's own JSON.
     RichText(serde_json::Value),
     Boolean(bool),
+    Member(value_object::UserId),
     Decimal(String),
     Quantity(QuantityValue),
     Formula(ComputedValue),
@@ -54,8 +55,7 @@ impl PropertyDataValue {
         &self,
         property_type: &PropertyType,
     ) -> errors::Result<KnownPropertyValue> {
-        let config = property_type.canonical_config();
-        BUILTIN_PROPERTY_TYPE_REGISTRY.normalize_value(&config, self)
+        BUILTIN_PROPERTY_TYPE_REGISTRY.normalize_value(property_type, self)
     }
 
     /// Encode the normalized v1 payload without using the legacy string/CSV
@@ -64,53 +64,31 @@ impl PropertyDataValue {
         &self,
         property_type: &PropertyType,
     ) -> errors::Result<serde_json::Value> {
-        let config = property_type.canonical_config();
-        BUILTIN_PROPERTY_TYPE_REGISTRY.encode_value(&config, self)
+        BUILTIN_PROPERTY_TYPE_REGISTRY.encode_value(property_type, self)
     }
 
-    pub fn property_type(&self) -> PropertyType {
+    /// A value identifies its kind. Only a Property can supply its config
+    /// (option list, date mode, formula dependencies, relation policy, etc.).
+    pub const fn kind(&self) -> PropertyKind {
         match self {
-            PropertyDataValue::String(_) => PropertyType::String,
-            PropertyDataValue::Integer(_) => PropertyType::Integer,
-            PropertyDataValue::Html(_) => PropertyType::Html,
-            PropertyDataValue::Markdown(_) => PropertyType::Markdown,
-            PropertyDataValue::Relation(id, _) => {
-                PropertyType::Relation(TypeRelation::new(id.clone()))
-            }
-            PropertyDataValue::Id(_) => PropertyType::Id(TypeId::default()),
-            PropertyDataValue::Location(_) => {
-                PropertyType::Location(TypeLocation::default())
-            }
-            PropertyDataValue::Select(_) => {
-                PropertyType::Select(TypeSelect::default())
-            }
-            PropertyDataValue::MultiSelect(_) => {
-                PropertyType::MultiSelect(TypeMultiSelect::default())
-            }
-            PropertyDataValue::Date(_) => {
-                PropertyType::Date(Default::default())
-            }
-            PropertyDataValue::Image(_) => PropertyType::Image,
-            PropertyDataValue::RichText(_) => PropertyType::RichText,
-            PropertyDataValue::Boolean(_) => PropertyType::Boolean,
-            Self::Decimal(_) => {
-                PropertyType::Decimal(TypeDecimal::default())
-            }
-            Self::Quantity(_) => {
-                PropertyType::Quantity(TypeQuantity::default())
-            }
-            Self::Formula(_) => PropertyType::Formula(crate::TypeFormula {
-                expression: crate::FormulaExpr::Literal {
-                    value: "0".into(),
-                },
-                decimal: TypeDecimal::default(),
-            }),
-            Self::Rollup(_) => PropertyType::Rollup(crate::TypeRollup {
-                relation_property_id: "unresolved".into(),
-                target_property_id: "unresolved".into(),
-                function: crate::RollupFunction::Sum,
-                decimal: TypeDecimal::default(),
-            }),
+            Self::String(_) => PropertyKind::String,
+            Self::Integer(_) => PropertyKind::Integer,
+            Self::Html(_) => PropertyKind::Html,
+            Self::Markdown(_) => PropertyKind::Markdown,
+            Self::Relation(..) => PropertyKind::Relation,
+            Self::Id(_) => PropertyKind::Id,
+            Self::Location(_) => PropertyKind::Location,
+            Self::Select(_) => PropertyKind::Select,
+            Self::MultiSelect(_) => PropertyKind::MultiSelect,
+            Self::Date(_) => PropertyKind::Date,
+            Self::Image(_) => PropertyKind::Image,
+            Self::RichText(_) => PropertyKind::RichText,
+            Self::Boolean(_) => PropertyKind::Boolean,
+            Self::Member(_) => PropertyKind::Member,
+            Self::Decimal(_) => PropertyKind::Decimal,
+            Self::Quantity(_) => PropertyKind::Quantity,
+            Self::Formula(_) => PropertyKind::Formula,
+            Self::Rollup(_) => PropertyKind::Rollup,
         }
     }
 
@@ -160,6 +138,7 @@ impl PropertyDataValue {
             // Never empty, so a `false` survives the legacy "empty means
             // cleared" normalization instead of erasing itself on write.
             PropertyDataValue::Boolean(flag) => flag.to_string(),
+            PropertyDataValue::Member(id) => id.to_string(),
             Self::Decimal(value) => value.clone(),
             Self::Quantity(value) => {
                 serde_json::to_string(value).expect("quantity JSON")
@@ -190,6 +169,7 @@ impl PropertyDataValue {
             PropertyType::Image => Self::parse_image(text),
             PropertyType::RichText => Self::parse_rich_text(text),
             PropertyType::Boolean => Self::parse_boolean(text),
+            PropertyType::Member => Ok(Self::Member(text.parse()?)),
             PropertyType::Decimal(config) => {
                 Ok(Self::Decimal(config.normalize(text)?))
             }

@@ -52,9 +52,11 @@ struct McpSseSession {
     /// as the body of the `POST /messages` that asked the question.
     sender: mpsc::UnboundedSender<Value>,
     /// Credentials presented when the stream was opened. Clients that
-    /// authenticate only on `GET /sse` and post bare messages afterwards
-    /// stay authenticated for the life of the session.
+    /// authenticate only on `GET /sse` can post bare messages afterwards.
+    /// Each message still verifies the credential, including revocation.
     authorization: Option<String>,
+    /// Workload credentials require the same operator on a bare POST.
+    operator_id: Option<axum::http::HeaderValue>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,7 +69,12 @@ pub struct MessagesQuery {
 pub async fn mcp_sse_handler(
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Response> {
-    if sse_requires_auth(&headers) {
+    // The session stores a single pair. Never collapse ambiguous headers
+    // before the message handler gets a chance to verify them.
+    if sse_requires_auth(&headers)
+        || headers.get_all(AUTHORIZATION).iter().count() > 1
+        || headers.get_all("x-operator-id").iter().count() > 1
+    {
         return Err(unauthorized_response());
     }
 
@@ -96,6 +103,7 @@ pub async fn mcp_sse_handler(
             McpSseSession {
                 sender,
                 authorization,
+                operator_id: headers.get("x-operator-id").cloned(),
             },
         );
     }
@@ -147,12 +155,17 @@ pub async fn mcp_sse_messages_handler(
     Extension(image_store): Extension<Arc<dyn ImageObjectStore>>,
     Json(request): Json<JsonRpcRequest>,
 ) -> Response {
-    let (sender, session_authorization) = {
+    let (sender, headers) = {
         let sessions = MCP_SSE_SESSIONS.lock().await;
         match sessions.get(&query.session_id) {
-            Some(session) => {
-                (session.sender.clone(), session.authorization.clone())
-            }
+            Some(session) => (
+                session.sender.clone(),
+                merge_authorization(
+                    headers,
+                    session.authorization.clone(),
+                    session.operator_id.clone(),
+                ),
+            ),
             None => {
                 return (StatusCode::NOT_FOUND, "Unknown MCP SSE session")
                     .into_response();
@@ -160,7 +173,6 @@ pub async fn mcp_sse_messages_handler(
         }
     };
 
-    let headers = merge_authorization(headers, session_authorization);
     let response = match dispatch_rpc(
         &headers,
         library_app,
@@ -192,6 +204,7 @@ pub async fn mcp_sse_messages_handler(
 fn merge_authorization(
     mut headers: HeaderMap,
     session_authorization: Option<String>,
+    operator_id: Option<axum::http::HeaderValue>,
 ) -> HeaderMap {
     if headers.contains_key(AUTHORIZATION) {
         return headers;
@@ -201,6 +214,9 @@ fn merge_authorization(
     };
     if let Ok(value) = authorization.parse() {
         headers.insert(AUTHORIZATION, value);
+        if let Some(operator_id) = operator_id {
+            headers.entry("x-operator-id").or_insert(operator_id);
+        }
     }
     headers
 }
@@ -242,6 +258,18 @@ impl Drop for SessionGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stream_cannot_collapse_duplicate_credential_headers() {
+        for name in ["authorization", "x-operator-id"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, "Bearer stream".parse().unwrap());
+            headers.insert("x-operator-id", "tn_stream".parse().unwrap());
+            headers.append(name, "duplicate".parse().unwrap());
+            let response = mcp_sse_handler(headers).await.err().unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
 
     #[test]
     fn message_query_accepts_the_announced_endpoint_and_legacy_name() {
@@ -364,9 +392,13 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, "Bearer fresh".parse().unwrap());
 
-        let merged =
-            merge_authorization(headers, Some("Bearer stale".to_string()));
+        let merged = merge_authorization(
+            headers,
+            Some("Bearer stale".to_string()),
+            Some("tn_stale".parse().unwrap()),
+        );
 
+        assert!(!merged.contains_key("x-operator-id"));
         assert_eq!(
             merged.get(AUTHORIZATION).unwrap().to_str().unwrap(),
             "Bearer fresh"
@@ -378,8 +410,10 @@ mod tests {
         let merged = merge_authorization(
             HeaderMap::new(),
             Some("Bearer stream".to_string()),
+            Some("tn_stream".parse().unwrap()),
         );
 
+        assert_eq!(merged["x-operator-id"], "tn_stream");
         assert_eq!(
             merged.get(AUTHORIZATION).unwrap().to_str().unwrap(),
             "Bearer stream"
@@ -388,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_bare_message_on_an_anonymous_stream_stays_anonymous() {
-        let merged = merge_authorization(HeaderMap::new(), None);
+        let merged = merge_authorization(HeaderMap::new(), None, None);
 
         assert!(merged.get(AUTHORIZATION).is_none());
     }

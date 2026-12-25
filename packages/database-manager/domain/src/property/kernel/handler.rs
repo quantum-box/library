@@ -51,7 +51,9 @@ impl BuiltinPropertyTypeHandler {
             PropertyKind::Relation | PropertyKind::MultiSelect => {
                 StorageClass::MultiReference
             }
-            PropertyKind::Select => StorageClass::Reference,
+            PropertyKind::Select | PropertyKind::Member => {
+                StorageClass::Reference
+            }
             PropertyKind::Location => StorageClass::Location,
             PropertyKind::Date => StorageClass::Date,
             PropertyKind::Boolean => StorageClass::Boolean,
@@ -86,8 +88,8 @@ impl BuiltinPropertyTypeHandler {
             PropertyKind::Integer | PropertyKind::Date => {
                 IndexCapabilities::scalar(true, false, true, true)
             }
-            // Not unique: two rows are expected to share `true`.
-            PropertyKind::Boolean => {
+            // The same flag or member can occur on many records.
+            PropertyKind::Boolean | PropertyKind::Member => {
                 IndexCapabilities::scalar(false, false, true, false)
             }
             PropertyKind::Html | PropertyKind::Markdown => {
@@ -202,6 +204,18 @@ impl BuiltinPropertyTypeHandler {
                 PropertyConfig::Rollup(config),
                 PropertyDataValue::Rollup(value),
             ) => validate_computed(&config.decimal, value),
+            (PropertyConfig::Member, PropertyDataValue::Member(id)) => {
+                if id.as_str().strip_prefix("us_").is_some_and(|suffix| {
+                    !suffix.is_empty()
+                        && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+                }) {
+                    Ok(())
+                } else {
+                    Err(errors::Error::invalid(
+                        "expected an organization user ID",
+                    ))
+                }
+            }
             (PropertyConfig::String, PropertyDataValue::String(_))
             | (PropertyConfig::Integer, PropertyDataValue::Integer(_))
             | (PropertyConfig::Boolean, PropertyDataValue::Boolean(_))
@@ -280,7 +294,8 @@ impl BuiltinPropertyTypeHandler {
             | PropertyConfig::Markdown
             | PropertyConfig::Image
             | PropertyConfig::RichText
-            | PropertyConfig::Boolean => Ok(Value::Null),
+            | PropertyConfig::Boolean
+            | PropertyConfig::Member => Ok(Value::Null),
             PropertyConfig::Decimal(value) => to_json(value),
             PropertyConfig::Quantity(value) => to_json(value),
             PropertyConfig::Formula(value) => to_json(value),
@@ -363,6 +378,10 @@ impl BuiltinPropertyTypeHandler {
                 require_empty_config(&raw)?;
                 PropertyConfig::RichText
             }
+            PropertyKind::Member => {
+                require_empty_config(&raw)?;
+                PropertyConfig::Member
+            }
             PropertyKind::Boolean => {
                 require_empty_config(&raw)?;
                 PropertyConfig::Boolean
@@ -391,6 +410,7 @@ impl BuiltinPropertyTypeHandler {
             | PropertyDataValue::Image(value) => Ok(json!(value)),
             PropertyDataValue::Integer(value) => Ok(json!(value)),
             PropertyDataValue::Boolean(value) => Ok(json!(value)),
+            PropertyDataValue::Member(id) => to_json(id),
             PropertyDataValue::Relation(database_id, data_ids) => {
                 to_json(&RelationValue {
                     database_id: database_id.clone(),
@@ -458,6 +478,9 @@ impl BuiltinPropertyTypeHandler {
                 PropertyDataValue::Image(from_json(raw)?)
             }
             PropertyKind::RichText => PropertyDataValue::RichText(raw),
+            PropertyKind::Member => {
+                PropertyDataValue::Member(from_json(raw)?)
+            }
             PropertyKind::Boolean => {
                 PropertyDataValue::Boolean(from_json(raw)?)
             }
@@ -526,6 +549,10 @@ impl BuiltinPropertyTypeHandler {
                 PropertyDataValue::Integer(right),
             ) => left.cmp(right),
             (
+                PropertyDataValue::Member(left),
+                PropertyDataValue::Member(right),
+            ) => left.cmp(right),
+            (
                 PropertyDataValue::Boolean(left),
                 PropertyDataValue::Boolean(right),
             ) => left.cmp(right),
@@ -578,6 +605,9 @@ impl BuiltinPropertyTypeHandler {
                     data_id,
                 })
                 .collect(),
+            PropertyDataValue::Member(id) => {
+                vec![PropertyReference::Member(id.clone())]
+            }
             PropertyDataValue::Select(id) => {
                 vec![PropertyReference::SelectOption(id.clone())]
             }
@@ -625,6 +655,8 @@ impl BuiltinPropertyTypeHandler {
             (PropertyKind::RichText, _) | (_, PropertyKind::RichText) => {
                 ConversionPolicy::Forbidden
             }
+            // Converting free text must never bypass organization membership validation.
+            (_, PropertyKind::Member) => ConversionPolicy::Forbidden,
             (_, PropertyKind::String) => ConversionPolicy::ExplicitLossless,
             (PropertyKind::String, _) => {
                 ConversionPolicy::ExplicitValidated

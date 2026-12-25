@@ -295,6 +295,33 @@ describe('recordsApi', () => {
     ])
   })
 
+  it('sends exact list filters as variables and keeps page boundaries on older servers', async () => {
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    const fetchMock = vi.fn()
+    const result = () => Response.json({ data: { repo: {
+      name: 'Docs', properties: [], dataList: { items: [], paginator: { totalPages: 1, totalItems: 0 } },
+    } } })
+    fetchMock.mockResolvedValueOnce(result())
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'Unknown argument "filters" on field "dataList".' }] }))
+      .mockResolvedValueOnce(result())
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'Permission denied' }] }))
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.stubGlobal('fetch', fetchMock)
+    const target = { org: 'acme', repo: 'docs' }
+    const filters = [{ propertyId: 'p1', value: 'us_sam' }, { propertyId: 'p2', value: 'false' }]
+    await fetchLibraryRepoTableData(target, 2, { filters })
+    const request = (i: number) => JSON.parse(fetchMock.mock.calls[i][1].body)
+    expect(request(0).query).toContain('filters: $filters')
+    expect(request(0).query).not.toContain('us_sam')
+    expect(request(0).variables).toMatchObject({ page: 2, filters })
+    await expect(fetchLibraryRepoTableData(target, 1, { filters })).resolves.toMatchObject({ localFiltersOnly: true })
+    expect(request(2).query).not.toContain('$filters')
+    expect(request(2).variables.filters).toBeUndefined()
+    await expect(fetchLibraryRepoTableData(target, 1, { filters })).rejects.toThrow('Permission denied')
+    await expect(fetchLibraryRepoTableData(target, 2, { filters })).rejects.toThrow('offline')
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
   /**
    * This used to loop until the paginator ran out, so opening a table
    * downloaded every record in the repository before drawing a row. One
@@ -599,6 +626,100 @@ describe('recordsApi', () => {
       property_data: [],
       append_child_page_block: true,
     }])
+  })
+
+  it('returns the server listing when the local cache cannot be written', async () => {
+    vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
+    vi.stubEnv('VITE_LIBRARY_REPO', 'docs')
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    vi.stubEnv('VITE_LIBRARY_PLATFORM_ID', 'platform-1')
+    vi.stubEnv('VITE_LIBRARY_OPERATOR_ID', 'operator-1')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: {
+        repo: {
+          id: 'repo-oom',
+          name: 'Docs',
+          dataList: {
+            items: [
+              {
+                id: 'data-oom',
+                name: 'Still shown',
+                createdAt: '2026-05-21T01:00:00.000Z',
+                updatedAt: '2026-05-21T01:30:00.000Z',
+                propertyData: [],
+              },
+            ],
+          },
+          properties: [],
+        },
+      },
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })))
+    vi.mocked(photonEngine.ingestClientEngineRecords)
+      .mockRejectedValue(new RangeError('Out of memory'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    try {
+      await expect(fetchServerRecords()).resolves.toMatchObject([
+        { id: 'data-oom', title: 'Still shown' },
+      ])
+    } finally {
+      vi.mocked(photonEngine.ingestClientEngineRecords).mockReset().mockResolvedValue(undefined)
+      warn.mockRestore()
+    }
+  })
+
+  it('fetches only the records a later start is behind on', async () => {
+    vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
+    vi.stubEnv('VITE_LIBRARY_REPO', 'delta')
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    const item = (id: string, name: string, updatedAt: string) =>
+      ({ id, name, createdAt: updatedAt, updatedAt, propertyData: [] })
+    const local = [
+      { id: 'kept', title: 'Kept', updatedAt: '2026-05-01T00:00:00+00:00' },
+      { id: 'edited', title: 'Before', updatedAt: '2026-05-01T00:00:00+00:00' },
+      { id: 'deleted', title: 'Deleted', updatedAt: '2026-05-01T00:00:00+00:00' },
+    ]
+    const repo = { id: 'repo-delta', name: 'Docs', properties: [] }
+    const request = vi.fn(async (_url: string, init?: RequestInit) => {
+      const query = String(init?.body ?? '')
+      const data = query.includes('LibraryClientRecordStamps')
+        ? { r0: { ...repo, recordStamps: [
+            { id: 'kept', updatedAt: '2026-05-01T00:00:00+00:00' },
+            { id: 'edited', updatedAt: '2026-05-02T00:00:00+00:00' },
+          ] } }
+        : query.includes('LibraryClientChangedData')
+          ? { d0: item('edited', 'After', '2026-05-02T00:00:00+00:00') }
+          : query.includes('LibraryClientRepoData')
+            ? { repo: { ...repo, dataList: {
+                items: local.map((record) => item(record.id, record.title, record.updatedAt)),
+              } } }
+            : { organization: { id: 'operator-1', repos: [{ id: 'repo-delta', username: 'delta', name: 'delta' }] } }
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', request)
+    await fetchServerRecords()
+    vi.mocked(photonEngine.listClientEngineRecords).mockResolvedValue(
+      local.map((value) => ({ recordId: value.id, value })) as never
+    )
+    request.mockClear()
+
+    try {
+      await expect(fetchServerRecords()).resolves.toMatchObject([
+        { id: 'kept', title: 'Kept' },
+        { id: 'edited', title: 'After' },
+      ])
+      expect(request.mock.calls.some(([, init]) =>
+        String(init?.body).includes('LibraryClientRepoData'))).toBe(false)
+    } finally {
+      vi.mocked(photonEngine.listClientEngineRecords).mockReset().mockResolvedValue([])
+      localStorage.clear()
+    }
   })
 
   it('fetches a pinned build\'s repo data through the GraphQL API contract', async () => {

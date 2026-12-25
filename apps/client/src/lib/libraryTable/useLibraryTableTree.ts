@@ -232,15 +232,16 @@ export function useLibraryTableTree(
     })
   }, [setBranches])
 
-  const insertRootItem = useCallback((item: LibraryDataItem) => {
+  const insertRootItem = useCallback((item: LibraryDataItem, append = false) => {
     optimisticItems.current.set(item.id, item)
     deletedItems.current.delete(item.id)
     setBranches((current) => {
       const root = current.get(null) ?? { items: [] }
       if (root.items.some((row) => row.item.id === item.id)) return current
+      const row = { item, hasChildren: false }
       return new Map(current).set(null, {
         ...root,
-        items: [{ item, hasChildren: false }, ...root.items],
+        items: append ? [...root.items, row] : [row, ...root.items],
       })
     })
   }, [setBranches])

@@ -62,7 +62,8 @@ pub struct DataSearchParams {
     /// Property filter, repeatable; all must hold. `key:value` matches a
     /// value (Select/MultiSelect options by id, key or label; Boolean
     /// `true`/`false`, where no value counts as `false`; Relation by
-    /// record id; text exactly). `key:a|b` matches any of several.
+    /// record id, Member by user id or `unassigned`, text exactly).
+    /// `key:a|b` matches any of several.
     /// `key>=n` and `key<=n` compare Integer and `YYYY-MM-DD` Date values.
     #[param(example = "category:home_center")]
     pub filter: Option<Vec<String>>,
@@ -344,7 +345,7 @@ fn data_response(
                 Some(PropertyDataResponse {
                     property_id: p.property_id().to_string(),
                     key: property.name().to_string(),
-                    value: p.value().clone().map(|v| {
+                    value: p.value().cloned().map(|v| {
                         if include_body {
                             v.into()
                         } else {

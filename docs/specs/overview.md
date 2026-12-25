@@ -25,7 +25,7 @@
 3. `ENVIRONMENT` 既定 `development`
 4. `COGNITO_JWK_URL` と `COGNITO_USER_POOL_ID`（認証検証で使用）
 5. `LIBRARY_TENANT_ID` と `LIBRARY_API_BASE_URL`（ルータ内参照）
-6. `TACHYON_API_URL` と `SERVICE_AUTH_TOKEN`（SDK 認証。本番では `dummy-token` を拒否）
+6. `TACHYON_API_URL` とサービス認証。従来の `SERVICE_AUTH_TOKEN` または [Tachyon WIF](integrations/workload-identity.md) の `TACHYON_WORKLOAD_IDENTITY_APP_ID` / `TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT` を設定する。WIF は Lambda 実行ロール、OIDC ファイル、指定環境変数、GitHub Actions に対応
 7. `OTEL_EXPORTER_OTLP_ENDPOINT`（OpenTelemetry）
 8. `SENTRY_DSN`（Sentry）
 9. `LIBRARY_PARQUET_BUCKET`
@@ -39,11 +39,12 @@
 ## 認証と認可（実装ベース）
 
 1. Bearer トークン優先、ヘッダ `Authorization: Bearer ...`
-2. `dummy-token` は development/test 専用の開発用フォールバック。本番起動時は `SERVICE_AUTH_TOKEN=dummy-token` を拒否する
+2. `dummy-token` は development/test 専用の開発用フォールバック。本番ではサービス資格情報として使用できない
 3. `pk_` プレフィックスはサービスアカウント API キーとして `verify_api_key` を通して検証
 4. ユーザー/ロール情報は `tachyon-api` と `sdk_auth` 経由で参照
 5. ルート単位の認可は usecase/リゾルバ側で enforce（例: 非公開リポジトリは原則匿名不可）
 6. `LibraryMultiTenancy` は `x-operator-id` / `x-platform-id` を解釈し、Organizationスコープの制御に使われる
+7. WIF の呼び出し元はリクエストごとに Tachyon の `GET /v1/auth/caller` で検証する。対象組織と許可操作を維持し、サービス自身の資格情報とは分離する
 
 参照: [/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/library_executor_extractor.rs](/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/library_executor_extractor.rs)
 

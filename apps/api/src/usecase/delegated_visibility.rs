@@ -6,6 +6,7 @@
 //! tachyon, through delegated evaluation, whether the caller may read it;
 //! these listings ask the same question, so a list shows exactly what a read
 //! would allow.
+use futures_util::{StreamExt, TryStreamExt};
 use tachyon_sdk::auth::{
     AuthApp, CheckPolicyForResourceInput, CheckPolicyInput, ExecutorAction,
     MultiTenancyAction,
@@ -14,6 +15,9 @@ use value_object::TenantId;
 
 use super::{LibraryOrg, OrgScopes};
 use crate::domain::{Organization, OrganizationRepository, Repo};
+
+/// How many organizations one listing asks tachyon about at a time.
+const CONCURRENT_ORGANIZATIONS: usize = 8;
 
 /// A refusal leaves the item out, and so does a caller tachyon does not
 /// know in that tenant (delegated evaluation answers 404 rather than reveal
@@ -58,11 +62,46 @@ pub async fn readable_private_repos(
     if private.is_empty() || executor.is_none() {
         return Ok(Vec::new());
     }
-    if reads_every_private_repo(auth, executor, scope).await? {
-        return Ok(private);
+    filter_readable_repos(auth, executor, scope, private).await
+}
+
+/// A workload belongs to its service account's tenant, but its binding can
+/// restrict repository reads further. Apply the same checks to metadata
+/// that a direct read would make, preserving the query's ordering.
+pub(super) async fn filter_workload_repos(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    scope: &dyn MultiTenancyAction,
+    organization_id: &TenantId,
+    repos: Vec<Repo>,
+) -> errors::Result<Vec<Repo>> {
+    let Some(identity) = executor.workload_identity() else {
+        return Ok(repos);
+    };
+    if &identity.tenant_id != organization_id {
+        return Err(errors::Error::forbidden("Workload tenant mismatch"));
     }
-    let mut readable = Vec::new();
-    for repo in private {
+    let scope = super::authorization_scope_for_org(scope, organization_id)?;
+    filter_readable_repos(auth, executor, &scope, repos).await
+}
+
+async fn filter_readable_repos(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    scope: &dyn MultiTenancyAction,
+    repos: Vec<Repo>,
+) -> errors::Result<Vec<Repo>> {
+    if repos.iter().all(|repo| *repo.is_public())
+        || reads_every_private_repo(auth, executor, scope).await?
+    {
+        return Ok(repos);
+    }
+    let mut visible = Vec::new();
+    for repo in repos {
+        if *repo.is_public() {
+            visible.push(repo);
+            continue;
+        }
         let resource_trn = format!("trn:library:repo:{}", repo.id());
         if admitted(
             auth.check_policy_for_resource(&CheckPolicyForResourceInput {
@@ -73,10 +112,39 @@ pub async fn readable_private_repos(
             })
             .await,
         )? {
-            readable.push(repo);
+            visible.push(repo);
         }
     }
-    Ok(readable)
+    Ok(visible)
+}
+
+/// The repositories of an organization the caller sees: `visible`, as the
+/// organization view gave them, and, for a user whose token does not make
+/// them a member of `organization_id`, the private ones a read of each would
+/// allow. The organization view shows such a caller public repositories
+/// only, so every listing of an organization's repositories goes through
+/// here to show what a read would allow. `load_all` is called only then.
+pub async fn with_readable_private_repos<F, Fut>(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    scope: &dyn MultiTenancyAction,
+    organization_id: &TenantId,
+    mut visible: Vec<Repo>,
+    load_all: F,
+) -> errors::Result<Vec<Repo>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = errors::Result<Vec<Repo>>>,
+{
+    if !executor.is_user() || executor.has_tenant_id(organization_id) {
+        return Ok(visible);
+    }
+    visible.extend(
+        readable_private_repos(auth, executor, scope, load_all().await?)
+            .await?,
+    );
+    visible.sort_by(|a, b| a.username().value().cmp(b.username().value()));
+    Ok(visible)
 }
 
 /// The Library organizations among `tenants` whose private repositories the
@@ -88,17 +156,22 @@ pub async fn organizations_reached(
     executor: &dyn ExecutorAction,
     tenants: impl IntoIterator<Item = TenantId>,
 ) -> errors::Result<Vec<Organization>> {
-    let mut reached = Vec::new();
-    for tenant in tenants {
-        let Some(org) = organizations.get_by_id(&tenant).await? else {
-            continue;
-        };
-        let scope: LibraryOrg = org_scopes.scope_for(&org).await;
-        if reads_every_private_repo(auth, executor, &scope).await? {
-            reached.push(org);
-        }
-    }
-    Ok(reached)
+    // Each company costs a round trip or two to tachyon. The order given
+    // is kept, and the first failure ends the listing.
+    futures_util::stream::iter(tenants)
+        .map(|tenant| async move {
+            let Some(org) = organizations.get_by_id(&tenant).await? else {
+                return Ok(None);
+            };
+            let scope: LibraryOrg = org_scopes.scope_for(&org).await;
+            let reads =
+                reads_every_private_repo(auth, executor, &scope).await?;
+            Ok(reads.then_some(org))
+        })
+        .buffered(CONCURRENT_ORGANIZATIONS)
+        .try_filter_map(|org| async move { Ok(org) })
+        .try_collect()
+        .await
 }
 
 #[cfg(test)]
@@ -271,6 +344,102 @@ mod tests {
         .unwrap();
         assert!(listed.is_empty());
         assert!(calls.lock().unwrap().is_empty());
+    }
+
+    /// `get_org` and `list_repos` both list through here, so each caller
+    /// below sees the same repositories from either tool.
+    #[tokio::test]
+    async fn organization_repos_follow_the_read_rule_for_each_caller() {
+        let scope = create_test_multi_tenancy();
+        let org: TenantId = ORG.parse().unwrap();
+        // What the organization view shows a caller who is not a member.
+        let public_only = || {
+            repos()
+                .into_iter()
+                .filter(|repo| *repo.is_public())
+                .collect::<Vec<_>>()
+        };
+        let loads = Arc::new(Mutex::new(0));
+        let load_all = || {
+            let loads = loads.clone();
+            move || async move {
+                *loads.lock().unwrap() += 1;
+                Ok(repos())
+            }
+        };
+
+        // A member, by the token's tenants: the organization view already
+        // shows every repository, and nothing more is asked.
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let member = Executor::User(Box::new(tachyon_sdk::auth::User {
+            tenants: vec![LIBRARY_TENANT.clone(), org.clone()],
+            ..match user() {
+                Executor::User(user) => *user,
+                _ => unreachable!(),
+            }
+        }));
+        let listed = with_readable_private_repos(
+            &auth(Ok(()), "", calls.clone()),
+            &member,
+            &scope,
+            &org,
+            repos(),
+            load_all(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&listed), ["recipes", "knowledge", "handbook"]);
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(*loads.lock().unwrap(), 0);
+
+        // A member the token does not name (a Library MCP token): the
+        // private repositories delegated evaluation lets them read.
+        let listed = with_readable_private_repos(
+            &auth(Ok(()), "", Arc::new(Mutex::new(Vec::new()))),
+            &user(),
+            &scope,
+            &org,
+            public_only(),
+            load_all(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&listed), ["handbook", "knowledge", "recipes"]);
+        assert_eq!(*loads.lock().unwrap(), 1);
+
+        // Not a member: public repositories only.
+        let listed = with_readable_private_repos(
+            &auth(
+                Err(errors::Error::not_found("user")),
+                "",
+                Arc::new(Mutex::new(Vec::new())),
+            ),
+            &user(),
+            &scope,
+            &org,
+            public_only(),
+            load_all(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&listed), ["handbook"]);
+
+        // Anonymous: public repositories only, and nothing is asked.
+        *loads.lock().unwrap() = 0;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let listed = with_readable_private_repos(
+            &auth(Ok(()), "", calls.clone()),
+            &Executor::None,
+            &scope,
+            &org,
+            public_only(),
+            load_all(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&listed), ["handbook"]);
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(*loads.lock().unwrap(), 0);
     }
 
     #[derive(Debug)]

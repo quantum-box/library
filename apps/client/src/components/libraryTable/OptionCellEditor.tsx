@@ -37,7 +37,8 @@ export function OptionCellEditor({
   const search = query.trim().toLocaleLowerCase()
   const matches = options.filter((option) => [optionLabel(option), option.key].some((word) =>
     word?.toLocaleLowerCase().includes(search)))
-  const canEdit = Boolean(onSaveOption || saving)
+  const member = property.typ === 'Member'
+  const canEdit = !member && Boolean(onSaveOption || saving)
   const canAdd = canEdit && !hasOptionLabel(options, query)
 
   function finish(next: string[]) {
@@ -144,7 +145,7 @@ export function OptionCellEditor({
           autoFocus
           readOnly={saving}
           data-testid={`library-editable-input-${property.id}`}
-          placeholder={t('libraryTable.searchOptions')}
+          placeholder={t(member ? 'orgMembers.search' : 'libraryTable.searchOptions')}
           value={query}
           onValueChange={(next) => {
             setQuery(next)
@@ -173,7 +174,11 @@ export function OptionCellEditor({
           </div>
         )}
         <CommandList label={popover.label} className="max-h-72 overscroll-contain">
-          <CommandEmpty>{t(options.length ? 'palette.noMatches' : 'repoSettings.noOptions')}</CommandEmpty>
+          <CommandEmpty>
+            {property.meta?.memberDirectory === 'loading' ? t('orgMembers.loading')
+              : property.meta?.memberDirectory === 'failed' ? t('orgMembers.failed')
+              : t(options.length ? 'palette.noMatches' : 'repoSettings.noOptions')}
+          </CommandEmpty>
           {matches.map((option) => {
             const checked = selected.includes(option.id)
             const rename = t('common.editNamed', { name: optionLabel(option) })

@@ -489,6 +489,8 @@ pub enum PropertyDataValueInputData {
     /// A block document, carried as JSON text.
     RichText(String),
     Boolean(bool),
+    /// One user ID from the repository organization. Empty clears the value.
+    Member(String),
     Decimal(String),
     Quantity(String),
 }

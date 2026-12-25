@@ -160,8 +160,8 @@ impl DataRepositoryImpl {
             .to_property()?;
         if persisted.tenant_id() != requested.tenant_id()
             || persisted.database_id() != requested.database_id()
-            || persisted.property_type().canonical_type_ref()
-                != requested.property_type().canonical_type_ref()
+            || persisted.property_type().kind()
+                != requested.property_type().kind()
         {
             return Err(errors::Error::conflict(
                 "Property definition changed during record mutation",
@@ -193,11 +193,8 @@ impl DataRepositoryImpl {
         .await?;
 
         if let Some(row) = row {
-            let config = ResolvedPropertyConfig::Known(
-                property.property_type().canonical_config(),
-            );
             BUILTIN_PROPERTY_TYPE_REGISTRY
-                .decode_envelope(&config, row.envelope()?)?
+                .decode_for_type(property.property_type(), row.envelope()?)?
                 .ensure_writable()?;
         }
         Ok(())
@@ -362,11 +359,12 @@ impl DataRepositoryImpl {
                         "PropertyValue type does not match Property",
                     ));
                 }
-                let config = property.property_type().canonical_config();
-                let envelope = BUILTIN_PROPERTY_TYPE_REGISTRY
-                    .encode_envelope(&config, value.value())?;
-
                 if self.property_value_mode.writes_canonical() {
+                    let envelope = BUILTIN_PROPERTY_TYPE_REGISTRY
+                        .encode_envelope(
+                            property.property_type(),
+                            value.value(),
+                        )?;
                     sqlx::query(
                         r#"
                         INSERT INTO property_values
@@ -530,7 +528,7 @@ impl DataRepositoryImpl {
     ) -> errors::Result<()> {
         let mut property_ids = HashSet::with_capacity(changes.len());
         for change in changes {
-            if !property_ids.insert(change.property().id().to_string()) {
+            if !property_ids.insert(change.property().id()) {
                 return Err(errors::Error::invalid(
                     "record mutation contains a duplicate Property",
                 ));
@@ -662,13 +660,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         &self,
         command: &CreateRecordCommand,
     ) -> errors::Result<()> {
-        Self::validate_changes(&command.changes)?;
-        let record = &command.record;
+        Self::validate_changes(command.changes())?;
+        let record = command.record();
         let mut transaction = self.db.pool().begin().await?;
         self.lock_relation_targets(
             &mut transaction,
             record,
-            &command.changes,
+            command.changes(),
         )
         .await?;
         let fields = self
@@ -679,7 +677,7 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             )
             .await?;
         Self::insert_record_header(&mut transaction, record).await?;
-        for change in &command.changes {
+        for change in command.changes() {
             self.validate_parent_change(
                 &mut transaction,
                 record.id(),
@@ -711,13 +709,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
         &self,
         command: &PatchRecordCommand,
     ) -> errors::Result<RecordVersion> {
-        Self::validate_changes(&command.changes)?;
-        let record = &command.record;
+        Self::validate_changes(command.changes())?;
+        let record = command.record();
         let mut transaction = self.db.pool().begin().await?;
         self.lock_relation_targets(
             &mut transaction,
             record,
-            &command.changes,
+            command.changes(),
         )
         .await?;
         let fields = self
@@ -731,12 +729,12 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             .patch_before_parent_validation(
                 &mut transaction,
                 record,
-                &command.changes,
-                command.expected_version,
+                command.changes(),
+                *command.expected_version(),
                 &fields,
             )
             .await?;
-        for change in &command.changes {
+        for change in command.changes() {
             self.validate_parent_change(
                 &mut transaction,
                 record.id(),
@@ -766,6 +764,127 @@ impl RecordUnitOfWork for DataRepositoryImpl {
             return Err(errors::Error::not_found("resource not found"));
         }
         Ok(())
+    }
+}
+
+/// Preserve DataRow's shape without selecting the bodies in unused slots.
+/// A property slot is a numeric, schema-owned column in value0..value50.
+fn snapshot_sql(
+    slots: impl Iterator<Item = u32>,
+) -> errors::Result<String> {
+    let mut selected = [false; MAX_PROPERTY_NUM as usize + 1];
+    for slot in slots {
+        let entry = selected.get_mut(slot as usize).ok_or_else(|| {
+            errors::Error::invalid("Invalid property slot")
+        })?;
+        if *entry {
+            return Err(errors::Error::invalid("Duplicate property slot"));
+        }
+        *entry = true;
+    }
+    let mut sql = String::from(
+        "SELECT id, tenant_id, object_id, name, record_version, created_at, updated_at",
+    );
+    for (slot, include) in selected.iter().enumerate() {
+        sql.push_str(if *include { ", " } else { ", NULL AS " });
+        sql.push_str(&format!("value{slot}"));
+    }
+    sql.push_str(" FROM data WHERE object_id = ? AND tenant_id = ?");
+    Ok(sql)
+}
+
+impl DataRepositoryImpl {
+    async fn read_snapshot(
+        &self,
+        id: &DatabaseId,
+        tenant_id: &TenantId,
+        columns: Option<&[PropertyId]>,
+    ) -> errors::Result<DataCollection> {
+        let mut fields = sqlx::query_as::<_, FieldRow>(
+            r#"
+            SELECT
+                *
+            FROM
+                fields
+            WHERE
+                object_id = ? and tenant_id = ?
+            ORDER BY
+                field_num ASC
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(tenant_id.to_string())
+        .fetch_all(self.db.pool().as_ref())
+        .await?;
+        // Resolve slot numbers from this tenant's schema, then read records.
+        // Never interpolate column names or property IDs from a caller.
+        let sql = if let Some(ids) = columns {
+            fields.retain(|field| {
+                ids.iter().any(|id| id.as_str() == field.id)
+            });
+            if fields.len() != ids.len() {
+                return Err(errors::Error::conflict(
+                    "Listing fields changed",
+                ));
+            }
+            snapshot_sql(fields.iter().map(|field| field.field_num))?
+        } else {
+            "SELECT * FROM data WHERE object_id = ? AND tenant_id = ?"
+                .into()
+        };
+        let data_rows = sqlx::query_as::<_, DataRow>(&sql)
+            .bind(id.to_string())
+            .bind(tenant_id.to_string())
+            .fetch_all(self.db.pool().as_ref())
+            .await?;
+        let data_ids = data_rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>();
+        let canonical = if uses_canonical_values(self.property_value_mode) {
+            load_canonical_columns(
+                self.db.as_ref(),
+                tenant_id,
+                id,
+                &data_ids,
+                columns.map(|_| fields.as_slice()),
+            )
+            .await?
+        } else {
+            Default::default()
+        };
+        let mut data_vec = vec![];
+        for data_row in data_rows {
+            let data = hydrate_data_row(
+                data_row,
+                &fields,
+                &canonical,
+                self.property_value_mode,
+                self.property_definition_mode,
+            )?;
+            data_vec.push(data);
+        }
+        Ok(DataCollection::new(data_vec))
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn only_requested_slots_read_values_and_the_scope_is_bound() {
+        let sql = snapshot_sql([3, 0, 50].into_iter()).unwrap();
+        assert!(!sql.contains('*'));
+        assert!(sql.contains("updated_at, value0, NULL AS value1, NULL AS value2, value3, NULL AS value4,"));
+        assert!(sql.ends_with(
+            ", value50 FROM data WHERE object_id = ? AND tenant_id = ?"
+        ));
+        assert_eq!(sql.matches("NULL AS value").count(), 48);
+        let names = snapshot_sql(std::iter::empty()).unwrap();
+        assert_eq!(names.matches("NULL AS value").count(), 51);
+        assert!(snapshot_sql([51].into_iter()).is_err());
+        assert!(snapshot_sql([7, 7].into_iter()).is_err());
     }
 }
 
@@ -879,60 +998,18 @@ impl DataRepository for DataRepositoryImpl {
         id: &DatabaseId,
         tenant_id: &TenantId,
     ) -> errors::Result<DataCollection> {
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT
-                *
-            FROM
-                fields
-            WHERE
-                object_id = ? and tenant_id = ?
-            ORDER BY
-                field_num ASC
-            "#,
-        )
-        .bind(id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
-        .await?;
-        let data_rows = sqlx::query_as::<_, DataRow>(
-            r#"
-            SELECT
-                *
-            FROM
-                data
-            WHERE
-                object_id = ? and tenant_id = ?
-            "#,
-        )
-        .bind(id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
-        .await?;
-        let data_ids = data_rows
-            .iter()
-            .map(|row| row.id.clone())
-            .collect::<Vec<_>>();
-        let canonical = load_canonical_values_for_mode(
-            self.db.as_ref(),
-            tenant_id,
-            id,
-            &data_ids,
-            self.property_value_mode,
-        )
-        .await?;
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )?;
-            data_vec.push(data);
-        }
-        Ok(DataCollection::new(data_vec))
+        self.read_snapshot(id, tenant_id, None).await
+    }
+
+    #[tracing::instrument(skip(self, properties))]
+    async fn find_columns(
+        &self,
+        database_id: &DatabaseId,
+        tenant_id: &TenantId,
+        properties: &[PropertyId],
+    ) -> errors::Result<DataCollection> {
+        self.read_snapshot(database_id, tenant_id, Some(properties))
+            .await
     }
 
     #[tracing::instrument(skip(self))]
@@ -1072,6 +1149,10 @@ impl DataRepository for DataRepositoryImpl {
             };
             let (total, canonical) = tokio::try_join!(total, canonical)?;
             (fields, data_rows, total, canonical)
+        } else if !uses_canonical_values(self.property_value_mode) {
+            let ((fields, data_rows), total) =
+                page_then_count(fields_then_rows, total).await?;
+            (fields, data_rows, total, Default::default())
         } else {
             // Legacy-first reads only shadow canonical values for the
             // parity log, so they may select the page again concurrently.

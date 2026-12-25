@@ -1,7 +1,7 @@
 //! Merge a reviewed set of record edits in the same transaction as its
 //! terminal review event. Never use the ordinary one-record commit boundary.
 use super::*;
-use crate::usecase::{add_data::populate_auto_generated_ids, branches::*};
+use crate::usecase::branches::*;
 use errors::{Error, Result};
 use sqlx::{Acquire, MySql, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,24 +120,16 @@ impl DataRepositoryImpl {
                             .to_property()
                     })
                     .collect::<Result<Vec<_>>>()?;
-                let mut generated = Vec::new();
-                populate_auto_generated_ids(
-                    &properties,
-                    &mut generated,
-                    record.id(),
-                )?;
-                for value in generated {
-                    let property = properties
-                        .iter()
-                        .find(|p| p.id() == value.property_id())
-                        .ok_or_else(|| {
-                            Error::conflict("missing generated property")
-                        })?;
-                    write.changes.push(
-                        PropertyValueChange::from_property_data(
-                            property, &value,
-                        )?,
-                    );
+                for property in &properties {
+                    if property.property_type().is_auto_generated_id() {
+                        write.changes.push(
+                            PropertyValueChange::for_create(
+                                property,
+                                record.id(),
+                                PropertyValueCommand::Clear,
+                            )?,
+                        );
+                    }
                 }
                 Self::validate_changes(&write.changes)?;
                 Self::insert_record_header(tx, record).await?;
@@ -278,21 +270,22 @@ impl DataRepositoryImpl {
             .changes
             .iter()
             .map(|change| {
-                RecordPropertyPatch::new(
+                let command = match change {
+                    PropertyValueChange::Set { value, .. } => {
+                        PropertyValueCommand::try_from(
+                            value.value().clone(),
+                        )?
+                    }
+                    PropertyValueChange::Clear { .. } => {
+                        PropertyValueCommand::Clear
+                    }
+                };
+                Ok(RecordPropertyPatch::new(
                     change.property().id(),
-                    match change {
-                        PropertyValueChange::Set { value, .. } => {
-                            PropertyValueCommand::from_value(
-                                value.value().clone(),
-                            )
-                        }
-                        PropertyValueChange::Clear { .. } => {
-                            PropertyValueCommand::Clear
-                        }
-                    },
-                )
+                    command,
+                ))
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         let record = &write.record;
         let patch = RecordPatch::new(
             write.rename.then(|| record.name().clone()),

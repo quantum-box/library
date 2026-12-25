@@ -1,11 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryTableView } from './LibraryTableView'
+import { QuickRow } from './libraryTable/QuickRow'
+import { createNewDatabaseView } from '../lib/databaseViews/databaseViews'
 import { RepositorySession } from '../lib/libraryTable/repositorySession'
 import { RecordApiError } from '../lib/recordsApi'
 import type { CachedRepoTable } from '../lib/libraryReadCache'
 
 const mocks = vi.hoisted(() => ({
+  fetchOrganizationMembers: vi.fn(),
   fetchLibraryRepositories: vi.fn(),
   fetchLibraryRepoTableData: vi.fn(),
   fetchLibraryRepoTreeData: vi.fn(),
@@ -56,6 +59,7 @@ vi.mock('../lib/libraryReadCache', () => cache)
 
 vi.mock('../lib/recordsApi', async (importOriginal) => ({
   RecordApiError: (await importOriginal<typeof import('../lib/recordsApi')>()).RecordApiError,
+  fetchOrganizationMembers: mocks.fetchOrganizationMembers,
   fetchLibraryRepositories: mocks.fetchLibraryRepositories,
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
   fetchLibraryRepoTreeData: mocks.fetchLibraryRepoTreeData,
@@ -104,6 +108,107 @@ describe('LibraryTableView', () => {
       properties: [{ id: 'prop-title', name: 'Title', typ: 'String' }],
       repoName: 'docs',
     })
+  })
+
+  it('loads a member directory once per view and commits only the chosen user ID', async ({ onTestFinished }) => {
+    const scroll = HTMLElement.prototype.scrollIntoView
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+    onTestFinished(() => {
+      HTMLElement.prototype.scrollIntoView = scroll
+      vi.unstubAllGlobals()
+    })
+    const properties = [{ id: 'person', name: 'reviewer', typ: 'Member' }]
+    const item = {
+      id: 'data-1', name: 'First item', propertyData: [{ propertyId: 'person', value: { member: 'us_ada' } }],
+    }
+    mocks.fetchOrganizationMembers.mockResolvedValue([
+      { id: 'us_ada', name: 'Ada', email: 'ada@example.test' },
+      { id: 'us_sam', name: 'Sam', email: 'sam@example.test' },
+    ])
+    mocks.fetchLibraryRepoTableData.mockResolvedValue({ items: [item], properties, repoName: 'docs' })
+    mocks.updateLibraryData.mockImplementationOnce(async (_target, _props, row) => row)
+    render(<LibraryTableView org="acme" operatorId="tn_acme" repo="docs" onSelectData={() => undefined} />)
+    const label = await screen.findByText('Ada', {}, { timeout: 8000 })
+    expect(mocks.fetchOrganizationMembers).toHaveBeenCalledWith('acme', 'tn_acme')
+    expect(mocks.fetchOrganizationMembers).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(cache.rememberRepoTable.mock.calls)).not.toContain('sam@example.test')
+    fireEvent.click(label)
+    const search = await screen.findByTestId('library-editable-input-person')
+    fireEvent.change(search, { target: { value: 'sam@' } })
+    fireEvent.click(await screen.findByText('Sam'))
+    await waitFor(() => expect(mocks.updateLibraryData).toHaveBeenCalledTimes(1))
+    expect(mocks.updateLibraryData.mock.calls[0][2].propertyData).toEqual([
+      { propertyId: 'person', value: { member: 'us_sam' } },
+    ])
+    expect(mocks.updateRepositoryProperty).not.toHaveBeenCalled()
+  })
+
+  it('pages only through the active filter and keeps filtered rows out of the repository cache', async () => {
+    const base = createNewDatabaseView('db', 'table', 0, 'People')
+    const filtered = {
+      ...base, filters: { ...base.filters, options: { person: 'us_ada', archived: 'false' } },
+    }
+    const props = { org: 'acme', repo: 'docs', onSelectData: () => undefined }
+    const page = (name: string, more = false) => ({
+      items: [{
+        id: name, name, propertyData: [{ propertyId: 'person', value: { member: 'us_ada' } }],
+      }],
+      properties: [{ id: 'person', name: 'Owner', typ: 'Member' }, { id: 'archived', name: 'Archived', typ: 'Boolean' }],
+      repoName: 'docs', totalItems: 2, nextPage: more ? 2 : undefined,
+    })
+    mocks.fetchOrganizationMembers.mockResolvedValue([{ id: 'us_ada', name: 'Ada' }])
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce(page('Beyond 100', true))
+      .mockResolvedValueOnce(page('Beyond 200')).mockResolvedValueOnce(page('All rows'))
+    const { rerender } = render(<LibraryTableView {...props} view={filtered} />)
+    expect(await screen.findByText('Beyond 100')).toBeInTheDocument()
+    const options = { filters: [
+      { propertyId: 'archived', value: 'false' }, { propertyId: 'person', value: 'us_ada' },
+    ] }
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.anything(), 1, options)
+    rerender(<LibraryTableView {...props} view={{ ...filtered, filters: {
+      ...filtered.filters, options: { archived: 'false', person: 'us_ada' },
+    } }} />)
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('library-table-load-more'))
+    expect(await screen.findByText('Beyond 200')).toBeInTheDocument()
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.anything(), 2, options)
+    expect(cache.rememberRepoTable).not.toHaveBeenCalled()
+    rerender(<LibraryTableView {...props} view={base} />)
+    expect(await screen.findByText('All rows')).toBeInTheDocument()
+    expect(screen.queryByText('Beyond 200')).not.toBeInTheDocument()
+    expect(cache.rememberRepoTable).toHaveBeenCalled()
+    expect(JSON.stringify(cache.rememberRepoTable.mock.calls)).not.toContain('Beyond')
+  })
+
+  it('discards a late page when a list switches to unassigned members', async () => {
+    const view = createNewDatabaseView('db', 'list', 0, 'People')
+    const list = (person: string) => <LibraryTableView org="acme" repo="docs" onSelectData={() => undefined}
+      view={{ ...view, filters: { ...view.filters, options: { person } } }} />
+    const properties = [{ id: 'person', name: 'Owner', typ: 'Member' }]
+    let finish!: (value: unknown) => void
+    const late = new Promise((resolve) => { finish = resolve })
+    mocks.fetchOrganizationMembers.mockResolvedValue([{ id: 'us_ada', name: 'Ada' }])
+    mocks.fetchLibraryRepoTableData.mockResolvedValueOnce({
+      items: [{ id: 'a', name: 'Assigned', propertyData: [{ propertyId: 'person', value: { member: 'us_ada' } }] }],
+      properties, repoName: 'docs', totalItems: 2, nextPage: 2,
+    }).mockReturnValueOnce(late).mockResolvedValueOnce({
+      items: [{ id: 'b', name: 'Waiting', propertyData: [] }], properties, repoName: 'docs', totalItems: 1,
+    })
+    const { rerender } = render(list('us_ada'))
+    fireEvent.click(await screen.findByTestId('library-table-load-more'))
+    rerender(list('unassigned'))
+    expect(await screen.findByText('Waiting')).toBeInTheDocument()
+    expect(mocks.fetchLibraryRepoTableData).toHaveBeenLastCalledWith(expect.anything(), 1, {
+      filters: [{ propertyId: 'person', value: 'unassigned' }],
+    })
+    await act(async () => {
+      finish({ items: [{ id: 'c', name: 'Outdated', propertyData: [] }], properties, nextPage: 3 })
+      await late
+    })
+    expect(screen.queryByText('Outdated')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('library-table-load-more')).not.toBeInTheDocument()
+    expect(cache.rememberRepoTable).not.toHaveBeenCalled()
   })
 
   it('loads data-list rows and renders dynamic property columns', async () => {
@@ -208,6 +313,29 @@ describe('LibraryTableView', () => {
     })
     // Nothing asks for a name first; the editor does that.
     expect(screen.queryByTestId('library-table-new-row-name')).not.toBeInTheDocument()
+  })
+
+  it.each([true, false])('focuses the enabled quick row after a delayed busy update (created %s)', async (created) => {
+    const session = new RepositorySession()
+    let resolve!: (ok: boolean) => void
+    const onCreate = vi.fn(() => new Promise<boolean>((finish) => { resolve = finish }))
+    const row = (busy: boolean) => <QuickRow view="table" session={session} busy={busy} onCreate={onCreate} />
+    const { rerender } = render(row(false))
+    fireEvent.click(screen.getByTestId('quick-add-row'))
+    const title = screen.getByTestId('quick-row-name')
+    fireEvent.change(title, { target: { value: 'Follow up' } })
+    fireEvent.submit(title.closest('form')!)
+    // Browsers blur when disabling the input. JSDOM ignores blur once disabled.
+    title.blur()
+    rerender(row(true))
+    await act(async () => { resolve(created) })
+    const next = screen.getByTestId(created ? 'quick-add-row' : 'quick-row-name')
+    expect(next).toBeDisabled()
+    expect(next).not.toHaveFocus()
+    rerender(row(false))
+    expect(next).toHaveFocus()
+    if (!created) expect(next).toHaveValue('Follow up')
+    expect(onCreate).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the inline draft on a rejected create and adds exactly one confirmed row in place', async () => {

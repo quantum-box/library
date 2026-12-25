@@ -52,7 +52,8 @@ import {
 import { getLibraryDataPropertyValue, propertyValueEditText } from '../lib/libraryTable/libraryPropertyFormat'
 import { mergeLibraryDataProperty } from '../lib/libraryTable/libraryPropertyInput'
 import { createLibraryChildData, loadLibraryDataAncestors, moveLibraryDataToParent, selectLibraryDataParent } from '../lib/libraryTable/childData'
-import { repositoryDataId, repositoryPagePath } from '../lib/libraryTable/childPageLink'
+import { libraryPageTarget, repositoryDataId, repositoryPagePath, type LibraryPageTarget } from '../lib/libraryTable/childPageLink'
+import { openExternalUrl } from '../lib/desktop/openExternalUrl'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
 import { pageWithDraft, savedRow, type RowEdits } from '../lib/libraryTable/rowEdits'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
@@ -70,6 +71,7 @@ import { BranchDialog } from './branches/BranchDialog'
 import type { BranchSource } from '../lib/recordBranches'
 import { PageTitle } from './PageTitle'
 import { ShareLinkDialog } from './ShareLinkDialog'
+import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
 import { useI18n, t as translate } from '../i18n'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
@@ -89,6 +91,8 @@ interface DataEditorPageProps {
   autoFocusTitle?: boolean
   onBack: () => void
   onOpenData?: (dataId: string) => void | Promise<void>
+  /** Open a record of another repository that a link in the body points at. */
+  onOpenLibraryPage?: (target: LibraryPageTarget) => void | Promise<void>
   onRecordSaved?: (record: DatabaseRecord) => void
 }
 
@@ -138,6 +142,7 @@ function RecordPage({
   autoFocusTitle = false,
   onBack,
   onOpenData,
+  onOpenLibraryPage,
   onRecordSaved,
 }: DataEditorPageProps) {
   const { t } = useI18n()
@@ -156,6 +161,7 @@ function RecordPage({
     opening?.merge(cached?.item ?? null) ?? cached?.item ?? null,
   )
   const [properties, setProperties] = useState<LibraryProperty[]>(() => cached?.properties ?? [])
+  const displayProperties = useMemberProperties(properties, org, operatorId)
   /** Nothing on screen yet, and a request out for it. */
   const [loading, setLoading] = useState(() => !item)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -656,13 +662,25 @@ function RecordPage({
   const bodyValue = bodyProperty && bodyKnown
     ? propertyValueEditText(bodyProperty, getLibraryDataPropertyValue(item, bodyProperty.id) ?? {}) ?? ''
     : ''
-  const pageProperties = properties.filter((property) => property.id !== bodyProperty?.id)
+  const pageProperties = displayProperties.filter((property) => property.id !== bodyProperty?.id)
   const attachments = attachmentsForSurface({ surfaceType: 'record', surfaceId: item.id }).map(toFileAttachment)
   // An HTML artifact is a page in its own right, so it gets the whole
   // region rather than a fixed box inside the article column. What used
   // to sit above it -- title, properties, attachments -- folds into one
   // row instead of being dropped.
   const artifact = bodyProperty?.typ === 'Html' && isArtifactHtml(bodyValue)
+
+  // A record of this repository opens in place and one of another
+  // repository through the router. Returns whether it opened the link.
+  const openLibraryLink = (href: string) => {
+    const page = libraryPageTarget(href, window.location.href)
+    const open = page && page.org === org && page.repo === repo
+      ? onOpenData && (() => onOpenData(page.dataId))
+      : page && onOpenLibraryPage && (() => onOpenLibraryPage(page))
+    if (!open) return false
+    void open()
+    return true
+  }
 
   // Rendered in both layouts: inside the article column normally, inside the
   // folded row when an artifact has taken the region. One definition so the
@@ -674,14 +692,21 @@ function RecordPage({
       className={artifact ? 'flex min-h-0 flex-1 flex-col' : 'mt-6'}
       aria-labelledby="data-page-body"
       onClickCapture={(event) => {
-        if (!onOpenData || event.defaultPrevented || event.button !== 0 ||
+        if (event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
           !(event.target instanceof Element)) return
-        const childId = repositoryDataId(event.target.closest('a[href]')?.getAttribute('href'), dataPath)
-        if (!childId) return
-        event.preventDefault()
-        event.stopPropagation()
-        void onOpenData(childId)
+        const anchor = event.target.closest('a[href]')
+        const href = anchor?.getAttribute('href')
+        // An editable body opens its own links (onOpenLink) on mouseup; a
+        // child page link is not one of them and still comes here.
+        if (!href || (anchor?.matches('a[data-inline-content-type="link"]') &&
+          anchor.closest('[contenteditable="true"]'))) return
+        // Anything that is not a Library page goes to the default browser on
+        // the desktop, where a WebView link would do nothing.
+        if (openLibraryLink(href) || (!libraryPageTarget(href, window.location.href) && openExternalUrl(href))) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
       }}
     >
     <h2 id="data-page-body" className="sr-only">{t('detail.body')}</h2>
@@ -709,6 +734,7 @@ function RecordPage({
     onMovePastedPage={(childId) => moveLibraryDataToParent({ ...repoTarget, databaseId }, childId, item.id)}
     watchChildPageTitle={bodyProperty.typ === 'RichText' ? watchChildPageTitle : undefined}
     childPageParentPath={bodyProperty.typ === 'RichText' ? [org, repoLabel ?? repo, item.name].join(' / ') : undefined}
+    onOpenLink={openLibraryLink}
     onLiveOfflineChange={handleLiveOfflineChange}
     onPendingChange={setBodyPending}
     onLivePendingChange={setLivePending}

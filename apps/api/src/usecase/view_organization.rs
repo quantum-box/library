@@ -11,6 +11,7 @@ use crate::{
 pub struct ViewOrganization {
     get_organization_by_username: Arc<dyn GetOrganizationByUsernameQuery>,
     repo_repo: Arc<dyn RepoRepository>,
+    auth_app: Arc<dyn tachyon_sdk::auth::AuthApp>,
 }
 
 impl ViewOrganization {
@@ -19,10 +20,12 @@ impl ViewOrganization {
             dyn GetOrganizationByUsernameQuery,
         >,
         repo_repo: Arc<dyn RepoRepository>,
+        auth_app: Arc<dyn tachyon_sdk::auth::AuthApp>,
     ) -> Arc<Self> {
         Arc::new(Self {
             get_organization_by_username,
             repo_repo,
+            auth_app,
         })
     }
 }
@@ -40,6 +43,14 @@ impl ViewOrganizationInputPort for ViewOrganization {
             .await?
             .ok_or(errors::not_found!("organization is not found"))?;
         let repos = self.repo_repo.find_all(org.id()).await?;
+        let repos = super::delegated_visibility::filter_workload_repos(
+            self.auth_app.as_ref(),
+            input.executor,
+            input.multi_tenancy,
+            org.id(),
+            repos,
+        )
+        .await?;
 
         // A signed-in caller is not automatically a member of this org.
         // Keep private repository metadata out of cross-org discovery.

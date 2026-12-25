@@ -1,14 +1,10 @@
 import { appKitConfig, namespacedKey } from '../../app/kitConfig'
 import type { LibraryProperty } from '../recordsApi'
+import { getBodyProperty } from './bodyProperty'
 
 /**
- * How one view of a repository is laid out for this reader.
- *
- * The Library API has no column order, width, or visibility of its own: a
- * Property is a Property, and every client shows them in whatever order the
- * repository hands them back. So the arrangement lives on the device that made
- * it, which also keeps one reader's rearranging from moving the table under
- * everybody else in the repository.
+ * Personal views keep the arrangement on the reader's device. Shared
+ * views include the same settings in their repository view definition.
  */
 export interface LibraryTableLayout {
   /** Property ids, in display order. Ids absent here fall in after them. */
@@ -18,19 +14,51 @@ export interface LibraryTableLayout {
   /** Column width in pixels, by property id (or `name` / `updatedAt`). */
   widths: Record<string, number>
   hierarchy?: boolean
+  showUpdatedAt?: boolean
   sort?: { id: string; desc: boolean }
 }
 
 export const emptyTableLayout: LibraryTableLayout = { order: [], hidden: [], widths: {} }
 
+/** Lists already show the parent in the tree and the body under the title.
+ * Start with a short set of fields, keeping the repository's display order.
+ * The reader can show any other property from the same visibility menu. */
+export function defaultListLayout(properties: LibraryProperty[]): LibraryTableLayout {
+  const body = getBodyProperty(properties)
+  const fields = properties.filter((p) => p.id !== body?.id && p.typ !== 'Parent')
+  const compact = new Set(['Select', 'MultiSelect', 'Date', 'Boolean'])
+  const visible = new Set([
+    ...fields.filter((p) => p.typ === 'Member'),
+    ...fields.filter((p) => compact.has(p.typ)),
+    ...fields.filter((p) => p.typ !== 'Member' && !compact.has(p.typ)),
+  ].slice(0, 5))
+  const hidden = properties.filter((p) => p !== body && !visible.has(p)).map((p) => p.id)
+  return { ...emptyTableLayout, hidden }
+}
+
 export const NAME_COLUMN_ID = 'name'
 export const UPDATED_COLUMN_ID = 'updatedAt'
 
 export function tableLayoutStorageKey(org: string, repo: string, viewId?: string): string {
+  // The original table is also used without an explicit view id.
+  const suffix = viewId && !viewId.endsWith(':table') ? `:${viewId}` : ''
   return namespacedKey(
     appKitConfig.storage.tableLayoutKeyPrefix,
-    `${org.toLowerCase()}/${repo.toLowerCase()}${viewId ? `:${viewId}` : ''}`,
+    `${org.toLowerCase()}/${repo.toLowerCase()}${suffix}`,
   )
+}
+
+/** Read the old Name-only preference until this view has a set of pins. */
+export function readPinnedColumns(raw: string | null, legacyNamePin: string | null): Set<string> {
+  if (raw !== null) {
+    try {
+      const ids: unknown = JSON.parse(raw)
+      if (Array.isArray(ids) && ids.every((id) => typeof id === 'string')) return new Set(ids)
+    } catch {
+      // An unreadable preference should not prevent the table from opening.
+    }
+  }
+  return new Set(legacyNamePin === 'false' ? [] : [NAME_COLUMN_ID])
 }
 
 function readStoredLayout(key: string): LibraryTableLayout {
@@ -53,6 +81,7 @@ function readStoredLayout(key: string): LibraryTableLayout {
             )
           : {},
       ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
+      ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
       ...(typeof parsed.sort?.id === 'string'
         ? { sort: { id: parsed.sort.id, desc: parsed.sort.desc === true } } : {}),
     }
@@ -74,6 +103,36 @@ export function saveTableLayout(org: string, repo: string, layout: LibraryTableL
     window.localStorage.setItem(tableLayoutStorageKey(org, repo, viewId), JSON.stringify(layout))
   } catch {
     // Storage being unavailable costs the arrangement, not the table.
+  }
+}
+
+export function copyTableLayout(org: string, repo: string, fromId: string, toId: string) {
+  const layout = loadTableLayout(org, repo, fromId)
+  // Leave automatic layouts responsive to new repository properties.
+  if (layout !== emptyTableLayout) saveTableLayout(org, repo, layout, toId)
+  if (typeof window === 'undefined') return
+  try {
+    const source = tableLayoutStorageKey(org, repo, fromId)
+    const target = tableLayoutStorageKey(org, repo, toId)
+    const pins = window.localStorage.getItem(`${source}:pinned-columns`)
+    const legacy = window.localStorage.getItem(`${source}:pin-name`)
+    if (pins !== null || legacy !== null) {
+      window.localStorage.setItem(`${target}:pinned-columns`, JSON.stringify([...readPinnedColumns(pins, legacy)]))
+    }
+  } catch {
+    // Copying a view still works without access to local storage.
+  }
+}
+
+export function clearTableLayout(org: string, repo: string, viewId: string) {
+  if (typeof window === 'undefined') return
+  try {
+    const key = tableLayoutStorageKey(org, repo, viewId)
+    window.localStorage.removeItem(key)
+    window.localStorage.removeItem(`${key}:pin-name`)
+    window.localStorage.removeItem(`${key}:pinned-columns`)
+  } catch {
+    // Deleting a view still works without access to local storage.
   }
 }
 
@@ -151,7 +210,7 @@ export function setColumnWidth(
 
 /** Forget the arrangement: back to the repository's own order, all shown. */
 export function resetTableLayout(layout: LibraryTableLayout): LibraryTableLayout {
-  return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.widths).length === 0
+  return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.widths).length === 0 && layout.showUpdatedAt === undefined
     ? layout
     : { ...emptyTableLayout, hierarchy: layout.hierarchy, sort: layout.sort }
 }

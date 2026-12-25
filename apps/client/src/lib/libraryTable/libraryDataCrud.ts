@@ -1,3 +1,4 @@
+import { withoutUnsupportedMember } from '../memberQuery'
 import {
   RecordApiError,
   libraryGraphqlAvailability,
@@ -67,6 +68,7 @@ const libraryAddDataMutation = `
           ... on DateValue { date }
           ... on ImageValue { url }
           ... on BooleanValue { boolean }
+          ... on MemberValue { member }
           ... on IdValue { id }
           ... on RelationValue { dataIds databaseId }
           ... on SelectValue { optionId }
@@ -101,6 +103,7 @@ const libraryUpdateDataMutation = `
           ... on DateValue { date }
           ... on ImageValue { url }
           ... on BooleanValue { boolean }
+          ... on MemberValue { member }
           ... on IdValue { id }
           ... on RelationValue { dataIds databaseId }
           ... on SelectValue { optionId }
@@ -246,6 +249,8 @@ async function requestLibraryGraphQL<TData>(
     )
   }
   if (payload.errors?.length) {
+    const legacy = !payload.data && withoutUnsupportedMember(query, payload.errors)
+    if (legacy) return requestLibraryGraphQL<TData>(legacy, variables, options)
     throw new RecordApiError(
       payload.errors[0]?.message ?? 'Library GraphQL request failed',
       payload.errors[0]?.extensions?.code === 'CONFLICT' ? 409 : 400,
@@ -291,6 +296,7 @@ function restValueToLibraryPropertyDataValue(
     if (typeof record.image === 'string') return { url: record.image }
     if (typeof record.url === 'string') return { url: record.url }
     if (typeof record.id === 'string') return { id: record.id }
+    if (typeof record.member === 'string') return { member: record.member }
     if (typeof record.select === 'string') return { optionId: record.select }
     if (typeof record.optionId === 'string') return { optionId: record.optionId }
     if (typeof record.option_id === 'string') return { optionId: record.option_id }
@@ -433,6 +439,8 @@ function restPropertyValue(property: LibraryProperty, value: LibraryPropertyData
     case 'Relation':
     case 'Parent':
       return { relation: value.dataIds ?? [] }
+    case 'Member':
+      return { member: value.member ?? '' }
     case 'MultiSelect':
       return value.optionIds ?? []
     case 'Boolean':

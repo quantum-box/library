@@ -44,6 +44,7 @@ use value_object::InMemoryFile;
 
 use crate::app::LibraryApp;
 use crate::handler::library_executor_extractor::LibraryExecutor;
+use crate::sdk_auth::ServiceEndpoint;
 use crate::usecase::{LibraryOrg, ViewRepoInputData};
 
 /// Pictures pasted into a body are small. A larger upload is a sign the
@@ -119,10 +120,7 @@ pub trait ImageObjectStore: Send + Sync {
 /// New requests act only in the Library tenant and do not delegate to an
 /// organization. Organization ids partition the key inside Library's bucket.
 pub struct TachyonImageStore {
-    base_url: String,
-    auth_token: String,
-    /// The Library platform tenant the service account acts as.
-    platform_tenant: String,
+    service: ServiceEndpoint,
     key_prefix: String,
     http: reqwest::Client,
 }
@@ -133,16 +131,9 @@ struct StoragePresignResponse {
 }
 
 impl TachyonImageStore {
-    pub fn new(
-        base_url: String,
-        auth_token: String,
-        platform_tenant: String,
-        key_prefix: String,
-    ) -> Self {
+    pub fn new(service: ServiceEndpoint, key_prefix: String) -> Self {
         Self {
-            base_url: base_url.trim_end_matches('/').to_string(),
-            auth_token,
-            platform_tenant,
+            service,
             key_prefix,
             http: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(5))
@@ -155,7 +146,7 @@ impl TachyonImageStore {
     fn object_key(&self, org_tenant: &str, image_id: &str) -> String {
         format!(
             "{}/{}/{org_tenant}/{image_id}",
-            self.platform_tenant,
+            self.service.operator_id,
             self.key_prefix.trim_matches('/')
         )
     }
@@ -167,9 +158,9 @@ impl TachyonImageStore {
     ) -> errors::Result<T> {
         let response = self
             .http
-            .post(format!("{}{path}", self.base_url))
-            .header("authorization", format!("Bearer {}", self.auth_token))
-            .header("x-operator-id", &self.platform_tenant)
+            .post(format!("{}{path}", self.service.base_url))
+            .bearer_auth(self.service.token().await?)
+            .header("x-operator-id", &self.service.operator_id)
             .json(&body)
             .send()
             .await
@@ -1158,9 +1149,11 @@ mod tests {
                     async move { axum::serve(listener, app).await },
                 );
             let store = TachyonImageStore::new(
-                format!("http://{addr}"),
-                "token".into(),
-                "tn_platform".into(),
+                ServiceEndpoint::new(
+                    format!("http://{addr}"),
+                    &"tn_platform".parse().unwrap(),
+                    "token".into(),
+                ),
                 "library/images".into(),
             );
             let result = store.presigned_get("tn_org", "image.png").await;
@@ -1194,9 +1187,11 @@ mod tests {
         let addr = stub_tachyon(seen.clone()).await;
 
         let store = TachyonImageStore::new(
-            format!("http://{addr}"),
-            "svc-token".to_string(),
-            "tn_01platform".to_string(),
+            ServiceEndpoint::new(
+                format!("http://{addr}"),
+                &"tn_01platform".parse().unwrap(),
+                "svc-token".into(),
+            ),
             key_prefix.to_string(),
         );
 

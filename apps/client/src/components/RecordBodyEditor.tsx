@@ -34,6 +34,7 @@ import {
   pastedRepositoryDataId, repositoryPagePath, richTextDocumentBlocks, type ChildPageLink, type ChildPageLinkTarget,
 } from '../lib/libraryTable/childPageLink'
 import { checkpointLiveBodyOutlivingPage } from '../lib/libraryTable/libraryDataCrud'
+import { openBodyLink } from './blocknote/openBodyLink'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
 import { fetchOrganizationMembers, uploadLibraryImage, type LibraryDataItem } from '../lib/recordsApi'
 import {
@@ -43,6 +44,7 @@ import {
 import { getActiveLocale, t } from '../i18n'
 import { bodyDictionary } from './blocknote/dictionary'
 import { appKitConfig } from '../app/kitConfig'
+import { useJupyterDocument } from '../lib/desktop/jupyter'
 import { PhotonLiveStatus } from './PhotonLiveStatus'
 import {
   LiveBodySession,
@@ -166,6 +168,12 @@ export interface RecordBodyEditorProps {
   onMovePastedPage?: (dataId: string) => Promise<PastedPageRecord>
   watchChildPageTitle?: WatchChildPageTitle
   childPageParentPath?: string
+  /**
+   * Opens a link clicked in an editable body, returning whether it did. A
+   * link it leaves goes to the default browser on the desktop and to a new
+   * tab on the web.
+   */
+  onOpenLink?: (href: string) => boolean
   /** The record/property scope used by the opt-in Photon Live adapter. */
   liveTarget?: PhotonLiveRecordTarget
   /**
@@ -401,9 +409,11 @@ function useBodyEditor(
   onUploadFailure?: (failed: boolean) => void,
   watchChildPageTitle?: WatchChildPageTitle,
   childPageParentPath?: string,
+  onOpenLink?: (href: string) => boolean,
 ) {
   const imageTargetRef = useRef(imageTarget)
   const parentPathRef = useRef(childPageParentPath)
+  const onOpenLinkRef = useRef(onOpenLink)
   const [uploads] = useState(() => imageTarget !== undefined)
   // A language change must not replace the document under the caret.
   const [dictionary] = useState(() => bodyDictionary(getActiveLocale(), t('editor.blockHint')))
@@ -414,11 +424,15 @@ function useBodyEditor(
   useEffect(() => {
     parentPathRef.current = childPageParentPath
   }, [childPageParentPath])
+  useEffect(() => {
+    onOpenLinkRef.current = onOpenLink
+  }, [onOpenLink])
 
   return useCreateBlockNote({
     dictionary,
     schema: recordBodySchema,
     extensions: [ChildPageExtension({ watch: watchChildPageTitle, getParentPath: () => parentPathRef.current })],
+    links: { onClick: (event) => openBodyLink(event, onOpenLinkRef.current) },
     // The local draft has no one else in it, so no awareness until a room.
     collaboration: collaboration
       ? {
@@ -468,6 +482,7 @@ function BlockRecordBodyEditor({
   onMovePastedPage,
   watchChildPageTitle,
   childPageParentPath,
+  onOpenLink,
   collaboration,
   live,
   liveCollab,
@@ -498,7 +513,10 @@ function BlockRecordBodyEditor({
   const imagePreviewStageRef = useRef<HTMLDivElement>(null)
   const imagePreviewPointers = useRef(new Map<number, ImagePreviewPoint>())
   const imagePreviewGesture = useRef<ImagePreviewGesture | null>(null)
-  const editor = useBodyEditor(imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath)
+  const editor = useBodyEditor(
+    imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath, onOpenLink,
+  )
+  useJupyterDocument(editable ? editor : null)
   const childPageAttempt = useRef<ChildPageAttempt | null>(null)
   const childPagePending = useRef(false)
   const mounted = useRef(false)
@@ -1014,7 +1032,23 @@ function BlockRecordBodyEditor({
         live?.compositionEnded()
       }}
       onClickCapture={handleImageClickCapture}
-      onKeyDownCapture={handleImageKeyDownCapture}
+      onKeyDownCapture={(event) => {
+        // Leave BlockNote's normal Shift+Enter shortcut intact everywhere
+        // except a connected, editable Python block with a caret in it.
+        if (editable && event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey
+          && !event.altKey && !event.nativeEvent.isComposing && !composing.current) {
+          const selection = window.getSelection()
+          const block = selection?.anchorNode?.parentElement?.closest('[data-content-type="codeBlock"]')
+          const controls = block?.querySelector('[data-jupyter-controls]')
+          if (controls && selection?.isCollapsed && event.target instanceof HTMLElement && event.target.contains(controls)) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!event.repeat) controls.querySelector<HTMLButtonElement>('button[data-jupyter-run]')?.click()
+            return
+          }
+        }
+        handleImageKeyDownCapture(event)
+      }}
       onPasteCapture={handlePageLinkPaste}
     >
       <BlockNoteView

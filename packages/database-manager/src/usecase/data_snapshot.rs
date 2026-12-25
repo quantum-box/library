@@ -78,6 +78,15 @@ pub trait DataSnapshotInputPort: Debug + Send + Sync + 'static {
         tenant_id: &TenantId,
         database_id: &DatabaseId,
     ) -> errors::Result<Vec<Data>>;
+
+    /// Identity, title, revision, dates and the specified columns only.
+    /// Load the selected page with `load_ids` before returning complete rows.
+    async fn load_columns(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        properties: &[crate::domain::PropertyId],
+    ) -> errors::Result<Vec<Data>>;
 }
 
 #[derive(Debug, Clone)]
@@ -149,7 +158,24 @@ impl DataSnapshotInputPort for DataSnapshot {
             .data_repo
             .find_all(database.id(), database.tenant_id())
             .await?;
-        Ok(data.value().to_vec())
+        Ok(data.into_vec())
+    }
+
+    #[tracing::instrument(skip(self, properties))]
+    async fn load_columns(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        properties: &[crate::domain::PropertyId],
+    ) -> errors::Result<Vec<Data>> {
+        let database = DatabaseScope::new(tenant_id, database_id)
+            .require_database(self.database_repo.as_ref())
+            .await?;
+        let rows = self
+            .data_repo
+            .find_columns(database.id(), database.tenant_id(), properties)
+            .await?;
+        Ok(rows.into_vec())
     }
 }
 

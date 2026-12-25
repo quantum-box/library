@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use super::input::{GetMarkdownPreviewsInput, ListGitHubDirectoryInput};
+use super::input::{
+    DataListFilterInput, DataListViewInput, GetMarkdownPreviewsInput,
+    ListGitHubDirectoryInput,
+};
 use super::model::*;
 use crate::app::LibraryApp;
 use crate::sdk_auth::SdkAuthApp;
@@ -18,6 +21,57 @@ use inbound_sync::providers::linear::LinearClient;
 use tachyon_sdk::auth::ExecutorAction;
 use tachyon_sdk::auth::MultiTenancyAction;
 use value_object::{self, TenantId};
+
+async fn resolve_data_list(
+    ctx: &Context<'_>,
+    org_username: String,
+    repo_username: String,
+    page_size: Option<u32>,
+    page: Option<u32>,
+    filters: Option<Vec<DataListFilterInput>>,
+    view: Option<DataListViewInput>,
+) -> Result<DataList> {
+    let input = usecase::ViewDataListInputData {
+        executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+        multi_tenancy: ctx.data::<tachyon_sdk::auth::MultiTenancy>()?,
+        org_username,
+        repo_username,
+        page_size,
+        page,
+    };
+    let app = ctx.data::<Arc<LibraryApp>>()?;
+    let filters = filters.unwrap_or_default();
+    let (items, paginator, resolved) = if filters.is_empty()
+        && view.is_none()
+    {
+        app.view_data_list
+            .execute(&input)
+            .await
+            .map(|(rows, _, paginator)| (rows, paginator, vec![]))
+    } else {
+        let filters = filters
+            .into_iter()
+            .map(|filter| usecase::data_search::ListOptionFilter {
+                property_id: filter.property_id,
+                value: filter.value,
+            })
+            .collect::<Vec<_>>();
+        let view = view.map(Into::into).unwrap_or_default();
+        app.data_search
+            .list_filtered_rows(&input, &filters, &view)
+            .await
+            .map(|output| (output.items, output.paginator, output.resolved))
+    }
+    .map_err(|e| {
+        super::log_graphql_operation_error("library_query", &e);
+        e.extend()
+    })?;
+    Ok(DataList {
+        resolved,
+        items: items.into_iter().map(Into::into).collect(),
+        paginator: paginator.into(),
+    })
+}
 
 #[derive(Default)]
 pub struct LibraryQuery;
@@ -456,7 +510,11 @@ impl LibraryQuery {
         Ok(output.0.into())
     }
 
-    #[tracing::instrument(name = "library_data_list", skip(self, ctx))]
+    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(
+        name = "library_data_list",
+        skip(self, ctx, filters, view)
+    )]
     async fn data_list(
         &self,
         ctx: &Context<'_>,
@@ -464,30 +522,19 @@ impl LibraryQuery {
         repo_username: String,
         page_size: Option<u32>,
         page: Option<u32>,
+        filters: Option<Vec<DataListFilterInput>>,
+        view: Option<DataListViewInput>,
     ) -> Result<DataList> {
-        let executor = ctx.data::<tachyon_sdk::auth::Executor>()?;
-        let multi_tenancy =
-            ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
-        let ctx = ctx.data::<Arc<LibraryApp>>()?;
-        let output = ctx
-            .view_data_list
-            .execute(&crate::usecase::ViewDataListInputData {
-                executor,
-                multi_tenancy,
-                org_username,
-                repo_username,
-                page_size,
-                page,
-            })
-            .await
-            .map_err(|e| {
-                super::log_graphql_operation_error("library_query", &e);
-                e.extend()
-            })?;
-        Ok(DataList {
-            items: output.0.into_iter().map(|d| d.into()).collect(),
-            paginator: output.2.into(),
-        })
+        resolve_data_list(
+            ctx,
+            org_username,
+            repo_username,
+            page_size,
+            page,
+            filters,
+            view,
+        )
+        .await
     }
 
     #[tracing::instrument(name = "library_properties", skip(self, ctx))]
@@ -1217,14 +1264,7 @@ impl LibraryQuery {
 fn org_scope(
     organization: &crate::domain::Organization,
 ) -> usecase::LibraryOrg {
-    usecase::LibraryOrg::for_organization(organization).unwrap_or_else(
-        || {
-            usecase::LibraryOrg::library_native(
-                organization.username().to_string(),
-                organization.id().clone(),
-            )
-        },
-    )
+    usecase::LibraryOrg::for_member_listing(organization)
 }
 
 #[ComplexObject]
@@ -1283,32 +1323,78 @@ impl Repo {
         ctx: &Context<'_>,
         page_size: Option<u32>,
         page: Option<u32>,
+        filters: Option<Vec<DataListFilterInput>>,
+        view: Option<DataListViewInput>,
     ) -> Result<DataList> {
-        let org_username = self.org_username.clone();
-        let repo_username = self.username.clone();
-        let executor = ctx.data::<tachyon_sdk::auth::Executor>()?;
-        let multi_tenancy =
-            ctx.data::<tachyon_sdk::auth::MultiTenancy>()?;
-        let ctx = ctx.data::<Arc<LibraryApp>>()?;
-        let output = ctx
-            .view_data_list
-            .execute(&crate::usecase::ViewDataListInputData {
-                executor,
-                multi_tenancy,
-                org_username,
-                repo_username,
-                page_size,
-                page,
+        resolve_data_list(
+            ctx,
+            self.org_username.clone(),
+            self.username.clone(),
+            page_size,
+            page,
+            filters,
+            view,
+        )
+        .await
+    }
+
+    /// Identity and last change of every record, for incremental sync.
+    async fn record_stamps(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Vec<RecordStamp>> {
+        let app = ctx.data::<Arc<LibraryApp>>()?;
+        let input = usecase::ViewDataListInputData {
+            executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+            multi_tenancy: ctx.data::<tachyon_sdk::auth::MultiTenancy>()?,
+            org_username: self.org_username.clone(),
+            repo_username: self.username.clone(),
+            page: None,
+            page_size: None,
+        };
+        let records =
+            app.view_data_list.record_stamps(&input).await.map_err(
+                |e| {
+                    super::log_graphql_operation_error("library_query", &e);
+                    e.extend()
+                },
+            )?;
+        Ok(records
+            .iter()
+            .map(|record| RecordStamp {
+                id: record.id().to_string(),
+                updated_at: *record.updated_at(),
             })
+            .collect())
+    }
+
+    /// Discover readable incoming relations or summarize a page of records.
+    async fn incoming_relations(
+        &self,
+        ctx: &Context<'_>,
+        selection: Option<super::input::RelationSummaryInput>,
+    ) -> Result<Vec<IncomingRelation>> {
+        let app = ctx.data::<Arc<LibraryApp>>()?;
+        let input = usecase::ViewDataListInputData {
+            executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+            multi_tenancy: ctx.data::<tachyon_sdk::auth::MultiTenancy>()?,
+            org_username: self.org_username.clone(),
+            repo_username: self.username.clone(),
+            page: None,
+            page_size: None,
+        };
+        let selection =
+            selection.map(|s| usecase::data_search::SummarySelection {
+                database_id: s.database_id,
+                relation_id: s.relation_id,
+                group_id: s.group_id,
+                record_ids: s.record_ids,
+            });
+        app.data_search
+            .incoming_relations(&input, selection)
             .await
-            .map_err(|e| {
-                super::log_graphql_operation_error("library_query", &e);
-                e.extend()
-            })?;
-        Ok(DataList {
-            items: output.0.into_iter().map(|d| d.into()).collect(),
-            paginator: output.2.into(),
-        })
+            .map(|sources| sources.into_iter().map(Into::into).collect())
+            .map_err(|e| e.extend())
     }
 
     /// The repository's top-level records or one page's immediate children.

@@ -13,16 +13,12 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
-
 use crate::domain::{
-    CreateRecordCommand, Data, DataRepository, Database, DatabaseId,
-    PatchRecordCommand, PropertyData, PropertyRepository,
-    PropertyValueChange, RecordUnitOfWork,
+    Data, DataRepository, Database, DatabaseId, PropertyRepository,
+    RecordUnitOfWork,
 };
-use crate::usecase::add_data::populate_auto_generated_ids;
 use crate::usecase::database_scope::DatabaseScope;
-use crate::usecase::update_data::validate_id_update;
+use crate::usecase::record_writer::RecordWriter;
 use crate::usecase::{
     RelationTargetPolicy, RelationTargetValidationPort,
     UpsertDataInputData, UpsertDataInputPort, UpsertOutcome,
@@ -32,10 +28,8 @@ use value_object::RepositoryV1;
 #[derive(Debug)]
 pub struct UpsertDataInteractorImpl {
     database_repo: Arc<dyn RepositoryV1<DatabaseId, Database>>,
-    property_repo: Arc<dyn PropertyRepository>,
     data_repo: Arc<dyn DataRepository>,
-    record_uow: Arc<dyn RecordUnitOfWork>,
-    relation_target_validator: Arc<dyn RelationTargetValidationPort>,
+    writer: RecordWriter,
 }
 
 impl UpsertDataInteractorImpl {
@@ -67,127 +61,13 @@ impl UpsertDataInteractorImpl {
     ) -> Arc<Self> {
         Arc::new(Self {
             database_repo,
-            property_repo,
             data_repo,
-            record_uow,
-            relation_target_validator,
+            writer: RecordWriter {
+                properties: property_repo,
+                records: record_uow,
+                targets: relation_target_validator,
+            },
         })
-    }
-
-    /// The existing-record branch, byte-for-byte what `UpdateData` does.
-    ///
-    /// Keeping it identical is the point: an upsert must not become a second,
-    /// subtly different way to edit a record.
-    async fn update_existing(
-        &self,
-        database: &Database,
-        input: UpsertDataInputData<'_>,
-        mut data: Data,
-    ) -> errors::Result<Data> {
-        data.update_name(&input.name.parse()?);
-        let mut changes = Vec::with_capacity(input.data.len());
-        for d in input.data {
-            let property = self
-                .property_repo
-                .find_by_id(
-                    &d.property_id,
-                    database.id(),
-                    database.tenant_id(),
-                )
-                .await?
-                .ok_or_else(DatabaseScope::not_found)?;
-            validate_id_update(
-                &property,
-                input.data_id,
-                data.get_property_data(property.id()),
-                &d.value,
-            )?;
-            let property_data =
-                PropertyData::from_command(&property, d.value)?;
-            self.relation_target_validator
-                .validate(input.tenant_id, &property_data)
-                .await?;
-            data.update_property_data(&property_data)?;
-            changes.push(PropertyValueChange::from_property_data(
-                &property,
-                &property_data,
-            )?);
-        }
-        let record_version = self
-            .record_uow
-            .patch_atomically(&PatchRecordCommand {
-                record: data.clone(),
-                changes,
-                expected_version: None,
-            })
-            .await?;
-        data.apply_persisted_version(record_version);
-
-        Ok(data)
-    }
-
-    /// The missing-record branch: `AddData`, but at the id the caller chose.
-    async fn create_at(
-        &self,
-        database: &Database,
-        input: UpsertDataInputData<'_>,
-    ) -> errors::Result<Data> {
-        let properties = self
-            .property_repo
-            .find_all(database.id(), database.tenant_id())
-            .await?;
-
-        let mut property_data_list = Vec::new();
-        for val in input.data.into_iter() {
-            let property = properties
-                .iter()
-                .find(|x| x.id() == &val.property_id)
-                .ok_or_else(DatabaseScope::not_found)?;
-            let col = PropertyData::from_command(property, val.value)?;
-            self.relation_target_validator
-                .validate(input.tenant_id, &col)
-                .await?;
-            property_data_list.push(col);
-        }
-        populate_auto_generated_ids(
-            &properties,
-            &mut property_data_list,
-            input.data_id,
-        )?;
-
-        let data = Data::new(
-            input.data_id,
-            database.tenant_id(),
-            database.id(),
-            input.name,
-            property_data_list,
-            Utc::now(),
-            Utc::now(),
-        )?;
-        let changes = data
-            .property_data()
-            .iter()
-            .map(|property_data| {
-                let property = properties
-                    .iter()
-                    .find(|property| {
-                        property.id() == property_data.property_id()
-                    })
-                    .ok_or_else(DatabaseScope::not_found)?;
-                PropertyValueChange::from_property_data(
-                    property,
-                    property_data,
-                )
-            })
-            .collect::<errors::Result<Vec<_>>>()?;
-        self.record_uow
-            .create_atomically(&CreateRecordCommand {
-                record: data.clone(),
-                changes,
-            })
-            .await?;
-
-        Ok(data)
     }
 }
 
@@ -217,12 +97,22 @@ impl UpsertDataInputPort for UpsertDataInteractorImpl {
 
         match existing {
             Some(data) => {
-                let data =
-                    self.update_existing(&database, input, data).await?;
+                let data = self
+                    .writer
+                    .patch(data, input.name, input.data, None)
+                    .await?;
                 Ok((data, UpsertOutcome::Updated))
             }
             None => {
-                let data = self.create_at(&database, input).await?;
+                let data = self
+                    .writer
+                    .create(
+                        &database,
+                        input.data_id,
+                        input.name,
+                        input.data,
+                    )
+                    .await?;
                 Ok((data, UpsertOutcome::Created))
             }
         }
@@ -233,7 +123,8 @@ impl UpsertDataInputPort for UpsertDataInteractorImpl {
 mod tests {
     use super::*;
     use crate::domain::{
-        AddPropertyCommand, DataCollection, DataId, Property, PropertyId,
+        AddPropertyCommand, CreateRecordCommand, DataCollection, DataId,
+        PatchRecordCommand, Property, PropertyData, PropertyId,
         PropertySchemaMutationPort, PropertyType, PropertyValueCommand,
         RecordVersion, UpdatePropertyCommand,
     };
@@ -453,8 +344,8 @@ mod tests {
             self.creates
                 .lock()
                 .unwrap()
-                .push(command.record.id().clone());
-            self.store.put(command.record.clone());
+                .push(command.record().id().clone());
+            self.store.put(command.record().clone());
             Ok(())
         }
 
@@ -467,20 +358,20 @@ mod tests {
             self.patches
                 .lock()
                 .unwrap()
-                .push(command.record.id().clone());
+                .push(command.record().id().clone());
             let stored_version = self
                 .store
                 .records
                 .lock()
                 .unwrap()
                 .iter()
-                .find(|held| held.id() == command.record.id())
+                .find(|held| held.id() == command.record().id())
                 .map(|held| *held.record_version())
                 .ok_or_else(|| {
                     errors::Error::not_found("resource not found")
                 })?;
             let next_version = stored_version.checked_increment()?;
-            let mut record = command.record.clone();
+            let mut record = command.record().clone();
             record.apply_persisted_version(next_version);
             self.store.put(record);
             Ok(next_version)

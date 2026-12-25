@@ -67,7 +67,7 @@ async fn run() -> Result<(), Error> {
         environment: config.environment.as_str(),
         crate_name: "library-api",
         filter: Some(lambda_log_filter(config.environment.as_str())),
-        otel_endpoint: config.otel_exporter_otlp_endpoint,
+        otel_endpoint: config.otel_exporter_otlp_endpoint.clone(),
         insi: Some(false),
         // OTel/X-Ray: enabled via OTEL_ENABLED env var, uses ADOT Lambda layer
         otel_enabled: None, // reads from OTEL_ENABLED
@@ -110,15 +110,11 @@ async fn run() -> Result<(), Error> {
     set_var("AWS_LAMBDA_HTTP_IGNORE_STAGE_IN_PATH", "true");
 
     // Create SdkAuthApp for REST-based auth operations
-    let sdk = Arc::new(SdkAuthApp::new(
-        &config.tachyon_api_url,
-        &LIBRARY_TENANT,
-        &config.service_auth_token,
-    ));
+    let sdk = Arc::new(SdkAuthApp::from_config(&config)?);
 
-    // OAuth credentials come from Tachyon's IaC configuration, which
-    // means a round trip to tachyon-api. Resolving them on first use
-    // keeps that round trip off the startup path.
+    // Keep OAuth configuration lazy. A burst of cold starts must not
+    // exchange one STS assertion per container just to prefetch secrets
+    // most requests never use. The deploy gate verifies WIF separately.
     use inbound_sync::interface_adapter::gateway::HttpOAuthService;
     use inbound_sync_domain::{
         OAuthCredentialsSource, OAuthTokenRepository,
@@ -130,15 +126,6 @@ async fn run() -> Result<(), Error> {
 
     let oauth_bootstrap =
         Arc::new(OAuthBootstrap::new(sdk.clone(), LIBRARY_TENANT.clone()));
-    // Warm the configuration in the background so the first OAuth
-    // flow does not pay for it. Nothing waits on this, and nothing
-    // depends on it finishing: a request that arrives first resolves
-    // the configuration itself. On Lambda the task may also be frozen
-    // mid-flight between invocations, which is equally harmless.
-    let warm_oauth = oauth_bootstrap.clone();
-    tokio::spawn(async move {
-        warm_oauth.get().await;
-    });
 
     let oauth_service = Arc::new(
         HttpOAuthService::new(oauth_token_repo.clone())
@@ -181,6 +168,7 @@ async fn run() -> Result<(), Error> {
     lambda_runtime::run(DeployMigrationGate::new(
         Adapter::from(app),
         raw_database_url,
+        warm_sdk,
     ))
     .await
 }
@@ -242,13 +230,15 @@ async fn warm_start(pools: &library_api::DatabasePools, sdk: &SdkAuthApp) {
 struct DeployMigrationGate<S> {
     inner: S,
     database_url: Arc<str>,
+    sdk: Arc<SdkAuthApp>,
 }
 
 impl<S> DeployMigrationGate<S> {
-    fn new(inner: S, database_url: Arc<str>) -> Self {
+    fn new(inner: S, database_url: Arc<str>, sdk: Arc<SdkAuthApp>) -> Self {
         Self {
             inner,
             database_url,
+            sdk,
         }
     }
 }
@@ -278,10 +268,14 @@ where
     fn call(&mut self, event: LambdaEvent<LambdaRequest>) -> Self::Future {
         let is_migration_gate = is_migration_gate_event(&event.payload);
         let database_url = Arc::clone(&self.database_url);
+        let sdk = self.sdk.clone();
         let response = self.inner.call(event);
 
         Box::pin(async move {
             if is_migration_gate {
+                sdk.check_deployment_identity()
+                    .await
+                    .map_err(|error| Error::from(error.to_string()))?;
                 library_api::migrations::run_migration_gate(&database_url)
                     .await
                     .map_err(|error| Error::from(error.to_string()))?;
@@ -324,6 +318,89 @@ mod tests {
             },
             "isBase64Encoded": false
         })
+    }
+
+    #[test]
+    fn lambda_runtime_environments_match_the_registered_identities() {
+        use serde::Deserialize;
+        use serde_json::Value;
+        let manifest = serde_yaml::Deserializer::from_str(include_str!(
+            "../../../tachyon.yaml"
+        ))
+        .next()
+        .unwrap();
+        let apps = Value::deserialize(manifest).unwrap();
+        let trust: Value = serde_json::from_str(include_str!(
+            "../../../.tachyon/library-wif.json"
+        ))
+        .unwrap();
+        let api = apps["spec"]["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|app| app["name"] == "library-api")
+            .unwrap();
+        let binding = |app: &str, environment: &str| {
+            trust["workloads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|w| {
+                    w["appId"] == app && w["environment"] == environment
+                })
+                .unwrap()
+        };
+        let mut accounts = std::collections::BTreeSet::new();
+        // Compute reconciles production Lambda runtime settings from the
+        // base list, and preview settings from the explicit overlay.
+        for (env, variables) in [
+            ("production", &api["envVars"]),
+            ("preview", &api["environments"]["preview"]["envVars"]),
+        ] {
+            let vars = variables.as_array().unwrap();
+            let val = |name: &str| {
+                vars.iter()
+                    .find(|v| v["name"] == name)
+                    .map(|v| &v["value"])
+                    .unwrap_or(&Value::Null)
+            };
+            for retired in
+                ["SERVICE_AUTH_TOKEN", "EXTERNAL_SYNC_SCANNER_TOKEN"]
+            {
+                assert!(!vars.iter().any(|v| v["name"] == retired));
+            }
+            assert_eq!(val("LIBRARY_TENANT_ID"), &trust["operatorId"]);
+            assert_eq!(val("TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT"), env);
+            assert_eq!(
+                val("TACHYON_WORKLOAD_IDENTITY_AUDIENCE"),
+                &trust["audience"]
+            );
+            let entry = binding(
+                val("TACHYON_WORKLOAD_IDENTITY_APP_ID").as_str().unwrap(),
+                env,
+            );
+            let account = val("LIBRARY_WIF_SERVICE_ACCOUNT_ID");
+            assert_eq!(account, &entry["serviceAccountId"]);
+            assert!(accounts.insert(account.as_str().unwrap()));
+            let scanner = val("LIBRARY_EXTERNAL_SYNC_SCANNER_ACCOUNT_ID");
+            if env == "production" {
+                let worker = trust["workloads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|w| {
+                        w["allowedActions"]
+                            == serde_json::json!([
+                                "library_sync:ScanOutbound"
+                            ])
+                    })
+                    .unwrap();
+                assert_eq!(scanner, &worker["serviceAccountId"]);
+                assert!(accounts.insert(scanner.as_str().unwrap()));
+            } else {
+                assert!(scanner.is_null());
+            }
+        }
     }
 
     #[test]

@@ -17,10 +17,13 @@ pub struct LibraryClient {
 
 impl LibraryClient {
     pub fn new(config: ResolvedConfig) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("library-cli/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .context("failed to build the HTTP client")?;
+        let mut builder = reqwest::Client::builder()
+            .user_agent(concat!("library-cli/", env!("CARGO_PKG_VERSION")));
+        if config.workload.is_some() {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
+        let http =
+            builder.build().context("failed to build the HTTP client")?;
 
         Ok(Self { http, config })
     }
@@ -41,11 +44,57 @@ impl LibraryClient {
     }
 
     pub fn has_mcp_credential(&self) -> bool {
-        self.mcp_credential().is_some()
+        self.config.workload.is_some() || self.mcp_credential().is_some()
     }
 
     pub fn api_key(&self) -> Option<&str> {
         self.config.api_key.as_deref()
+    }
+
+    /// Resolve credentials at send time, including during long imports.
+    /// Only replay a read after a 401. A write must never run twice.
+    async fn send(
+        &self,
+        mut request: reqwest::RequestBuilder,
+        bearer: Option<&str>,
+        operator: Option<&str>,
+    ) -> Result<reqwest::Response> {
+        if let Some(operator) =
+            operator.or(self.config.operator_id.as_deref())
+        {
+            request = request.header("x-operator-id", operator);
+        }
+        let Some(workload) = &self.config.workload else {
+            if let Some(bearer) = bearer {
+                request = request.bearer_auth(bearer);
+            }
+            return Ok(request.send().await?);
+        };
+        let request = request.build()?;
+        let mut retry = request
+            .method()
+            .is_safe()
+            .then(|| request.try_clone())
+            .flatten();
+        let mut next = request;
+        loop {
+            let token = workload.access_token().await?;
+            let response = reqwest::RequestBuilder::from_parts(
+                self.http.clone(),
+                next,
+            )
+            .bearer_auth(&token)
+            .send()
+            .await?;
+            if response.status() != StatusCode::UNAUTHORIZED {
+                return Ok(response);
+            }
+            workload.invalidate(&token).await;
+            let Some(read) = retry.take() else {
+                return Ok(response);
+            };
+            next = read;
+        }
     }
 
     /// Send a request and return the decoded JSON body, or `Value::Null`
@@ -96,19 +145,16 @@ impl LibraryClient {
         if !query.is_empty() {
             request = request.query(query);
         }
-        if let Some(credential) = bearer_credential {
-            request = request.bearer_auth(credential);
-        }
-        if let Some(operator_id) = &self.config.operator_id {
-            request = request.header("x-operator-id", operator_id);
-        }
         if let Some(body) = body {
             request = request.json(&body);
         }
 
-        let response = request.send().await.with_context(|| {
-            format!("{method} {url} failed to reach the Library API")
-        })?;
+        let response = self
+            .send(request, bearer_credential, None)
+            .await
+            .with_context(|| {
+                format!("{method} {url} failed to reach the Library API")
+            })?;
 
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
@@ -137,17 +183,13 @@ impl LibraryClient {
         body: &Value,
     ) -> Result<(StatusCode, String)> {
         let url = format!("{}{path}", self.config.api_base_url);
-        let mut request =
-            self.http.request(method.clone(), &url).json(body);
-        if let Some(api_key) = &self.config.api_key {
-            request = request.bearer_auth(api_key);
-        }
-        if let Some(operator_id) = &self.config.operator_id {
-            request = request.header("x-operator-id", operator_id);
-        }
-        let response = request.send().await.with_context(|| {
-            format!("{method} {url} failed to reach the Library API")
-        })?;
+        let request = self.http.request(method.clone(), &url).json(body);
+        let response = self
+            .send(request, self.api_key(), None)
+            .await
+            .with_context(|| {
+                format!("{method} {url} failed to reach the Library API")
+            })?;
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         Ok((status, text))
@@ -165,18 +207,12 @@ impl LibraryClient {
     /// today, the Markdown rendering of a document.
     pub async fn get_text(&self, path: &str) -> Result<String> {
         let url = format!("{}{path}", self.config.api_base_url);
-        let mut request = self.http.get(&url);
-
-        if let Some(api_key) = &self.config.api_key {
-            request = request.bearer_auth(api_key);
-        }
-        if let Some(operator_id) = &self.config.operator_id {
-            request = request.header("x-operator-id", operator_id);
-        }
-
-        let response = request.send().await.with_context(|| {
-            format!("GET {url} failed to reach the Library API")
-        })?;
+        let response = self
+            .send(self.http.get(&url), self.api_key(), None)
+            .await
+            .with_context(|| {
+                format!("GET {url} failed to reach the Library API")
+            })?;
 
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
@@ -199,23 +235,16 @@ impl LibraryClient {
         operator_id: Option<&str>,
     ) -> Result<Value> {
         let url = format!("{}/v1/graphql", self.config.api_base_url);
-        let mut request = self
+        let request = self
             .http
             .post(&url)
             .json(&json!({ "query": query, "variables": variables }));
-
-        if let Some(api_key) = &self.config.api_key {
-            request = request.bearer_auth(api_key);
-        }
-        if let Some(operator_id) =
-            operator_id.or(self.config.operator_id.as_deref())
-        {
-            request = request.header("x-operator-id", operator_id);
-        }
-
-        let response = request.send().await.with_context(|| {
-            format!("POST {url} failed to reach the Library API")
-        })?;
+        let response = self
+            .send(request, self.api_key(), operator_id)
+            .await
+            .with_context(|| {
+                format!("POST {url} failed to reach the Library API")
+            })?;
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -329,10 +358,10 @@ fn describe_failure(
     let hint = match status {
         StatusCode::UNAUTHORIZED => Some(
             "run `library auth login --api-key pk_…`, or set \
-             LIBRARY_API_KEY",
+             LIBRARY_API_KEY, or check the Tachyon workload identity binding",
         ),
         StatusCode::FORBIDDEN => Some(
-            "the key is valid but not allowed to do this in that \
+            "the caller is not allowed to do this in that \
              organization",
         ),
         StatusCode::NOT_FOUND => Some(

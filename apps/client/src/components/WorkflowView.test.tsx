@@ -2,10 +2,12 @@ import type { ReactNode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DatabaseRecord, Status } from '../data/mock'
+import type { SharedViewCanvas } from '../lib/databaseViews/types'
 import { WorkflowView } from './WorkflowView'
 
 interface TestNode {
   id: string
+  position: { x: number; y: number }
   data: { recordId: string; title: string }
 }
 
@@ -385,6 +387,26 @@ describe('WorkflowView', () => {
     expect(screen.getByTestId('workflow-add-all-records')).toBeDisabled()
   })
 
+
+  it('shares only the arranged positions when adding a batch with relations', () => {
+    const records = [record('one', 'First'), record('two', 'Second')]
+    const onChange = vi.fn<(canvas: SharedViewCanvas) => void>()
+    render(<WorkflowView databaseId="shared-bulk" records={records} repositoryId="repo"
+      sharedCanvas={null} onSharedCanvasChange={onChange}
+      properties={[{ id: 'related', name: 'related', typ: 'Relation', meta: { databaseId: 'repo' } }]}
+      items={[{ id: 'two', name: 'Second', propertyData: [{ propertyId: 'related', value: { dataIds: ['one'] } }] }]} />)
+    fireEvent.change(screen.getByLabelText('Connections'), { target: { value: 'related' } })
+    onChange.mockClear()
+    fireEvent.click(screen.getByTestId('workflow-add-all-records'))
+
+    expect(onChange).toHaveBeenCalledTimes(1)
+    const saved = onChange.mock.calls[0][0].nodes
+    expect(saved).toHaveLength(2)
+    expect(saved.map((node) => node.position)).toEqual(workflowMocks.flowProps?.nodes.map((node) => node.position))
+    expect(saved[1].position.x).toBeLessThan(saved[0].position.x)
+    expect(workflowMocks.saveSyncedWorkflowCanvas).not.toHaveBeenCalled()
+    expect(workflowMocks.saveWorkflowCanvas).not.toHaveBeenCalled()
+  })
 
   describe('decision maintenance', () => {
     const status = { id: 'status', name: 'status', displayName: 'Status', typ: 'Select', meta: { options: [

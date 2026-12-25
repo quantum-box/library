@@ -1,8 +1,4 @@
-use crate::{
-    DataId, DatabaseId, SelectItemId, TypeDate, TypeId, TypeLocation,
-    TypeMultiSelect, TypeRelation, TypeSelect,
-};
-use crate::{TypeDecimal, TypeFormula, TypeQuantity, TypeRollup};
+use crate::{DataId, DatabaseId, SelectItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -173,55 +169,17 @@ impl std::fmt::Display for PropertyTypeRef {
     }
 }
 
-/// The known, compile-time Property kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PropertyKind {
-    String,
-    Integer,
-    Html,
-    Markdown,
-    Relation,
-    Select,
-    MultiSelect,
-    Id,
-    Location,
-    Date,
-    Image,
-    /// A block document stored as JSON.
-    ///
-    /// The block shape happens to be BlockNote's today. That is
-    /// deliberately not part of the type contract: the value encoding is
-    /// versioned separately from the type, so a different representation
-    /// becomes encoding v2 rather than a new property type.
-    RichText,
-    /// A two-state flag. Stored canonically as a JSON boolean.
-    Boolean,
-    Decimal,
-    Quantity,
-    Formula,
-    Rollup,
-}
+pub use crate::property::property_type::{
+    PropertyKind, PropertyType as PropertyConfig,
+};
 
 impl PropertyKind {
-    pub const ALL: [Self; 17] = [
-        Self::String,
-        Self::Integer,
-        Self::Html,
-        Self::Markdown,
-        Self::Relation,
-        Self::Select,
-        Self::MultiSelect,
-        Self::Id,
-        Self::Location,
-        Self::Date,
-        Self::Image,
-        Self::RichText,
-        Self::Boolean,
-        Self::Decimal,
-        Self::Quantity,
-        Self::Formula,
-        Self::Rollup,
-    ];
+    pub const ALL: &'static [Self] =
+        <Self as strum::VariantArray>::VARIANTS;
+
+    pub const fn is_computed(self) -> bool {
+        matches!(self, Self::Formula | Self::Rollup)
+    }
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -238,6 +196,7 @@ impl PropertyKind {
             Self::Image => "image",
             Self::RichText => "rich_text",
             Self::Boolean => "boolean",
+            Self::Member => "member",
             Self::Decimal => "decimal",
             Self::Quantity => "quantity",
             Self::Formula => "formula",
@@ -247,7 +206,8 @@ impl PropertyKind {
 
     pub fn from_key(key: &PropertyTypeKey) -> Option<Self> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|kind| kind.key() == key.as_str())
     }
 
@@ -256,59 +216,15 @@ impl PropertyKind {
     }
 }
 
-/// Typed configuration understood by a built-in handler.
-#[derive(Debug, Clone)]
-pub enum PropertyConfig {
-    String,
-    Integer,
-    Html,
-    Markdown,
-    Relation(TypeRelation),
-    Select(TypeSelect),
-    MultiSelect(TypeMultiSelect),
-    Id(TypeId),
-    Location(TypeLocation),
-    Date(TypeDate),
-    Image,
-    RichText,
-    Boolean,
-    Decimal(TypeDecimal),
-    Quantity(TypeQuantity),
-    Formula(TypeFormula),
-    Rollup(TypeRollup),
-}
-
 impl PropertyConfig {
-    pub const fn kind(&self) -> PropertyKind {
-        match self {
-            Self::String => PropertyKind::String,
-            Self::Integer => PropertyKind::Integer,
-            Self::Html => PropertyKind::Html,
-            Self::Markdown => PropertyKind::Markdown,
-            Self::Relation(_) => PropertyKind::Relation,
-            Self::Select(_) => PropertyKind::Select,
-            Self::MultiSelect(_) => PropertyKind::MultiSelect,
-            Self::Id(_) => PropertyKind::Id,
-            Self::Location(_) => PropertyKind::Location,
-            Self::Date(_) => PropertyKind::Date,
-            Self::Image => PropertyKind::Image,
-            Self::RichText => PropertyKind::RichText,
-            Self::Boolean => PropertyKind::Boolean,
-            Self::Decimal(_) => PropertyKind::Decimal,
-            Self::Quantity(_) => PropertyKind::Quantity,
-            Self::Formula(_) => PropertyKind::Formula,
-            Self::Rollup(_) => PropertyKind::Rollup,
-        }
-    }
-
     pub fn type_ref(&self) -> PropertyTypeRef {
         self.kind().type_ref()
     }
 
     pub fn handler(&self) -> &'static BuiltinPropertyTypeHandler {
-        super::BUILTIN_PROPERTY_TYPE_REGISTRY
-            .resolve(&self.type_ref())
-            .expect("every PropertyConfig variant has a built-in handler")
+        // Both arrays follow the declaration order of PropertyType.
+        &super::BUILTIN_PROPERTY_TYPE_REGISTRY.handlers()
+            [self.kind() as usize]
     }
 }
 
@@ -341,7 +257,7 @@ impl ResolvedPropertyConfig {
 
     pub fn ensure_writable(&self) -> errors::Result<()> {
         match self {
-            Self::Known(config) => config.handler().validate_config(config),
+            Self::Known(config) => config.validate(),
             Self::Opaque(config) => config.ensure_writable(),
         }
     }
@@ -366,11 +282,12 @@ pub struct EncodedPropertyValue {
 }
 
 impl OpaquePropertyValue {
+    pub(crate) fn read_only_error(&self) -> errors::Error {
+        unsupported_property_value(&self.type_ref, self.encoding_version)
+    }
+
     pub fn ensure_writable(&self) -> errors::Result<()> {
-        Err(unsupported_property_value(
-            &self.type_ref,
-            self.encoding_version,
-        ))
+        Err(self.read_only_error())
     }
 }
 
@@ -414,6 +331,7 @@ pub enum PropertyReference {
     },
     ExternalUrl(String),
     SelectOption(SelectItemId),
+    Member(value_object::UserId),
 }
 
 pub(crate) fn unsupported_property_type(

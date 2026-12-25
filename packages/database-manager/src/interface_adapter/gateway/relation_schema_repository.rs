@@ -170,7 +170,7 @@ async fn lock_and_validate_relation_values(
             .legacy_value
             .map(|value| PropertyData::from_storage(&property, value))
             .transpose()?
-            .map(|value| relation_targets(value.value().as_ref()))
+            .map(|value| relation_targets(value.value()))
             .transpose()?
             .flatten();
         if let Some(targets) = &targets {
@@ -234,12 +234,12 @@ async fn lock_and_validate_relation_values(
                 "Relation cardinality cannot narrow while a canonical value is opaque",
             ));
         }
-        let canonical_targets = relation_targets(value.value().as_ref())?
+        let canonical_targets = relation_targets(value.value())?
             .ok_or_else(|| {
-            errors::Error::conflict(
-                "canonical Relation value is unexpectedly absent",
-            )
-        })?;
+                errors::Error::conflict(
+                    "canonical Relation value is unexpectedly absent",
+                )
+            })?;
         let Some(Some(expected_targets)) = legacy_targets.get(&row.data_id)
         else {
             return Err(errors::Error::conflict(
@@ -320,7 +320,7 @@ async fn relation_target(
     .transpose()
 }
 
-async fn lock_endpoints(
+pub(super) async fn lock_endpoints(
     transaction: &mut Transaction<'_, MySql>,
     tenant_id: &TenantId,
     source_database_id: &crate::domain::DatabaseId,
@@ -531,52 +531,6 @@ async fn replace_property(
     Ok(())
 }
 
-async fn delete_property(
-    repository: &PropertyRepositoryImpl,
-    transaction: &mut Transaction<'_, MySql>,
-    definition: &PropertyDefinition,
-) -> errors::Result<()> {
-    repository
-        .records()
-        .archive_before_schema_change(
-            transaction,
-            definition.tenant_id(),
-            definition.database_id(),
-            None,
-        )
-        .await?;
-    let field_num = definition.property_num();
-    // Same contract as the plain Property delete: every Record of the
-    // Database loses this value, so every Record advances its version once
-    // per removed Property. A self-Relation that removes both sides
-    // advances them twice; versioned readers need a newer version, not a
-    // step of exactly one.
-    sqlx::query(&format!(
-        "UPDATE data SET value{field_num} = NULL, \
-         record_version = record_version + 1 \
-         WHERE tenant_id = ? AND object_id = ?"
-    ))
-    .bind(definition.tenant_id().to_string())
-    .bind(definition.database_id().to_string())
-    .execute(&mut **transaction)
-    .await?;
-    let result = sqlx::query(
-        r#"
-        DELETE FROM fields
-        WHERE tenant_id = ? AND object_id = ? AND id = ?
-        "#,
-    )
-    .bind(definition.tenant_id().to_string())
-    .bind(definition.database_id().to_string())
-    .bind(definition.id().to_string())
-    .execute(&mut **transaction)
-    .await?;
-    if result.rows_affected() != 1 {
-        return Err(errors::Error::not_found("resource not found"));
-    }
-    Ok(())
-}
-
 async fn replace_relation_definition(
     transaction: &mut Transaction<'_, MySql>,
     definition: &RelationDefinition,
@@ -697,10 +651,14 @@ async fn delete_relation_schema(
         ));
     }
     if let Some(inverse) = owned_inverse.as_ref() {
-        delete_property(repository, &mut transaction, inverse).await?;
+        repository
+            .delete_locked_property(&mut transaction, inverse)
+            .await?;
     }
     let source_projection = source_property.to_property()?;
-    delete_property(repository, &mut transaction, &source_property).await?;
+    repository
+        .delete_locked_property(&mut transaction, &source_property)
+        .await?;
     transaction.commit().await?;
     Ok(Some((definition, source_projection)))
 }
@@ -800,7 +758,8 @@ impl RelationSchemaMutationPort for PropertyRepositoryImpl {
         .await?;
         if let InversePropertyMutation::Delete(inverse) = &inverse_mutation
         {
-            delete_property(self, &mut transaction, inverse).await?;
+            self.delete_locked_property(&mut transaction, inverse)
+                .await?;
         }
         transaction.commit().await?;
         Ok(definition)

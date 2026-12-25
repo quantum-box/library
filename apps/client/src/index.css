@@ -679,6 +679,16 @@
   min-height: 55vh;
 }
 
+.local-markdown-editor .bn-editor {
+  /* Keep BlockNote's insert and drag controls inside the cell's border. */
+  padding-inline: 3.25rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.local-markdown-editor:not(.record-body-page) .bn-editor {
+  min-height: 5.5rem;
+}
+
 .record-body-blocknote .bn-default-styles {
   font-size: 0.875rem;
 }
@@ -902,6 +912,12 @@
   --accent-hover: var(--bg-hover);
 }
 
+/* Prism marks TOML section names as "table". Keep those tokens inline
+   so Tailwind's table utility doesn't split [package] across three lines. */
+code .token.table {
+  display: inline;
+}
+
 /* Code and preview backgrounds are independent, so hiding source leaves no
    dark strip around a diagram. Both token palettes are supplied by Shiki. */
 .bn-block-content[data-content-type="codeBlock"][data-code-theme="dark"] {
@@ -924,6 +940,25 @@
 .bn-block-content[data-content-type="codeBlock"].library-diagram-only {
   background: transparent;
   padding: 0;
+}
+.library-jupyter-host:empty {
+  display: none;
+}
+.bn-block-content[data-content-type="codeBlock"]:has(> .library-jupyter-host:not(:empty)) {
+  flex-direction: column;
+  /* Keep the code theme behind the source, clear of the output footer. */
+  padding-bottom: 0;
+  margin-block: 4px;
+  overflow: hidden;
+}
+.library-jupyter-host > div {
+  border-inline: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0 0 8px 8px;
+}
+.library-jupyter-host button > svg {
+  width: 14px;
+  height: 14px;
 }
 .library-code-style-control {
   position: absolute;

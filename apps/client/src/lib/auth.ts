@@ -670,15 +670,51 @@ export function reloadWhenActiveAccountChanges(
   return () => window.removeEventListener('storage', handleStorage)
 }
 
+/**
+ * The password was accepted and Cognito now asks for the authenticator app's
+ * code. Pass `challenge` to {@link completeMfaSignIn} with that code.
+ */
+export class MfaRequiredError extends Error {
+  readonly challenge: MfaChallenge
+
+  constructor(challenge: MfaChallenge) {
+    super('Cognito sign-in requires a verification code')
+    this.name = 'MfaRequiredError'
+    this.challenge = challenge
+  }
+}
+
+/** This account has no passkey that can sign it in. */
+export class PasskeyUnavailableError extends Error {
+  constructor() {
+    super('No passkey is available for this account')
+    this.name = 'PasskeyUnavailableError'
+  }
+}
+
+export interface MfaChallenge {
+  session: string
+  /** The name Cognito expects the answer under; an email alias is not always it. */
+  username: string
+}
+
+interface CognitoAuthResponse {
+  AuthenticationResult?: CognitoAuthenticationResult
+  ChallengeName?: string
+  ChallengeParameters?: {
+    USER_ID_FOR_SRP?: string
+    USERNAME?: string
+    CREDENTIAL_REQUEST_OPTIONS?: string
+  }
+  Session?: string
+}
+
 export async function signInWithCredentials(
   username: string,
   password: string,
 ): Promise<AuthTokens> {
   const clientId = configuredCognitoClientId()
-  const auth = await requestCognito<{
-    AuthenticationResult?: CognitoAuthenticationResult
-    ChallengeName?: string
-  }>('InitiateAuth', {
+  const auth = await requestCognito<CognitoAuthResponse>('InitiateAuth', {
     AuthFlow: 'USER_PASSWORD_AUTH',
     ClientId: clientId,
     AuthParameters: {
@@ -687,6 +723,37 @@ export async function signInWithCredentials(
     },
   })
 
+  if (auth.ChallengeName === 'SOFTWARE_TOKEN_MFA' && auth.Session) {
+    throw new MfaRequiredError({
+      session: auth.Session,
+      username: auth.ChallengeParameters?.USER_ID_FOR_SRP ?? username,
+    })
+  }
+
+  return finishSignIn(auth, username)
+}
+
+export async function completeMfaSignIn(
+  challenge: MfaChallenge,
+  code: string,
+): Promise<AuthTokens> {
+  const auth = await requestCognito<CognitoAuthResponse>('RespondToAuthChallenge', {
+    ChallengeName: 'SOFTWARE_TOKEN_MFA',
+    ClientId: configuredCognitoClientId(),
+    Session: challenge.session,
+    ChallengeResponses: {
+      USERNAME: challenge.username,
+      SOFTWARE_TOKEN_MFA_CODE: code,
+    },
+  })
+
+  return finishSignIn(auth, challenge.username)
+}
+
+async function finishSignIn(
+  auth: CognitoAuthResponse,
+  username: string,
+): Promise<AuthTokens> {
   const accessToken = auth.AuthenticationResult?.AccessToken
   if (!accessToken) {
     if (auth.ChallengeName) {
@@ -713,6 +780,89 @@ export async function signInWithCredentials(
     email: cognitoEmail || libraryUser.email || '',
     // Sign-in accepts an email alias, so trust Cognito for the account's username.
     username: cognitoUser.Username ?? username,
+  }
+}
+
+/**
+ * Signs in with a passkey through the browser's own WebAuthn prompt. Cognito
+ * has no username-less passkey sign-in, so the account has to be named first.
+ */
+export async function signInWithPasskey(username: string): Promise<AuthTokens> {
+  const clientId = configuredCognitoClientId()
+  const start = await requestCognito<CognitoAuthResponse>('InitiateAuth', {
+    AuthFlow: 'USER_AUTH',
+    ClientId: clientId,
+    AuthParameters: { USERNAME: username, PREFERRED_CHALLENGE: 'WEB_AUTHN' },
+  })
+  const options = start.ChallengeParameters?.CREDENTIAL_REQUEST_OPTIONS
+  // Cognito offers another challenge when this account has no passkey to use.
+  if (start.ChallengeName !== 'WEB_AUTHN' || !start.Session || !options) {
+    throw new PasskeyUnavailableError()
+  }
+
+  const credential = (await navigator.credentials.get({
+    publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(JSON.parse(options)),
+  })) as PublicKeyCredential
+  const name = start.ChallengeParameters?.USERNAME ?? username
+  const auth = await requestCognito<CognitoAuthResponse>('RespondToAuthChallenge', {
+    ChallengeName: 'WEB_AUTHN',
+    ClientId: clientId,
+    Session: start.Session,
+    ChallengeResponses: {
+      USERNAME: name,
+      CREDENTIAL: JSON.stringify(credential.toJSON()),
+    },
+  })
+
+  return finishSignIn(auth, name)
+}
+
+/** Enrolls a passkey for the signed-in account. */
+export async function registerPasskey(): Promise<void> {
+  const tokens = await getValidAuthTokens()
+  if (!tokens) throw new Error('Sign in again to add a passkey')
+
+  const { CredentialCreationOptions } = await requestCognito<{
+    CredentialCreationOptions: PublicKeyCredentialCreationOptionsJSON
+  }>('StartWebAuthnRegistration', { AccessToken: tokens.accessToken })
+  const credential = (await navigator.credentials.create({
+    publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(CredentialCreationOptions),
+  })) as PublicKeyCredential
+  await requestCognito('CompleteWebAuthnRegistration', {
+    AccessToken: tokens.accessToken,
+    Credential: credential.toJSON(),
+  })
+}
+
+/**
+ * The session for tokens the Cognito Hosted UI issued. Their scopes do not
+ * reach `GetUser`, so the profile comes from the Hosted UI's own endpoint.
+ */
+export async function signInWithHostedTokens(
+  domain: string,
+  tokens: { accessToken: string; refreshToken: string; expiresIn: number },
+): Promise<AuthTokens> {
+  const response = await fetch(`https://${domain}/oauth2/userInfo`, {
+    headers: { Authorization: `Bearer ${tokens.accessToken}` },
+  })
+  const profile = (await response.json().catch(() => null)) as {
+    sub?: string
+    username?: string
+    email?: string
+  } | null
+  if (!response.ok || !profile) {
+    throw new Error('Hosted UI user info request failed')
+  }
+
+  const libraryUser = await signInToLibrary(tokens.accessToken)
+  const email = profile.email || libraryUser.email || ''
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: Math.floor(Date.now() / 1000 + tokens.expiresIn),
+    userId: libraryUser.id,
+    email,
+    username: profile.username || email || profile.sub || '',
   }
 }
 

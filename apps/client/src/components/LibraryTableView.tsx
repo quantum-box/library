@@ -59,6 +59,7 @@ import {
   normalizeLibraryPropertyType,
   RecordApiError,
   type LibraryDataItem,
+  type LibraryListFilter,
   type LibraryProperty,
 } from '../lib/recordsApi'
 import {
@@ -89,6 +90,7 @@ import {
   propertyValueDisplayText,
   propertyValueText,
 } from '../lib/libraryTable/libraryPropertyFormat'
+import { LibraryPropertyCell } from '../lib/libraryTable/libraryPropertyCells'
 import { libraryRowSearchText } from '../lib/libraryTable/libraryRowSearchText'
 import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
 import {
@@ -103,6 +105,7 @@ import {
   type SavePropertyOption,
 } from '../lib/libraryTable/propertyDrafts'
 import {
+  defaultListLayout,
   orderedProperties,
   reorderProperties,
   resetTableLayout,
@@ -132,20 +135,23 @@ import { Kbd } from './Kbd'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { DATA_TREE_CHANGED_EVENT } from '../lib/ui/workspaceEvents'
 import { useLibraryTableTree, type LibraryTableRow } from '../lib/libraryTable/useLibraryTableTree'
+import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
 import { useI18n, t as translate, collator } from '../i18n'
 
-const ROW_HEIGHT = 44
-const ACTIONS_COLUMN_WIDTH = 44
-const ADD_COLUMN_WIDTH = 44
+const ROW_HEIGHT = 42
+const ACTIONS_COLUMN_WIDTH = 40
+const NAME_COLUMN_WIDTH = 300
+const ADD_COLUMN_WIDTH = 40
 const MIN_COLUMN_WIDTH = 80
 
 /** What a column is worth before anyone drags its edge. */
 function defaultColumnWidth(property: LibraryProperty): number {
   if (property.typ === 'Markdown' || property.typ === 'Html' || property.typ === 'RichText') return 260
   if (property.typ === 'Boolean') return 96
-  if (property.typ === 'Id') return 200
-  if (property.typ === 'Date') return 138
+  if (property.typ === 'Id') return 128
+  if (property.typ === 'Date') return property.meta?.includeTime ? 196 : 144
   if (property.typ === 'Select') return 136
+  if (property.typ === 'Member') return 176
   return 140
 }
 /* A card is taller than a table row and its height varies with how many
@@ -254,7 +260,7 @@ function isPendingLibraryDataId(id: string): boolean {
  * out as a card instead of something to be panned sideways. Values are
  * read-only here: editing happens in the detail panel a tap opens.
  */
-const MOBILE_CARD_PROPERTY_LIMIT = 4
+const MOBILE_CARD_PROPERTY_LIMIT = 5
 
 function LibraryDataCard({
   item,
@@ -266,6 +272,7 @@ function LibraryDataCard({
   onSelect,
   onDelete,
   branchControl,
+  showUpdatedAt,
 }: {
   item: LibraryDataItem
   properties: LibraryProperty[]
@@ -276,17 +283,18 @@ function LibraryDataCard({
   onSelect: () => void
   onDelete: () => void
   branchControl?: ReactNode
+  showUpdatedAt: boolean
 }) {
-  const { t, formatDate } = useI18n()
-
-  const shownProperties = properties
+  const { t, formatDate, formatCount } = useI18n()
+  const [expanded, setExpanded] = useState(false)
+  const values = properties
     .map((property) => {
       const value = getLibraryDataPropertyValue(item, property.id)
       const text = value ? propertyValueDisplayText(property, value) : undefined
       return text?.trim() ? { property, text: text.trim() } : undefined
     })
     .filter((entry): entry is { property: LibraryProperty; text: string } => Boolean(entry))
-    .slice(0, MOBILE_CARD_PROPERTY_LIMIT)
+  const shownProperties = expanded ? values : values.slice(0, MOBILE_CARD_PROPERTY_LIMIT)
 
   return (
     <div
@@ -306,7 +314,7 @@ function LibraryDataCard({
       />
       <div className="flex items-start gap-2">
         {branchControl}
-        <span className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
+        <span className="min-w-0 flex-1 wrap-anywhere text-[15px] font-semibold leading-snug text-foreground">
           {item.name}
         </span>
         {(saving || isPendingLibraryDataId(item.id)) && (
@@ -327,17 +335,29 @@ function LibraryDataCard({
       </div>
 
       {shownProperties.length > 0 && (
-        <dl className="mt-2 space-y-1">
+        <dl className="mt-2 space-y-1.5">
           {shownProperties.map(({ property, text }) => (
-            <div key={property.id} className="flex min-w-0 items-baseline gap-3 text-xs">
-              <dt className="shrink-0 text-subtle-foreground">{property.displayName ?? property.name}</dt>
-              <dd className="min-w-0 flex-1 truncate text-right text-foreground">{text}</dd>
+            <div key={property.id} className="flex min-w-0 items-center justify-between gap-3 text-xs">
+              <dt className="max-w-1/2 shrink-0 truncate text-muted-foreground">{property.displayName ?? property.name}</dt>
+              <dd className="min-w-0 truncate text-right text-foreground">
+                {property.typ === 'Member' || property.typ === 'Select' || property.typ === 'MultiSelect' || property.typ === 'Id'
+                  ? <LibraryPropertyCell property={property} item={item} compact />
+                  : text}
+              </dd>
             </div>
           ))}
         </dl>
       )}
 
-      {item.updatedAt && (
+      {values.length > MOBILE_CARD_PROPERTY_LIMIT && (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="relative z-20 mt-1 flex min-h-8 items-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground">
+          <ChevronRight className={`size-3.5 ${expanded ? '-rotate-90' : 'rotate-90'}`} aria-hidden />
+          {t('viewSettings.properties')}
+          <span className="tabular-nums">{formatCount(shownProperties.length)}/{formatCount(values.length)}</span>
+        </button>
+      )}
+      {showUpdatedAt && item.updatedAt && (
         <div className="mt-2.5 border-t border-border/60 pt-2 text-2xs text-subtle-foreground">
           {t('table.column.updated')} ·{' '}
           {formatDate(item.updatedAt, { month: 'short', day: 'numeric' }) ?? item.updatedAt}
@@ -402,7 +422,9 @@ function RepositoryTable({
   const mode = view?.type ?? 'table'
   const sideTriggers = useRef(new Map<string, HTMLButtonElement>())
   const [side, setSide] = useState<{ item: LibraryDataItem; view: string; originId: string } | null>(null)
-  if (side && (side.view !== viewKey || mode !== 'table')) setSide(null)
+  const isList = mode === 'list'
+  const tabular = mode === 'table' || isList
+  if (side && (side.view !== viewKey || !tabular)) setSide(null)
   const sideId = side?.item.id
   // A delayed create must not pull the reader away from another view or
   // from a page opened in the meantime, even if they switched back.
@@ -429,6 +451,13 @@ function RepositoryTable({
   const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
   const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
   const optionFilters = view?.filters.options
+  // View objects may be reconstructed on each render. Only a different set
+  // of conditions starts another listing. Page offsets belong to that set.
+  const filterKey = JSON.stringify(Object.entries(optionFilters ?? {})
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([propertyId, value]) => ({ propertyId, value })))
+  const filters = useMemo<LibraryListFilter[]>(() => JSON.parse(filterKey), [filterKey])
+  const [pageScope, setPageScope] = useState({ key: '[]', localOnly: false })
   const hasRecordFilters = Boolean(view && recordFilterCount(view.filters))
   const searching = Boolean(globalFilter.trim() || hasRecordFilters || optionFilters && Object.keys(optionFilters).length)
   const repoTarget = useMemo(
@@ -445,12 +474,16 @@ function RepositoryTable({
   // has drawn before is on screen in the first frame rather than the second.
   const [cachedTable] = useState<CachedRepoTable | null>(() => peekRepoTable(cacheTarget))
   const [items, setItems] = useState<LibraryDataItem[]>(() => cachedTable?.items ?? [])
+  // A filtered slice cannot seed or persist the unfiltered tree root.
+  const treeFallback = useMemo(() => pageScope.key === '[]' ? items : [], [items, pageScope.key])
   const itemsRef = useRef(items)
   itemsRef.current = items
   const [properties, setProperties] = useState<LibraryProperty[]>(
     () => cachedTable?.properties ?? []
   )
-  const { layout, setLayout, updateLayout, sorting, setSorting } = useRepositoryLayout(org, repo, view?.id, properties)
+  const displayProperties = useMemberProperties(properties, org, operatorId)
+  const { layout, setLayout, updateLayout, sorting, setSorting, pinnedColumns, toggleColumnPin, resetColumnPins } =
+    useRepositoryLayout(org, repo, view, properties, isList, onChangeView)
   const treeEnabled = (mode === 'list' || (mode === 'table' && layout.hierarchy === true)) && !searching
   const [cachedRepoId, setCachedRepoId] = useState(() => cachedTable?.repoId)
   const [backingDatabaseId, setBackingDatabaseId] = useState(() => cachedTable?.databaseId)
@@ -462,7 +495,7 @@ function RepositoryTable({
     replaceItem: replaceTreeItem,
     removeItem: removeTreeItem,
     restoreItem: restoreTreeItem,
-  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, items, properties, positions.get(viewKey)?.opened, viewKey)
+  } = useLibraryTableTree(repoTarget, treeEnabled, setProperties, treeFallback, properties, positions.get(viewKey)?.opened, viewKey)
   const rootBranch = branches.get(null)
   const [source, setSourceState] = useState<TableSource>(cachedTable ? 'cached' : 'none')
   /** Read where a callback needs the source as of now, not as of its render. */
@@ -485,9 +518,10 @@ function RepositoryTable({
     ? rootBranch?.failedPage === 1 ? t('libraryTable.loadFailed') : null
     : error
   /** Nothing to show yet, and nothing has gone wrong. */
-  const loading = treeEnabled ? !rootBranch : source === 'none' && error === null
+  const changingFilters = !treeEnabled && filterKey !== pageScope.key
+  const loading = treeEnabled ? !rootBranch : (changingFilters || source === 'none') && error === null
   /** Rows on screen that the listing has not confirmed. */
-  const stale = !treeEnabled && source === 'cached'
+  const stale = changingFilters || (!treeEnabled && source === 'cached')
   /**
    * The listing failed with nothing to show in its place.
    *
@@ -495,7 +529,7 @@ function RepositoryTable({
    * screen stays there with the error above it: rows that may be out of date
    * are more use than none.
    */
-  const listingFailed = listingError !== null && (treeEnabled || source === 'none')
+  const listingFailed = listingError !== null && (treeEnabled || changingFilters || source === 'none')
   const viewRefreshing = treeEnabled ? loading || Boolean(rootBranch?.cached) : refreshing
   /**
    * A later page's failure, kept apart from `error`.
@@ -605,8 +639,11 @@ function RepositoryTable({
     setError(null)
     setLoadMoreError(null)
     try {
-      const payload = await fetchLibraryRepoTableData(repoTarget)
+      const payload = filters.length
+        ? await fetchLibraryRepoTableData(repoTarget, 1, { filters })
+        : await fetchLibraryRepoTableData(repoTarget)
       if (token !== listing.current) return
+      setPageScope({ key: filterKey, localOnly: Boolean(payload.localFiltersOnly) })
       // A creation can finish while an older refresh is still in flight.
       // Retain its row once, whether the response already lists it or not.
       for (const item of payload.items) added.delete(item.id)
@@ -639,7 +676,7 @@ function RepositoryTable({
       if (duringListing.current?.saved === saved) duringListing.current = null
       if (token === listing.current) setRefreshing(false)
     }
-  }, [repoTarget, setSource])
+  }, [filterKey, filters, repoTarget, setSource])
 
   const reload = useCallback(() => {
     if (treeEnabled) resetTree()
@@ -684,7 +721,9 @@ function RepositoryTable({
    * signed-in repository session and never leak into the read cache.
    */
   useEffect(() => {
-    if (source === 'none') return
+    // A filtered page must never replace the repository's unfiltered cache,
+    // including while returning to the all-rows view.
+    if (source === 'none' || filters.length || pageScope.key !== '[]') return
     const pageSize = libraryPageSize()
     const persistedItems = items.filter((item) => !isPendingLibraryDataId(item.id))
     rememberRepoTable(
@@ -703,17 +742,16 @@ function RepositoryTable({
         ...(cachedRepoName ? { repoName: cachedRepoName } : {}),
       }
     )
-  }, [backingDatabaseId, cacheTarget, cachedRepoId, cachedRepoName, items, nextPage, properties, source, totalItems])
+  }, [backingDatabaseId, cacheTarget, cachedRepoId, cachedRepoName, filters, items, nextPage, pageScope.key, properties, source, totalItems])
 
   /**
    * Append the next page.
    *
-   * Sorting and filtering run over the rows in hand, so what is loaded is
-   * what they see -- which is why this is a button the reader presses
-   * rather than something that happens behind them.
+   * Property choices apply before pagination. Free text and local sorting
+   * still run on the rows in hand.
    */
   const loadMoreFlat = useCallback(async () => {
-    if (nextPage === null) return
+    if (nextPage === null || changingFilters) return
     const listingToken = listing.current
     const pageToken = ++pageRequest.current
     const isCurrent = () => listingToken === listing.current && pageToken === pageRequest.current
@@ -722,7 +760,9 @@ function RepositoryTable({
     try {
       // A new record above this page can make pages overlap. Follow the
       // server's next page even when fewer unique rows were appended.
-      const payload = await fetchLibraryRepoTableData(repoTarget, nextPage)
+      const payload = filters.length && !pageScope.localOnly
+        ? await fetchLibraryRepoTableData(repoTarget, nextPage, { filters })
+        : await fetchLibraryRepoTableData(repoTarget, nextPage)
       if (!isCurrent()) return
       setItems((current) => {
         const seen = new Set(current.map((row) => row.id))
@@ -748,7 +788,7 @@ function RepositoryTable({
     } finally {
       if (isCurrent()) setLoadingMore(false)
     }
-  }, [nextPage, repoTarget])
+  }, [changingFilters, filters, nextPage, pageScope.localOnly, repoTarget])
 
   useEffect(() => {
     if (treeEnabled) return
@@ -812,8 +852,8 @@ function RepositoryTable({
   }, [reloadFlat, resetTree, treeEnabled])
 
   const asRecord = useCallback((item: LibraryDataItem) => libraryDataToRecord(
-    item, properties, repoLabel ?? repo, { orgUsername: org, repoUsername: repo, operatorId },
-  ), [operatorId, org, properties, repo, repoLabel])
+    item, displayProperties, repoLabel ?? repo, { orgUsername: org, repoUsername: repo, operatorId },
+  ), [displayProperties, operatorId, org, repo, repoLabel])
 
   const writeEdit = useCallback(async (patch: LibraryDataItem, nameChanged: boolean) => {
     const saved = await updateLibraryData(repoTarget, properties, patch, {
@@ -871,12 +911,17 @@ function RepositoryTable({
     if (parentChanged) resetTree()
     else updateTreeItem(saved)
     publishRecord(saved)
-  }), [edits, properties, publishRecord, resetTree, updateTreeItem])
+    // A row can leave the result set after an edit. Recompute the total
+    // and the next offset so the first row on the next page isn't skipped.
+    if (filters.some(({ propertyId }) =>
+      JSON.stringify(getLibraryDataPropertyValue(previous, propertyId)) !==
+      JSON.stringify(getLibraryDataPropertyValue(saved, propertyId)))) void reloadFlat()
+  }), [edits, filters, properties, publishRecord, reloadFlat, resetTree, updateTreeItem])
 
   const handlePropertyCommit = useCallback(
-    (previous: LibraryDataItem, next: LibraryDataItem, baseVersion = previous.recordVersion) => {
+    (previous: LibraryDataItem, next: LibraryDataItem, baseVersion?: string) => {
       if (isPendingLibraryDataId(previous.id)) return
-      if (previous.recordVersion !== baseVersion) {
+      if (!edits.canCommit(previous, next, baseVersion)) {
         setMutationError(t('recordContext.conflict'))
         return
       }
@@ -920,7 +965,7 @@ function RepositoryTable({
       }
       setItems((current) => inlineName ? [...current, optimisticItem] : [optimisticItem, ...current])
       setTotalItems((current) => current === null ? null : current + 1)
-      insertTreeItem(optimisticItem)
+      insertTreeItem(optimisticItem, Boolean(inlineName))
       const created = await addLibraryData(repoTarget, properties, {
         name,
         propertyData,
@@ -932,7 +977,7 @@ function RepositoryTable({
         return inlineName ? [...rest, created] : [created, ...rest]
       })
       replaceTreeItem(optimisticId, created)
-      insertTreeItem(created)
+      insertTreeItem(created, Boolean(inlineName))
       setCreateDialogOpen(false)
       setCreateTemplateId('')
       if (!inlineName && origin === activeView.current) onDataCreated?.(created)
@@ -1090,14 +1135,17 @@ function RepositoryTable({
 
   /** Every Property in the reader's order, hidden ones included. */
   const arrangedProperties = useMemo(
-    () => orderedProperties(properties, layout),
-    [layout, properties]
+    () => orderedProperties(displayProperties, layout),
+    [layout, displayProperties]
   )
   const shownProperties = useMemo(
-    () => visibleProperties(properties, layout),
-    [layout, properties]
+    () => visibleProperties(displayProperties, layout),
+    [layout, displayProperties]
   )
 
+  // An unlabeled second date in a list is easy to mistake for a property's
+  // value. Keep it for documents and let an explicit choice take priority.
+  const showUpdatedAt = layout.showUpdatedAt ?? (!isList || !shownProperties.some((p) => p.typ === 'Date'))
   const resultIdentifier = globalFilter.trim()
     ? properties.find((p) => p.typ === 'Id' && layout.hidden.includes(p.id)) : undefined
 
@@ -1215,7 +1263,9 @@ function RepositoryTable({
       } catch (renameError: unknown) {
         if (isRepositoryPermissionError(renameError)) setPropertyWritesDenied(true)
         setProperties((current) =>
-          current.map((entry) => (entry.id === property.id ? property : entry))
+          current.map((entry) => (
+            entry.id === property.id ? { ...entry, displayName: property.displayName } : entry
+          ))
         )
         setMutationError(repositoryLoadErrorMessage(renameError))
       } finally {
@@ -1233,6 +1283,7 @@ function RepositoryTable({
         await deleteRepositoryProperty(propertyTarget, property.id)
         setProperties((current) => current.filter((entry) => entry.id !== property.id))
         updateLayout({
+          ...layout,
           order: layout.order.filter((id) => id !== property.id),
           hidden: layout.hidden.filter((id) => id !== property.id),
           widths: Object.fromEntries(
@@ -1265,10 +1316,10 @@ function RepositoryTable({
     (event: DragEndEvent) => {
       const movedId = String(event.active.id)
       const overId = event.over ? String(event.over.id) : null
-      if (!overId) return
+      if (!overId || pinnedColumns.has(`property:${movedId}`) !== pinnedColumns.has(`property:${overId}`)) return
       updateLayout(reorderProperties(properties, layout, movedId, overId))
     },
-    [layout, properties, updateLayout]
+    [layout, pinnedColumns, properties, updateLayout]
   )
 
   /**
@@ -1327,6 +1378,40 @@ function RepositoryTable({
     )
   }, [branches, loadTreePage, opened, toggleBranch, treeEnabled])
 
+  const renderSideButton = useCallback((item: LibraryTableRow) => renderSidePage && (
+    <button type="button" data-testid={`library-table-side-${item.id}`}
+      ref={(button) => {
+        if (button) sideTriggers.current.set(item.id, button)
+        else sideTriggers.current.delete(item.id)
+      }}
+      aria-label={t('libraryTable.openSide', { name: item.name })}
+      title={t('libraryTable.openSide', { name: item.name })}
+      aria-pressed={sideId === item.id}
+      className={`hidden size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:bg-selected @min-[980px]/repo:flex
+        ${isList ? 'pointer-fine:opacity-0 focus-visible:opacity-100 group-hover/entry:opacity-100 aria-pressed:opacity-100' : ''}`}
+      disabled={isPendingLibraryDataId(item.id)}
+      onClick={(event) => {
+        event.stopPropagation()
+        setSide(sideId === item.id ? null : { item, view: viewKey, originId: item.id })
+      }}>
+      <PanelRightOpen className="size-3.5" aria-hidden />
+    </button>
+  ), [isList, renderSidePage, sideId, t, viewKey])
+
+  const renderProperty = useCallback((item: LibraryTableRow, property: LibraryProperty) => (
+    <LibraryPropertyEditableCell
+      item={item}
+      property={property}
+      disabled={rowWritesLocked || sideId === item.id || pending.get(item.id)?.conflicted || isPendingLibraryDataId(item.id)}
+      activation="single"
+      surface={isList ? 'list' : 'table'}
+      relationLoader={relationLoader}
+      onSaveOption={propertyWritesOpen && !propertyBusy ? handleSaveOption : undefined}
+      onCommit={(next, baseVersion) => handlePropertyCommit(item, next, baseVersion)}
+    />
+  ), [handlePropertyCommit, handleSaveOption, isList, pending, propertyBusy, propertyWritesOpen, relationLoader, rowWritesLocked, sideId])
+
+  const compareText = useMemo(() => collator(locale).compare, [locale])
   const columns = useMemo(
     () => [
       ...(canDeleteData
@@ -1361,7 +1446,7 @@ function RepositoryTable({
       columnHelper.accessor('name', {
         id: 'name',
         header: t('apiKeys.nameLabel'),
-        size: columnWidth('name', 260),
+        size: columnWidth('name', NAME_COLUMN_WIDTH),
         cell: ({ row }) => (
           <div className="flex min-w-0 items-center gap-1" style={row.depth ? { paddingInlineStart: Math.min(row.depth, 6) * 16 } : undefined}>
             {branchControl(row.original)}
@@ -1377,26 +1462,7 @@ function RepositoryTable({
               onCommit={(name, baseVersion) => handleNameCommit(row.original, name, baseVersion)}
               showActions={sideId === row.original.id}
             >
-              {renderSidePage && (
-                <button type="button" data-testid={`library-table-side-${row.original.id}`}
-                  ref={(button) => {
-                    if (button) sideTriggers.current.set(row.original.id, button)
-                    else sideTriggers.current.delete(row.original.id)
-                  }}
-                  aria-label={t('libraryTable.openSide', { name: row.original.name })}
-                  title={t('libraryTable.openSide', { name: row.original.name })}
-                  aria-pressed={sideId === row.original.id}
-                  className="hidden size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:bg-selected @min-[980px]/repo:flex"
-                  disabled={isPendingLibraryDataId(row.original.id)}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setSide(sideId === row.original.id ? null : {
-                      item: row.original, view: viewKey, originId: row.original.id,
-                    })
-                  }}>
-                  <PanelRightOpen className="size-3.5" aria-hidden />
-                </button>
-              )}
+              {renderSideButton(row.original)}
               <button
                 type="button"
                 data-testid={`library-table-open-${row.original.id}`}
@@ -1422,38 +1488,29 @@ function RepositoryTable({
       // Accessor columns rather than display ones: a column the table can read
       // a value out of is a column it can sort, and the header menu offers
       // exactly that.
-      ...shownProperties.map((property) =>
-        columnHelper.accessor(
+      ...shownProperties.map((property) => {
+        // A single-choice field has an order defined by the repository.
+        // Sorting by its translated labels would lose that order.
+        const options = property.typ === 'Select' && property.meta?.options?.length
+          ? new Map(property.meta.options.map((option, index) => [option.id, index])) : null
+        const compare = property.typ === 'Quantity' ? compareQuantity
+          : ['Decimal', 'Formula', 'Rollup'].includes(property.typ) ? compareDecimal : compareText
+        return columnHelper.accessor(
           (item) => {
             const value = getLibraryDataPropertyValue(item, property.id)
-            return value ? propertyValueText(property, value) ?? '' : ''
+            if (options && value?.optionId) return options.get(value.optionId) ?? options.size
+            return value ? propertyValueText(property, value) || undefined : undefined
           },
           {
             id: `property:${property.id}`,
             header: property.displayName ?? property.name,
             size: columnWidth(property.id, defaultColumnWidth(property)),
-            cell: ({ row }) => (
-              <LibraryPropertyEditableCell
-                item={row.original}
-                property={property}
-                disabled={rowWritesLocked || sideId === row.original.id || pending.get(row.original.id)?.conflicted || isPendingLibraryDataId(row.original.id)}
-                // One click opens the editor, the way a spreadsheet cell does.
-                // Opening the record moved to the name column's own button, so
-                // the two no longer compete for the same click.
-                activation="single"
-                relationLoader={relationLoader}
-                onSaveOption={propertyWritesOpen && !propertyBusy ? handleSaveOption : undefined}
-                onCommit={(next, baseVersion) => handlePropertyCommit(row.original, next, baseVersion)}
-              />
-            ),
-            sortingFn: (rowA, rowB, columnId) =>
-              (property.typ === 'Quantity' ? compareQuantity : ['Decimal', 'Formula', 'Rollup'].includes(property.typ) ? compareDecimal : collator(locale).compare)(
-                String(rowA.getValue(columnId) ?? ''),
-                String(rowB.getValue(columnId) ?? '')
-              ),
+            cell: ({ row }) => renderProperty(row.original, property),
+            sortUndefined: 'last',
+            sortingFn: options ? 'basic' : (a, b, id) => compare(String(a.getValue(id)), String(b.getValue(id))),
           }
         )
-      ),
+      }),
       columnHelper.accessor('updatedAt', {
         id: 'updatedAt',
         header: t('table.column.updated'),
@@ -1484,20 +1541,16 @@ function RepositoryTable({
       canDeleteData,
       columnWidth,
       formatDate,
+      compareText,
       handleNameCommit,
-      handlePropertyCommit,
-      handleSaveOption,
-      locale,
       onSelectData,
       pending,
-      propertyBusy,
-      propertyWritesOpen,
+      renderProperty,
+      renderSideButton,
       renderSidePage,
       resultIdentifier,
       sideId,
-      viewKey,
       treeEnabled,
-      relationLoader,
       rowWritesLocked,
       shownProperties,
       t,
@@ -1511,13 +1564,19 @@ function RepositoryTable({
       const draft = pending.get(row.id)?.draft
       return { ...row, ...draft, children: row.children?.map(overlay), hasChildren: row.hasChildren }
     }
-    const source = treeEnabled ? treeRows : items
+    const source = treeEnabled ? treeRows : changingFilters ? [] : items
     // TanStack caches accessor values by data reference. A label change
     // affects sorting and search even though the option IDs did not change.
     const visible = pending.size ? source.map(overlay) : source.slice()
-    const active = Object.entries(optionFilters ?? {})
-    const matches = active.length ? visible.filter((item) => active.every(([id, value]) =>
-      getLibraryDataPropertyValue(item, id)?.optionId === value)) : visible
+    const active = Object.entries(optionFilters ?? {}).map(([id, expected]) => ({
+      id, expected, type: properties.find((property) => property.id === id)?.typ,
+    }))
+    const matches = active.length ? visible.filter((item) => active.every(({ id, expected, type }) => {
+      const value = getLibraryDataPropertyValue(item, id)
+      if (type === 'Member') return expected === 'unassigned' ? !value?.member : value?.member === expected
+      if (type === 'Boolean') return String(value?.boolean === true) === expected
+      return value?.optionId === expected
+    })) : visible
     // Older saved views and incoming links may still carry record-level
     // constraints. Evaluate them once for all repository presentations.
     if (!view || (!hasRecordFilters && (!view.sorting || sorting.length || treeEnabled))) return matches
@@ -1528,19 +1587,28 @@ function RepositoryTable({
     const sorted = sorting.length ? filtered : sortRecordsForDatabaseView(filtered, view, locale)
     const byId = new Map(matches.map((item) => [item.id, item]))
     return sorted.map((record) => byId.get(record.id)!)
-  }, [asRecord, hasRecordFilters, items, locale, optionFilters, pending, sorting, treeEnabled, treeRows, view])
+  }, [asRecord, changingFilters, hasRecordFilters, items, locale, optionFilters, pending, properties, sorting, treeEnabled, treeRows, view])
+  // Keep the view's order within each group. A hidden pin takes no space
+  // and returns to the group when the column is shown again.
+  const leftColumns = useMemo(() => {
+    const ids = ['name', ...shownProperties.map((p) => `property:${p.id}`)]
+    if (showUpdatedAt) ids.push('updatedAt')
+    const left = ids.filter((id) => pinnedColumns.has(id))
+    if (canDeleteData && left.length) left.unshift('actions')
+    return left
+  }, [canDeleteData, pinnedColumns, shownProperties, showUpdatedAt])
   const table = useReactTable<LibraryTableRow>({
     data: tableData,
     columns,
     getRowId: (item) => item.id,
     getSubRows: (item) => item.children,
-    state: { sorting, globalFilter, expanded: true },
+    state: { sorting, globalFilter, expanded: true, columnPinning: { left: leftColumns }, columnVisibility: { updatedAt: showUpdatedAt } },
     autoResetPageIndex: false,
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
     globalFilterFn: (row, _columnId, filterValue: string) => {
       if (!filterValue.trim()) return true
-      return libraryRowSearchText(row.original, properties).includes(filterValue.trim().toLowerCase())
+      return libraryRowSearchText(row.original, displayProperties).includes(filterValue.trim().toLowerCase())
     },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -1562,7 +1630,7 @@ function RepositoryTable({
     }))
   }, [asRecord, mode, view, visibleItems])
   const schedule = useMemo(() => ({
-    items: visibleItems, properties, pending: savingIds, adding: creatingRow,
+    items: visibleItems, properties: displayProperties, pending: savingIds, adding: creatingRow,
     creating: isPendingLibraryDataId,
     addField: {
       busy: propertyBusy, error: propertyError,
@@ -1571,7 +1639,7 @@ function RepositoryTable({
     onEdit: rowWritesLocked ? undefined : move,
     onAdd: rowWritesLocked || searching ? undefined
       : (name: string, values: LibraryDataItem['propertyData']) => createRow(undefined, values, name),
-  }), [createRow, creatingRow, handleCreateProperty, move, properties, propertyBusy, propertyError, propertyWritesOpen,
+  }), [createRow, creatingRow, handleCreateProperty, move, displayProperties, propertyBusy, propertyError, propertyWritesOpen,
     rowWritesLocked, savingIds, searching, visibleItems])
 
   // The workspace is kept while the editor is open. Restore the view's
@@ -1594,7 +1662,7 @@ function RepositoryTable({
     }
   }, [isMobileViewport, loading, mode, opened, positionKey, positions])
 
-  const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : nextPage
+  const displayedNextPage = treeEnabled ? rootBranch?.nextPage ?? null : changingFilters ? null : nextPage
   const pageLoading = treeEnabled ? Boolean(rootBranch?.loadingMore) : loadingMore
   const pageError = treeEnabled ? rootBranch?.failedPage ? t('libraryTable.loadFailed') : null : loadMoreError
 
@@ -1613,14 +1681,14 @@ function RepositoryTable({
   const tableMinWidth = useMemo(
     () =>
       (canDeleteData ? ACTIONS_COLUMN_WIDTH : 0) +
-      columnWidth('name', 260) +
+      columnWidth('name', NAME_COLUMN_WIDTH) +
       shownProperties.reduce(
         (total, property) => total + columnWidth(property.id, defaultColumnWidth(property)),
         0
       ) +
-      columnWidth('updatedAt', 104) +
+      (showUpdatedAt ? columnWidth('updatedAt', 104) : 0) +
       ADD_COLUMN_WIDTH,
-    [canDeleteData, columnWidth, shownProperties]
+    [canDeleteData, columnWidth, shownProperties, showUpdatedAt]
   )
 
   /**
@@ -1649,6 +1717,33 @@ function RepositoryTable({
     virtualizer.getVirtualItems().length > 0
       ? virtualizer.getVirtualItems()
       : rows.map((_, index) => ({ index, start: index * ROW_HEIGHT, key: String(index) }))
+
+  // Slide an oversized pinned group as one unit so the rest of the row
+  // stays reachable. Headers and cells share the same offsets after resize.
+  const pinned = table.getLeftVisibleLeafColumns()
+  const leadingWidth = pinned.reduce((width, column) => width + column.getSize(), 0)
+  const leadingStart = `min(0px, calc(100cqw - ${leadingWidth}px - 14rem))`
+  // Each resize grip straddles the next header. Stack earlier pins on top
+  // so that both halves of the grip remain interactive between two pins.
+  const pinStyles = new Map<string, { left: string; zIndex: number }>()
+  let offset = 0
+  for (const column of pinned) {
+    pinStyles.set(column.id, {
+      left: `calc(${leadingStart} + ${offset}px)`,
+      zIndex: 10 + pinned.length - pinStyles.size,
+    })
+    offset += column.getSize()
+  }
+  const sortableIds = [...pinned, ...table.getCenterVisibleLeafColumns()]
+    .flatMap((column) => propertyByColumnId.get(column.id)?.id ?? [])
+  const visibleColumnCount = table.getVisibleLeafColumns().length
+  const lastRow = virtualRows.at(-1)
+  const remainingHeight = lastRow ? (rows.length - lastRow.index - 1) * ROW_HEIGHT : 0
+
+  const quickRow = !searching && !rowWritesLocked && !displayedNextPage && (
+    <QuickRow key={viewKey} busy={creatingRow} session={repositorySession} view={viewKey}
+      onCreate={(name) => createRow(undefined, [], name)} />
+  )
 
   const listingView = (
     <div ref={root} className={`@container min-h-0 min-w-0 flex-1 flex-col ${side ? 'hidden @min-[980px]/repo:flex' : 'flex'}`} data-testid="library-table-view">
@@ -1712,14 +1807,23 @@ function RepositoryTable({
               <ListTree aria-hidden />
             </Button>
           )}
-          {mode === 'table' && properties.length > 0 && (
+          {tabular && (
             <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
+              list={isList} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
+              pinnedColumns={pinnedColumns} onTogglePin={mode === 'table' && !isMobileViewport ? toggleColumnPin : undefined}
+              showUpdatedAt={showUpdatedAt} onToggleUpdatedAt={() => updateLayout({ ...layout, showUpdatedAt: !showUpdatedAt })}
+              onReorder={(id, overId) => updateLayout(reorderProperties(properties, layout, id, overId))}
               onToggle={(propertyId) => updateLayout(togglePropertyHidden(layout, propertyId))}
-              onReset={() => updateLayout(resetTableLayout(layout))} />
+              onReset={() => {
+                if (!isList && !isMobileViewport) resetColumnPins()
+                updateLayout(isList
+                  ? { ...defaultListLayout(properties), sort: layout.sort }
+                  : resetTableLayout(layout))
+              }} />
           )}
           <span className="hidden items-center gap-1.5 whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground sm:flex">
             {loading ? t('common.loading') : tPlural('table.rowCount', rows.length)}
-            {!treeEnabled && !loading && totalItems !== null && (totalItems > items.length || searching)
+            {!treeEnabled && !changingFilters && !loading && totalItems !== null && (totalItems > items.length || searching)
               ? ` / ${totalItems}` : ''}
           </span>
           {undo && (
@@ -1855,7 +1959,7 @@ function RepositoryTable({
       )}
       {!loading && !listingFailed && view && mode === 'board' && (
         <div className="min-h-0 flex-1">
-          <RepositoryBoard key={view.id} items={visibleItems} properties={properties} settings={view.board}
+          <RepositoryBoard key={view.id} items={visibleItems} properties={displayProperties} settings={view.board}
             positions={boards} viewKey={positionKey} allItems={items} repoName={repoLabel || repo} saving={savingIds} visibleProperties={view.visibleProperties}
             onSettingsChange={(board) => onChangeView?.({ ...view, board })}
             onSelect={onSelectData} onMove={rowWritesLocked ? undefined : move}
@@ -1865,6 +1969,9 @@ function RepositoryTable({
       )}
       {!loading && !listingFailed && mode === 'list' && (
         <RepositoryContents rows={rows} body={bodyProperty} renderBranch={branchControl} open={opened} branches={branches}
+          properties={resultIdentifier ? [resultIdentifier, ...shownProperties] : shownProperties}
+          renderProperty={renderProperty} renderSideButton={renderSideButton}
+          selectedId={sideId ?? selectedDataId ?? undefined} quickRow={quickRow} showUpdatedAt={showUpdatedAt}
           scrollRef={contentsRef} searching={searching}
           onSelect={onSelectData} onAdd={rowWritesLocked || creatingRow ? undefined : addChild}
           saving={savingIds} isBusy={(item) => isPendingLibraryDataId(item.id) || Boolean(pending.get(item.id)?.error)} />
@@ -1886,6 +1993,7 @@ function RepositoryTable({
                     item={row.original}
                     properties={resultIdentifier ? [resultIdentifier, ...shownProperties] : shownProperties}
                     selected={row.original.id === selectedDataId}
+                    showUpdatedAt={showUpdatedAt}
                     disabled={Boolean(pending.get(row.original.id)?.error) || isPendingLibraryDataId(row.original.id)}
                     saving={savingIds.has(row.original.id)}
                     canDelete={canDeleteData && !rowWritesLocked}
@@ -1912,7 +2020,8 @@ function RepositoryTable({
           collisionDetection={closestCenter}
           onDragEnd={handleColumnDragEnd}
         >
-        <div ref={parentRef} className="min-h-0 flex-1 overflow-auto px-4">
+        <div ref={parentRef} className="@container isolate mx-4 min-h-0 flex-1 overflow-auto"
+          style={{ scrollPaddingInlineStart: leadingWidth ? `min(${leadingWidth}px, calc(100% - 14rem))` : undefined }}>
           {/* Fixed layout, so one long body value cannot squeeze every other
               column out of the table: each column keeps the width its
               definition asks for and cuts its own text. */}
@@ -1925,7 +2034,7 @@ function RepositoryTable({
                   elements of its own, and a <div> is not something a <thead>
                   may contain. `SortableContext` renders nothing, so it can. */}
                 <SortableContext
-                  items={shownProperties.map((property) => property.id)}
+                  items={sortableIds}
                   strategy={horizontalListSortingStrategy}
                 >
                   {table.getHeaderGroups().map((headerGroup) => (
@@ -1939,7 +2048,7 @@ function RepositoryTable({
                           return (
                             <th
                               key={header.id}
-                              className="relative border-b border-border bg-background px-2 py-2 text-left align-middle"
+                              className="relative border-b border-border bg-surface px-2 py-2 text-left align-middle"
                               style={{ width }}
                             >
                               {propertyWritesOpen && (
@@ -1958,8 +2067,8 @@ function RepositoryTable({
                           return (
                             <th
                               key={header.id}
-                              className="border-b border-border bg-background px-3 py-2"
-                              style={{ width }}
+                              className={`${pinStyles.has(columnId) ? 'sticky' : ''} border-b border-border bg-surface px-2 py-2`}
+                              style={{ width, ...pinStyles.get(columnId) }}
                             />
                           )
                         }
@@ -1974,6 +2083,8 @@ function RepositoryTable({
                                 : String(header.column.columnDef.header ?? '')
                             }
                             width={width}
+                            pin={pinStyles.get(columnId)}
+                            onTogglePin={() => toggleColumnPin(columnId)}
                             sorted={header.column.getIsSorted()}
                             canSort={header.column.getCanSort()}
                             onSort={(direction) => {
@@ -2013,7 +2124,7 @@ function RepositoryTable({
             <tbody>
               {virtualizer.getVirtualItems().length > 0 && virtualRows[0]?.start > 0 && (
                 <tr style={{ height: virtualRows[0]?.start ?? 0 }} aria-hidden>
-                  <td colSpan={columns.length} />
+                  <td colSpan={visibleColumnCount} />
                 </tr>
               )}
               {virtualRows.map((virtualRow) => {
@@ -2027,8 +2138,8 @@ function RepositoryTable({
                     aria-current={isSelected ? 'true' : undefined}
                     className={`group/row cursor-pointer transition-colors ${
                       isPendingLibraryDataId(row.original.id)
-                        ? 'cursor-default opacity-70'
-                        : isSelected ? 'bg-selected' : 'hover:bg-surface-hover/60'
+                        ? 'cursor-default bg-background opacity-70'
+                        : isSelected ? 'bg-selected' : 'bg-background hover:bg-surface-hover focus-within:bg-surface-hover'
                     }`}
                     style={{ height: ROW_HEIGHT }}
                     onClick={() => {
@@ -2038,7 +2149,11 @@ function RepositoryTable({
                     {row.getVisibleCells().map((cell, cellIndex) => (
                       <td
                         key={cell.id}
-                        className="relative border-b border-border/65 px-3 py-1 align-middle focus-within:bg-selected/40 [&:not(:first-child):not(:last-child)]:border-r [&:not(:first-child):not(:last-child)]:border-r-border/35"
+                        className={`border-b border-border/65 py-1 align-middle [&:not(:last-child)]:border-r [&:not(:last-child)]:border-r-border/40
+                          ${cell.column.id === 'actions' ? 'px-2' : 'px-3'}
+                          ${pinStyles.has(cell.column.id) ? 'sticky z-1 bg-inherit' : 'relative focus-within:bg-selected/40'}
+                          ${cell.column.id === leftColumns.at(-1) ? 'shadow-[1px_0_var(--color-border)]' : ''}`}
+                        style={pinStyles.has(cell.column.id) ? { left: pinStyles.get(cell.column.id)?.left } : undefined}
                       >
                         {/* The selected row is marked at its leading edge as well
                             as by its tint: the tint alone is easy to miss on a
@@ -2055,12 +2170,14 @@ function RepositoryTable({
                   </tr>
                 )
               })}
+              {remainingHeight > 0 && (
+                <tr style={{ height: remainingHeight }} aria-hidden>
+                  <td colSpan={visibleColumnCount} />
+                </tr>
+              )}
             </tbody>
           </table>
-          {!searching && !treeEnabled && !rowWritesLocked && !displayedNextPage && (
-            <QuickRow key={viewKey} busy={creatingRow} session={repositorySession} view={viewKey}
-              onCreate={(name) => createRow(undefined, [], name)} />
-          )}
+          {quickRow}
 
           {rows.length === 0 && (
             <div

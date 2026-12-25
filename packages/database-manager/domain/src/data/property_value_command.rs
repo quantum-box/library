@@ -22,6 +22,7 @@ pub enum PropertyValueCommand {
     Image(String),
     RichText(serde_json::Value),
     Boolean(bool),
+    Member(value_object::UserId),
     Decimal(String),
     Quantity(crate::QuantityValue),
 }
@@ -34,10 +35,7 @@ impl PropertyValueCommand {
         property: &Property,
         value: &str,
     ) -> errors::Result<Self> {
-        if matches!(
-            property.property_type(),
-            PropertyType::Formula(_) | PropertyType::Rollup(_)
-        ) {
+        if property.property_type().is_computed() {
             return Err(errors::Error::invalid(
                 "computed properties are read-only",
             ));
@@ -57,11 +55,15 @@ impl PropertyValueCommand {
         // with that DatabaseId.
         let value =
             PropertyDataValue::new(value, property.property_type())?;
-        Ok(Self::from_value(value))
+        Self::try_from(value)
     }
+}
 
-    pub fn from_value(value: PropertyDataValue) -> Self {
-        match value {
+impl TryFrom<PropertyDataValue> for PropertyValueCommand {
+    type Error = errors::Error;
+
+    fn try_from(value: PropertyDataValue) -> errors::Result<Self> {
+        Ok(match value {
             PropertyDataValue::String(value) => Self::String(value),
             PropertyDataValue::Integer(value) => Self::Integer(value),
             PropertyDataValue::Html(value) => Self::Html(value),
@@ -79,21 +81,34 @@ impl PropertyValueCommand {
             PropertyDataValue::Image(value) => Self::Image(value),
             PropertyDataValue::RichText(value) => Self::RichText(value),
             PropertyDataValue::Boolean(value) => Self::Boolean(value),
+            PropertyDataValue::Member(id) => Self::Member(id),
             PropertyDataValue::Decimal(value) => Self::Decimal(value),
             PropertyDataValue::Quantity(value) => Self::Quantity(value),
             PropertyDataValue::Formula(_)
-            | PropertyDataValue::Rollup(_) => Self::Clear,
-        }
+            | PropertyDataValue::Rollup(_) => {
+                return Err(errors::Error::invalid(
+                    "computed properties are read-only",
+                ));
+            }
+        })
     }
+}
 
+impl PropertyValueCommand {
     pub fn into_value(
         self,
         property: &Property,
     ) -> errors::Result<Option<PropertyDataValue>> {
-        if matches!(
-            property.property_type(),
-            PropertyType::Formula(_) | PropertyType::Rollup(_)
-        ) {
+        Ok(self
+            .into_known(property)?
+            .map(KnownPropertyValue::into_value))
+    }
+
+    pub(super) fn into_known(
+        self,
+        property: &Property,
+    ) -> errors::Result<Option<KnownPropertyValue>> {
+        if property.property_type().is_computed() {
             return Err(errors::Error::invalid(
                 "computed properties are read-only",
             ));
@@ -165,6 +180,9 @@ impl PropertyValueCommand {
             (PropertyType::RichText, Self::RichText(value)) => {
                 PropertyDataValue::RichText(value)
             }
+            (PropertyType::Member, Self::Member(id)) => {
+                PropertyDataValue::Member(id)
+            }
             (PropertyType::Boolean, Self::Boolean(value)) => {
                 PropertyDataValue::Boolean(value)
             }
@@ -176,26 +194,27 @@ impl PropertyValueCommand {
             }
         };
 
-        // The legacy columns encode absence as an empty string. While both
-        // stores are active, normalize values that have no distinct legacy
-        // representation so legacy-read and canonical-read cannot disagree.
-        // An empty Relation remains set because its legacy representation
-        // contains the configured target DatabaseId.
-        // Rich text decides emptiness structurally. Its string_value() is
-        // the document's *text*, and a document holding only an image or a
-        // single empty paragraph has none -- normalizing those to Clear
-        // would delete exactly the content this type exists to preserve.
-        if let PropertyDataValue::RichText(document) = &value {
-            if document.as_array().is_some_and(|blocks| blocks.is_empty()) {
-                return Ok(None);
+        // Empty legacy scalar columns represent absence. Check the actual
+        // input instead of rendering it as text: false, 0, an empty Relation
+        // and an image-only document are all meaningful values.
+        let unset = match &value {
+            PropertyDataValue::String(value)
+            | PropertyDataValue::Html(value)
+            | PropertyDataValue::Markdown(value)
+            | PropertyDataValue::Id(value)
+            | PropertyDataValue::Image(value) => value.is_empty(),
+            PropertyDataValue::MultiSelect(ids) => ids.is_empty(),
+            PropertyDataValue::RichText(document) => {
+                document.as_array().is_some_and(Vec::is_empty)
             }
-        } else if value.string_value().is_empty() {
+            _ => false,
+        };
+        if unset {
             return Ok(None);
         }
-
-        let config = property.property_type().canonical_config();
-        config.handler().validate_value(&config, &value)?;
-        Ok(Some(value))
+        BUILTIN_PROPERTY_TYPE_REGISTRY
+            .normalize_owned(property.property_type(), value)
+            .map(Some)
     }
 }
 

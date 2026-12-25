@@ -25,7 +25,8 @@ use crate::output::Format;
     about = "Work with Markdown files and Library repositories",
     long_about = "Use library.yaml in a checkout to configure Markdown file commands.\n\n\
                   Library API credentials come from --api-key, then \
-                  LIBRARY_API_KEY, then the profile saved by `library \
+                  LIBRARY_API_KEY, then Tachyon workload identity \
+                  (TACHYON_WORKLOAD_IDENTITY_APP_ID), then the profile saved by `library \
                   auth login`. Pass --json for machine-readable output; \
                   the table form is for humans and is not stable."
 )]

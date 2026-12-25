@@ -273,7 +273,7 @@ impl TryFrom<VersionComparison> for RecordVersionDetail {
                 ) => None,
                 Some(typ) => data
                     .get_property_data(&id)
-                    .and_then(|p| p.value().as_ref())
+                    .and_then(|p| p.value())
                     .map(|value| value.encode_canonical(typ))
                     .transpose()?,
             };

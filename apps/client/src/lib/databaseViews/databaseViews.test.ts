@@ -218,6 +218,31 @@ describe('database view URL params', () => {
 })
 
 describe('database view drafts', () => {
+  it('keeps the current name and metadata when restoring pending settings', () => {
+    const saved = createNewDatabaseView('example/content', 'list', 2, 'Original')
+    const pending = { ...saved, filters: { ...saved.filters, options: { channel: 'local' } } }
+    saveDatabaseViewDraft(pending)
+    const renamed = { ...saved, name: 'Renamed', order: 1, updatedAt: '2026-12-20T10:00:00.000Z' }
+    expect(loadDatabaseViewDraft(renamed)).toEqual({ ...renamed, filters: pending.filters })
+    expect(loadDatabaseViewDraft({ ...renamed, databaseId: 'example/other' })).toBeNull()
+    clearDatabaseViewDraft(saved)
+  })
+
+  it('leaves no view settings in persistent storage and ignores unowned legacy drafts', () => {
+    const view = getDefaultDatabaseViews('example/library')[0]
+    const oldKey = `photon-database-view-draft:${view.databaseId}:${view.id}`
+    localStorage.setItem(oldKey, JSON.stringify({ ownerId: 'old', view }))
+    sessionStorage.setItem('photon-database-view-draft-owner', 'old')
+    expect(loadDatabaseViewDraft(view)).toBeNull()
+    const oldLength = localStorage.length
+    saveDatabaseViewDraft({ ...view, filters: { search: 'not saved', labels: [] } })
+    expect(loadDatabaseViewDraft(view)?.filters.search).toBe('not saved')
+    expect(localStorage.length).toBe(oldLength)
+    clearDatabaseViewDraft(view)
+    sessionStorage.removeItem('photon-database-view-draft-owner')
+    localStorage.removeItem(oldKey)
+  })
+
   it('saves and clears a local draft for a selected view', () => {
     const view = {
       ...getDefaultDatabaseViews('photon-core')[0],

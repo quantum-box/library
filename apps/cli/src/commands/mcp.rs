@@ -224,13 +224,17 @@ fn render_config(
     };
 
     let mut server = json!({ "type": kind, "url": url });
-    if !no_key {
-        // Browser sessions use the MCP client's OAuth flow; only an API
-        // key is stable enough to put in a static Authorization header.
-        if let Some(api_key) = client.api_key() {
-            server["headers"] =
-                json!({ "Authorization": format!("Bearer {api_key}") });
-        }
+    // Short-lived workload tokens must not be embedded in static config,
+    // even if someone passed one manually through --api-key.
+    let key = client.api_key().filter(|key| {
+        !no_key
+            && !tachyon_sdk::workload_identity::looks_like_workload_token(
+                key,
+            )
+    });
+    if let Some(api_key) = key {
+        server["headers"] =
+            json!({ "Authorization": format!("Bearer {api_key}") });
     }
 
     let config = json!({ "mcpServers": { name: server } });
@@ -240,7 +244,7 @@ fn render_config(
     // either way — but a machine reading stdout should not also get the
     // warning mixed into its stream.
     let _ = format;
-    if !no_key && client.has_api_key() {
+    if key.is_some() {
         eprintln!(
             "warning: this output contains a bearer credential; pass --no-key to \
              leave it out"

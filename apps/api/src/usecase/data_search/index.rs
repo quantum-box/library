@@ -17,7 +17,11 @@ use database_manager::domain::{
 use unicode_normalization::UnicodeNormalization;
 use value_object::{OffsetPage, OffsetPaginator};
 
+use super::listing::{
+    compare_rows, compiled_conditions, ListView, ResolvedConditions,
+};
 use super::query::{DataSearchQuery, FilterOp, PropertyFilter, SortOrder};
+use super::ListOptionFilter;
 
 type DataTree = HashMap<Option<DataId>, Vec<usize>>;
 
@@ -71,6 +75,14 @@ pub struct SearchHit<'a> {
 
 impl SearchIndex {
     pub fn build(data: Vec<Data>, properties: Vec<Property>) -> Self {
+        Self::build_index(data, properties, false)
+    }
+
+    pub(super) fn build_index(
+        data: Vec<Data>,
+        properties: Vec<Property>,
+        include_scalars: bool,
+    ) -> Self {
         let options = properties
             .iter()
             .filter_map(|property| match property.property_type() {
@@ -87,7 +99,8 @@ impl SearchIndex {
             .into_iter()
             .map(|data| {
                 let sort_name = normalize(&data.name().to_string());
-                let text = searchable_text(&data, &options);
+                let text =
+                    searchable_text(&data, &options, include_scalars);
                 IndexedRecord {
                     data,
                     text,
@@ -109,6 +122,113 @@ impl SearchIndex {
 
     pub fn record_count(&self) -> usize {
         self.records.len()
+    }
+
+    /// Saved views store stable property and option IDs. Use exact matches
+    /// here, even if another option has the same key or display name.
+    fn list_predicate(&self, filter: &ListOptionFilter) -> Predicate {
+        let Some(property) = self
+            .properties
+            .iter()
+            .find(|p| p.id().as_str() == filter.property_id)
+        else {
+            // A stale view must not silently lose a constraint.
+            return Predicate::Nothing;
+        };
+        let property_id = property.id().clone();
+        match property.property_type() {
+            PropertyType::Select(_) => Predicate::OptionIn {
+                property_id,
+                option_ids: HashSet::from([filter.value.clone()]),
+            },
+            PropertyType::Boolean
+                if matches!(filter.value.as_str(), "true" | "false") =>
+            {
+                Predicate::BooleanIn {
+                    property_id,
+                    accepted: vec![filter.value == "true"],
+                }
+            }
+            PropertyType::Member => Predicate::MemberIn {
+                property_id,
+                user_ids: HashSet::from([filter.value.clone()]),
+            },
+            _ => Predicate::Nothing,
+        }
+    }
+
+    /// Match before paging, in the same newest-first order as dataList.
+    /// Like dataList and dataTree, this uses repository visibility. The
+    /// separate public search endpoint keeps its publication predicates.
+    #[cfg(test)]
+    pub(super) fn filtered_page(
+        &self,
+        filters: &[ListOptionFilter],
+        page: OffsetPage,
+    ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
+        self.view_page(filters, page, &ListView::default(), &vec![])
+    }
+
+    pub(super) fn view_page(
+        &self,
+        filters: &[ListOptionFilter],
+        page: OffsetPage,
+        view: &ListView,
+        resolved: &ResolvedConditions,
+    ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
+        let rules = compiled_conditions(self.properties(), view, resolved)?;
+        let search = normalize(&view.search);
+        let terms: Vec<_> = search.split_whitespace().collect();
+        let sorter = view.sort_property(self.properties())?;
+        let members = view
+            .member_matches
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>();
+        let predicates = filters
+            .iter()
+            .map(|f| self.list_predicate(f))
+            .collect::<Vec<_>>();
+        let mut rows = self
+            .records
+            .iter()
+            .filter(|r| predicates.iter().all(|p| p.matches(&r.data)))
+            .filter(|r| {
+                if view.match_any && !rules.is_empty() {
+                    rules.iter().any(|rule| rule.matches(&r.data))
+                } else {
+                    rules.iter().all(|rule| rule.matches(&r.data))
+                }
+            })
+            .filter(|r| {
+                terms.iter().all(|term| {
+                    r.text.contains(term) || r.data.id().as_str().contains(term)
+                }) || (!members.is_empty() && r.data.property_data().iter().any(|d| {
+                    matches!(d.value(), Some(PropertyDataValue::Member(id)) if members.contains(id.as_str()))
+                }))
+            })
+            .collect::<Vec<_>>();
+        let total = u32::try_from(rows.len()).map_err(|_| {
+            errors::Error::internal_server_error(
+                "result count exceeds the supported pagination range",
+            )
+        })?;
+        rows.sort_unstable_by(|a, b| {
+            compare_rows(
+                (&a.data, &a.sort_name),
+                (&b.data, &b.sort_name),
+                view,
+                sorter,
+                &self.options,
+            )
+        });
+        let items = rows
+            .into_iter()
+            .map(|r| &r.data)
+            .skip(page.offset() as usize)
+            .take(page.items_per_page() as usize)
+            .collect();
+        Ok((items, OffsetPaginator::new(page, total)))
     }
 
     pub(super) fn tree_page(
@@ -296,21 +416,20 @@ impl SearchIndex {
                         "property does not support numeric sorting",
                     ));
                 }
-                let config = property.property_type().canonical_config();
+                let config = property.property_type();
                 let mut ordered = Vec::with_capacity(hits.len());
                 for hit in hits {
-                    let value =
-                        value_of(&hit.0.data, property.id()).cloned();
-                    if let Some(value) = &value {
-                        config.handler().validate_value(&config, value)?;
+                    let value = value_of(&hit.0.data, property.id());
+                    if let Some(value) = value {
+                        config.handler().validate_value(config, value)?;
                     }
                     ordered.push((hit, value));
                 }
                 ordered.sort_by(|(a, av), (b, bv)| {
-                    let order = match (av, bv) {
+                    let order = match (*av, *bv) {
                         (Some(a), Some(b)) => config
                             .handler()
-                            .compare(&config, a, b)
+                            .compare(config, a, b)
                             .unwrap_or(std::cmp::Ordering::Equal),
                         (None, None) => std::cmp::Ordering::Equal,
                         (None, _) => std::cmp::Ordering::Greater,
@@ -588,6 +707,12 @@ impl SearchIndex {
                     },
                 })
             }
+            (PropertyType::Member, FilterOp::AnyOf(values)) => {
+                Ok(Predicate::MemberIn {
+                    property_id,
+                    user_ids: values.iter().cloned().collect(),
+                })
+            }
             (PropertyType::Relation(_), FilterOp::AnyOf(values)) => {
                 Ok(Predicate::RelationIn {
                     property_id,
@@ -625,6 +750,10 @@ enum Predicate {
         allowed: Option<Vec<PropertyDataValue>>,
         min: Option<PropertyDataValue>,
         max: Option<PropertyDataValue>,
+    },
+    MemberIn {
+        property_id: PropertyId,
+        user_ids: HashSet<String>,
     },
     OptionIn {
         property_id: PropertyId,
@@ -675,9 +804,9 @@ impl Predicate {
                 let Some(value) = value_of(data, property.id()) else {
                     return false;
                 };
-                let config = property.property_type().canonical_config();
+                let config = property.property_type();
                 let compare = |other: &PropertyDataValue| {
-                    config.handler().compare(&config, value, other).ok()
+                    config.handler().compare(config, value, other).ok()
                 };
                 allowed.as_ref().is_none_or(|values| {
                     values.iter().any(|v| {
@@ -691,6 +820,16 @@ impl Predicate {
                         .is_some_and(|o| o != std::cmp::Ordering::Greater)
                 })
             }
+            Self::MemberIn {
+                property_id,
+                user_ids,
+            } => match value_of(data, property_id) {
+                Some(PropertyDataValue::Member(user)) => {
+                    user_ids.contains(user.as_str())
+                }
+                None => user_ids.contains("unassigned"),
+                _ => false,
+            },
             Self::OptionIn {
                 property_id,
                 option_ids,
@@ -776,14 +915,14 @@ impl Predicate {
     }
 }
 
-fn value_of<'a>(
+pub(super) fn value_of<'a>(
     data: &'a Data,
     property_id: &PropertyId,
 ) -> Option<&'a PropertyDataValue> {
     data.property_data()
         .iter()
         .find(|p| p.property_id() == property_id)
-        .and_then(|p| p.value().as_ref())
+        .and_then(|p| p.value())
 }
 
 fn location_of(
@@ -820,7 +959,7 @@ fn parse_bool(value: &str) -> errors::Result<bool> {
 }
 
 /// Fold width and case so `ＤＣＭ`, `dcm` and `DCM` all match.
-fn normalize(text: &str) -> String {
+pub(super) fn normalize(text: &str) -> String {
     text.nfkc().flat_map(char::to_lowercase).collect()
 }
 
@@ -830,6 +969,7 @@ fn normalize(text: &str) -> String {
 fn searchable_text(
     data: &Data,
     options: &HashMap<PropertyId, Vec<SelectItem>>,
+    include_scalars: bool,
 ) -> String {
     const SEPARATOR: char = '\u{1f}';
     let mut parts = vec![data.name().to_string()];
@@ -853,6 +993,20 @@ fn searchable_text(
                 parts.extend(
                     ids.iter().filter_map(|id| option_text(id.as_ref())),
                 );
+            }
+            PropertyDataValue::Integer(n) if include_scalars => {
+                parts.push(n.to_string())
+            }
+            PropertyDataValue::Date(s) | PropertyDataValue::Decimal(s)
+                if include_scalars =>
+            {
+                parts.push(s.clone())
+            }
+            PropertyDataValue::Quantity(q) if include_scalars => {
+                parts.push(format!("{} {}", q.value, q.unit))
+            }
+            PropertyDataValue::Boolean(b) if include_scalars => {
+                parts.push(b.to_string())
             }
             PropertyDataValue::Image(_) => {}
             other => parts.extend(text_value(other).map(str::to_string)),
@@ -1165,6 +1319,310 @@ mod tests {
 
     fn filter(value: &str) -> PropertyFilter {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn view_filters_compose_across_pages_and_sort_before_slicing() {
+        use crate::domain::repository_view::ViewCondition;
+        let mut f = Fixture::new(false);
+        f.properties.push(Property::new(
+            &PropertyId::default(),
+            &f.tenant,
+            &f.database,
+            "collection",
+            &PropertyType::Relation(TypeRelation::new(f.database.clone())),
+            false,
+            19,
+        ));
+        let id = |name: &str| {
+            f.properties
+                .iter()
+                .find(|p| p.name() == name)
+                .unwrap()
+                .id()
+                .to_string()
+        };
+        let rule =
+            |key: &str, op: &str, values: Vec<String>| ViewCondition {
+                property_id: id(key),
+                op: op.into(),
+                values,
+                start_id: None,
+                end_id: None,
+            };
+        let target = DataId::default().to_string();
+        let mut view = ListView {
+            conditions: vec![
+                rule("collection", "is", vec![target.clone()]),
+                rule("category", "isNot", vec![f.mall.to_string()]),
+            ],
+            order_by: format!("property:{}", id("max_dog_weight")),
+            ..Default::default()
+        };
+        let mut records = (0..125)
+            .map(|n| {
+                f.record("skip", n, &[("category", f.mall.to_string())])
+            })
+            .collect::<Vec<_>>();
+        records.extend([
+            f.record(
+                "skip related",
+                122,
+                &[
+                    ("category", f.mall.to_string()),
+                    ("collection", target.clone()),
+                ],
+            ),
+            f.record(
+                "Ten",
+                135,
+                &[
+                    ("max_dog_weight", "10".into()),
+                    ("collection", target.clone()),
+                ],
+            ),
+            f.record(
+                "Two",
+                136,
+                &[
+                    ("max_dog_weight", "2".into()),
+                    ("collection", target.clone()),
+                    ("address", "ＰＬＴ-４２".into()),
+                ],
+            ),
+            f.record("orphan", 134, &[]),
+        ]);
+        let resolved = view
+            .conditions
+            .iter()
+            .map(|c| c.values.clone())
+            .collect::<Vec<_>>();
+        let missing = rule("collection", "empty", vec![]);
+        let index = SearchIndex::build(records, f.properties);
+        let first = OffsetPage::new(1, 1).unwrap();
+        let get = |v: &ListView| {
+            index.view_page(&[], first, v, &resolved).unwrap()
+        };
+        let (rows, pager) = get(&view);
+        assert_eq!(pager.total_pages, 2);
+        assert_eq!(rows[0].name().as_str(), "Two");
+        view.descending = true;
+        assert_eq!(get(&view).0[0].name().as_str(), "Ten");
+        view.search = "plt-42".into();
+        assert_eq!(get(&view).0[0].name().as_str(), "Two");
+        view.search.clear();
+        view.match_any = true;
+        assert_eq!(get(&view).1.total_pages, 4);
+        view.conditions[0] = missing;
+        view.match_any = false;
+        assert_eq!(get(&view).0[0].name().as_str(), "orphan");
+        view.conditions[1].property_id = "removed".into();
+        assert!(get(&view).0.is_empty());
+    }
+
+    #[test]
+    fn listings_skip_bodies_and_non_parent_relations() {
+        let mut fixture = Fixture::new(false);
+        for (i, (key, typ)) in [
+            ("owner", PropertyType::Member),
+            (
+                "parent",
+                PropertyType::Relation(TypeRelation::parent(
+                    fixture.database.clone(),
+                )),
+            ),
+            (
+                "related",
+                PropertyType::Relation(TypeRelation::new(
+                    fixture.database.clone(),
+                )),
+            ),
+            ("body", PropertyType::RichText),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fixture.properties.push(Property::new(
+                &PropertyId::default(),
+                &fixture.tenant,
+                &fixture.database,
+                key,
+                &typ,
+                false,
+                20 + i as u32,
+            ));
+        }
+        let columns = super::super::listing_columns(&fixture.properties);
+        let names = fixture
+            .properties
+            .iter()
+            .filter(|p| columns.contains(p.id()))
+            .map(|p| p.name().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["category", "large_dog_allowed", "owner", "parent"]
+        );
+        let projected =
+            super::super::listing::view_columns(&fixture.properties);
+        for property in &fixture.properties {
+            assert_eq!(
+                projected.contains(property.id()),
+                property.name().as_str() != "body"
+            );
+        }
+    }
+
+    #[test]
+    fn page_order_restores_complete_rows_and_rejects_a_changed_selection() {
+        use super::super::ordered_page;
+        let fixture = Fixture::new(false);
+        let a =
+            fixture.record("first", 0, &[("address", "hydrated".into())]);
+        let b = fixture.record("second", 5, &[]);
+        let stub = Data::restore(
+            a.id(),
+            a.tenant_id(),
+            a.database_id(),
+            a.name().as_str(),
+            *a.record_version(),
+            vec![],
+            *a.created_at(),
+            *a.updated_at(),
+        )
+        .unwrap();
+        let selection = [&stub, &b];
+        let ordered =
+            ordered_page(&selection, vec![b.clone(), a.clone()]).unwrap();
+        assert_eq!(ordered[0].id(), a.id());
+        assert_eq!(ordered[0].property_data().len(), 1);
+        assert_eq!(ordered[1].id(), b.id());
+        assert!(ordered_page(&selection, vec![a.clone()]).is_none());
+        assert!(
+            ordered_page(&selection, vec![b.clone(), b.clone()]).is_none()
+        );
+        let mut edited = a.clone();
+        edited.apply_persisted_version(
+            a.record_version().checked_increment().unwrap(),
+        );
+        assert!(ordered_page(&selection, vec![edited, b.clone()]).is_none());
+        let wrong = Data::restore(
+            a.id(),
+            &TenantId::default(),
+            a.database_id(),
+            a.name().as_str(),
+            *a.record_version(),
+            vec![],
+            *a.created_at(),
+            *a.updated_at(),
+        )
+        .unwrap();
+        assert!(ordered_page(&selection, vec![wrong, b.clone()]).is_none());
+        assert!(ordered_page(&[], vec![]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn member_filters_match_all_pages_and_compose_with_options() {
+        let mut fixture = Fixture::new(false);
+        fixture.properties.push(Property::new(
+            &PropertyId::default(),
+            &fixture.tenant,
+            &fixture.database,
+            "owner",
+            &PropertyType::Member,
+            false,
+            20,
+        ));
+        let option = |key: &str, value: &str| ListOptionFilter {
+            property_id: fixture
+                .properties
+                .iter()
+                .find(|p| p.name() == key)
+                .unwrap()
+                .id()
+                .to_string(),
+            value: value.to_owned(),
+        };
+        let alice = option("owner", "us_alice");
+        let without_owner = option("owner", "unassigned");
+        let unchecked = option("large_dog_allowed", "false");
+        let mall = option("category", &fixture.mall.to_string());
+        let mut records = (0..105)
+            .map(|n| {
+                fixture.record(
+                    "Other",
+                    n,
+                    &[("owner", "us_other".to_owned())],
+                )
+            })
+            .collect::<Vec<_>>();
+        records.extend([
+            fixture.record(
+                "Older",
+                200,
+                &[
+                    ("owner", "us_alice".to_owned()),
+                    ("category", fixture.mall.to_string()),
+                ],
+            ),
+            fixture.record(
+                "Newer",
+                110,
+                &[
+                    ("owner", "us_alice".to_owned()),
+                    ("large_dog_allowed", "true".to_owned()),
+                ],
+            ),
+            fixture.record("Free", 220, &[]),
+        ]);
+        let index = SearchIndex::build(records, fixture.properties);
+        let first = OffsetPage::new(1, 1).unwrap();
+        let (rows, pager) = index
+            .filtered_page(std::slice::from_ref(&alice), first)
+            .unwrap();
+        assert_eq!(pager.total_pages, 2);
+        assert_eq!(rows[0].name().as_str(), "Newer");
+        let (second, _) = index
+            .filtered_page(
+                std::slice::from_ref(&alice),
+                OffsetPage::new(2, 1).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(second[0].name().as_str(), "Older");
+        let (rows, pager) = index
+            .filtered_page(&[alice.clone(), unchecked, mall], first)
+            .unwrap();
+        assert_eq!(rows[0].name().as_str(), "Older");
+        assert_eq!(pager.total_pages, 1);
+        let (empty, pager) = index
+            .filtered_page(std::slice::from_ref(&without_owner), first)
+            .unwrap();
+        assert_eq!(empty[0].name().as_str(), "Free");
+        assert_eq!(pager.total_pages, 1);
+        let deleted = ListOptionFilter {
+            property_id: PropertyId::default().to_string(),
+            ..without_owner
+        };
+        assert!(index
+            .filtered_page(&[deleted], first)
+            .unwrap()
+            .0
+            .is_empty());
+        let different_case = ListOptionFilter {
+            value: "us_Alice".to_owned(),
+            ..alice
+        };
+        assert!(index
+            .filtered_page(&[different_case], first)
+            .unwrap()
+            .0
+            .is_empty());
+
+        let by_key =
+            query(|q| q.filters.push(filter("owner:us_alice|unassigned")));
+        let hits =
+            index.search(&by_key, Visibility::PublishedOnly).unwrap();
+        assert_eq!(names(&hits), ["Free", "Newer", "Older"]);
     }
 
     #[test]

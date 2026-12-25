@@ -43,6 +43,20 @@ fn data_page_order_by(order: DataListOrder) -> &'static str {
     }
 }
 
+/// Index hint for the canonical page subquery.
+///
+/// It selects few columns, and past the first pages TiDB then preferred to
+/// read the whole `data` table, record bodies included, over walking the
+/// creation-time index (2,067 Request Units against 57 for one page).
+fn data_page_index_hint(order: DataListOrder) -> &'static str {
+    match order {
+        DataListOrder::Id => "",
+        DataListOrder::NewestFirst => {
+            "FORCE INDEX (idx_data_tenant_object_created_at_id)"
+        }
+    }
+}
+
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct ObjectRow {
     pub id: String,
@@ -100,8 +114,7 @@ impl FieldRow {
             PropertyType::from_meta(
                 &self.datatype,
                 self.datatype_meta.clone(),
-            )?
-            .canonical_config(),
+            )?,
         ))
     }
 
@@ -551,10 +564,7 @@ pub(super) fn project_property_value(
     property_type: &PropertyType,
     stored_value: String,
 ) -> errors::Result<String> {
-    if let PropertyType::Id(TypeId {
-        auto_generate: true,
-    }) = property_type
-    {
+    if property_type.is_auto_generated_id() {
         if stored_value.is_empty() || stored_value == data_id {
             return Ok(data_id.to_string());
         }

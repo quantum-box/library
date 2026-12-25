@@ -342,7 +342,7 @@ pub async fn view_shared_data(
             Some(PropertyDataResponse {
                 property_id: value.property_id().to_string(),
                 key: property.name().to_string(),
-                value: value.value().clone().map(|value| value.into()),
+                value: value.value().cloned().map(|value| value.into()),
             })
         })
         .collect();
@@ -657,7 +657,7 @@ fn projection_summary(data: &database_manager::domain::Data) -> String {
     let text = data
         .property_data()
         .iter()
-        .filter_map(|value| value.value().as_ref())
+        .filter_map(|value| value.value())
         .map(|value| value.string_value())
         .map(|value| sanitize_projection_text(&value))
         .find(|value| !value.is_empty())

@@ -20,8 +20,9 @@
 1. `Authorization: Bearer <token>` が優先で処理される。
 2. `pk_` プレフィックスは API キー扱いとして `verify_api_key` 経路へ接続される。鍵はそれを発行した組織に対して検証されるため、検証には operator が必要。パスから組織名を取れるルート（`/orgs/`, `/repos/`, `/docs/` を含むもの）はそこから解決し、取れないルート（`/v1/graphql` など）は `x-operator-id` ヘッダを見る。どちらも無い場合は鍵は検証されず匿名として扱われる。
 3. 未指定時は匿名扱い（`LibraryExecutorKind::None`）。
-4. 開発・テスト環境では `dummy-token` と `x-user-id` の開発フォールバック経路が存在する。本番起動時は `SERVICE_AUTH_TOKEN=dummy-token` を拒否する。
-5. 実装: [/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/library_executor_extractor.rs](/Users/takanorifukuyama/git/github.com/quantum-box/library/apps/api/src/handler/library_executor_extractor.rs)
+4. 開発・テスト環境では `dummy-token` と `x-user-id` の開発フォールバック経路が存在する。本番ではサービス資格情報として `dummy-token` を使用できない。
+5. [Tachyon WIF](../integrations/workload-identity.md) は短期 Bearer を `/v1/auth/caller` で検証する。組織名を含まないパスでは `x-operator-id` が必要。組織名とヘッダーの不一致は拒否する。
+6. [認証処理の実装](../../../apps/api/src/handler/library_executor_extractor.rs)
 
 ### 2.2 テナンシー
 
@@ -85,17 +86,54 @@ Repo の作成時に `backend.kind` を指定する。値は `database`、`cloud
 | Method | Repo に続くパス | 用途 |
 | --- | --- | --- |
 | GET | `/markdown` | Artifacts の Markdown パスと現在の commit SHA |
+| GET | `/markdown?include_notebooks=true` | サインイン済みで閲覧権限のあるユーザーには `notebooks` にノートブックのパスも返す |
 | GET | `/markdown/file?path=...` | UTF-8 の Markdown と編集の基点となる commit SHA |
+| GET | `/notebook?path=...` | `notebook`（`language` と `cells`）、commit SHA `head`、編集可否 `can_edit` |
+| PUT | `/notebook` | `path`、`expected_head`、`message`、`cells` を受け取り、既存ノートブックの更新を `main` にコミット |
 | PUT | `/markdown/file` | `path`、`markdown`、`expected_head`、`create` で Markdown を保存 |
 | GET | `/dataset` | 固定した DatasetVersion の説明、列定義、参照可能な行数 |
 | POST | `/dataset/preview` | 同じ固定版から最大 50 行を参照 |
 
-Artifacts の保存には対象 Repo の `library:UpdateRepo` が必要。1ファイル 1 MiB
+ノートブックを取得できるのは対象 Repo を閲覧できるサインイン済みユーザーのみ。
+公開 Repo でも匿名・サービスアカウントからの一覧には `notebooks` を含めず、
+本文のリクエストには 401 を返す。対象は `main` 上の通常ファイルで、
+拡張子は `.ipynb`、形式は nbformat 4、上限は 4 MiB。セルのソース、実行番号、
+保存済みのテキスト・エラー・PNG・JPEG、Markdown セルの添付画像を返す。
+セルごとの出力は最大 2 MiB・128 項目。任意のメタデータや HTML、SVG、
+JavaScript などの出力は返さない。一覧、プレビュー、保存結果には `Cache-Control: private, no-store` を付ける。
+
+ノートブックの更新には閲覧権限に加え、対象 Repo の `library:UpdateRepo` が必要。
+GET 時の `can_edit` は画面表示のための情報で、PUT 時にサーバーが再度権限を確認する。
+次の例は元の先頭セルを保持し、2番目のコードセルを編集して Markdown セルを追加する。
+
+```json
+{
+  "path": "docs/summary.ipynb",
+  "expected_head": "0123456789abcdef0123456789abcdef01234567",
+  "message": "売上の集計対象を更新",
+  "cells": [
+    { "kind": "existing", "index": 0 },
+    { "kind": "existing", "index": 1, "source": "sum(sales)" },
+    { "kind": "markdown", "source": "## 集計結果" }
+  ]
+}
+```
+
+`cells` は保存後の全セルを順に並べる。既存セルはゼロ始まりの `index` で一度だけ参照し、
+本文を変える場合に `source` を渡す。**省略した既存セルは削除される。** 新規セルの `kind` は
+`code` または `markdown` で、`source` は必須。出力、添付、メタデータ、コミット作成者は
+指定できない。変更したコードセルの出力と実行番号を消去し、残りは元の Git blob から引き継ぐ。
+`message` は空白だけを除く1行、前後の空白を除いて最大256文字。リクエストは最大 5 MiB、
+保存後のファイルは最大 4 MiB。保存に成功すると GET と同じ形式で新しい `head` と内容を返す。
+無変更や無効な編集は 400、取得時の40桁の `expected_head` から `main` が進んだ場合は
+409 を返し、上書きしない。
+
+Artifacts の Markdown 保存にも対象 Repo の `library:UpdateRepo` が必要。1ファイル 1 MiB
 までの相対 `.md` パスを受け付ける。初回は `create: true` と
 `expected_head: null` を指定する。更新には読み取った SHA を渡し、ブランチが変わると
 409 を返す。初回保存時に、環境専用の namespace 内に Library の不変 Repo ID で
 Cloudflare リポジトリを作る。`apps/api/.env.sample` に設定項目がある。
-Git 接続は現在の `main` を浅く取得する。
+Git 接続はタグを除いて現在の `main` を取得する。
 
 Data Platform の作成時に `dataset_id` と `version_id` を指定する。Library が
 Repo の閲覧を許可したあと、Data Platform が閲覧者の Bearer token と組織を検証し、

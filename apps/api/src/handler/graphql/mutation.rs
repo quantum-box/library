@@ -543,6 +543,15 @@ impl LibraryMutation {
             }
         }
 
+        // A tenant on Library's own platform is a descendant Library may
+        // already ask about. Any other has to consent, or MCP and CLI
+        // callers are refused in the organization being imported.
+        if home_platform != *crate::domain::LIBRARY_TENANT {
+            sdk.consent_to_delegated_evaluation(executor, &tenant_scope)
+                .await
+                .map_err(|e| e.extend())?;
+        }
+
         // An existing organization only gains its platform: saving the
         // snapshot read before the grants would overwrite a profile edit made
         // meanwhile.
@@ -2467,6 +2476,27 @@ mod tests {
         );
     }
 
+    /// An organization stored without its tenant's consent looks imported
+    /// but refuses every MCP and CLI caller, so the consent comes first.
+    #[test]
+    fn seed_library_tenant_consents_before_storing_the_organization() {
+        let source = include_str!("mutation.rs");
+        let impl_source =
+            source.split("#[cfg(test)]").next().unwrap_or(source);
+        let seed_source = impl_source
+            .split("async fn seed_library_tenant")
+            .nth(1)
+            .and_then(|rest| rest.split("async fn create_operator").next())
+            .expect("the seed mutation must exist");
+        let consent = seed_source
+            .find("consent_to_delegated_evaluation(")
+            .expect("an import must record the tenant's consent");
+        let stored = seed_source
+            .find("organization_repo.insert(")
+            .expect("an import must store the organization");
+        assert!(consent < stored);
+    }
+
     #[tokio::test]
     async fn tenant_seed_admin_allows_a_caller_the_tenant_authorizes() {
         let mut auth_app = MockAuthApp::new();
@@ -3128,6 +3158,13 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
     type Error = errors::Error;
     fn try_from(value: PropertyInput) -> Result<Self, Self::Error> {
         use database_manager::domain as db;
+        let numeric = |name, config: &str| {
+            db::PropertyType::from_input(
+                name,
+                serde_json::from_str(config)
+                    .map_err(errors::Error::invalid)?,
+            )
+        };
         match value {
             PropertyInput {
                 property_type: PropertyType::String,
@@ -3230,6 +3267,11 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
                 ..
             } => Ok(db::PropertyType::RichText),
             PropertyInput {
+                property_type: PropertyType::Member,
+                meta: None,
+                ..
+            } => Ok(db::PropertyType::Member),
+            PropertyInput {
                 property_type: PropertyType::Boolean,
                 ..
             } => Ok(db::PropertyType::Boolean),
@@ -3237,62 +3279,22 @@ impl TryFrom<PropertyInput> for database_manager::domain::PropertyType {
                 property_type: PropertyType::Decimal,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "DECIMAL",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("DECIMAL", &config),
             PropertyInput {
                 property_type: PropertyType::Quantity,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "QUANTITY",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("QUANTITY", &config),
             PropertyInput {
                 property_type: PropertyType::Formula,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "FORMULA",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("FORMULA", &config),
             PropertyInput {
                 property_type: PropertyType::Rollup,
                 meta: Some(PropertyMetaInput::Json(config)),
                 ..
-            } => {
-                let typ = db::PropertyType::from_meta(
-                    "ROLLUP",
-                    serde_json::from_str(&config)
-                        .map_err(errors::Error::invalid)?,
-                )?;
-                typ.canonical_config()
-                    .handler()
-                    .validate_config(&typ.canonical_config())?;
-                Ok(typ)
-            }
+            } => numeric("ROLLUP", &config),
             _ => Err(errors::Error::invalid("invalid property type")),
         }
     }

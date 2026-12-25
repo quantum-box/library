@@ -41,6 +41,21 @@ The separate preview and Live E2E configs still load
 `workers/sync/build/index.js` and its Wasm module. Their Durable Object
 migration histories are independent from production.
 
+The production sync cron calls the native `TACHYON_WIF.getToken()` binding
+and exchanges the assertion for a scanner-only Tachyon bearer. Local and
+preview scripts cannot assume the production Worker identity. With scanning
+disabled, the first five minutes of a production version use an authenticated
+HEAD request to verify the binding without dispatching work. For a preview,
+`LIBRARY_WIF_PREVIEW_PROBE=true` checks issuance for the first 20 minutes
+to allow [up to 15 minutes for a new cron to propagate](https://developers.cloudflare.com/workers/configuration/cron-triggers/).
+It discards each assertion locally without exchanging it or calling Library.
+The log records the failing stage without including exception details. See the
+[rollout checks](../../../docs/specs/integrations/workload-identity.md).
+
+The binding exposes a callable RPC proxy. Invoke it with `Reflect.apply`
+and await its result. Reading `getToken.call` or `getToken.apply` may
+resolve a remote method instead of a JavaScript function helper.
+
 `build:cloud` resolves the same Vite environment for the browser and the
 public-docs Rust build, including the preview overrides. It emits the Pages
 advanced-mode directory `dist/_worker.js/` (`index.js`, `index_bg.wasm`) and

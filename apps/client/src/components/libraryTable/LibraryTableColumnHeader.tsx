@@ -10,6 +10,8 @@ import {
   EyeOff,
   GripVertical,
   Pencil,
+  Pin,
+  PinOff,
   Trash2,
   XCircle,
 } from 'lucide-react'
@@ -24,6 +26,8 @@ interface ColumnHeaderProps {
   columnId: string
   label: string
   width: number
+  pin?: { left: string; zIndex: number }
+  onTogglePin?: () => void
   sorted: ColumnSortState
   canSort: boolean
   onSort: (direction: 'asc' | 'desc' | null) => void
@@ -48,6 +52,8 @@ export function LibraryTableColumnHeader({
   columnId,
   label,
   width,
+  pin,
+  onTogglePin,
   sorted,
   canSort,
   onSort,
@@ -93,6 +99,8 @@ export function LibraryTableColumnHeader({
     onRename?.(next)
   }
 
+  const pinAction = t(pin ? 'libraryTable.unpinColumn' : 'libraryTable.pinColumn', { name: label })
+  const PinIcon = pin ? PinOff : Pin
   const menuItemClass =
     'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground'
 
@@ -101,11 +109,13 @@ export function LibraryTableColumnHeader({
       ref={property ? sortable.setNodeRef : undefined}
       data-testid={`library-table-header-${columnId}`}
       data-dragging={property && sortable.isDragging ? 'true' : undefined}
-      className={`group/th relative border-b border-border bg-background px-3 py-2 text-left text-xs font-medium text-muted-foreground select-none ${
-        property && sortable.isDragging ? 'z-20 opacity-60' : ''
+      className={`group/th ${pin ? 'sticky shadow-[1px_0_var(--color-border)]' : 'relative'} border-b border-border bg-surface px-3 py-2 text-left text-xs font-medium text-muted-foreground select-none ${
+        property && sortable.isDragging ? 'opacity-60' : ''
       }`}
       style={{
         width,
+        ...pin,
+        ...(sortable.isDragging ? { zIndex: 1000 } : {}),
         ...(property
           ? { transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }
           : {}),
@@ -164,6 +174,17 @@ export function LibraryTableColumnHeader({
             ))}
         </button>
 
+        {onTogglePin && (!property || readOnly) && (
+          <button
+            type="button"
+            aria-label={pinAction}
+            title={pinAction}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-subtle-foreground hover:bg-surface-hover hover:text-foreground pointer-fine:opacity-0 focus-visible:opacity-100 group-hover/th:opacity-100"
+            onClick={onTogglePin}
+          >
+            <PinIcon className="size-3.5" aria-hidden />
+          </button>
+        )}
         {property && !readOnly && (
           <div className="relative shrink-0">
             <button
@@ -246,6 +267,19 @@ export function LibraryTableColumnHeader({
 
                     <div className="my-1 border-t border-border" />
 
+                    {onTogglePin && (
+                      <button
+                        type="button"
+                        className={menuItemClass}
+                        onClick={() => {
+                          setMenu(false)
+                          onTogglePin()
+                        }}
+                      >
+                        <PinIcon className="size-3.5 shrink-0" aria-hidden />
+                        <span className="truncate" title={pinAction}>{pinAction}</span>
+                      </button>
+                    )}
                     {onRename && (
                       <button
                         type="button"

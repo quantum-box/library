@@ -202,9 +202,10 @@ export function normalizeDatabaseView(input: DatabaseViewInput): DatabaseViewDef
   const type: DatabaseViewType = isDatabaseViewType(input.type) ? input.type : 'table'
   const now = new Date().toISOString()
   const name = input.name?.trim()
-  const legacyNodeName = type === 'workflow' && (name === 'Workflow' || name === 'New Workflow')
+  const legacyNodeName = !input.shared && type === 'workflow' && (name === 'Workflow' || name === 'New Workflow')
 
   return {
+    ...(input.shared ? { shared: input.shared } : {}),
     id: input.id,
     databaseId: input.databaseId,
     name: legacyNodeName ? t('viewTabs.workflow') : name || (type === 'workflow' ? t('viewTabs.workflow') : type[0].toUpperCase() + type.slice(1)),
@@ -366,7 +367,7 @@ export function resolveDatabaseViewFromParam(
     // than a canonical id that no longer exists.
     return (
       views.find((view) => view.id === getDefaultDatabaseViewId(scopeId, param)) ??
-      views.find((view) => view.type === param)
+      views.find((view) => !view.shared && view.type === param)
     )
   }
   return (

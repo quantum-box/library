@@ -48,7 +48,8 @@ KERNELS = {
         "edition": "2021", "mutations": "org_scope_mutations", "output": "org-scope.json",
         "inputs": ["packages/verified_org_scope/src", "apps/api/src/usecase/library_org.rs",
                    "apps/api/src/usecase/create_repo.rs", "apps/api/src/domain/organization.rs",
-                   "apps/api/src/handler/library_executor_extractor.rs"],
+                   "apps/api/src/handler/library_executor_extractor.rs",
+                   "apps/api/src/sdk_auth.rs", "apps/api/src/sdk_auth/mcp_exchange.rs"],
     },
 }
 

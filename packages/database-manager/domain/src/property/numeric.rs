@@ -1,4 +1,5 @@
 //! Exact numeric contracts. Wire values are decimal strings, never JSON floats.
+use crate::rules;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, str::FromStr};
@@ -18,17 +19,29 @@ impl Default for TypeDecimal {
     }
 }
 impl TypeDecimal {
+    fn invalid_format() -> errors::Error {
+        errors::Error::invalid(
+            "decimal requires 1 <= precision <= 28 and scale <= precision",
+        )
+    }
+
     pub fn validate(&self) -> errors::Result<()> {
-        if self.precision == 0
-            || self.precision > 28
-            || self.scale > self.precision
-        {
-            return Err(errors::Error::invalid(
-                "decimal requires 1 <= precision <= 28 and scale <= precision",
-            ));
+        if !rules::decimal_valid(self.precision, self.scale) {
+            return Err(Self::invalid_format());
         }
         Ok(())
     }
+    /// Widening must retain both the integer and fractional digit budgets.
+    pub(super) fn can_represent(&self, old: &Self) -> errors::Result<bool> {
+        rules::decimal_widens(
+            old.precision,
+            old.scale,
+            self.precision,
+            self.scale,
+        )
+        .ok_or_else(Self::invalid_format)
+    }
+
     pub fn parse(&self, text: &str) -> errors::Result<Decimal> {
         self.validate()?;
         // Restrict both work and syntax before passing to the decimal parser.
@@ -50,9 +63,12 @@ impl TypeDecimal {
         }
         let fraction = fraction.unwrap_or("");
         let integer_digits = whole.trim_start_matches('0').len() as u32;
-        if fraction.len() as u32 > self.scale
-            || integer_digits > self.precision - self.scale
-        {
+        if !rules::decimal_fits(
+            self.precision,
+            self.scale,
+            integer_digits,
+            fraction.len() as u32,
+        ) {
             return Err(errors::Error::invalid(
                 "decimal exceeds configured precision or scale",
             ));
@@ -494,6 +510,46 @@ impl TypeRollup {
         }
         Ok(())
     }
+    pub fn target_database<'a>(
+        &self,
+        relation: &'a crate::Property,
+    ) -> errors::Result<&'a crate::DatabaseId> {
+        let crate::PropertyType::Relation(config) =
+            relation.property_type()
+        else {
+            return Err(errors::Error::invalid(
+                "rollup requires a relation property",
+            ));
+        };
+        if relation.id().as_str() != self.relation_property_id {
+            return Err(errors::Error::invalid("unknown rollup relation"));
+        }
+        Ok(&config.database_id)
+    }
+
+    /// The relation and its numeric target must come from the same tenant.
+    /// Call with both definitions read under the schema write locks.
+    pub fn validate_target(
+        &self,
+        relation: &crate::Property,
+        target: &crate::Property,
+    ) -> errors::Result<()> {
+        if self.target_database(relation)? != target.database_id()
+            || relation.tenant_id() != target.tenant_id()
+            || target.id().as_str() != self.target_property_id
+        {
+            return Err(errors::Error::invalid(
+                "unknown rollup target property",
+            ));
+        }
+        if !target.property_type().is_rollup_target() {
+            return Err(errors::Error::invalid(
+                "rollup target must be decimal, integer, or formula",
+            ));
+        }
+        Ok(())
+    }
+
     /// Callers must supply a complete, authorized, deduplicated target set.
     /// A missing or forbidden record is Error/Pending, never silently omitted.
     pub fn evaluate(&self, values: &[ComputedValue]) -> ComputedValue {
@@ -625,13 +681,12 @@ pub fn validate_computed_schema(
                             "unknown formula property reference",
                         )
                     })?;
-                    if !matches!(
-                        target.property_type(),
-                        PropertyType::Decimal(_)
-                            | PropertyType::Integer
-                            | PropertyType::Formula(_)
-                            | PropertyType::Rollup(_)
-                    ) {
+                    if !target.property_type().is_rollup_target()
+                        && !matches!(
+                            target.property_type(),
+                            PropertyType::Rollup(_)
+                        )
+                    {
                         return Err(errors::Error::invalid(
                             "formula dependency is not numeric",
                         ));
@@ -646,14 +701,7 @@ pub fn validate_computed_schema(
                     .ok_or_else(|| {
                         errors::Error::invalid("unknown rollup relation")
                     })?;
-                if !matches!(
-                    relation.property_type(),
-                    PropertyType::Relation(_)
-                ) {
-                    return Err(errors::Error::invalid(
-                        "rollup requires a relation property",
-                    ));
-                }
+                config.target_database(relation)?;
             }
             _ => {}
         }
@@ -728,7 +776,7 @@ pub fn evaluate_record(
                     .unwrap_or(ComputedValue::Pending),
                 T::Integer | T::Decimal(_) => match record
                     .get_property_data(p.id())
-                    .and_then(|v| v.value().as_ref())
+                    .and_then(|v| v.value())
                 {
                     Some(V::Decimal(value)) => ComputedValue::Ready {
                         value: value.clone(),
@@ -1046,9 +1094,11 @@ mod tests {
         assert!(
             PropertyValueCommand::from_legacy_command_text(&p, "").is_err()
         );
-        let mut recursive = TypeFormula::default();
-        recursive.expression = FormulaExpr::Property {
-            id: p.id().to_string(),
+        let recursive = TypeFormula {
+            expression: FormulaExpr::Property {
+                id: p.id().to_string(),
+            },
+            ..TypeFormula::default()
         };
         let cycle = Property::new(
             p.id(),
@@ -1113,7 +1163,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             first.get_property_data(rate.id()).unwrap().value(),
-            &Some(PropertyDataValue::Formula(ready("12.5")))
+            Some(&PropertyDataValue::Formula(ready("12.5")))
         );
         assert_eq!(first.updated_at(), record.updated_at());
         record
@@ -1126,7 +1176,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             next.get_property_data(rate.id()).unwrap().value(),
-            &Some(PropertyDataValue::Formula(ready("25")))
+            Some(&PropertyDataValue::Formula(ready("25")))
         );
     }
 }

@@ -1,6 +1,7 @@
-//! Property
+//! Property definitions, supported types and schema changes.
 //!
-//! TODO: add English documentation
+//! Creation and updates validate new definitions. Storage readers can also
+//! restore legacy keys and opaque type versions without rewriting them.
 
 use super::*;
 use std::fmt::Debug;
@@ -155,22 +156,12 @@ fn validate_select_option_update(
     current: &[SelectItem],
     requested: &[SelectItem],
 ) -> errors::Result<()> {
-    let mut requested_ids = std::collections::HashSet::new();
-    let mut requested_keys = std::collections::HashSet::new();
-    for item in requested {
-        if !requested_ids.insert(item.id()) {
-            return Err(errors::Error::invalid(format!(
-                "duplicate select option id {}",
-                item.id()
-            )));
-        }
-        if !requested_keys.insert(item.key().to_string()) {
-            return Err(errors::Error::invalid(format!(
-                "duplicate select option key {}",
-                item.key()
-            )));
-        }
-    }
+    // The handler validates uniqueness. A schema update must additionally
+    // retain all IDs that stored records might still reference.
+    let requested_ids = requested
+        .iter()
+        .map(SelectItem::id)
+        .collect::<std::collections::HashSet<_>>();
     for item in current {
         if !requested_ids.contains(item.id()) {
             return Err(errors::Error::conflict(format!(
@@ -182,77 +173,81 @@ fn validate_select_option_update(
     Ok(())
 }
 
+fn validate_addition<'a>(
+    new_type: &PropertyType,
+    mut existing_keys: impl Iterator<Item = &'a str>,
+) -> errors::Result<()> {
+    new_type.validate()?;
+    if matches!(new_type, PropertyType::Id(_))
+        && existing_keys.any(|key| key == PropertyKind::Id.key())
+    {
+        return Err(errors::Error::conflict(ID_PROPERTY_ALREADY_EXISTS));
+    }
+    Ok(())
+}
+
 pub fn validate_property_type_addition(
     existing_properties: &[Property],
     new_property_type: &PropertyType,
 ) -> errors::Result<()> {
-    if matches!(new_property_type, PropertyType::Id(_))
-        && existing_properties.iter().any(|property| {
-            matches!(property.property_type(), PropertyType::Id(_))
-        })
-    {
-        return Err(errors::Error::conflict(ID_PROPERTY_ALREADY_EXISTS));
-    }
-
-    Ok(())
+    validate_addition(
+        new_property_type,
+        existing_properties
+            .iter()
+            .map(|p| p.property_type().kind().key()),
+    )
 }
 
-pub fn next_property_num(
-    existing_properties: &[Property],
-) -> errors::Result<u32> {
-    (0..=MAX_PROPERTY_NUM)
-        .find(|candidate| {
-            existing_properties
-                .iter()
-                .all(|property| property.property_num() != candidate)
-        })
-        .ok_or_else(|| {
-            errors::Error::business_logic(format!(
-                "Property limit reached: {} slots are available",
-                MAX_PROPERTY_NUM + 1
-            ))
-        })
-}
-
-/// Validate addition against canonical definitions, including definitions
-/// whose key/version is newer than this binary.
+/// Unknown versions still reserve the singleton ID key and their slots.
 pub fn validate_property_definition_addition(
-    existing_definitions: &[PropertyDefinition],
+    definitions: &[PropertyDefinition],
     new_property_type: &PropertyType,
 ) -> errors::Result<()> {
-    if matches!(new_property_type, PropertyType::Id(_))
-        && existing_definitions.iter().any(|definition| {
-            definition.type_ref().key.as_str() == PropertyKind::Id.key()
-        })
-    {
-        return Err(errors::Error::conflict(ID_PROPERTY_ALREADY_EXISTS));
-    }
-
-    Ok(())
+    validate_addition(
+        new_property_type,
+        definitions.iter().map(|def| match def.config() {
+            ResolvedPropertyConfig::Known(config) => config.kind().key(),
+            ResolvedPropertyConfig::Opaque(config) => {
+                config.type_ref.key.as_str()
+            }
+        }),
+    )
 }
 
-/// Find a legacy value-column slot without projecting opaque definitions into
-/// a built-in `Property` type.
-pub fn next_property_definition_num(
-    existing_definitions: &[PropertyDefinition],
+fn first_free_slot(
+    slots: impl Iterator<Item = u32>,
 ) -> errors::Result<u32> {
-    (0..=MAX_PROPERTY_NUM)
-        .find(|candidate| {
-            existing_definitions
-                .iter()
-                .all(|definition| definition.property_num() != *candidate)
-        })
+    let mut occupied = [false; MAX_PROPERTY_NUM as usize + 1];
+    for slot in slots {
+        if let Some(used) = occupied.get_mut(slot as usize) {
+            *used = true;
+        }
+    }
+    rules::first_free(&occupied)
+        .map(|slot| slot as u32)
         .ok_or_else(|| {
             errors::Error::business_logic(format!(
                 "Property limit reached: {} slots are available",
-                MAX_PROPERTY_NUM + 1
+                occupied.len()
             ))
         })
+}
+
+pub fn next_property_num(properties: &[Property]) -> errors::Result<u32> {
+    first_free_slot(properties.iter().map(|p| *p.property_num()))
+}
+
+pub fn next_property_definition_num(
+    definitions: &[PropertyDefinition],
+) -> errors::Result<u32> {
+    first_free_slot(
+        definitions.iter().map(PropertyDefinition::property_num),
+    )
 }
 
 def_id!(PropertyId, "prop_");
 
-#[derive(Getters, Debug, Clone)]
+#[derive(Getters, Debug, Clone, PartialEq)]
 pub struct Property {
     id: PropertyId,
     tenant_id: TenantId,
@@ -406,117 +401,94 @@ impl Property {
         if let Some(display_name) = display_name {
             validate_property_display_name(display_name)?;
         }
-        let property = self.update_property_type(property_type)?;
-
+        if let Some(requested) = property_type {
+            self.validate_type_update(requested)?;
+        }
         Ok(Self {
-            name: name
-                .map(|s| s.to_string())
-                .unwrap_or(property.name.clone()),
+            name: name.unwrap_or(&self.name).to_owned(),
             display_name: display_name
-                .map(|s| s.trim().to_string())
-                .unwrap_or(property.display_name.clone()),
-            meta_json: meta_json
-                .unwrap_or_else(|| property.meta_json.clone()),
-            ..property
+                .map(str::trim)
+                .unwrap_or(&self.display_name)
+                .to_owned(),
+            meta_json: meta_json.unwrap_or_else(|| self.meta_json.clone()),
+            property_type: property_type
+                .unwrap_or(&self.property_type)
+                .clone(),
+            id: self.id.clone(),
+            tenant_id: self.tenant_id.clone(),
+            database_id: self.database_id.clone(),
+            is_indexed: self.is_indexed,
+            property_num: self.property_num,
         })
     }
 
-    fn update_property_type(
+    fn validate_type_update(
         &self,
-        property_type: Option<&PropertyType>,
-    ) -> errors::Result<Self> {
-        if let Some(property_type) = property_type {
-            if let (
-                PropertyType::Relation(current),
-                PropertyType::Relation(requested),
-            ) = (&self.property_type, property_type)
-                && current.database_id != requested.database_id
-            {
-                return Err(errors::invalid!(
-                    "{}",
-                    RELATION_TARGET_DATABASE_IMMUTABLE
-                ));
-            }
-            if self.property_type.is_parent() != property_type.is_parent() {
-                return Err(errors::Error::invalid(
-                    "a Parent Property cannot change type",
-                ));
-            }
-            if let (PropertyType::Id(current), PropertyType::Id(requested)) =
-                (&self.property_type, property_type)
-                && current.auto_generate != requested.auto_generate
-            {
-                return Err(errors::invalid!(
-                    "Id auto_generate is immutable after property creation."
-                ));
-            }
-            match (&self.property_type, property_type) {
-                (
-                    PropertyType::Decimal(current),
-                    PropertyType::Decimal(requested),
-                ) => {
-                    requested.validate()?;
-                    if requested.scale < current.scale
-                        || requested.precision - requested.scale
-                            < current.precision - current.scale
-                    {
-                        return Err(errors::Error::invalid(
-                            "narrowing decimal precision requires explicit migration",
-                        ));
-                    }
-                }
-                (
-                    PropertyType::Quantity(current),
-                    PropertyType::Quantity(requested),
-                ) => {
-                    requested.validate()?;
-                    if requested.unit_version != current.unit_version
-                        || current.allowed_units.iter().any(|unit| {
-                            !requested.allowed_units.contains(unit)
-                        })
-                        || requested.decimal.scale < current.decimal.scale
-                        || requested.decimal.precision
-                            - requested.decimal.scale
-                            < current.decimal.precision
-                                - current.decimal.scale
-                    {
-                        return Err(errors::Error::invalid(
-                            "narrowing quantity configuration requires explicit migration",
-                        ));
-                    }
-                }
-                _ => {}
-            }
-            match (&self.property_type, property_type) {
-                (
-                    PropertyType::Select(current),
-                    PropertyType::Select(requested),
-                ) => validate_select_option_update(
-                    current.items(),
-                    requested.items(),
-                )?,
-                (
-                    PropertyType::MultiSelect(current),
-                    PropertyType::MultiSelect(requested),
-                ) => validate_select_option_update(
-                    current.items(),
-                    requested.items(),
-                )?,
-                _ => {}
-            }
-            if self.property_type.to_string() != property_type.to_string() {
-                // TODO: add English comment
-                // TODO: add English comment
-                return Err(errors::invalid!(
-                    "Property type is not match. Cannot change property type currently."
-                ));
-            }
-            return Ok(Self {
-                property_type: property_type.clone(),
-                ..self.clone()
-            });
+        requested: &PropertyType,
+    ) -> errors::Result<()> {
+        let current = &self.property_type;
+        if current.is_parent() != requested.is_parent() {
+            return Err(errors::Error::invalid(
+                "a Parent Property cannot change type",
+            ));
         }
-        Ok(self.clone())
+        if current.kind() != requested.kind() {
+            return Err(errors::Error::invalid(
+                "Cannot change property type currently.",
+            ));
+        }
+
+        requested.validate()?;
+        match (current, requested) {
+            (PropertyType::Relation(old), PropertyType::Relation(new))
+                if old.database_id != new.database_id =>
+            {
+                Err(errors::Error::invalid(
+                    RELATION_TARGET_DATABASE_IMMUTABLE,
+                ))
+            }
+            (PropertyType::Id(old), PropertyType::Id(new))
+                if old.auto_generate != new.auto_generate =>
+            {
+                Err(errors::Error::invalid(
+                    "Id auto_generate is immutable after property creation.",
+                ))
+            }
+            (PropertyType::Date(old), PropertyType::Date(new))
+                if old.include_time != new.include_time =>
+            {
+                Err(errors::Error::invalid(
+                    "date-only/date-time mode cannot be changed after Property creation",
+                ))
+            }
+            (PropertyType::Decimal(old), PropertyType::Decimal(new))
+                if !new.can_represent(old)? =>
+            {
+                Err(errors::Error::invalid(
+                    "narrowing decimal precision requires explicit migration",
+                ))
+            }
+            (PropertyType::Quantity(old), PropertyType::Quantity(new))
+                if new.unit_version != old.unit_version
+                    || old
+                        .allowed_units
+                        .iter()
+                        .any(|unit| !new.allowed_units.contains(unit))
+                    || !new.decimal.can_represent(&old.decimal)? =>
+            {
+                Err(errors::Error::invalid(
+                    "narrowing quantity configuration requires explicit migration",
+                ))
+            }
+            (PropertyType::Select(old), PropertyType::Select(new)) => {
+                validate_select_option_update(old.items(), new.items())
+            }
+            (
+                PropertyType::MultiSelect(old),
+                PropertyType::MultiSelect(new),
+            ) => validate_select_option_update(old.items(), new.items()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -524,6 +496,26 @@ impl Property {
 pub trait PropertyRepository:
     PropertySchemaMutationPort + Debug + Send + Sync + 'static
 {
+    /// Resolve only the requested built-in definitions. Missing IDs are
+    /// handled by the record planner. A projection of the entire schema
+    /// here would fail for an unrelated, newer Property type.
+    async fn find_by_ids(
+        &self,
+        ids: &[&PropertyId],
+        database_id: &DatabaseId,
+        tenant_id: &TenantId,
+    ) -> errors::Result<Vec<Property>> {
+        let mut properties = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(property) =
+                self.find_by_id(id, database_id, tenant_id).await?
+            {
+                properties.push(property);
+            }
+        }
+        Ok(properties)
+    }
+
     async fn find_by_id(
         &self,
         id: &PropertyId,

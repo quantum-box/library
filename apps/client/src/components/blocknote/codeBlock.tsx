@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { DiagramPreview } from './DiagramPreview'
 import { diagramLanguage } from './diagramLanguage'
 import { CodeBlockStyleSelect } from './CodeBlockStyleSelect'
+import { supportsJupyter } from '../../lib/desktop/jupyter'
+import { isPython } from '../../lib/notebook'
+import { JupyterCell } from '../desktop/JupyterCell'
 
 export function createDiagramCodeBlockSpec() {
   const spec = createCodeBlockSpec({
@@ -76,7 +79,8 @@ export function createDiagramCodeBlockSpec() {
         />,
       )
       wrapper.appendChild(styleControl)
-      if (!diagramLanguage(block.props.language)) {
+      const python = isPython(block.props.language) && supportsJupyter()
+      if (!diagramLanguage(block.props.language) && !python) {
         return {
           ...view,
           ignoreMutation: (mutation) => styleControl.contains(mutation.target),
@@ -88,7 +92,7 @@ export function createDiagramCodeBlockSpec() {
       }
       // Code blocks use a horizontal flex layout by default. Keep the
       // preview below the source and give large diagrams the full width.
-      wrapper.style.flexDirection = 'column'
+      if (!python) wrapper.style.flexDirection = 'column'
       const sourceElements = Array.from(view.dom.childNodes).filter(
         (node): node is HTMLElement => node instanceof HTMLElement,
       )
@@ -101,8 +105,9 @@ export function createDiagramCodeBlockSpec() {
       // Readers want the diagram, not its source. An empty block keeps the
       // source visible, otherwise there would be nowhere to type.
       const sourceVisibleByDefault = !block.content.some((item) => 'text' in item && item.text.trim())
-      setSourceVisibility(sourceVisibleByDefault)
+      if (!python) setSourceVisibility(sourceVisibleByDefault)
       const preview = document.createElement('div')
+      if (python) preview.className = 'library-jupyter-host'
       preview.style.width = '100%'
       preview.contentEditable = 'false'
       view.dom.appendChild(preview)
@@ -110,6 +115,14 @@ export function createDiagramCodeBlockSpec() {
       const update = (current: { props: { language: string }; content: readonly { type: string; text?: string }[] }) => {
         const language = current.props.language
         const source = current.content.map((item) => item.text ?? '').join('')
+        if (python) {
+          // The editable page owns the registration. A permission change
+          // can happen without a document change or new node view.
+          root.render(isPython(language)
+            ? <JupyterCell owner={editor} source={source} editable />
+            : null)
+          return
+        }
         preview.hidden = !diagramLanguage(language)
         root.render(
           <DiagramPreview

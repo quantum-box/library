@@ -26,7 +26,7 @@ export function RepositoryFilters({
   const count = Object.keys(filters).length + recordFilterCount(view.filters)
   const savedSort = RECORD_PROPERTIES.find(({ id }) => id === view.sorting?.id)
   const sorted = sort || savedSort
-  const fields = properties.filter((property) => property.typ === 'Select' && property.meta?.options?.length)
+  const fields = properties.filter(({ typ, meta }) => typ === 'Member' || typ === 'Boolean' || (typ === 'Select' && meta?.options?.length))
   function apply(options: Record<string, string>) {
     onChange({ ...view, filters: { ...view.filters, options: Object.keys(options).length ? options : undefined } })
   }
@@ -60,6 +60,8 @@ export function RepositoryFilters({
               value={filters[field.id] ?? ''}
               options={[
                 { value: '', label: t('common.all') },
+                ...(field.typ === 'Member' ? [{ value: 'unassigned', label: t('detail.unassigned') }] : []),
+                ...(field.typ === 'Boolean' ? [{ value: 'true', label: t('common.yes') }, { value: 'false', label: t('common.no') }] : []),
                 ...(field.meta?.options ?? []).map((option) => ({
                   value: option.id, label: option.name || option.key || option.id,
                 })),

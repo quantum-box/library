@@ -8,8 +8,8 @@
 # `library:org-creator`; the names here are the spelling to use if they
 # are ever re-registered, and renaming them for real means applying the
 # new name, carrying the new id into `LIBRARY_ORG_CREATOR_POLICY_ID`, and
-# attaching the new `library:ApiRuntime` to the `library-api-service`
-# service account. The applied form of a policy lives in a manifest the
+# attaching the new `library:ApiRuntime` to the production WIF service
+# account. The applied form of a policy lives in a manifest the
 # CLI reads, as library-api-key-policies.yml does for the API key ones.
 #
 # Everything a signed-in user asks for is authorized as that user, using
@@ -27,9 +27,9 @@
 #                           anonymous readers who have no credential to
 #                           borrow
 #
-# Attach it to the `library-api-service` service account. Applying this
-# manifest only registers the policy; the attachment is a separate
-# mutation.
+# Attach it to `library-api-wif-production`. Registrations and policy
+# attachments are separate operations. The historical account remains
+# available only for rollback to older Lambda versions.
 - apiVersion: auth.tachyon.io/v1
   kind: Policy
   metadata:

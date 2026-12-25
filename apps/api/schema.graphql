@@ -304,8 +304,45 @@ type Data {
 }
 
 type DataList {
+	"""
+	Concrete values for each requested rule, in order. Never persisted.
+	"""
+	resolved: [[String!]!]!
 	items: [Data!]!
 	paginator: Paginator!
+}
+
+input DataListConditionInput {
+	propertyId: String!
+	"""
+	is, isNot, empty, notEmpty, me, today, thisWeek, nextWeek, overdue, currentPeriod or nextPeriod.
+	"""
+	op: String!
+	values: [String!]! = []
+	startId: String
+	endId: String
+}
+
+"""
+Equality on a saved view's Member, Select or Boolean column.
+"""
+input DataListFilterInput {
+	propertyId: String!
+	"""
+	User ID or "unassigned", option ID, or "true"/"false".
+	"""
+	value: String!
+}
+
+input DataListViewInput {
+	conditions: [DataListConditionInput!]! = []
+	matchAny: Boolean! = false
+	search: String! = ""
+	orderBy: String! = ""
+	descending: Boolean! = false
+	offsetMinutes: Int! = 0
+	memberOrder: [String!]! = []
+	memberMatches: [String!]! = []
 }
 
 type DataTreeItem {
@@ -1218,6 +1255,16 @@ type ImportMarkdownResult {
 	repoId: String!
 }
 
+type IncomingRelation {
+	databaseId: String!
+	repo: String!
+	name: String!
+	relationId: String!
+	label: String!
+	groups: [Property!]!
+	records: [RelatedRecordSummary!]!
+}
+
 """
 Input for initializing OAuth authorization.
 """
@@ -1423,6 +1470,13 @@ type MarkdownImportPreview {
 
 type MarkdownValue {
 	markdown: String!
+}
+
+type MemberValue {
+	"""
+	Resolve names through the organization directory with viewer permissions.
+	"""
+	member: String!
 }
 
 type MultiSelectType {
@@ -1893,7 +1947,7 @@ input PropertyDataInputData {
 	value: PropertyDataValueInputData!
 }
 
-union PropertyDataValue = StringValue | IntegerValue | HtmlValue | MarkdownValue | RelationValue | SelectValue | MultiSelectValue | IdValue | LocationValue | DateValue | ImageValue | RichTextValue | BooleanValue | DecimalValue | QuantityValue | FormulaValue | RollupValue
+union PropertyDataValue = StringValue | IntegerValue | HtmlValue | MarkdownValue | RelationValue | SelectValue | MultiSelectValue | IdValue | LocationValue | DateValue | ImageValue | RichTextValue | BooleanValue | MemberValue | DecimalValue | QuantityValue | FormulaValue | RollupValue
 
 input PropertyDataValueInputData @oneOf {
 	string: String
@@ -1914,6 +1968,10 @@ input PropertyDataValueInputData @oneOf {
 	"""
 	richText: String
 	boolean: Boolean
+	"""
+	One user ID from the repository organization. Empty clears the value.
+	"""
+	member: String
 	decimal: String
 	quantity: String
 }
@@ -2005,6 +2063,10 @@ enum PropertyType {
 	IMAGE
 	RICH_TEXT
 	BOOLEAN
+	"""
+	A single user in the repository organization.
+	"""
+	MEMBER
 	DECIMAL
 	QUANTITY
 	FORMULA
@@ -2061,7 +2123,7 @@ type Query {
 	"""
 	canViewRepo(orgUsername: String!, repoUsername: String!): Boolean!
 	data(orgUsername: String!, repoUsername: String!, dataId: String!): Data!
-	dataList(orgUsername: String!, repoUsername: String!, pageSize: Int, page: Int): DataList!
+	dataList(orgUsername: String!, repoUsername: String!, pageSize: Int, page: Int, filters: [DataListFilterInput!], view: DataListViewInput): DataList!
 	properties(orgUsername: String!, repoUsername: String!): [Property!]!
 	source(orgUsername: String!, repoUsername: String!, sourceId: String!): Source!
 	"""
@@ -2176,6 +2238,32 @@ type Query {
 	syncOperations(endpointId: String!, limit: Int, offset: Int): [GqlSyncOperation!]!
 }
 
+"""
+Enough of a record to tell whether a client's copy is current.
+"""
+type RecordStamp {
+	id: String!
+	updatedAt: DateTime!
+}
+
+type RelatedRecordSummary {
+	recordId: String!
+	total: Int!
+	counts: [RelationCount!]!
+}
+
+type RelationCount {
+	optionId: String!
+	count: Int!
+}
+
+input RelationSummaryInput {
+	databaseId: String!
+	relationId: String!
+	groupId: String
+	recordIds: [String!]!
+}
+
 type RelationType {
 	databaseId: String!
 }
@@ -2215,7 +2303,15 @@ type Repo {
 	publicDocsNavigationPropertyId: String
 	sidebarPageOrder: String
 	tags: [String!]!
-	dataList(pageSize: Int, page: Int): DataList!
+	dataList(pageSize: Int, page: Int, filters: [DataListFilterInput!], view: DataListViewInput): DataList!
+	"""
+	Identity and last change of every record, for incremental sync.
+	"""
+	recordStamps: [RecordStamp!]!
+	"""
+	Discover readable incoming relations or summarize a page of records.
+	"""
+	incomingRelations(selection: RelationSummaryInput): [IncomingRelation!]!
 	"""
 	The repository's top-level records or one page's immediate children.
 	"""
