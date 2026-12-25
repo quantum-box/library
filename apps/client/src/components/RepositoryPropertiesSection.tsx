@@ -625,7 +625,7 @@ export function RepositoryPropertiesSection({
             const index = properties.findIndex((candidate) => candidate.id === property.id)
             return (
               <li key={property.id} className="group grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 hover:bg-surface">
-                <span className="font-mono text-2xs tabular-nums text-subtle-foreground" aria-label={`Property ${index + 1}`}>
+                <span className="font-mono text-2xs tabular-nums text-subtle-foreground" aria-label={t('repoProperties.propertyNumber', { index: index + 1 })}>
                   {String(index + 1).padStart(2, '0')}
                 </span>
                 <div className="min-w-0">

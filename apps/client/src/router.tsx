@@ -189,7 +189,7 @@ function renderShortcutSequence(keys: string[]) {
     <KbdGroup>
       {keys.map((key, index) => (
         <span key={`${key}-${index}`} className="inline-flex items-center gap-1">
-          {index > 0 && <span className="text-[10px] text-subtle">then</span>}
+          {index > 0 && <span className="text-[10px] text-subtle">{translate('shortcuts.then')}</span>}
           <Kbd>{key}</Kbd>
         </span>
       ))}
@@ -2214,6 +2214,7 @@ const chatRoute = createRoute({
 })
 
 function ChatPage() {
+  const { t } = useI18n()
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col p-1 md:p-2">
       {/* Header */}
@@ -2222,7 +2223,7 @@ function ChatPage() {
         style={{ borderColor: 'var(--border-color)' }}
       >
         <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold">Chat</h1>
+          <h1 className="text-sm font-semibold">{t('shortcuts.chat')}</h1>
         </div>
       </div>
 

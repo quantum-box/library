@@ -375,7 +375,7 @@ function RecordPage({
           }
         }
       } else {
-        setLoadError(`${dataId} is not available in ${org}/${repo}.`)
+        setLoadError(translate('dataEditor.notInRepository', { dataId, path: `${org}/${repo}` }))
       }
     } catch (error: unknown) {
       // Whatever is on screen stays, read-only, under the error.
