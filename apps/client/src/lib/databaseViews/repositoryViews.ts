@@ -1,4 +1,4 @@
-import type { LibraryTableLayout } from '../libraryTable/tableLayout'
+import { summaryColumn, type LibraryTableLayout } from '../libraryTable/tableLayout'
 import { shareableUrl } from '../shareUrl'
 import { splitRepoDatabaseId } from '../ui/dataLocation'
 import type { WorkflowCanvas } from '../workflows/workflowDb'
@@ -71,17 +71,18 @@ export function repositoryViewDefinition(
   settings: ViewSettings = view.shared ?? {},
 ): RepositoryView['definition'] {
   const { name, type, visibleProperties, filters, sorting, board, timeline } = normalizeDatabaseView(view)
-  const { options, status, priority, assignee, labels, project } = filters
+  const { options, conditions, matchAny, status, priority, assignee, labels, project } = filters
   const { layout, canvas } = settings
   return {
     name, type, visibleProperties, sorting,
-    filters: { options, status, priority, assignee, labels, project },
+    filters: { options, conditions, matchAny, status, priority, assignee, labels, project },
     ...(type === 'board' ? { board } : {}),
     ...(type === 'timeline' ? { timeline } : {}),
     ...(type === 'workflow' && canvas ? { canvas: sharedViewCanvas(canvas) } : {}),
     ...(type !== 'workflow' && layout ? {
       layout: {
         order: layout.order, hidden: layout.hidden, widths: layout.widths,
+        ...(layout.summary ? { summary: summaryColumn(layout.summary) } : {}),
         hierarchy: layout.hierarchy, showUpdatedAt: layout.showUpdatedAt,
         sort: layout.sort && { id: layout.sort.id, desc: layout.sort.desc },
       },

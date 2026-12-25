@@ -8,14 +8,21 @@ import { LibraryPropertyEditableCell } from '../lib/libraryTable/libraryProperty
 import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
 import { FileChip } from './files/FileChip'
 import type { FileAttachment } from './files/types'
+import type { LibraryRepoTarget } from '../lib/libraryTable/libraryDataCrud'
+import { getLibraryDataPropertyValue } from '../lib/libraryTable/libraryPropertyFormat'
+import { incomingGroups, linkedGroupLabel } from '../lib/linkedRecords/linkedRows'
+import { useLinkedRecords } from '../lib/linkedRecords/useLinkedRecords'
+import { LinkedRecordRows } from './linkedRecords/LinkedRecordRows'
+import { LinkedRecordsPanel } from './linkedRecords/LinkedRecordsPanel'
 
 const action = 'inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
 const row = '-mx-2 grid min-h-9 grid-cols-[minmax(0,112px)_minmax(0,1fr)] items-start gap-3 rounded px-2 py-1.5 hover:bg-muted/40 sm:grid-cols-[132px_minmax(0,1fr)]'
 
 export function PageProperties({
-  repository, item, properties, attachments, confirmed, compact, onSave, onAttach, onPreview,
+  repository, target, item, properties, attachments, confirmed, compact, onSave, onAttach, onPreview,
 }: {
   repository: string
+  target?: LibraryRepoTarget
   item: LibraryDataItem
   properties: LibraryProperty[]
   attachments: FileAttachment[]
@@ -48,6 +55,26 @@ export function PageProperties({
     <LibraryPropertyEditableCell item={item} property={property} disabled={!confirmed}
       activation="single" relationLoader={relationLoader} onCommit={(next, baseVersion) => onSave(next, property, baseVersion)} />
   )
+  const linked = useLinkedRecords(target, item.id, item.recordVersion)
+  const groups = linked ? incomingGroups(linked.links) : []
+  // Either an incoming group, or an outgoing property of this record.
+  const [listed, setListed] = useState<{ record: string; group?: string; property?: string }>()
+  const listedGroup = groups.find((group) => group.key === listed?.group)
+  const listedProperty = properties.find((property) => property.id === listed?.property)
+  const listedLinks = listedGroup?.links
+    ?? (listedProperty && linked?.links.filter((link) => !link.incoming && link.propertyId === listedProperty.id))
+  const listedTitle = listedGroup
+    ? linkedGroupLabel(listedGroup, t)
+    : listedProperty?.displayName ?? listedProperty?.name
+  const openList = (property: LibraryProperty) => {
+    if (!linked || (getLibraryDataPropertyValue(item, property.id)?.dataIds?.length ?? 0) < 2) return null
+    return (
+      <button type="button" onClick={() => setListed({ record: item.id, property: property.id })}
+        className="min-h-6 shrink-0 whitespace-nowrap rounded-md px-1.5 text-sm font-medium text-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+        {t('linkedRecords.openList')}
+      </button>
+    )
+  }
   const attach = (
     <button type="button" className={action + ' disabled:opacity-50'} title={t('dataEditor.attachFile')}
       aria-label={t('dataEditor.attachFile')} disabled={!confirmed} onClick={() => input.current?.click()}>
@@ -89,7 +116,9 @@ export function PageProperties({
             <span className="truncate pt-0.5 text-sm text-muted-foreground" title={property.displayName ?? property.name}>
               {property.displayName ?? property.name}
             </span>
-            {cell(property)}
+            {linked && openList(property) ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">{cell(property)}{openList(property)}</div>
+            ) : cell(property)}
           </div>
         ))}
         {!properties.length && !compact && <p className="py-1.5 text-sm text-muted-foreground">{t('dataEditor.noProperties')}</p>}
@@ -104,6 +133,17 @@ export function PageProperties({
           <div>{attach}</div>
         </div>}
       </div>
+      {/* Outside the collapsible block: a page opens with its linked records in view. */}
+      {target && groups.length > 0 && (
+        <div className="mt-2 space-y-0.5">
+          <LinkedRecordRows org={target.org} groups={groups} rowClassName={row}
+            onOpen={(group) => setListed({ record: item.id, group })} />
+        </div>
+      )}
+      {target && linked && listed?.record === item.id && listedLinks && (
+        <LinkedRecordsPanel org={target.org} title={listedTitle ?? ''} recordName={item.name}
+          links={listedLinks} truncated={linked.truncated} onClose={() => setListed(undefined)} />
+      )}
       {attachments.length > 0 && (
         <div className="mt-2 flex min-w-0 flex-wrap gap-2" data-testid="record-attachments">
           {attachments.map((file) => <FileChip key={file.id} file={file} onPreview={onPreview} />)}

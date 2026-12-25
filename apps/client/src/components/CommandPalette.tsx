@@ -245,6 +245,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               setActiveIndex(0)
             }}
             onKeyDown={(event) => {
+              // WebKit ends the composition before this keydown, so only keyCode 229 marks it as the IME's.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 setActiveIndex((index) => (index + 1) % Math.max(results.length, 1))

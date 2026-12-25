@@ -94,6 +94,26 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('option', { name: /Ask Library/ })).toBeInTheDocument()
   })
 
+  it.each([
+    ['isComposing', { isComposing: true }],
+    ['keyCode 229 after WebKit ends the composition', { keyCode: 229 }],
+  ])('leaves keys to the IME while converting (%s)', (_, composing) => {
+    const onClose = vi.fn()
+    render(<CommandPalette open onClose={onClose} />)
+    const input = screen.getByRole('combobox', { name: 'Search Library' })
+
+    fireEvent.keyDown(input, { key: 'ArrowDown', ...composing })
+    expect(input).toHaveAttribute('aria-activedescendant', 'command-nav-home')
+    fireEvent.keyDown(input, { key: 'Enter', ...composing })
+    expect(mocks.navigate).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Escape', ...composing })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/home' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('offers database views only inside a repository data page', () => {
     mocks.location = { pathname: '/quantum-box/photon-core/data', search: {} }
     render(<CommandPalette open onClose={vi.fn()} />)

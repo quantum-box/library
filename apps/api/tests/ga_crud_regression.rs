@@ -2405,3 +2405,113 @@ async fn mcp_database_proposal_uses_the_same_approval_and_revision_as_rest(
     let _ = shutdown.send(());
     Ok(())
 }
+
+#[tokio::test]
+async fn relation_details_report_status_parent_and_dependencies(
+) -> anyhow::Result<()> {
+    let (server_url, shutdown_tx, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let suffix = unique_suffix();
+    let org = format!("ga-links-org-{suffix}");
+    let repo = format!("ga-links-repo-{suffix}");
+
+    post_json(
+        &client,
+        &format!("{server_url}/v1beta/orgs"),
+        json!({"name": format!("GA Links Org {suffix}"), "username": org}),
+        StatusCode::OK,
+    )
+    .await?;
+    let created = post_json(
+        &client,
+        &format!("{server_url}/v1beta/repos/{org}"),
+        json!({"name": repo, "username": repo, "is_public": false}),
+        StatusCode::OK,
+    )
+    .await?;
+    let database_id = created["databases"][0].as_str().unwrap();
+    let base = format!("{server_url}/v1beta/repos/{org}/{repo}");
+
+    let status = graphql(
+        &client,
+        &server_url,
+        "mutation AddProperty($input: PropertyInput!) {
+            addProperty(input: $input) { id }
+        }",
+        json!({"input": {
+            "orgUsername": org,
+            "repoUsername": repo,
+            "propertyName": "status",
+            "propertyType": "SELECT",
+            "meta": {"select": [{"identifier": "in_progress", "label": "In Progress"}]}
+        }}),
+    )
+    .await?;
+    let status_id = string_at(&status, &["addProperty", "id"])?;
+    let fetched = get_json(
+        &client,
+        &format!("{base}/properties/{status_id}"),
+        StatusCode::OK,
+    )
+    .await?;
+    let option_id = fetched["options"][0]["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no option id in {fetched}"))?
+        .to_string();
+    let blocked_by = post_json(
+        &client,
+        &format!("{base}/properties"),
+        json!({"name":"blocked_by", "property_type":"relation", "database_id":database_id}),
+        StatusCode::OK,
+    )
+    .await?;
+    let parent = post_json(
+        &client,
+        &format!("{base}/properties"),
+        json!({"name":"parent", "property_type":"parent"}),
+        StatusCode::OK,
+    )
+    .await?;
+
+    let record = |name: &str, values: Value| {
+        let client = client.clone();
+        let url = format!("{base}/data");
+        let body = json!({"name": name, "property_data": values});
+        async move {
+            let created =
+                post_json(&client, &url, body, StatusCode::OK).await?;
+            string_field(&created, "id")
+        }
+    };
+    let blocker = record("blocker", json!([])).await?;
+    let epic = record("epic", json!([])).await?;
+    let task = record(
+        "task",
+        json!([
+            {"property_id": status_id, "value": {"select": option_id}},
+            {"property_id": blocked_by["id"], "value": {"relation": [blocker]}},
+            {"property_id": parent["id"], "value": {"relation": [epic]}},
+        ]),
+    )
+    .await?;
+
+    let relations = format!("{base}/data/{blocker}/relations");
+    let plain = get_json(&client, &relations, StatusCode::OK).await?;
+    assert!(plain["items"][0].get("details").is_none(), "{plain}");
+
+    let detailed = get_json(
+        &client,
+        &format!("{relations}?details=true"),
+        StatusCode::OK,
+    )
+    .await?;
+    let link = &detailed["items"][0];
+    assert_eq!(link["dataId"], task.as_str(), "{detailed}");
+    assert_eq!(link["details"]["dependency"], "blockedBy", "{detailed}");
+    assert_eq!(link["details"]["status"]["name"], "In Progress");
+    assert_eq!(link["details"]["parent"]["name"], "epic");
+    assert_eq!(link["details"]["blockedBy"][0]["name"], "blocker");
+
+    let _ = shutdown_tx.send(());
+    Ok(())
+}

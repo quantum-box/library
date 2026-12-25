@@ -78,12 +78,15 @@ pub(super) async fn restore(
 #[derive(Deserialize)]
 pub struct RelationsQuery {
     cursor: Option<String>,
+    #[serde(default)]
+    details: bool,
 }
 
 #[utoipa::path(
     get, path = "/v1beta/repos/{org}/{repo}/data/{data_id}/relations",
     params(("org" = String, Path), ("repo" = String, Path), ("data_id" = String, Path),
-        ("cursor" = Option<String>, Query, description = "nextCursor from the previous page")),
+        ("cursor" = Option<String>, Query, description = "nextCursor from the previous page"),
+        ("details" = Option<bool>, Query, description = "Also return each linked record's status, parent and dependencies")),
     responses((status = 200, description = "Readable incoming and outgoing links", body = Relations))
 )]
 pub async fn list_record_relations(
@@ -105,9 +108,51 @@ pub async fn list_record_relations(
                 &view_input(path, &executor, &org),
                 caller.as_deref(),
                 params.cursor.as_deref(),
+                params.details,
             )
             .await?,
     ))
+}
+
+/// Tachyon feature flag for the linked-record chips and table.
+const LINKED_RECORDS_FLAG: &str = "feature.library.linked_records";
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoFeatures {
+    pub linked_records: bool,
+}
+
+#[utoipa::path(
+    get, path = "/v1beta/repos/{org}/{repo}/features",
+    params(("org" = String, Path), ("repo" = String, Path)),
+    responses((status = 200, description = "Features released to this organization", body = RepoFeatures))
+)]
+pub async fn get_repo_features(
+    Path((org, _repo)): Path<(String, String)>,
+    Extension(app): Extension<Arc<LibraryApp>>,
+    Extension(sdk): Extension<Arc<SdkAuthApp>>,
+    executor: LibraryExecutor,
+) -> errors::Result<impl IntoResponse> {
+    let mut linked_records = false;
+    if !executor.is_none() {
+        let organization = app
+            .get_organization_by_username
+            .execute(&org.parse()?)
+            .await?
+            .ok_or_else(|| errors::Error::not_found("organization"))?;
+        let scope = app.org_scopes.scope_for(&organization).await;
+        let caller = executor.caller_auth_app(&sdk)?.sdk_app();
+        // A flag that cannot be read is off, and never breaks the page.
+        linked_records = caller
+            .feature_enabled(&executor, &scope, LINKED_RECORDS_FLAG)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(error = %error, "feature flag not evaluated");
+                false
+            });
+    }
+    Ok(private_json(RepoFeatures { linked_records }))
 }
 
 #[derive(Deserialize)]

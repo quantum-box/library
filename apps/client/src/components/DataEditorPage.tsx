@@ -785,6 +785,7 @@ function RecordPage({
       />
       <PageProperties
         repository={`${org}/${repo}`}
+        target={repoTarget}
         item={item}
         properties={pageProperties}
         attachments={attachments}

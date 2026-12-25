@@ -49,6 +49,7 @@ mod private_repo_access;
 pub(crate) mod property_value_adapter;
 mod published_languages;
 pub mod record_context;
+mod record_link_details;
 mod remove_repo_member;
 pub mod repository_views;
 mod revoke_api_key;

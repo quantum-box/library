@@ -1178,6 +1178,58 @@ components:
       - page_size
       - total_items
       type: object
+    LinkDependency:
+      enum:
+      - blockedBy
+      - blocks
+      type: string
+    LinkDetails:
+      properties:
+        blockedBy:
+          items:
+            $ref: '#/components/schemas/LinkRef'
+          type: array
+        dependency:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/LinkDependency'
+            description: Set on an incoming link whose property expresses a dependency.
+        parent:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/LinkRef'
+        status:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/LinkStatus'
+      required:
+      - blockedBy
+      type: object
+    LinkRef:
+      properties:
+        dataId:
+          type: string
+        name:
+          type: string
+      required:
+      - dataId
+      - name
+      type: object
+    LinkStatus:
+      properties:
+        index:
+          description: Position among the property's options, for a stable color.
+          minimum: 0
+          type: integer
+        key:
+          type: string
+        name:
+          type: string
+      required:
+      - key
+      - name
+      - index
+      type: object
     LiveAuthorizationResponse:
       description: |-
         Canonical scope and current body returned to the Photon Live worker.
@@ -1933,6 +1985,11 @@ components:
           type: string
         databaseId:
           type: string
+        details:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/LinkDetails'
+            description: Present only when the caller asked for details.
         incoming:
           type: boolean
         name:
@@ -2079,6 +2136,13 @@ components:
       - cloudflare_artifacts
       - data_platform
       type: string
+    RepoFeatures:
+      properties:
+        linkedRecords:
+          type: boolean
+      required:
+      - linkedRecords
+      type: object
     RepoResponse:
       properties:
         backend_kind:
@@ -4690,6 +4754,12 @@ paths:
         required: false
         schema:
           type: string
+      - description: Also return each linked record's status, parent and dependencies
+        in: query
+        name: details
+        required: false
+        schema:
+          type: boolean
       responses:
         '200':
           content:
@@ -4986,6 +5056,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/DatasetRows'
           description: ''
+      tags: []
+  /v1beta/repos/{org}/{repo}/features:
+    get:
+      operationId: get_repo_features
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoFeatures'
+          description: Features released to this organization
       tags: []
   /v1beta/repos/{org}/{repo}/glossary:
     get:
