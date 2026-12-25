@@ -55,9 +55,21 @@ pub(super) struct VerifiedToken {
     pub subject: String,
     pub scopes: Scopes,
     workflow_tenant: Option<String>,
+    exchange_tenant: Option<String>,
 }
 
 impl VerifiedToken {
+    /// The user and company of a per-call token Tachyon minted by token
+    /// exchange for this resource.
+    pub fn exchange_identity(
+        self,
+    ) -> Result<(String, String), &'static str> {
+        let tenant = self
+            .exchange_tenant
+            .ok_or("Expected an exchanged per-call token")?;
+        Ok((self.subject, tenant))
+    }
+
     pub fn workflow_identity(
         self,
     ) -> Result<(String, String), &'static str> {
@@ -100,6 +112,19 @@ impl Config {
             );
         }
         config.resource = resource;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Library's own resource, without the MCP path: where the per-call
+    /// tokens of a token exchange are addressed.
+    pub fn for_exchanged_token() -> Result<Self, &'static str> {
+        let mut config = Self::from_env()?;
+        config.resource = config
+            .resource
+            .strip_suffix("/mcp")
+            .ok_or("The MCP resource is not under Library's resource")?
+            .to_string();
         config.validate()?;
         Ok(config)
     }
@@ -207,8 +232,15 @@ fn verify_with_keys(
         return Err("Empty token subject");
     }
     let scopes = claims.scope.split_whitespace().collect::<Vec<_>>();
+    let exchange_tenant = claims.tenant_id.clone().filter(|tenant| {
+        !tenant.is_empty()
+            && claims.aud.as_str() == Some(config.resource.as_str())
+            && claims.client_id.as_deref() == Some("tachyon-mcp-exchange")
+            && scopes.as_slice() == ["mcp-exchange"]
+    });
     Ok(VerifiedToken {
         subject: claims.sub,
+        exchange_tenant,
         workflow_tenant: claims.tenant_id.filter(|tenant| {
             !tenant.is_empty()
                 && claims.aud.as_str() == Some(config.resource.as_str())
@@ -229,6 +261,46 @@ mod tests {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use jsonwebtoken::{encode, EncodingKey, Header};
     use serde_json::{json, Value};
+
+    #[test]
+    fn an_exchanged_token_requires_its_audience_scope_and_client() {
+        let fixture = Fixture::new();
+        let mut config = fixture.config.clone();
+        config.resource = "https://library.example.test".into();
+        let mut claims = fixture.claims();
+        claims["aud"] = json!(config.resource);
+        claims["scope"] = json!("mcp-exchange");
+        claims["client_id"] = json!("tachyon-mcp-exchange");
+        claims["tenant_id"] = json!("tn_01hjryxysgey07h5jz5wagqj0m");
+        let token = fixture.token(&claims);
+        // Never accepted where an MCP client's token is.
+        assert!(verify_with_keys(&token, &fixture.config, &fixture.keys)
+            .is_err());
+        assert_eq!(
+            verify_with_keys(&token, &config, &fixture.keys)
+                .unwrap()
+                .exchange_identity()
+                .unwrap(),
+            ("us_test".into(), "tn_01hjryxysgey07h5jz5wagqj0m".into())
+        );
+        for (field, wrong) in [
+            ("aud", json!([config.resource, fixture.config.resource])),
+            ("scope", json!("mcp:read")),
+            ("scope", json!("mcp-exchange mcp:write")),
+            ("client_id", json!("other")),
+            ("tenant_id", Value::Null),
+        ] {
+            let mut claims = claims.clone();
+            claims[field] = wrong.clone();
+            let identity = verify_with_keys(
+                &fixture.token(&claims),
+                &config,
+                &fixture.keys,
+            )
+            .and_then(|verified| verified.exchange_identity());
+            assert!(identity.is_err(), "{field}={wrong}");
+        }
+    }
 
     #[test]
     fn workflow_context_requires_its_audience_scope_and_client() {
