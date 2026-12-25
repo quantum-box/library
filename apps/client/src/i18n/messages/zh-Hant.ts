@@ -372,6 +372,8 @@ export const zhHant: LocaleMessages = {
   'sidebar.repositories.actionsFor': '{name} 的儲存庫操作',
   'sidebar.repositories.open': '開啟儲存庫',
   'sidebar.repositories.copyLink': '複製連結',
+  'sidebar.repositories.moveUp': '上移',
+  'sidebar.repositories.moveDown': '下移',
   'palette.title': '搜尋 Library',
   'palette.placeholder': '搜尋頁面、資料與儲存庫…',
   'palette.close': '關閉搜尋',
