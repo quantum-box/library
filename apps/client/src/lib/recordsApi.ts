@@ -4024,6 +4024,26 @@ export interface RecordLink {
   dataId: string
   name: string | null
   recordVersion: string | null
+  /** Present when the request asked for details. */
+  details?: RecordLinkDetails
+}
+
+export interface RecordLinkRef {
+  dataId: string
+  name: string
+}
+
+export interface RecordLinkStatus {
+  key: string
+  name: string
+  index: number
+}
+
+export interface RecordLinkDetails {
+  status: RecordLinkStatus | null
+  parent: RecordLinkRef | null
+  blockedBy: RecordLinkRef[]
+  dependency: 'blockedBy' | 'blocks' | null
 }
 
 export interface RecordLinks {
@@ -4063,10 +4083,18 @@ export interface RecordVersionDetail {
 }
 
 export function fetchRecordLinks(
-  target: LibraryRepoTarget, dataId: string, cursor?: string, signal?: AbortSignal,
+  target: LibraryRepoTarget, dataId: string, cursor?: string, signal?: AbortSignal, details = false,
 ) {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  const params = new URLSearchParams()
+  if (cursor) params.set('cursor', cursor)
+  if (details) params.set('details', 'true')
+  const query = params.size ? `?${params}` : ''
   return requestRepoBackend<RecordLinks>(target, `data/${encodeURIComponent(dataId)}/relations${query}`, { signal })
+}
+
+/** Features released to the organization that owns `target`. */
+export function fetchRepoFeatures(target: LibraryRepoTarget, signal?: AbortSignal) {
+  return requestRepoBackend<{ linkedRecords: boolean }>(target, 'features', { signal })
 }
 
 export function fetchRecordVersions(

@@ -68,6 +68,7 @@ pub trait ViewDataInputPort: Debug + Send + Sync {
         input: &ViewDataInputData<'_>,
         caller_auth: Option<&dyn AuthApp>,
         cursor: Option<&str>,
+        details: bool,
     ) -> errors::Result<super::record_context::Relations>;
 
     async fn versions(

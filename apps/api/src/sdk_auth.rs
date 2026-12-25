@@ -671,6 +671,42 @@ impl SdkAuthApp {
         }
     }
 
+    /// Whether tachyon-api has `flag` on for the tenant of `multi_tenancy`.
+    ///
+    /// The probe action is deliberately one that no flag names, so an
+    /// unregistered `flag` reads as off instead of falling back to a
+    /// broader key.
+    pub async fn feature_enabled(
+        &self,
+        executor: &dyn tachyon_sdk::auth::ExecutorAction,
+        multi_tenancy: &dyn tachyon_sdk::auth::MultiTenancyAction,
+        flag: &str,
+    ) -> errors::Result<bool> {
+        use tachyon_sdk::models::{
+            ActionEvaluationRequest, EvaluateActionsRequest,
+        };
+        let config = self
+            .sdk_config_with_context(executor, multi_tenancy)
+            .await?;
+        let mut entry = ActionEvaluationRequest::new(
+            "library_release:View".to_string(),
+        );
+        entry.resource_pattern = Some(Some(flag.to_string()));
+        let mut request = EvaluateActionsRequest::new();
+        request.actions = Some(vec![entry]);
+        let response =
+            tachyon_sdk::apis::feature_flags_api::evaluate_actions(
+                &config, request,
+            )
+            .await
+            .map_err(|error| {
+                errors::Error::service_unavailable(format!(
+                    "feature flag evaluation failed: {error}"
+                ))
+            })?;
+        Ok(response.results.iter().any(|result| result.feature_enabled))
+    }
+
     pub(crate) fn base_url(&self) -> &str {
         &self.service.base_url
     }

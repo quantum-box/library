@@ -382,6 +382,41 @@ pub struct RecordLink {
     /// Unresolved outgoing links retain their stable ID, never a stale name.
     pub name: Option<String>,
     pub record_version: Option<String>,
+    /// Present only when the caller asked for details.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<LinkDetails>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkDetails {
+    pub status: Option<LinkStatus>,
+    pub parent: Option<LinkRef>,
+    pub blocked_by: Vec<LinkRef>,
+    /// Set on an incoming link whose property expresses a dependency.
+    pub dependency: Option<LinkDependency>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LinkStatus {
+    pub key: String,
+    pub name: String,
+    /// Position among the property's options, for a stable color.
+    pub index: usize,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkRef {
+    pub data_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkDependency {
+    BlockedBy,
+    Blocks,
 }
 
 const PAGE_SIZE: usize = 100;
@@ -475,6 +510,7 @@ pub(super) async fn relations(
                     data_id: link.source.id.to_string(),
                     name: Some(link.source.name),
                     record_version: Some(link.source.version.to_string()),
+                    details: None,
                 });
             }
             if items.len() > PAGE_SIZE {
@@ -560,6 +596,7 @@ pub(super) async fn relations(
                 data_id: id.to_string(),
                 name: related.map(|r| r.name.clone()),
                 record_version: related.map(|r| r.version.to_string()),
+                details: None,
             });
         }
     }
