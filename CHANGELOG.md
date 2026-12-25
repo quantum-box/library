@@ -8,7 +8,7 @@
 - `GET .../data/{data_id}/relations?details=true` が、相手の状態・親・依存先を返す。
 - Tachyon の feature flag `feature.library.linked_records` をオンにした会社だけに出す。
   `GET /v1beta/repos/{org}/{repo}/features` で確かめる。
-- デスクトップ版を 0.1.178 にする。
+- デスクトップ版を 0.1.181 にする。
 
 ## 2026-12-25 - 使えない接続には MCP の `create_org` を出さない
 

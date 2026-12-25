@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { normalizeConditions } from './conditions'
 import type { DatabaseRecord, Priority, Status } from '../../data/mock'
 import type {
   DatabaseViewBoardSettings,
@@ -140,12 +141,15 @@ function parseJson<T>(value: string | undefined, fallback: T): T {
 }
 
 function normalizeFilters(value: Partial<DatabaseViewFilters> | undefined): DatabaseViewFilters {
+  const conditions = normalizeConditions(value?.conditions)
   const entries = Object.entries(value?.options ?? {})
     .filter(([, id]) => typeof id === 'string' && id)
     .sort(([a], [b]) => a.localeCompare(b))
   return {
     search: typeof value?.search === 'string' ? value.search : '',
     ...(entries.length ? { options: Object.fromEntries(entries) } : {}),
+    ...(conditions.length ? { conditions } : {}),
+    ...(conditions.length > 1 && value?.matchAny ? { matchAny: true } : {}),
     status: value?.status,
     priority: value?.priority,
     assignee: value?.assignee,
