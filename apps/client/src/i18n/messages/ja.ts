@@ -375,6 +375,8 @@ export const ja: LocaleMessages = {
   'sidebar.repositories.actionsFor': '{name} のリポジトリ操作',
   'sidebar.repositories.open': 'リポジトリを開く',
   'sidebar.repositories.copyLink': 'リンクをコピー',
+  'sidebar.repositories.moveUp': '上へ移動',
+  'sidebar.repositories.moveDown': '下へ移動',
   'palette.title': 'Library を検索',
   'palette.placeholder': 'ページ・データ・リポジトリを検索…',
   'palette.close': '検索を閉じる',

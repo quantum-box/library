@@ -39,7 +39,7 @@ interface TreeInteraction {
 const keepPreviewBesideTree: Modifier = ({ transform }) => ({ ...transform, x: Math.max(0, transform.x) })
 
 // Subscribe to pointer movement only on the current target, not every page in the tree.
-function PageDropIndicator({ pageId }: { pageId: string }) {
+export function PageDropIndicator({ pageId }: { pageId: string }) {
   const drop = pageDrop(useDndContext().collisions)
   if (drop?.id !== pageId) return null
   const under = drop.position === 'under'
@@ -56,7 +56,7 @@ function PageDropIndicator({ pageId }: { pageId: string }) {
   )
 }
 
-function PageDragFeedback({ mobile, onExpand, onDraggingChange }: {
+export function PageDragFeedback({ mobile, onExpand, onDraggingChange }: {
   mobile?: boolean
   onExpand: (id: string) => void
   onDraggingChange?: (dragging: boolean) => void
