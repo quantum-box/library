@@ -880,6 +880,7 @@ function RouteState({
 const rootRoute = createRootRoute({
   component: function RootLayout() {
     const pathname = useRouterState({ select: (state) => state.location.pathname })
+    const href = useRouterState({ select: (state) => state.location.href })
     const publicRoute = useRouterState({
       select: (state) => isPublicRoutePathname(state.location.pathname),
     })
@@ -906,7 +907,7 @@ const rootRoute = createRootRoute({
     // both the public shell and the sign-in gate. It renders nothing elsewhere.
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <WindowTabStrip pathname={pathname} />
+        <WindowTabStrip pathname={pathname} href={href} />
         <CopyLinkToast status={copyLinkStatus} />
         <div className="min-h-0 flex-1">
           {publicRoute ? (

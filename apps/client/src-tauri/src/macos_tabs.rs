@@ -6,6 +6,8 @@
 //! WebView's white backing layer off screen, follows
 //! `@tachyon-sdk/native-ui` `docs/tauri-macos-tabs.md`.
 
+mod session;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -18,6 +20,9 @@ use tauri::{
     utils::config::WebviewUrl, AppHandle, Emitter, Manager,
     PhysicalPosition, PhysicalSize, Runtime, Webview, WebviewBuilder,
 };
+
+pub use session::TabSession;
+use session::{SavedTab, SavedTabs};
 
 pub const NEW_TAB_MENU_ID: &str = "new_tab";
 const TAB_WEBVIEW_PREFIX: &str = "library-tab-";
@@ -38,6 +43,8 @@ pub struct WindowTab {
 pub struct WindowTabsState {
     selected_label: Mutex<String>,
     titles: Mutex<HashMap<String, String>>,
+    /// Where each tab is, as its page last reported it.
+    paths: Mutex<HashMap<String, String>>,
     ready_labels: Mutex<HashSet<String>>,
     activate_when_ready: Mutex<HashSet<String>>,
 }
@@ -50,6 +57,7 @@ impl Default for WindowTabsState {
                 MAIN_WINDOW_LABEL.to_string(),
                 DEFAULT_TAB_TITLE.to_string(),
             )])),
+            paths: Mutex::new(HashMap::new()),
             ready_labels: Mutex::new(HashSet::from([
                 MAIN_WINDOW_LABEL.to_string()
             ])),
@@ -80,6 +88,21 @@ impl WindowTabsState {
         self.titles.lock().unwrap().insert(label.to_string(), title);
     }
 
+    fn path(&self, label: &str) -> String {
+        self.paths
+            .lock()
+            .unwrap()
+            .get(label)
+            .cloned()
+            .unwrap_or_else(|| "/".to_string())
+    }
+
+    fn set_path(&self, label: &str, path: &str) {
+        if let Some(path) = sanitize_tab_path(path) {
+            self.paths.lock().unwrap().insert(label.to_string(), path);
+        }
+    }
+
     fn is_ready(&self, label: &str) -> bool {
         self.ready_labels.lock().unwrap().contains(label)
     }
@@ -103,6 +126,7 @@ impl WindowTabsState {
 
     fn remove(&self, label: &str) {
         self.titles.lock().unwrap().remove(label);
+        self.paths.lock().unwrap().remove(label);
         self.ready_labels.lock().unwrap().remove(label);
         self.activate_when_ready.lock().unwrap().remove(label);
     }
@@ -125,10 +149,19 @@ fn sanitize_tab_path(path: &str) -> Option<String> {
     Some(path.to_string())
 }
 
-/// Creates a child WebView off screen so its first paint never flashes white
-/// over the current tab. `finish_loading_tab` moves it into place.
 pub fn open_new_tab<R: Runtime>(
     app: &AppHandle<R>,
+    path: Option<&str>,
+    activate: bool,
+) -> tauri::Result<()> {
+    open_tab(app, &next_tab_label(), path, activate)
+}
+
+/// Creates a child WebView off screen so its first paint never flashes white
+/// over the current tab. `finish_loading_tab` moves it into place.
+fn open_tab<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
     path: Option<&str>,
     activate: bool,
 ) -> tauri::Result<()> {
@@ -143,13 +176,13 @@ pub fn open_new_tab<R: Runtime>(
         .first()
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
-    let label = next_tab_label();
-    window_config.label.clone_from(&label);
+    window_config.label = label.to_string();
     if let Some(path) = path.and_then(sanitize_tab_path) {
+        tabs_state.set_path(label, &path);
         window_config.url = WebviewUrl::App(path.into());
     }
-    tabs_state.set_title(&label, DEFAULT_TAB_TITLE.to_string());
-    tabs_state.set_activate_when_ready(&label, activate);
+    tabs_state.set_title(label, DEFAULT_TAB_TITLE.to_string());
+    tabs_state.set_activate_when_ready(label, activate);
     let size = window.inner_size()?;
     let offscreen_x = -i32::try_from(size.width).unwrap_or(i32::MAX);
     let builder =
@@ -159,7 +192,7 @@ pub fn open_new_tab<R: Runtime>(
         PhysicalPosition::new(offscreen_x, 0),
         PhysicalSize::new(size.width, size.height),
     ) {
-        tabs_state.remove(&label);
+        tabs_state.remove(label);
         return Err(error);
     }
 
@@ -254,7 +287,43 @@ fn is_tab_label(label: &str) -> bool {
 pub fn emit_tabs_changed<R: Runtime>(
     app: &AppHandle<R>,
 ) -> tauri::Result<()> {
+    save_tabs(app);
     app.emit(TABS_CHANGED_EVENT, ())
+}
+
+/// The window is going away, and its tabs with it. What was saved before is
+/// what the next launch should reopen, so this only tells the pages.
+pub fn emit_window_destroyed<R: Runtime>(
+    app: &AppHandle<R>,
+) -> tauri::Result<()> {
+    app.emit(TABS_CHANGED_EVENT, ())
+}
+
+/// Remembers the open tabs for the active account. Cheap when nothing moved.
+pub fn save_tabs<R: Runtime>(app: &AppHandle<R>) {
+    let Some(session) = app.try_state::<TabSession>() else {
+        return;
+    };
+    let tabs_state = app.state::<WindowTabsState>();
+    let local = app.state::<crate::local_workspace::LocalWorkspaceState>();
+    let selected_label = tabs_state.selected_label();
+    let webviews = sorted_tab_webviews(app);
+    let saved = SavedTabs {
+        selected: webviews
+            .iter()
+            .position(|tab| tab.label() == selected_label)
+            .unwrap_or(0),
+        tabs: webviews
+            .iter()
+            .map(|tab| SavedTab {
+                path: tabs_state.path(tab.label()),
+                local: local.tab_place(tab.label()),
+            })
+            .collect(),
+    };
+    if let Err(error) = session.store(saved) {
+        log::error!("failed to save the open tabs: {error}");
+    }
 }
 
 fn sorted_tab_webviews<R: Runtime>(app: &AppHandle<R>) -> Vec<Webview<R>> {
@@ -351,6 +420,46 @@ pub fn create_window_tab(
     emit_tabs_changed(&app)
 }
 
+/// Called by every page before it mounts, with the account it runs as (empty
+/// when signed out). When that account's tabs are due to be reopened, opens
+/// all but the first and returns the first one's path for the caller to load.
+#[tauri::command]
+pub fn restore_window_tabs(
+    app: AppHandle,
+    webview: Webview,
+    account: String,
+) -> Option<String> {
+    let open_tabs = sorted_tab_webviews(&app).len();
+    let saved = app.state::<TabSession>().enter(&account, open_tabs)?;
+    let tabs_state = app.state::<WindowTabsState>();
+    let local = app.state::<crate::local_workspace::LocalWorkspaceState>();
+    let mut first = None;
+    for (index, tab) in saved.tabs.into_iter().enumerate() {
+        let Some(path) = sanitize_tab_path(&tab.path) else {
+            continue;
+        };
+        if first.is_none() {
+            tabs_state.set_path(webview.label(), &path);
+            local.restore_tab(webview.label(), tab.local);
+            first = Some(path);
+            continue;
+        }
+        let label = next_tab_label();
+        // Before the page exists, so it cannot ask for its place too early.
+        local.restore_tab(&label, tab.local);
+        if let Err(error) =
+            open_tab(&app, &label, Some(&path), index == saved.selected)
+        {
+            log::error!("failed to reopen a tab: {error}");
+            local.close_tab(&label);
+        }
+    }
+    if let Err(error) = emit_tabs_changed(&app) {
+        log::error!("failed to emit tab change: {error}");
+    }
+    first
+}
+
 #[tauri::command]
 pub fn mark_window_tab_content_ready(
     app: AppHandle,
@@ -385,8 +494,10 @@ pub fn update_window_tab_title(
     app: AppHandle,
     webview: Webview,
     title: String,
+    path: String,
 ) -> tauri::Result<()> {
     let tabs_state = app.state::<WindowTabsState>();
+    tabs_state.set_path(webview.label(), &path);
     tabs_state.set_title(webview.label(), title.clone());
     if webview.label() == tabs_state.selected_label() {
         webview.window().set_title(&title)?;
