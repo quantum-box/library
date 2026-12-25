@@ -9,6 +9,12 @@ export interface DatabaseRecord {
   identifier: string
   title: string
   status: Status
+  /**
+   * Whether `status` came from a value the record really has. Without it,
+   * `status` may be the default given to a document that has none, so screens
+   * must not present it as fact. Copies cached before this field existed lack it.
+   */
+  statusKnown?: boolean
   priority: Priority
   assignee: string | null
   labels: string[]

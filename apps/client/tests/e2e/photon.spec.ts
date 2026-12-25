@@ -6,8 +6,8 @@ const e2eRepositoryId = 'quantum-box/photon-core'
 const e2eApiUrl = 'http://127.0.0.1:50063'
 
 async function openChat(page: Page) {
-  await page.keyboard.press('Meta+k')
-  await page.getByRole('option', { name: /Ask Library/ }).click()
+  // Demo chat has no entry point in the shell; its address still opens it.
+  await page.goto('/chat')
 }
 
 interface E2eFixtureData {
@@ -263,17 +263,30 @@ test.describe('Library shell', () => {
     await expect(page).toHaveURL(/view=/)
     await expect(page.getByText('drag to move')).toBeVisible()
 
+    // Demo chat is not offered, and its old sequence must not start a new record.
     await page.keyboard.press('g')
     await page.keyboard.press('c')
-    await expect(page).toHaveURL(/\/chat$/)
-    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+    await expect(page.getByTestId('create-record-modal')).toHaveCount(0)
+    await expect(page).toHaveURL(/\/data\?view=/)
+
+    await page.keyboard.press('g')
+    await page.keyboard.press('h')
+    await expect(page).toHaveURL(/\/home$/)
+    await expect(page.getByTestId('view-home').locator('kbd')).toHaveText('G H')
+
+    await page.keyboard.press('g')
+    await page.keyboard.press('s')
+    await expect(page).toHaveURL(/\/sync$/)
 
     await page.keyboard.press('?')
-    await expect(page.getByTestId('keyboard-shortcuts-panel')).not.toContainText('Toggle table or board')
+    const shortcuts = page.getByTestId('keyboard-shortcuts-panel')
+    await expect(shortcuts).toContainText('Home')
+    await expect(shortcuts).not.toContainText('Chat')
+    await expect(shortcuts).not.toContainText('Toggle table or board')
     await page.keyboard.press('Escape')
     await page.keyboard.press('g')
     await page.keyboard.press('b')
-    await expect(page).toHaveURL(/\/chat$/)
+    await expect(page).toHaveURL(/\/sync$/)
 
     await page.keyboard.press('c')
     await expect(page).toHaveURL(/\/home$/)
@@ -291,6 +304,40 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('keyboard-shortcuts-panel')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('keyboard-shortcuts-panel')).toHaveCount(0)
+  })
+
+  test('keeps workspace search in sight whether or not the sidebar is pinned', async ({ page }) => {
+    await page.goto('/home')
+    const search = page.getByRole('dialog').getByRole('combobox', { name: 'Search Library' })
+    const headerSearch = page.getByRole('main').getByRole('button', { name: /Search Library/ })
+
+    await page.getByTestId('open-command-palette').click()
+    await expect(search).toBeVisible()
+    await expect(page.getByRole('option', { name: /Ask Library/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(headerSearch).toHaveCount(0)
+
+    await page.getByTestId('toggle-side-nav').click()
+    await page.mouse.move(700, 400)
+    await expect(page.getByTestId('open-command-palette')).toBeHidden()
+    await headerSearch.click()
+    await expect(search).toBeVisible()
+  })
+
+  test('shows no status or priority for a repository of plain documents', async ({ page }) => {
+    await page.request.post(`${e2eApiUrl}/__e2e/adopted-organization`)
+    await page.goto('/adopted/handbook')
+    const overview = page.getByTestId('repository-page')
+    await expect(overview.getByRole('link', { name: /Imported organization guide/ })).toBeVisible()
+    await expect(overview.getByText('Total', { exact: true })).toBeVisible()
+    await expect(overview.getByText('Open', { exact: true })).toHaveCount(0)
+    await expect(overview.getByText('Backlog', { exact: true })).toHaveCount(0)
+    await expect(overview.getByText('None', { exact: true })).toHaveCount(0)
+    await expect(overview.getByRole('heading', { name: 'Labels' })).toHaveCount(0)
+
+    await page.goto('/quantum-box/photon-core')
+    await expect(overview.getByText('Open', { exact: true })).toBeVisible()
+    await expect(overview.getByText('In Progress', { exact: true })).toBeVisible()
   })
 
   test('adds database items to the workflow canvas', async ({ page }) => {
