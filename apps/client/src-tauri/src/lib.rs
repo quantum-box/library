@@ -48,6 +48,10 @@ pub fn run() {
                 app.manage(local_workspace::LocalWorkspaceState::new(
                     &app.path().app_local_data_dir()?,
                 ));
+                #[cfg(target_os = "macos")]
+                app.manage(macos_tabs::TabSession::new(
+                    &app.path().app_local_data_dir()?,
+                ));
                 app.manage(jupyter::JupyterState::new(
                     app.path().app_config_dir()?,
                 ));
@@ -104,6 +108,7 @@ pub fn run() {
             local_workspace::local_workspace,
             macos_tabs::list_window_tabs,
             macos_tabs::create_window_tab,
+            macos_tabs::restore_window_tabs,
             macos_tabs::mark_window_tab_content_ready,
             macos_tabs::activate_window_tab,
             macos_tabs::close_window_tab,
@@ -150,7 +155,7 @@ pub fn run() {
             }
             WindowEvent::Destroyed => {
                 if let Err(error) =
-                    macos_tabs::emit_tabs_changed(window.app_handle())
+                    macos_tabs::emit_window_destroyed(window.app_handle())
                 {
                     log::error!("failed to emit tab change: {error}");
                 }
