@@ -1,7 +1,7 @@
 // Notion's table controls for a touch screen, around the cell with the cursor:
 // a handle on its column and its row (tap for a menu, drag to reorder), "+"
 // along the right and bottom edges, and a grip to resize the column.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { GripHorizontal, GripVertical, Plus } from 'lucide-react'
 import { showSheet, type Action } from './sheet'
 import {
@@ -50,17 +50,16 @@ export function TableTools({ editor, root, rich }: { editor: Editor; root: HTMLE
   // Tools stay after their own menu took the keyboard away, until a tap elsewhere.
   const kept = useRef(false)
 
-  const refresh = useRef(() => {})
-  refresh.current = () => {
+  const refresh = useCallback(() => {
     const shown = kept.current || root.contains(document.activeElement)
     setLayout(shown ? measure(editor, root) : null)
-  }
+  }, [editor, root])
 
   useEffect(() => {
     let frame = 0
     const later = () => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => refresh.current())
+      frame = requestAnimationFrame(refresh)
     }
     const pressed = (event: PointerEvent) => {
       if (!(event.target as Element).closest('.table-tools')) { kept.current = false; later() }
@@ -82,7 +81,7 @@ export function TableTools({ editor, root, rich }: { editor: Editor; root: HTMLE
       root.removeEventListener('focusout', later)
       document.removeEventListener('pointerdown', pressed)
     }
-  }, [editor, root])
+  }, [editor, root, refresh])
 
   if (!layout) return null
   const { cell, cellBox, table, view } = layout
@@ -201,7 +200,7 @@ export function TableTools({ editor, root, rich }: { editor: Editor; root: HTMLE
             if (!held || !column) return
             held.now = Math.max(MIN_WIDTH, held.width + event.clientX - held.x)
             column.style.width = `${held.now}px`
-            refresh.current()
+            refresh()
           }}
           onPointerUp={() => {
             const held = resize.current

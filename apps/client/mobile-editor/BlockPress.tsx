@@ -79,6 +79,15 @@ function makeGhost(root: HTMLElement, element: HTMLElement): HTMLElement {
   return ghost
 }
 
+function move(editor: Editor, id: string, to: Drop) {
+  const block = editor.getBlock(id)
+  if (!block || to.id === id) return
+  editor.transact(() => {
+    editor.removeBlocks([block])
+    editor.insertBlocks([block], to.id, to.placement)
+  })
+}
+
 export function BlockPress({ editor, root, rich, register, tick }: {
   editor: Editor
   root: HTMLElement
@@ -89,16 +98,7 @@ export function BlockPress({ editor, root, rich, register, tick }: {
   const [veil, setVeil] = useState<{ top: number; height: number } | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const lifted = useRef<Lifted | null>(null)
-  const menu = useRef((_id: string) => {})
-
-  const move = (id: string, to: Drop) => {
-    const block = editor.getBlock(id)
-    if (!block || to.id === id) return
-    editor.transact(() => {
-      editor.removeBlocks([block])
-      editor.insertBlocks([block], to.id, to.placement)
-    })
-  }
+  const menu = useRef<(id: string) => void>(() => {})
 
   useEffect(() => {
     const put = () => {
@@ -141,19 +141,21 @@ export function BlockPress({ editor, root, rich, register, tick }: {
       put()
       if (phase === 'end') {
         const next = held.moved ? dropAt(root, held.id, y) : null
-        if (next) move(held.id, next)
+        if (next) move(editor, held.id, next)
         if (!held.moved) menu.current(held.id)
       }
       return true
     })
     return () => { register(null); put() }
-  }, [editor, root])
+  }, [editor, root, register, tick])
 
   const duplicate = (id: string) => {
     const source = editor.getBlock(id)
     if (!source) return
     type Block = typeof source
-    const copy = ({ id: _, children, ...rest }: Block): unknown => ({ ...rest, children: children.map(copy) })
+    // Without its id, so the copy gets a new one.
+    const copy = ({ type, props, content, children }: Block): unknown =>
+      ({ type, props, content, children: children.map(copy) })
     editor.insertBlocks([copy(source) as Block], id, 'after')
   }
 
@@ -177,7 +179,7 @@ export function BlockPress({ editor, root, rich, register, tick }: {
     ]
   }
 
-  menu.current = (id) => {
+  const openMenu = (id: string) => {
     const block = editor.getBlock(id)
     if (!block) return
     const update = (value: Record<string, unknown>) =>
@@ -193,6 +195,7 @@ export function BlockPress({ editor, root, rich, register, tick }: {
         : undefined,
     })
   }
+  useEffect(() => { menu.current = openMenu })
 
   return (
     <>
