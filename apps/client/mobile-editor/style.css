@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@import "@tachyon-sdk/native-ui/src/styles/tokens.css";
+@plugin "tailwindcss-animate";
+/* The classes BlockNote's menus and the custom blocks are built from. */
+@source "../node_modules/@blocknote/shadcn";
+@source "../src/components/blocknote";
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/* Copied from src/index.css so menus take the same colors as the web client. */
+@theme inline {
+  /* Native UI typography */
+  --font-sans: var(--nui-font-sans);
+  --font-mono: var(--nui-font-mono);
+  --text-2xs: 11px;
+  --text-2xs--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 22px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-lg--letter-spacing: -0.01em;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-xl--letter-spacing: -0.01em;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-2xl--letter-spacing: -0.01em;
+
+  /* Native UI colors */
+  --color-border: hsl(var(--nui-border));
+  --color-border-strong: hsl(var(--nui-border-strong));
+  --color-input: hsl(var(--nui-border-strong));
+  --color-ring: hsl(var(--nui-ring));
+  --color-background: hsl(var(--nui-background));
+  --color-foreground: hsl(var(--nui-foreground));
+  --color-surface: hsl(var(--nui-surface));
+  --color-primary: hsl(var(--nui-primary));
+  --color-primary-foreground: hsl(var(--nui-primary-foreground));
+  --color-secondary: hsl(var(--nui-surface));
+  --color-secondary-foreground: hsl(var(--nui-foreground));
+  --color-destructive: hsl(var(--nui-destructive));
+  --color-destructive-foreground: hsl(var(--nui-destructive-foreground));
+  --color-success: hsl(var(--nui-success));
+  --color-warning: hsl(var(--nui-warning));
+  --color-muted: hsl(var(--nui-muted));
+  --color-muted-foreground: hsl(var(--nui-muted-foreground));
+  --color-subtle-foreground: hsl(var(--nui-subtle-foreground));
+  --color-selected: hsl(var(--nui-selected));
+  --color-popover: hsl(var(--nui-popover));
+  --color-popover-foreground: hsl(var(--nui-popover-foreground));
+  --color-card: hsl(var(--nui-background));
+  --color-card-foreground: hsl(var(--nui-foreground));
+
+  /* Existing Library aliases retained while screens migrate incrementally. */
+  --color-canvas: var(--bg-primary);
+  --color-panel: var(--bg-sidebar);
+  --color-surface-hover: var(--bg-hover);
+  --color-subtle: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-foreground: var(--text-primary);
+  --color-code: var(--bg-code);
+  --color-code-text: var(--text-code);
+  --color-overlay: var(--overlay);
+  --color-status-todo: var(--status-todo);
+  --color-status-progress: var(--status-progress);
+  --color-status-done: var(--status-done);
+  --color-status-cancelled: var(--status-cancelled);
+  --color-priority-urgent: var(--priority-urgent);
+  --color-priority-high: var(--priority-high);
+  --color-priority-medium: var(--priority-medium);
+  --color-priority-low: var(--priority-low);
+
+  /* Native UI shape, elevation, and motion */
+  --radius-sm: var(--nui-radius-sm);
+  --radius: var(--nui-radius-md);
+  --radius-md: var(--nui-radius-md);
+  --radius-lg: var(--nui-radius-lg);
+  --radius-xl: var(--nui-radius-xl);
+  --shadow-soft: var(--shadow-sm);
+  --shadow-overlay: var(--nui-shadow-overlay);
+  --shadow-modal: var(--nui-shadow-modal);
+  --duration-fast: var(--nui-duration-fast);
+  --duration-base: var(--nui-duration-base);
+  --duration-slow: var(--nui-duration-slow);
+  --ease-out-quart: var(--nui-ease-out);
+  --ease-in-out-quart: var(--nui-ease-in-out);
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+
+  /* Layout spacing */
+  --spacing-sidebar: var(--sidebar-width);
+  --spacing-detail: var(--detail-width);
+
+  @keyframes accordion-down {
+    from { height: 0; }
+    to { height: var(--radix-accordion-content-height); }
+  }
+
+  @keyframes accordion-up {
+    from { height: var(--radix-accordion-content-height); }
+    to { height: 0; }
+  }
+}
+
+:root { color-scheme: light dark; }
+html, body { margin: 0; background: #fff; color: #111; -webkit-text-size-adjust: 100%; }
+body { font-family: -apple-system, system-ui, sans-serif; }
+#root { padding: 8px 0 45vh; }
+.title {
+  display: block; box-sizing: border-box; width: 100%; border: 0; outline: 0; resize: none;
+  padding: 4px 20px 12px; background: transparent; color: inherit;
+  font: 700 30px/1.3 -apple-system, system-ui, sans-serif; field-sizing: content;
+}
+.bn-editor { padding-inline: 20px !important; background: transparent !important; font-size: 17px; }
+.bn-editor img, .bn-editor video { max-width: 100%; }
+.failure { padding: 20px; }
+/* Moving a block: a copy follows the finger, a line shows where it lands. */
+.blocks { position: relative; }
+.ghost {
+  position: absolute; z-index: 60; max-height: 240px; overflow: hidden; pointer-events: none;
+  padding: 0 !important; border-radius: 8px; opacity: .92; transform: scale(1.02);
+  background: #fff !important; box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
+}
+.veil { position: absolute; left: 12px; right: 12px; border-radius: 6px; background: rgba(35, 131, 226, .12); pointer-events: none; }
+.drop-line { position: absolute; z-index: 50; height: 3px; margin-top: -1px; border-radius: 2px; background: #2383e2; pointer-events: none; }
+
+/* Table controls. ::after widens what the finger can hit. */
+.table-tools button { position: absolute; display: flex; align-items: center; justify-content: center; border: 0; padding: 0; -webkit-user-select: none; }
+.column-handle, .row-handle { z-index: 30; transform: translate(-50%, -50%); border-radius: 6px; background: #2383e2; color: #fff; touch-action: none; }
+.column-handle { width: 30px; height: 16px; }
+.row-handle { width: 16px; height: 30px; }
+.column-handle::after, .row-handle::after { content: ""; position: absolute; inset: -9px; }
+.extend { border-radius: 6px; background: rgba(127, 127, 127, .14); color: #8a8a8a; }
+.cell-ring { position: absolute; box-sizing: border-box; border: 2px solid #2383e2; border-radius: 2px; pointer-events: none; }
+.column-resize { position: absolute; z-index: 20; width: 20px; margin-left: -10px; touch-action: none; }
+.column-resize::after { content: ""; position: absolute; left: 7px; top: 50%; width: 6px; height: 18px; margin-top: -9px; border-radius: 3px; background: #2383e2; }
+.bn-editor [data-content-type="table"] .tableWrapper { -webkit-overflow-scrolling: touch; }
+
+/* Properties under the title. */
+.properties { margin: 0 12px 12px; padding-bottom: 8px; border-bottom: 1px solid rgba(127, 127, 127, .2); font-size: 15px; -webkit-user-select: none; }
+.properties button {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 38px; padding: 8px;
+  border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; font: inherit; line-height: 22px;
+}
+.properties button:active { background: rgba(127, 127, 127, .14); }
+.properties .name { display: flex; flex: 0 0 34%; align-items: center; gap: 8px; min-width: 0; color: #8a8a8a; overflow-wrap: anywhere; }
+.properties .name svg { flex: none; }
+.properties .value {
+  display: flex; flex: 1; flex-wrap: wrap; gap: 6px; min-width: 0; max-height: 66px; overflow: hidden; overflow-wrap: anywhere;
+}
+.properties .none { color: #b5b5b5; }
+.properties .tag { padding: 0 8px; border-radius: 5px; background: rgba(35, 131, 226, .14); }
+.properties .check { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 20px; height: 20px; border: 1.5px solid #a0a0a0; border-radius: 5px; }
+.properties .check.on { border-color: #2383e2; background: #2383e2; color: #fff; }
+.properties .more { color: #8a8a8a; }
+
+/* Phone-sized headings; level one usually omits data-level. */
+.bn-block-outer .bn-block-content[data-content-type="heading"] { --level: 1.6em; }
+.bn-block-outer .bn-block-content[data-content-type="heading"][data-level="2"] { --level: 1.35em; }
+.bn-block-outer .bn-block-content[data-content-type="heading"][data-level="3"] { --level: 1.15em; }
+/* The code theme picker covers the code on a narrow screen; the web client keeps it. */
+.library-code-style-label { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  html, body { background: #000; color: #eee; }
+  .ghost { background: #1c1c1e !important; }
+}
