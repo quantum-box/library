@@ -293,6 +293,22 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('keyboard-shortcuts-panel')).toHaveCount(0)
   })
 
+  test('shows no status or priority for a repository of plain documents', async ({ page }) => {
+    await page.request.post(`${e2eApiUrl}/__e2e/adopted-organization`)
+    await page.goto('/adopted/handbook')
+    const overview = page.getByTestId('repository-page')
+    await expect(overview.getByRole('link', { name: /Imported organization guide/ })).toBeVisible()
+    await expect(overview.getByText('Total', { exact: true })).toBeVisible()
+    await expect(overview.getByText('Open', { exact: true })).toHaveCount(0)
+    await expect(overview.getByText('Backlog', { exact: true })).toHaveCount(0)
+    await expect(overview.getByText('None', { exact: true })).toHaveCount(0)
+    await expect(overview.getByRole('heading', { name: 'Labels' })).toHaveCount(0)
+
+    await page.goto('/quantum-box/photon-core')
+    await expect(overview.getByText('Open', { exact: true })).toBeVisible()
+    await expect(overview.getByText('In Progress', { exact: true })).toBeVisible()
+  })
+
   test('adds database items to the workflow canvas', async ({ page }) => {
     test.setTimeout(120_000)
 
