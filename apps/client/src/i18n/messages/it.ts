@@ -1463,6 +1463,7 @@ export const it: LocaleMessages = {
   'windowTabs.listLabel': 'Schede di Library',
   'windowTabs.newTab': 'Nuova scheda',
   'windowTabs.closeTab': 'Chiudi {title}',
+  'windowTabs.forward': 'Avanti',
 
   'menuBar.about': 'Informazioni su {name}',
   'menuBar.services': 'Servizi',

@@ -1463,6 +1463,7 @@ export const es: LocaleMessages = {
   'windowTabs.listLabel': 'Pestañas de Library',
   'windowTabs.newTab': 'Nueva pestaña',
   'windowTabs.closeTab': 'Cerrar {title}',
+  'windowTabs.forward': 'Adelante',
 
   'menuBar.about': 'Acerca de {name}',
   'menuBar.services': 'Servicios',

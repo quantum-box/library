@@ -1463,6 +1463,7 @@ export const zhHans: LocaleMessages = {
   'windowTabs.listLabel': 'Library 标签页',
   'windowTabs.newTab': '新建标签页',
   'windowTabs.closeTab': '关闭 {title}',
+  'windowTabs.forward': '前进',
 
   'menuBar.about': '关于 {name}',
   'menuBar.services': '服务',

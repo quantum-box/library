@@ -13,6 +13,10 @@ import {
 } from '../../lib/desktop/windowTabs'
 import { useMacosDesktopShell } from '../../lib/desktop/useMacosDesktopShell'
 import { useI18n } from '../../i18n'
+import { HistoryButtons } from './HistoryButtons'
+
+/** Traffic lights (76px), then the two 28px history buttons and a gap. */
+const WINDOW_CONTROLS_INSET = 140
 
 /**
  * Turns ⌘-click (Ctrl-click off macOS) on an in-app link into a background tab.
@@ -47,7 +51,11 @@ function useModifierClickOpensTab(enabled: boolean) {
   }, [enabled])
 }
 
-export function WindowTabStrip({ pathname }: { pathname: string }) {
+export function WindowTabStrip({ pathname, beforeNavigate }: {
+  pathname: string
+  /** Runs before back / forward leaves the page, e.g. to offer to save. */
+  beforeNavigate?: (proceed: () => void) => void
+}) {
   const { t, locale } = useI18n()
   const enabled = useMacosDesktopShell()
   const [tabs, setTabs] = useState<WindowTab[]>([])
@@ -123,17 +131,23 @@ export function WindowTabStrip({ pathname }: { pathname: string }) {
   // the content under the traffic lights and then push it down 38px.
   if (!enabled) return null
 
+  // `MacOSWindowTabs` has no slot before its tabs, so the history buttons sit on
+  // top of the inset it leaves for the window controls.
   return (
-    <MacOSWindowTabs
-      data-testid="window-tab-strip"
-      tabs={tabs.map((tab) => ({ id: tab.label, title: tab.title }))}
-      activeTabId={tabs.find((tab) => tab.selected)?.label ?? ''}
-      onTabSelect={(label) => void activateWindowTab(label).catch(console.error)}
-      onTabClose={(label) => void closeWindowTab(label).catch(console.error)}
-      onNewTab={() => void createWindowTab(null, true).catch(console.error)}
-      tabListLabel={t('windowTabs.listLabel')}
-      newTabLabel={t('windowTabs.newTab')}
-      closeTabLabel={(tab: { title: string }) => t('windowTabs.closeTab', { title: tab.title })}
-    />
+    <div className="relative shrink-0">
+      <MacOSWindowTabs
+        windowControlsInset={WINDOW_CONTROLS_INSET}
+        data-testid="window-tab-strip"
+        tabs={tabs.map((tab) => ({ id: tab.label, title: tab.title }))}
+        activeTabId={tabs.find((tab) => tab.selected)?.label ?? ''}
+        onTabSelect={(label) => void activateWindowTab(label).catch(console.error)}
+        onTabClose={(label) => void closeWindowTab(label).catch(console.error)}
+        onNewTab={() => void createWindowTab(null, true).catch(console.error)}
+        tabListLabel={t('windowTabs.listLabel')}
+        newTabLabel={t('windowTabs.newTab')}
+        closeTabLabel={(tab: { title: string }) => t('windowTabs.closeTab', { title: tab.title })}
+      />
+      <HistoryButtons className="absolute inset-y-0 left-[76px]" beforeNavigate={beforeNavigate} />
+    </div>
   )
 }

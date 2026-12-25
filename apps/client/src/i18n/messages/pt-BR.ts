@@ -1463,6 +1463,7 @@ export const ptBR: LocaleMessages = {
   'windowTabs.listLabel': 'Abas do Library',
   'windowTabs.newTab': 'Nova aba',
   'windowTabs.closeTab': 'Fechar {title}',
+  'windowTabs.forward': 'Avançar',
 
   'menuBar.about': 'Sobre o {name}',
   'menuBar.services': 'Serviços',

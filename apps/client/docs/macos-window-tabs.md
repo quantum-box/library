@@ -12,6 +12,7 @@ macOS デスクトップシェルは 1 枚のネイティブ Window の中でタ
 |---|---|
 | タブの見た目・キーボード・ARIA | `MacOSWindowTabs`（native-ui） |
 | WebView 生成 / ready / 表示切替 / close | [`src-tauri/src/macos_tabs.rs`](../src-tauri/src/macos_tabs.rs) |
+| 戻る / 進むボタン | [`src/components/desktop/HistoryButtons.tsx`](../src/components/desktop/HistoryButtons.tsx) |
 | Tauri コマンドの型付きラッパーとタイトル解決 | [`src/lib/desktop/windowTabs.ts`](../src/lib/desktop/windowTabs.ts) |
 | イベント購読・タイトル更新・⌘クリック | [`src/components/desktop/WindowTabStrip.tsx`](../src/components/desktop/WindowTabStrip.tsx) |
 
@@ -21,6 +22,7 @@ macOS デスクトップシェルは 1 枚のネイティブ Window の中でタ
 |---|---|
 | `+` / `⌘T` / File ▸ New Tab | 新しいタブを開いて選択する |
 | アプリ内リンクを `⌘`+クリック | 背面タブで開く（現在のタブと選択状態は維持） |
+| 左上の `‹` / `›` | 選択中のタブの履歴を戻る / 進む。行き先がない向きは押せない |
 | タブの `×` / `⌘W` | 選択中のタブだけを閉じる。最後の 1 枚なら Window を閉じる |
 | `←` `→` `Home` `End`（タブにフォーカス時） | 隣・端のタブへ移動する |
 
