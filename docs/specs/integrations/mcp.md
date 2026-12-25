@@ -161,6 +161,8 @@ MCP server 情報と tools capability を返す。
 
 ### `tools/list`
 
+各ツールは表示名を `title` と `annotations.title` の両方で返す（Claude の Connectors Directory の掲載条件）。ツールを追加するときは `tool_title` にも表示名を足す。
+
 匿名接続のカタログにも次の読み取りツールが表示される。`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細を実行するには認証が必要。
 
 - `get_me`
