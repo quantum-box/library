@@ -838,8 +838,8 @@ async fn call_tool(
     )
     .map_err(|err| json_rpc_error(-32602, err.to_string()))?;
 
-    if !auth.allows_tool(&params.name) {
-        return Err(json_rpc_error(-32001, "Insufficient OAuth scope"));
+    if let Some(refusal) = auth.refusal(&params.name) {
+        return Err(refusal);
     }
     match params.name.as_str() {
         "get_me" => Ok(tool_text_result(get_me(auth)?)),
@@ -2891,7 +2891,8 @@ fn scoped_tools_list(auth: &McpAuthContext) -> Value {
     let mut result = tools_list_result(auth.can_use_write_tools());
     if let Some(tools) = result["tools"].as_array_mut() {
         tools.retain(|tool| {
-            auth.allows_tool(tool["name"].as_str().unwrap_or_default())
+            auth.refusal(tool["name"].as_str().unwrap_or_default())
+                .is_none()
         });
     }
     result
@@ -4098,6 +4099,40 @@ impl McpAuthContext {
     fn allows_tool(&self, name: &str) -> bool {
         self.oauth_scopes
             .is_none_or(|scopes| scopes.allows(is_read_tool(name)))
+    }
+
+    /// Why this connection cannot call `name`. A tool refused here is also
+    /// left out of `tools/list`.
+    fn refusal(&self, name: &str) -> Option<Value> {
+        if !self.allows_tool(name) {
+            return Some(json_rpc_error(
+                -32001,
+                "Insufficient OAuth scope",
+            ));
+        }
+        if name == "create_org" && self.holds_client_token() {
+            return Some(json_rpc_error(
+                -32000,
+                format!(
+                    "Organizations cannot be created from this \
+                     connection. Ask the user to create it at \
+                     {MCP_WEBSITE_URL} and then reconnect Library, \
+                     choosing the new organization."
+                ),
+            ));
+        }
+        None
+    }
+
+    /// Whether the caller signed in through an external client. Tachyon
+    /// creates an organization only for its own user's credential, and such
+    /// a token is addressed to Library and never sent there. A per-call
+    /// token it is exchanged for answers policy questions only.
+    fn holds_client_token(&self) -> bool {
+        self.executor
+            .as_ref()
+            .and_then(|executor| executor.original_token.as_deref())
+            .is_some_and(crate::sdk_auth::is_resource_bound_token)
     }
 }
 
@@ -5330,6 +5365,53 @@ mod tests {
             .contains("insufficient_scope"));
         assert!(McpAuthContext::accepted_without_executor(true)
             .can_use_write_tools());
+    }
+
+    /// `create_org` is offered exactly where it can succeed. A client's
+    /// token is addressed to Library, whichever companies it was granted,
+    /// and tachyon creates an organization for its holder only.
+    #[test]
+    fn create_org_is_offered_only_with_a_credential_tachyon_accepts() {
+        use crate::sdk_auth::mcp_exchange::tests::{
+            choosing, older_connection, user, LIBRARY, NESTED,
+        };
+        let sdk = SdkAuthApp::new(
+            "http://localhost".to_string(),
+            &LIBRARY.parse().unwrap(),
+            "service-token",
+        );
+        for (token, offered) in [
+            (choosing(&[NESTED]), false),
+            (choosing(&[LIBRARY]), false),
+            (older_connection(), false),
+            ("session-jwt".to_string(), true),
+        ] {
+            let executor = LibraryExecutor {
+                inner: LibraryExecutorKind::User(Box::new(user(&[]))),
+                original_token: Some(token.clone()),
+            };
+            let caller_auth = executor.caller_auth_app(&sdk).unwrap();
+            let auth = McpAuthContext::authenticated(executor, caller_auth);
+            let listed = scoped_tools_list(&auth);
+            let names: Vec<&str> = listed["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names.contains(&"create_org"), offered, "{token}");
+            // Nothing else is withheld.
+            for name in ["update_org", "create_repo", "list_orgs"] {
+                assert!(names.contains(&name), "{token} {name}");
+                assert!(auth.refusal(name).is_none(), "{token} {name}");
+            }
+            let refusal = auth.refusal("create_org");
+            assert_eq!(refusal.is_none(), offered, "{token}");
+            if let Some(refusal) = refusal {
+                let message = refusal["message"].as_str().unwrap();
+                assert!(message.contains(MCP_WEBSITE_URL), "{message}");
+            }
+        }
     }
 
     #[test]
