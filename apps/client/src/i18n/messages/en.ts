@@ -392,6 +392,8 @@ export const en = {
   'sidebar.repositories.actionsFor': 'Repository actions for {name}',
   'sidebar.repositories.open': 'Open repository',
   'sidebar.repositories.copyLink': 'Copy link',
+  'sidebar.repositories.moveUp': 'Move up',
+  'sidebar.repositories.moveDown': 'Move down',
 
   // -------------------------------------------------------- command palette
   'palette.title': 'Search Library',

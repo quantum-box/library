@@ -372,6 +372,8 @@ export const ko: LocaleMessages = {
   'sidebar.repositories.actionsFor': '{name} 리포지터리 작업',
   'sidebar.repositories.open': '리포지터리 열기',
   'sidebar.repositories.copyLink': '링크 복사',
+  'sidebar.repositories.moveUp': '위로 이동',
+  'sidebar.repositories.moveDown': '아래로 이동',
   'palette.title': 'Library 검색',
   'palette.placeholder': '페이지, 데이터, 리포지터리 검색…',
   'palette.close': '검색 닫기',

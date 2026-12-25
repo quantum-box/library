@@ -372,6 +372,8 @@ export const ptBR: LocaleMessages = {
   'sidebar.repositories.actionsFor': 'Ações do repositório {name}',
   'sidebar.repositories.open': 'Abrir repositório',
   'sidebar.repositories.copyLink': 'Copiar link',
+  'sidebar.repositories.moveUp': 'Mover para cima',
+  'sidebar.repositories.moveDown': 'Mover para baixo',
   'palette.title': 'Buscar no Library',
   'palette.placeholder': 'Buscar páginas, dados e repositórios…',
   'palette.close': 'Fechar a busca',

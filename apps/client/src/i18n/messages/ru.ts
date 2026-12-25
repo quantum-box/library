@@ -375,6 +375,8 @@ export const ru: LocaleMessages = {
   'sidebar.repositories.actionsFor': 'Действия с репозиторием {name}',
   'sidebar.repositories.open': 'Открыть репозиторий',
   'sidebar.repositories.copyLink': 'Скопировать ссылку',
+  'sidebar.repositories.moveUp': 'Переместить вверх',
+  'sidebar.repositories.moveDown': 'Переместить вниз',
   'palette.title': 'Поиск в Library',
   'palette.placeholder': 'Искать страницы, данные и репозитории…',
   'palette.close': 'Закрыть поиск',
