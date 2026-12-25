@@ -1684,6 +1684,7 @@ async fn get_data(
                 &input,
                 caller.as_deref(),
                 args.relations_cursor.as_deref(),
+                false,
             )
             .await
             .map_err(tool_execution_error)?;
