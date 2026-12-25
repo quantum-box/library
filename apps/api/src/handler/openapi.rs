@@ -53,6 +53,7 @@ use crate::handler::{
         edit_record_branch,
         review_record_branch,
         list_record_relations,
+        get_repo_features,
         list_record_versions,
         view_record_version,
         restore_record_version,
@@ -131,6 +132,11 @@ use crate::handler::{
         crate::usecase::branches::BranchDetail,
         crate::usecase::record_context::Relations,
         crate::usecase::record_context::RecordLink,
+        crate::usecase::record_context::LinkDetails,
+        crate::usecase::record_context::LinkStatus,
+        crate::usecase::record_context::LinkRef,
+        crate::usecase::record_context::LinkDependency,
+        crate::handler::record_context::RepoFeatures,
         crate::usecase::record_context::ProposalLink,
         RecordVersionHeader,
         RecordVersions,
@@ -231,6 +237,7 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(edit_record_branch))
         .routes(routes!(review_record_branch))
         .routes(routes!(list_record_relations))
+        .routes(routes!(get_repo_features))
         .routes(routes!(list_record_versions))
         .routes(routes!(view_record_version))
         .routes(routes!(restore_record_version))
