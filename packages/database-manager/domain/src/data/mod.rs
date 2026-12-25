@@ -156,6 +156,22 @@ impl Data {
         })
     }
 
+    /// A read-only listing projection. Drop document payloads once their
+    /// display text has been indexed, preserving order, timestamps and version.
+    pub fn without_documents(mut self) -> Self {
+        self.property_data.retain(|p| {
+            !matches!(
+                p.value(),
+                Some(
+                    PropertyDataValue::RichText(_)
+                        | PropertyDataValue::Html(_)
+                        | PropertyDataValue::Markdown(_)
+                )
+            )
+        });
+        self
+    }
+
     /// Overlay derived values without changing the persisted record revision.
     pub(crate) fn with_derived_value(
         mut self,

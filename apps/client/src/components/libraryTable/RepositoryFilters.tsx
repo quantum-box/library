@@ -1,4 +1,7 @@
+import type { ReactNode } from 'react'
 import { Popover, PopoverTrigger, PopoverContent } from '@tachyon-sdk/native-ui'
+import { ViewConditions } from './ViewConditions'
+import type { LibraryRelationRecordLoader } from '../../lib/libraryTable/relationRecords'
 import { TableSelect } from './TableSelect'
 import { ArrowDown, ArrowUp, ListFilter } from 'lucide-react'
 import { statusConfig, priorityConfig } from '../../data/mock'
@@ -9,11 +12,13 @@ import type { LibraryProperty } from '../../lib/recordsApi'
 import type { LibraryTableLayout } from '../../lib/libraryTable/tableLayout'
 
 export function RepositoryFilters({
-  view, properties, sortable, sort, onChange, onSort,
+  view, properties, sortable, sort, onChange, onSort, relationLoader, summarySettings,
 }: {
   view: DatabaseViewDefinition
   properties: LibraryProperty[]
   sortable: LibraryProperty[]
+  relationLoader: LibraryRelationRecordLoader
+  summarySettings?: ReactNode
   sort: LibraryTableLayout['sort']
   onChange: (view: DatabaseViewDefinition) => void
   onSort: (sort: LibraryTableLayout['sort']) => void
@@ -23,7 +28,7 @@ export function RepositoryFilters({
   const { status, priority, assignee, project, labels } = view.filters
   const legacy = [status && t(statusConfig[status].labelKey), priority && t(priorityConfig[priority].labelKey),
     assignee, project, ...labels].filter(Boolean)
-  const count = Object.keys(filters).length + recordFilterCount(view.filters)
+  const count = Object.keys(filters).length + recordFilterCount(view.filters) + (view.filters.conditions?.length ?? 0)
   const savedSort = RECORD_PROPERTIES.find(({ id }) => id === view.sorting?.id)
   const sorted = sort || savedSort
   const fields = properties.filter(({ typ, meta }) => typ === 'Member' || typ === 'Boolean' || (typ === 'Select' && meta?.options?.length))
@@ -38,7 +43,7 @@ export function RepositoryFilters({
           <ListFilter className="size-4" aria-hidden />{count > 0 && formatCount(count)}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[70vh] w-72 space-y-3 overflow-auto p-3">
+      <PopoverContent align="end" className="max-h-[min(80vh,var(--radix-popover-content-available-height))] w-[min(23rem,calc(100vw-1rem))] space-y-3 overflow-auto p-3">
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium">{t('databaseHeader.filter')}</p>
           {(count > 0 || sorted) && (
@@ -52,9 +57,12 @@ export function RepositoryFilters({
           )}
         </div>
         {legacy.length > 0 && <p className="break-words rounded-md bg-muted p-2 text-xs">{legacy.join(' · ')}</p>}
-        {fields.map((field) => (
-          <div key={field.id} className="grid gap-1 text-xs text-muted-foreground">
-            {field.displayName || field.name}
+        <ViewConditions fields={properties} filters={view.filters} loader={relationLoader}
+          onChange={(next) => onChange({ ...view, filters: next })} />
+        {fields.length > 0 && <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
+          {fields.map((field) => (
+          <div key={field.id} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+            <span className="truncate">{field.displayName || field.name}</span>
             <TableSelect
               label={field.displayName || field.name}
               value={filters[field.id] ?? ''}
@@ -74,8 +82,9 @@ export function RepositoryFilters({
               }}
             />
           </div>
-        ))}
-        <div className="grid gap-1 text-xs text-muted-foreground">
+          ))}
+        </div>}
+        <div className="grid gap-1 border-t border-border pt-3 text-xs text-muted-foreground">
           {t('viewSettings.sort')}
           <div className="flex items-center gap-1">
             <TableSelect
@@ -94,6 +103,7 @@ export function RepositoryFilters({
             </button>}
           </div>
         </div>
+        {summarySettings}
       </PopoverContent>
     </Popover>
   )

@@ -7,6 +7,7 @@ import { getBodyProperty } from './bodyProperty'
  * views include the same settings in their repository view definition.
  */
 export interface LibraryTableLayout {
+  summary?: SummaryColumn
   /** Property ids, in display order. Ids absent here fall in after them. */
   order: string[]
   /** Property ids hidden from the table. The name column cannot be hidden. */
@@ -16,6 +17,24 @@ export interface LibraryTableLayout {
   hierarchy?: boolean
   showUpdatedAt?: boolean
   sort?: { id: string; desc: boolean }
+}
+
+export interface SummaryColumn {
+  databaseId: string
+  relationId: string
+  groupId?: string
+  completeId?: string
+}
+
+export function summaryColumn(value?: SummaryColumn): SummaryColumn | undefined {
+  if (!value?.databaseId || !value.relationId || typeof value.databaseId !== 'string' || typeof value.relationId !== 'string') return
+  const { databaseId, relationId, groupId, completeId } = value
+  return {
+    databaseId, relationId,
+    ...(typeof groupId === 'string' && groupId ? {
+      groupId, ...(typeof completeId === 'string' && completeId ? { completeId } : {}),
+    } : {}),
+  }
 }
 
 export const emptyTableLayout: LibraryTableLayout = { order: [], hidden: [], widths: {} }
@@ -80,6 +99,7 @@ function readStoredLayout(key: string): LibraryTableLayout {
               ),
             )
           : {},
+      ...(parsed.summary ? { summary: summaryColumn(parsed.summary) } : {}),
       ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
       ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
       ...(typeof parsed.sort?.id === 'string'
@@ -212,5 +232,5 @@ export function setColumnWidth(
 export function resetTableLayout(layout: LibraryTableLayout): LibraryTableLayout {
   return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.widths).length === 0 && layout.showUpdatedAt === undefined
     ? layout
-    : { ...emptyTableLayout, hierarchy: layout.hierarchy, sort: layout.sort }
+    : { ...emptyTableLayout, hierarchy: layout.hierarchy, sort: layout.sort, summary: layout.summary }
 }

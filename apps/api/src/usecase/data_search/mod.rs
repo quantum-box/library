@@ -13,8 +13,11 @@ mod query;
 
 pub use query::DataSearchQuery;
 
+/// A repository listing searches the same rich-text preview it renders.
+pub const RICH_TEXT_PREVIEW_LIMIT: usize = 200;
+
 use cache::SearchIndexCache;
-use index::{SearchIndex, Visibility};
+use index::{ComputedText, SearchIndex, Visibility};
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -135,10 +138,11 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
 /// A listing only needs identity, order, parent edges and view options.
 /// Never let a projected entry serve full-text or location search.
 #[derive(Debug, Clone, Copy)]
-enum IndexKind {
+enum IndexKind<'a> {
     Search,
     Listing,
     View,
+    Projection(&'a [PropertyId]),
 }
 
 fn listing_columns(properties: &[Property]) -> Vec<PropertyId> {
@@ -245,7 +249,7 @@ impl DataSearch {
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
-        kind: IndexKind,
+        kind: IndexKind<'_>,
     ) -> errors::Result<(Arc<SearchIndex>, String)> {
         let database_id = repo
             .databases()
@@ -288,10 +292,20 @@ impl DataSearch {
                     IndexKind::Search => {
                         snapshot.load_all(tenant_id, &database_id).await?
                     }
-                    IndexKind::Listing | IndexKind::View => {
+                    IndexKind::Listing
+                    | IndexKind::View
+                    | IndexKind::Projection(_) => {
                         let columns = match kind {
                             IndexKind::View => {
-                                listing::view_columns(&properties)
+                                listing::view_columns(&properties, true)
+                            }
+                            IndexKind::Projection(ids) => {
+                                let mut fields = listing::view_columns(
+                                    &properties,
+                                    false,
+                                );
+                                fields.retain(|id| ids.contains(id));
+                                fields
                             }
                             _ => listing_columns(&properties),
                         };
@@ -335,20 +349,66 @@ impl DataSearch {
         .await
     }
 
+    /// Rollup results depend on the reader's permissions and on other
+    /// repositories' current revisions. Never add them to the shared index.
+    /// Reuse the listing evaluator and its target authorization for each
+    /// bounded batch. Ordinary listings and searches without computed
+    /// columns do no additional work.
+    async fn computed_search_text(
+        &self,
+        tenant_id: &TenantId,
+        index: &SearchIndex,
+        input: Option<&super::ViewDataListInputData<'_>>,
+    ) -> errors::Result<ComputedText> {
+        let mut text = ComputedText::new();
+        let Some(input) = input else { return Ok(text) };
+        if !index
+            .properties()
+            .iter()
+            .any(|p| p.property_type().is_computed())
+        {
+            return Ok(text);
+        }
+        for batch in index.computation_batches() {
+            let records = super::computed_properties::evaluate(
+                &self.database,
+                self.get_repo_by_username.as_ref(),
+                self.auth_app.as_ref(),
+                (input.executor, input.multi_tenancy),
+                tenant_id,
+                batch,
+                index.properties(),
+            )
+            .await?;
+            for record in records {
+                text.insert(
+                    record.id().clone(),
+                    index::computed_text(&record),
+                );
+            }
+        }
+        Ok(text)
+    }
+
     /// Select from the small projection, then load complete values for at
     /// most one page. Retry once on a concurrent edit, including a deletion.
     async fn load_listing_page<T>(
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
-        kind: IndexKind,
+        kind: IndexKind<'_>,
+        compute: Option<&super::ViewDataListInputData<'_>>,
         select: impl for<'a> Fn(
             &'a SearchIndex,
+            &ComputedText,
         ) -> errors::Result<(Vec<&'a Data>, T)>,
     ) -> errors::Result<(Vec<Data>, T, Arc<SearchIndex>)> {
         for _ in 0..2 {
             let (index, _) = self.load_index(tenant_id, repo, kind).await?;
-            let (selection, meta) = select(&index)?;
+            let computed = self
+                .computed_search_text(tenant_id, &index, compute)
+                .await?;
+            let (selection, meta) = select(&index, &computed)?;
             let Some(first) = selection.first() else {
                 return Ok((vec![], meta, index));
             };
@@ -409,8 +469,13 @@ impl DataSearchInputPort for DataSearch {
                 &input.repo_username,
             )
             .await?;
-        let kind = if view.needs_columns() {
+        let projection = view.projection(filters);
+        let kind = if !view.search.is_empty() {
             IndexKind::View
+        } else if !view.conditions.is_empty()
+            || view.order_by.starts_with("property:")
+        {
+            IndexKind::Projection(&projection)
         } else {
             IndexKind::Listing
         };
@@ -418,9 +483,16 @@ impl DataSearchInputPort for DataSearch {
             .resolve_conditions(&tenant_id, &repo, input, view)
             .await?;
         let (rows, paginator, index) = self
-            .load_listing_page(&tenant_id, &repo, kind, |index| {
-                index.view_page(filters, page, view, &resolved)
-            })
+            .load_listing_page(
+                &tenant_id,
+                &repo,
+                kind,
+                (!view.search.trim().is_empty()).then_some(input),
+                |index, computed| {
+                    index
+                        .view_page(filters, page, view, &resolved, computed)
+                },
+            )
             .await?;
         let items = super::computed_properties::evaluate(
             &self.database,
@@ -576,7 +648,8 @@ impl DataSearchInputPort for DataSearch {
                 &tenant_id,
                 &repo,
                 IndexKind::Listing,
-                |index| {
+                None,
+                |index, _| {
                     let branch = index.tree_page(input.parent_id, page)?;
                     let (rows, flags): (Vec<_>, Vec<_>) =
                         branch.rows.into_iter().unzip();

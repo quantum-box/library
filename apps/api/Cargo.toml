@@ -114,6 +114,8 @@ hex = "0.4"
 
 # data search: width/case folding for text queries
 unicode-normalization = "0.1"
+icu_collator = "~2.1.0"
+icu_locale_core = "2.1"
 jsonwebtoken = "9.3.1"
 
 # test
