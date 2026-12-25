@@ -295,7 +295,7 @@ function PropagationFlow({ journeys }: { journeys: OperationJourney[] }) {
                     state={journey.latestSyncRequest ? 'observed' : 'waiting'}
                     detail={
                       journey.latestSyncRequest
-                        ? `Latest ${journey.latestSyncRequest.method} ${journey.latestSyncRequest.path} ${journey.latestSyncRequest.status}; not operation-linked`
+                        ? t('sync.latestSyncRequest', { request: `${journey.latestSyncRequest.method} ${journey.latestSyncRequest.path} ${journey.latestSyncRequest.status}` })
                         : accepted || failureStatus
                           ? t('sync.responseWithoutEdgeRequest')
                           : t('sync.noSyncRequest')
@@ -317,7 +317,7 @@ function PropagationFlow({ journeys }: { journeys: OperationJourney[] }) {
                       failureStatus
                         ? `${failureStatus}${error ? ` · ${error}` : ''}`
                         : accepted
-                          ? `accepted${journey.remoteSequence !== null ? ` R${journey.remoteSequence}` : ''}${cloudComplete ? '' : ' · client push/pull result'}`
+                          ? `accepted${journey.remoteSequence !== null ? ` R${journey.remoteSequence}` : ''}${cloudComplete ? '' : ` · ${t('sync.clientResult')}`}`
                           : journey.cloudStatus ?? t('sync.notObservedByCloud')
                     }
                   />

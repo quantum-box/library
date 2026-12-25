@@ -266,7 +266,7 @@ export function KanbanColumn({
         </SortableContext>
         {records.length === 0 && (
           <div className="text-center py-8 text-xs text-subtle">
-            No data
+            {t('kanban.emptyColumn')}
           </div>
         )}
       </div>
