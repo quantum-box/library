@@ -72,7 +72,7 @@ pub(crate) struct Tachyon {
 }
 
 impl Tachyon {
-    fn calls(&self) -> Vec<String> {
+    pub(crate) fn calls(&self) -> Vec<String> {
         std::mem::take(&mut *self.requests.lock().unwrap())
     }
 
@@ -224,13 +224,17 @@ async fn service(
     State(tachyon): State<Arc<Tachyon>>,
     uri: Uri,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> Response {
     tachyon
         .requests
         .lock()
         .unwrap()
         .push(format!("service {}", uri.path()));
-    if headers["authorization"] != "Bearer service-token" {
+    let Some(credential) = headers.get("authorization") else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if credential != "Bearer service-token" {
         tachyon.violations.lock().unwrap().push(uri.to_string());
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -243,8 +247,15 @@ async fn service(
         }))
         .into_response();
     }
+    let asked: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let results: Vec<Value> = asked["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|action| json!({ "action": action, "allowed": true }))
+        .collect();
     Json(json!({
-        "results": [{ "action": CREATE, "allowed": true }],
+        "results": results,
         "allowed": true,
     }))
     .into_response()
@@ -300,6 +311,11 @@ pub(crate) fn choosing(companies: &[&str]) -> String {
     token(json!({
         "operator_id": companies[0], "operator_ids": companies,
     }))
+}
+
+/// A connection made before companies were chosen at consent.
+pub(crate) fn older_connection() -> String {
+    token(json!({}))
 }
 
 pub(crate) fn user(tenants: &[&str]) -> User {
@@ -550,6 +566,56 @@ async fn an_outage_is_not_a_refusal() {
                 "check".into(),
             ]
         );
+    }
+}
+
+/// Why the MCP server withholds `create_org` from these tokens. The policy
+/// is asked of the platform, in no company, so a connection that chose any
+/// is refused. Where that question is answered, creating the organization
+/// still fails: the token is not sent to tachyon, and nothing stands in for
+/// it.
+#[tokio::test]
+async fn a_client_token_cannot_create_an_organization() {
+    let platform = MultiTenancy::new_platform(LIBRARY.parse().unwrap());
+    let executor = Executor::User(Box::new(user(&[])));
+    let members = [(NESTED, Role::Member), (LIBRARY, Role::Member)];
+    for (token, permitted) in [
+        (choosing(&[NESTED]), false),
+        (choosing(&[LIBRARY]), false),
+        (older_connection(), true),
+    ] {
+        let (tachyon, sdk) = tachyon(&members).await;
+        let policy = caller_token_scope(
+            Some(token.clone()),
+            sdk.check_policy(&CheckPolicyInput {
+                executor: &executor,
+                multi_tenancy: &platform,
+                action: "library:CreateOrganization",
+            }),
+        )
+        .await;
+        assert_eq!(policy.is_ok(), permitted, "{policy:?}");
+        assert!(permitted || forbidden(policy));
+        tachyon.calls();
+
+        let created = caller_token_scope(
+            Some(token),
+            sdk.create_operator(&auth::CreateOperatorInput {
+                executor: &executor,
+                multi_tenancy: &platform,
+                platform_id: &LIBRARY.parse().unwrap(),
+                operator_alias: &"new-org".parse().unwrap(),
+                operator_name: "New",
+                new_operator_owner_method:
+                    auth::NewOperatorOwnerMethod::Inherit,
+                new_operator_owner_id: &USER.parse().unwrap(),
+                new_operator_owner_password: None,
+            }),
+        )
+        .await;
+        assert!(created.is_err());
+        assert_eq!(tachyon.calls(), ["service /v1/auth/operators"]);
+        assert!(tachyon.violations.lock().unwrap().is_empty());
     }
 }
 
