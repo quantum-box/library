@@ -292,3 +292,22 @@ async fn mcp_exchange_db_a_choice_grants_no_permission() {
         );
     }
 }
+
+/// Creating an organization is refused before anything is asked of
+/// tachyon, with the way to do it instead.
+#[tokio::test]
+#[ignore = "requires MySQL with the library migrations applied"]
+async fn mcp_exchange_db_create_org_says_where_to_create_it() {
+    let company = TenantId::default();
+    let fixture = Fixture::new(&[(company.as_str(), Role::Member)]).await;
+    let refused = fixture
+        .call(
+            &choosing(&[company.as_str()]),
+            "create_org",
+            json!({ "name": "New", "username": "new-org" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.contains(MCP_WEBSITE_URL), "{refused}");
+    assert!(fixture.tachyon.calls().is_empty());
+}
