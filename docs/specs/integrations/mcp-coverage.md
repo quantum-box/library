@@ -8,7 +8,7 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 | --- | --- | --- |
 | 現在の利用者 | `get_me` | 追加。認証済みuser / service accountのID・種別・名前を返す |
 | 所属org一覧 | `list_orgs` | 追加。検証済みmembershipとLibraryのorganizationsテーブルの共通部分をページングする。API keyは発行orgだけ |
-| org取得・作成・編集 | `get_org`, `create_org`, `update_org` | 既存。patchで省略した説明・URLを消さないよう修正。明示nullでクリア |
+| org取得・作成・編集 | `get_org`, `create_org`, `update_org` | 既存。patchで省略した説明・URLを消さないよう修正。明示nullでクリア。`create_org` は MCP クライアントのサインインでつないだ接続には出さない |
 | repo一覧 | `list_repos` | 追加。既存のorg取得を使用しページング。非メンバーには公開repoのみ |
 | repo検索・取得 | `search_repos`, `get_repo` | 既存。検索は所属org内の名前の部分一致。匿名検索の空結果を認証challengeに変更 |
 | repo作成・編集・削除 | `create_repo`, `update_repo`, `delete_repo` | 既存。全write toolに認証challengeを適用 |
