@@ -8,6 +8,7 @@ const NAV = [
   { to: '/rest', label: 'REST API' },
   { to: '/graphql', label: 'GraphQL API' },
   { to: '/cli', label: 'CLI' },
+  { to: '/claude', label: 'Claude から使う' },
 ]
 
 const EXTERNAL = [
