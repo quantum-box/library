@@ -25,6 +25,29 @@ use super::ListOptionFilter;
 
 type DataTree = HashMap<Option<DataId>, Vec<usize>>;
 
+/// A request-local overlay, never a field of SearchIndex.
+pub(super) type ComputedText = HashMap<DataId, String>;
+
+pub(super) fn computed_text(row: &Data) -> String {
+    use database_manager::domain::ComputedValue;
+    let mut cells = Vec::new();
+    for field in row.property_data() {
+        if let Some(
+            PropertyDataValue::Formula(value)
+            | PropertyDataValue::Rollup(value),
+        ) = field.value()
+        {
+            cells.push(match value {
+                ComputedValue::Ready { value } => value.clone(),
+                ComputedValue::Error { code } => format!("⚠ {code}"),
+                ComputedValue::Pending => "…".into(),
+                ComputedValue::Null => "—".into(),
+            });
+        }
+    }
+    normalize(&cells.join("\u{1f}"))
+}
+
 pub(super) struct TreePage<'a> {
     pub rows: Vec<(&'a Data, bool)>,
     pub paginator: OffsetPaginator,
@@ -101,6 +124,13 @@ impl SearchIndex {
                 let sort_name = normalize(&data.name().to_string());
                 let text =
                     searchable_text(&data, &options, include_scalars);
+                // A listing hydrates the selected page after filtering.
+                // Its cache only needs text and the filter/sort columns.
+                let data = if include_scalars {
+                    data.without_documents()
+                } else {
+                    data
+                };
                 IndexedRecord {
                     data,
                     text,
@@ -118,6 +148,40 @@ impl SearchIndex {
 
     pub fn properties(&self) -> &[Property] {
         &self.properties
+    }
+
+    /// Evaluate only the lightweight inputs. Limit a batch to a normal
+    /// listing page and stay inside the evaluator's 256-reference budget.
+    pub(super) fn computation_batches(
+        &self,
+    ) -> impl Iterator<Item = Vec<Data>> + '_ {
+        let mut rows = self.records.iter().peekable();
+        std::iter::from_fn(move || {
+            let mut batch = Vec::new();
+            let mut references = 0;
+            while let Some(row) = rows.peek() {
+                let n = row
+                    .data
+                    .property_data()
+                    .iter()
+                    .filter_map(|field| match field.value() {
+                        Some(PropertyDataValue::Relation(_, ids)) => {
+                            Some(ids.len())
+                        }
+                        _ => None,
+                    })
+                    .sum::<usize>();
+                if !batch.is_empty()
+                    && (batch.len() >= 100 || references + n > 256)
+                {
+                    break;
+                }
+                references += n;
+                batch.push(row.data.clone());
+                rows.next();
+            }
+            (!batch.is_empty()).then_some(batch)
+        })
     }
 
     pub fn record_count(&self) -> usize {
@@ -166,7 +230,13 @@ impl SearchIndex {
         filters: &[ListOptionFilter],
         page: OffsetPage,
     ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
-        self.view_page(filters, page, &ListView::default(), &vec![])
+        self.view_page(
+            filters,
+            page,
+            &ListView::default(),
+            &vec![],
+            &ComputedText::new(),
+        )
     }
 
     pub(super) fn view_page(
@@ -175,11 +245,13 @@ impl SearchIndex {
         page: OffsetPage,
         view: &ListView,
         resolved: &ResolvedConditions,
+        computed: &ComputedText,
     ) -> errors::Result<(Vec<&Data>, OffsetPaginator)> {
         let rules = compiled_conditions(self.properties(), view, resolved)?;
         let search = normalize(&view.search);
         let terms: Vec<_> = search.split_whitespace().collect();
         let sorter = view.sort_property(self.properties())?;
+        let collator = view.collator()?;
         let members = view
             .member_matches
             .iter()
@@ -203,6 +275,7 @@ impl SearchIndex {
             .filter(|r| {
                 terms.iter().all(|term| {
                     r.text.contains(term) || r.data.id().as_str().contains(term)
+                        || computed.get(r.data.id()).is_some_and(|s| s.contains(term))
                 }) || (!members.is_empty() && r.data.property_data().iter().any(|d| {
                     matches!(d.value(), Some(PropertyDataValue::Member(id)) if members.contains(id.as_str()))
                 }))
@@ -215,11 +288,12 @@ impl SearchIndex {
         })?;
         rows.sort_unstable_by(|a, b| {
             compare_rows(
-                (&a.data, &a.sort_name),
-                (&b.data, &b.sort_name),
+                &a.data,
+                &b.data,
                 view,
                 sorter,
                 &self.options,
+                &collator,
             )
         });
         let items = rows
@@ -1008,6 +1082,43 @@ fn searchable_text(
             PropertyDataValue::Boolean(b) if include_scalars => {
                 parts.push(b.to_string())
             }
+            PropertyDataValue::RichText(doc) if include_scalars => {
+                let preview =
+                    database_manager::domain::rich_text::plain_text_preview(
+                        doc,
+                        super::RICH_TEXT_PREVIEW_LIMIT,
+                    );
+                parts.push(preview.text);
+            }
+            PropertyDataValue::Html(html) if include_scalars => {
+                // Match the table's text, keeping links and other attributes
+                // out of the index. Never parse the text as executable HTML.
+                let mut text = String::new();
+                let mut rest = html.as_str();
+                while let Some((plain, tail)) = rest.split_once('<') {
+                    let Some((_, after)) = tail.split_once('>') else {
+                        break;
+                    };
+                    text.push_str(plain);
+                    text.push(' ');
+                    rest = after;
+                }
+                text.push_str(rest);
+                parts.push(text);
+            }
+            PropertyDataValue::Location(point) if include_scalars => {
+                parts.push(format!(
+                    "{}, {}",
+                    point.latitude(),
+                    point.longitude()
+                ));
+            }
+            PropertyDataValue::Relation(_, ids) if include_scalars => {
+                parts.extend(ids.iter().map(ToString::to_string));
+            }
+            PropertyDataValue::Image(url) if include_scalars => {
+                parts.push(url.clone())
+            }
             PropertyDataValue::Image(_) => {}
             other => parts.extend(text_value(other).map(str::to_string)),
         }
@@ -1359,6 +1470,15 @@ mod tests {
             order_by: format!("property:{}", id("max_dog_weight")),
             ..Default::default()
         };
+        let projected = view.projection(&[ListOptionFilter {
+            property_id: id("address"),
+            value: "any".into(),
+        }]);
+        let mut keys =
+            ["collection", "category", "max_dog_weight", "address"]
+                .map(|key| id(key).parse::<PropertyId>().unwrap());
+        keys.sort_unstable();
+        assert_eq!(projected, keys);
         let mut records = (0..125)
             .map(|n| {
                 f.record("skip", n, &[("category", f.mall.to_string())])
@@ -1401,7 +1521,9 @@ mod tests {
         let index = SearchIndex::build(records, f.properties);
         let first = OffsetPage::new(1, 1).unwrap();
         let get = |v: &ListView| {
-            index.view_page(&[], first, v, &resolved).unwrap()
+            index
+                .view_page(&[], first, v, &resolved, &ComputedText::new())
+                .unwrap()
         };
         let (rows, pager) = get(&view);
         assert_eq!(pager.total_pages, 2);
@@ -1418,6 +1540,237 @@ mod tests {
         assert_eq!(get(&view).0[0].name().as_str(), "orphan");
         view.conditions[1].property_id = "removed".into();
         assert!(get(&view).0.is_empty());
+    }
+
+    #[test]
+    fn listing_keeps_location_coordinates_and_relation_ids_searchable() {
+        let mut f = Fixture::new(false);
+        f.properties.push(Property::new(
+            &PropertyId::default(),
+            &f.tenant,
+            &f.database,
+            "link",
+            &PropertyType::Relation(TypeRelation::new(f.database.clone())),
+            false,
+            29,
+        ));
+        let target = DataId::default();
+        let record = f.record(
+            "sample",
+            0,
+            &[
+                ("location", "43.0687,141.3508".into()),
+                ("link", target.to_string()),
+            ],
+        );
+        let index =
+            SearchIndex::build_index(vec![record], f.properties, true);
+        let view = ListView {
+            search: format!("43.0687, 141.3508 {target}"),
+            ..Default::default()
+        };
+        assert_eq!(
+            index
+                .view_page(
+                    &[],
+                    OffsetPage::new(1, 1).unwrap(),
+                    &view,
+                    &vec![],
+                    &ComputedText::new()
+                )
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn listing_matches_computed_results_only_for_the_current_reader() {
+        use database_manager::domain::{
+            evaluate_record, ComputedValue, FormulaExpr, TypeFormula,
+            TypeRollup,
+        };
+        use std::collections::BTreeMap;
+        let mut f = Fixture::new(false);
+        let relation = PropertyId::default();
+        f.properties.push(Property::new(
+            &relation,
+            &f.tenant,
+            &f.database,
+            "sources",
+            &PropertyType::Relation(TypeRelation::new(f.database.clone())),
+            false,
+            25,
+        ));
+        let numeric = f
+            .properties
+            .iter()
+            .find(|p| p.name() == "max_dog_weight")
+            .unwrap();
+        let config = TypeRollup {
+            relation_property_id: relation.to_string(),
+            target_property_id: numeric.id().to_string(),
+            ..Default::default()
+        };
+        config
+            .validate_target(f.properties.last().unwrap(), numeric)
+            .unwrap();
+        let rollup = PropertyId::default();
+        f.properties.push(Property::new(
+            &rollup,
+            &f.tenant,
+            &f.database,
+            "sum",
+            &PropertyType::Rollup(config.clone()),
+            false,
+            26,
+        ));
+        f.properties.push(Property::new(
+            &PropertyId::default(),
+            &f.tenant,
+            &f.database,
+            "formula",
+            &PropertyType::Formula(TypeFormula {
+                expression: FormulaExpr::Literal {
+                    value: "46215".into(),
+                },
+                ..Default::default()
+            }),
+            false,
+            27,
+        ));
+        let mut records = (0..101)
+            .map(|_| f.record("other", 0, &[]))
+            .collect::<Vec<_>>();
+        records.push(f.record("last", 50, &[]));
+        let index = SearchIndex::build_index(records, f.properties, true);
+        assert_eq!(
+            index
+                .computation_batches()
+                .map(|batch| batch.len())
+                .collect::<Vec<_>>(),
+            [100, 2]
+        );
+        let computed = index
+            .computation_batches()
+            .flatten()
+            .map(|row| {
+                let value = if row.name().as_str() == "last" {
+                    "78819"
+                } else {
+                    "9"
+                };
+                let totals = BTreeMap::from([(
+                    rollup.to_string(),
+                    config.evaluate(&[ComputedValue::Ready {
+                        value: value.into(),
+                    }]),
+                )]);
+                let evaluated =
+                    evaluate_record(&row, index.properties(), &totals)
+                        .unwrap();
+                (row.id().clone(), computed_text(&evaluated))
+            })
+            .collect::<ComputedText>();
+        let search = |term: &str, overlay: &ComputedText| {
+            let view = ListView {
+                search: term.to_owned(),
+                ..Default::default()
+            };
+            index
+                .view_page(
+                    &[],
+                    OffsetPage::new(1, 1).unwrap(),
+                    &view,
+                    &vec![],
+                    overlay,
+                )
+                .unwrap()
+                .0
+        };
+        for term in ["78819", "last 46215", "last ７８８１９ 46215"] {
+            let matches = search(term, &computed);
+            assert_eq!(matches.len(), 1, "{term}");
+            assert_eq!(matches[0].name().as_str(), "last");
+            assert!(search(term, &ComputedText::new()).is_empty());
+        }
+    }
+
+    #[test]
+    fn listing_search_includes_displayed_documents_before_paging() {
+        let mut f = Fixture::new(false);
+        for (i, (name, typ)) in [
+            ("rich", PropertyType::RichText),
+            ("md", PropertyType::Markdown),
+            ("html", PropertyType::Html),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            f.properties.push(Property::new(
+                &PropertyId::default(),
+                &f.tenant,
+                &f.database,
+                name,
+                &typ,
+                false,
+                32 + i as u32,
+            ));
+        }
+        let columns =
+            super::super::listing::view_columns(&f.properties, true);
+        assert!(f.properties.iter().all(|p| columns.contains(p.id())));
+        let rich = serde_json::json!([{
+            "type": "paragraph",
+            "content": [{"type":"text", "text": format!("先頭の検索語 {} beyondpreview", "語".repeat(200))}],
+            "props": {"other":"hiddenmetadata"}
+        }]).to_string();
+        let records = vec![
+            f.record("first", 0, &[]),
+            f.record(
+                "second",
+                10,
+                &[
+                    ("rich", rich),
+                    ("md", "**markdownbody**".into()),
+                    (
+                        "html",
+                        r#"<b title="attributevalue">htmlbody</b>"#.into(),
+                    ),
+                ],
+            ),
+        ];
+        let updated = *records[1].updated_at();
+        let index = SearchIndex::build_index(records, f.properties, true);
+        for (word, expected) in [
+            ("検索語", 1),
+            ("markdownbody", 1),
+            ("htmlbody", 1),
+            ("hiddenmetadata", 0),
+            ("beyondpreview", 0),
+            ("attributevalue", 0),
+        ] {
+            let view = ListView {
+                search: word.into(),
+                ..Default::default()
+            };
+            let (items, _) = index
+                .view_page(
+                    &[],
+                    OffsetPage::new(1, 1).unwrap(),
+                    &view,
+                    &vec![],
+                    &ComputedText::new(),
+                )
+                .unwrap();
+            assert_eq!(items.len(), expected, "{word}");
+            if let Some(row) = items.first() {
+                assert_eq!(row.name().as_str(), "second");
+                assert_eq!(*row.updated_at(), updated);
+                assert!(row.property_data().is_empty());
+            }
+        }
     }
 
     #[test]
@@ -1464,7 +1817,7 @@ mod tests {
             ["category", "large_dog_allowed", "owner", "parent"]
         );
         let projected =
-            super::super::listing::view_columns(&fixture.properties);
+            super::super::listing::view_columns(&fixture.properties, false);
         for property in &fixture.properties {
             assert_eq!(
                 projected.contains(property.id()),
