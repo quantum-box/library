@@ -1463,6 +1463,7 @@ export const zhHant: LocaleMessages = {
   'windowTabs.listLabel': 'Library 分頁',
   'windowTabs.newTab': '新增分頁',
   'windowTabs.closeTab': '關閉 {title}',
+  'windowTabs.forward': '前進',
 
   'menuBar.about': '關於 {name}',
   'menuBar.services': '服務',

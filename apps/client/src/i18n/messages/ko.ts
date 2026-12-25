@@ -1463,6 +1463,7 @@ export const ko: LocaleMessages = {
   'windowTabs.listLabel': 'Library 탭',
   'windowTabs.newTab': '새 탭',
   'windowTabs.closeTab': '{title} 닫기',
+  'windowTabs.forward': '앞으로',
 
   'menuBar.about': '{name}에 관하여',
   'menuBar.services': '서비스',

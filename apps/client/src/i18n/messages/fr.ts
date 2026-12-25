@@ -1463,6 +1463,7 @@ export const fr: LocaleMessages = {
   'windowTabs.listLabel': 'Onglets Library',
   'windowTabs.newTab': 'Nouvel onglet',
   'windowTabs.closeTab': 'Fermer {title}',
+  'windowTabs.forward': 'Suivant',
 
   'menuBar.about': 'À propos de {name}',
   'menuBar.services': 'Services',

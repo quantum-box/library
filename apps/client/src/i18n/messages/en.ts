@@ -1555,6 +1555,7 @@ export const en = {
   'windowTabs.listLabel': 'Library tabs',
   'windowTabs.newTab': 'New tab',
   'windowTabs.closeTab': 'Close {title}',
+  'windowTabs.forward': 'Forward',
 
   // The native macOS menu bar. macOS translates none of it for us, so the
   // whole bar is retitled from here; entries follow Apple's own wording and

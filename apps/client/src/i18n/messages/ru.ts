@@ -1484,6 +1484,7 @@ export const ru: LocaleMessages = {
   'windowTabs.listLabel': 'Вкладки Library',
   'windowTabs.newTab': 'Новая вкладка',
   'windowTabs.closeTab': 'Закрыть {title}',
+  'windowTabs.forward': 'Вперёд',
 
   'menuBar.about': 'О программе {name}',
   'menuBar.services': 'Сервисы',

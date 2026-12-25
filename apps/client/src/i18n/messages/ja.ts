@@ -1470,6 +1470,7 @@ export const ja: LocaleMessages = {
   'windowTabs.listLabel': 'Library のタブ',
   'windowTabs.newTab': '新しいタブ',
   'windowTabs.closeTab': '{title} を閉じる',
+  'windowTabs.forward': '進む',
 
   'menuBar.about': '{name} について',
   'menuBar.services': 'サービス',
