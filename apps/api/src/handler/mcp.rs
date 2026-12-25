@@ -3277,7 +3277,12 @@ fn tools_list_result(is_authenticated: bool) -> Value {
         let name = tool["name"].as_str().unwrap_or_default().to_owned();
         tool["outputSchema"] = output_schema_for_tool(&name);
         let read_only = is_read_tool(&name);
+        let title = tool_title(&name);
+        // Clients read the title from either place: `title` on the tool is
+        // the newer field, `annotations.title` the one directories require.
+        tool["title"] = json!(title);
         tool["annotations"] = json!({
+            "title": title,
             "readOnlyHint": read_only,
             "destructiveHint": is_destructive_tool(&name),
             "openWorldHint": is_open_world_tool(&name),
@@ -3683,6 +3688,54 @@ fn mcp_share_link_schema() -> Value {
 
 fn deleted_output_schema() -> Value {
     schema_object(json!({ "deleted": { "type": "boolean" } }), &["deleted"])
+}
+
+/// Human-readable tool name shown by clients in place of the identifier.
+fn tool_title(name: &str) -> &str {
+    match name {
+        "get_me" => "Get current user",
+        "list_orgs" => "List organizations",
+        "get_org" => "Get organization",
+        "create_org" => "Create organization",
+        "update_org" => "Update organization",
+        "list_repos" => "List repositories",
+        "search_repos" => "Search repositories",
+        "get_repo" => "Get repository",
+        "create_repo" => "Create repository",
+        "update_repo" => "Update repository",
+        "rename_repo" => "Rename repository",
+        "delete_repo" => "Delete repository",
+        "list_data" => "List records",
+        "search_data" => "Find records by name",
+        "get_data" => "Get record",
+        "create_data" => "Create record",
+        "update_data" => "Update record",
+        "upsert_data" => "Create or update record",
+        "delete_data" => "Delete record",
+        "list_record_branches" => "List record branches",
+        "get_record_branch" => "Get record branch",
+        "create_record_branch" => "Create record branch",
+        "edit_record_branch" => "Edit record branch",
+        "review_record_branch" => "Review record branch",
+        "list_properties" => "List properties",
+        "get_property" => "Get property",
+        "create_property" => "Create property",
+        "update_property" => "Update property",
+        "delete_property" => "Delete property",
+        "list_sources" => "List sources",
+        "get_source" => "Get source",
+        "create_source" => "Create source",
+        "update_source" => "Update source",
+        "delete_source" => "Delete source",
+        "list_share_links" => "List share links",
+        "create_share_link" => "Create share link",
+        "revoke_share_link" => "Revoke share link",
+        "upload_image" => "Upload image",
+        "upload_media" => "Upload media",
+        // A tool without a title fails
+        // `every_tool_has_a_unique_human_readable_title`.
+        _ => name,
+    }
 }
 
 fn is_read_tool(name: &str) -> bool {
@@ -5262,6 +5315,19 @@ mod tests {
             .contains("insufficient_scope"));
         assert!(McpAuthContext::accepted_without_executor(true)
             .can_use_write_tools());
+    }
+
+    #[test]
+    fn every_tool_has_a_unique_human_readable_title() {
+        let result = tools_list_result(true);
+        let mut titles = std::collections::HashSet::new();
+        for tool in result["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let title = tool["title"].as_str().unwrap();
+            assert_ne!(title, name, "{name} has no title");
+            assert_eq!(tool["annotations"]["title"], title, "{name}");
+            assert!(titles.insert(title), "duplicate title: {title}");
+        }
     }
 
     #[test]
