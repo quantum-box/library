@@ -270,6 +270,12 @@ test('share links reach the worker and are unindexed without an API call', async
   assert.doesNotMatch(await response.text(), /shr_token/)
 })
 
+test('template pages are not read as repositories', async (t) => {
+  const { fetch, calls } = await scenario(t)
+  assert.equal((await fetch('/t/issue-management-en')).status, 200)
+  assert.equal(calls.length, 0)
+})
+
 test('robots permits only public production routes and blocks previews', async (t) => {
   const { fetch, mf, calls } = await scenario(t)
   assert.match(await (await fetch('/robots.txt')).text(), /Allow: \/public\//)

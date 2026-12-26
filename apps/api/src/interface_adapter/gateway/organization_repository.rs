@@ -241,6 +241,12 @@ impl OrganizationRepository for OrganizationRepositoryImpl {
         .execute(&mut *tx)
         .await
         .map_err(errors::Error::internal_server_error)?;
+        // Published templates have no foreign key to remove them by.
+        sqlx::query("DELETE FROM repo_templates WHERE org_id = ?")
+            .bind(org_id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(errors::Error::internal_server_error)?;
         sqlx::query(
             r#"DELETE FROM organizations WHERE platform_id = ? AND id = ?"#,
         )

@@ -4001,16 +4001,15 @@ export interface RepositoryDatasetPreview {
   truncated: boolean
 }
 
-export async function requestRepoBackend<T>(
-  target: LibraryRepoTarget,
-  subpath: string,
+/** `path` follows `/v1beta/`. An empty answer (204) resolves to undefined. */
+export async function requestLibraryRest<T>(
+  path: string,
   init?: RequestInit,
+  options?: LibraryRequestOptions & { operatorId?: string },
 ): Promise<T> {
-  const org = encodeURIComponent(target.org)
-  const repo = encodeURIComponent(target.repo)
   const response = await fetch(
-    `${configuredLibraryApiBaseUrl()}/v1beta/repos/${org}/${repo}/${subpath}`,
-    { ...init, headers: await libraryRestHeaders(target.operatorId, { anonymous: target.anonymous }) },
+    `${configuredLibraryApiBaseUrl()}/v1beta/${path}`,
+    { ...init, headers: await libraryRestHeaders(options?.operatorId, options) },
   )
   if (!response.ok) {
     const details = await response.json().catch(() => null) as { message?: unknown } | null
@@ -4019,7 +4018,18 @@ export async function requestRepoBackend<T>(
       response.status,
     )
   }
+  if (response.status === 204) return undefined as T
   return await response.json() as T
+}
+
+export function requestRepoBackend<T>(
+  target: LibraryRepoTarget,
+  subpath: string,
+  init?: RequestInit,
+): Promise<T> {
+  const org = encodeURIComponent(target.org)
+  const repo = encodeURIComponent(target.repo)
+  return requestLibraryRest<T>(`repos/${org}/${repo}/${subpath}`, init, target)
 }
 
 export interface RecordLink {

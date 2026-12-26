@@ -63,7 +63,7 @@ describe('CommandPalette', () => {
     mocks.scrollIntoView.mockClear()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     expect(input).toHaveAttribute('aria-activedescendant', 'command-nav-chat')
-    expect(within(listbox).getAllByRole('option')).toHaveLength(3)
+    expect(within(listbox).getAllByRole('option')).toHaveLength(4)
     await waitFor(() => expect(mocks.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }))
 
     fireEvent.keyDown(input, { key: 'End' })

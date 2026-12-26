@@ -1,11 +1,13 @@
 //! The shared part of a repository view. In particular this is not a
 //! serialized user document: no searches, snapshots, draft ids or cache keys.
+use super::repo_template::{IdKind, Ids};
+use database_manager::domain::PropertyKind;
 use errors::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use utoipa::ToSchema;
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryView {
     pub id: String,
@@ -13,7 +15,7 @@ pub struct RepositoryView {
     pub definition: RepositoryViewDefinition,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RepositoryViewKind {
     Table,
@@ -23,7 +25,7 @@ pub enum RepositoryViewKind {
     Workflow,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryViewDefinition {
     pub name: String,
@@ -45,7 +47,9 @@ pub struct RepositoryViewDefinition {
     canvas: Option<ViewCanvas>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 struct ViewFilters {
     options: BTreeMap<String, String>,
@@ -69,7 +73,7 @@ struct ViewFilters {
 
 /// A saved rule holds only references and operators. Today's date, the
 /// reader and the matching period records are resolved afresh at read time.
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewCondition {
     pub property_id: String,
@@ -123,14 +127,14 @@ impl ViewCondition {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct ViewSort {
     id: String,
     desc: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewBoard {
     compact: bool,
@@ -140,7 +144,7 @@ struct ViewBoard {
     show_empty: Option<bool>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewTimeline {
     start_field: String,
@@ -151,7 +155,7 @@ struct ViewTimeline {
     end_property_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewLayout {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,7 +173,7 @@ struct ViewLayout {
 
 /// Only schema references travel with the view. Source names and totals
 /// are looked up using the reader's permissions.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SummaryColumn {
     database_id: String,
@@ -199,7 +203,7 @@ impl SummaryColumn {
 
 // Node positions and relationships can be shared. The records themselves
 // must always be fetched through the reader's repository permissions.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewCanvas {
     selected_template_id: String,
@@ -208,7 +212,7 @@ struct ViewCanvas {
     settings: ViewCanvasSettings,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewNode {
     id: String,
@@ -217,14 +221,14 @@ struct ViewNode {
     position: ViewPosition,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct ViewPosition {
     x: f64,
     y: f64,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ViewEdge {
     id: String,
@@ -238,7 +242,9 @@ struct ViewEdge {
     target_handle: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema,
+)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 struct ViewCanvasSettings {
     visible_property_ids: Vec<String>,
@@ -249,7 +255,9 @@ struct ViewCanvasSettings {
     maintenance: ViewMaintenance,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema,
+)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 struct ViewMaintenance {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -311,6 +319,556 @@ impl RepositoryViewDefinition {
             }
         }
         Ok(())
+    }
+}
+
+/// Column keys the client uses next to property ids.
+const FIXED_COLUMNS: [&str; 2] = ["name", "updatedAt"];
+const FIXED_SORTS: [&str; 3] = ["name", "updatedAt", "createdAt"];
+/// The client's `RecordPropertyKey`.
+const RECORD_KEYS: [&str; 8] = [
+    "identifier",
+    "status",
+    "priority",
+    "title",
+    "assignee",
+    "labels",
+    "project",
+    "updatedAt",
+];
+const START_FIELDS: [&str; 2] = ["createdAt", "updatedAt"];
+const TIMELINE_SCALES: [&str; 3] = ["day", "week", "month"];
+const CANVAS_TEMPLATES: [&str; 2] = ["business-flow", "tree"];
+
+/// A setting that did not survive [`RepositoryViewDefinition::remap`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewDrop {
+    pub setting: &'static str,
+    /// Leftovers of deleted columns and the like, which already had no
+    /// effect. Not worth telling the publisher about.
+    pub quiet: bool,
+}
+
+/// The view belongs to `database`; every id is looked up in `ids`.
+struct ViewMapper<'a> {
+    ids: &'a Ids,
+    database: &'a str,
+    drops: Vec<ViewDrop>,
+}
+
+impl ViewMapper<'_> {
+    fn dropped(&mut self, setting: &'static str) {
+        self.drops.push(ViewDrop {
+            setting,
+            quiet: false,
+        });
+    }
+
+    fn dropped_quietly(&mut self, setting: &'static str) {
+        self.drops.push(ViewDrop {
+            setting,
+            quiet: true,
+        });
+    }
+
+    fn property_kind(
+        &self,
+        database: &str,
+        id: &str,
+    ) -> Option<PropertyKind> {
+        match self.ids.get(id)?.kind() {
+            IdKind::Property {
+                database: owner,
+                kind,
+                ..
+            } if owner == database => Some(*kind),
+            _ => None,
+        }
+    }
+
+    /// A property of `database`, optionally of one type only.
+    fn property(
+        &self,
+        database: &str,
+        id: &str,
+        kind: Option<PropertyKind>,
+    ) -> Option<String> {
+        let actual = self.property_kind(database, id)?;
+        if kind.is_some_and(|kind| kind != actual) {
+            return None;
+        }
+        self.ids.get(id).map(|mapped| mapped.id().to_owned())
+    }
+
+    fn own(&self, id: &str, kind: Option<PropertyKind>) -> Option<String> {
+        self.property(self.database, id, kind)
+    }
+
+    fn option(&self, property: &str, id: &str) -> Option<String> {
+        let mapped = self.ids.get(id)?;
+        match mapped.kind() {
+            IdKind::Option { property: owner } if owner == property => {
+                Some(mapped.id().to_owned())
+            }
+            _ => None,
+        }
+    }
+
+    fn relation_target(&self, id: &str) -> Option<&str> {
+        match self.ids.get(id)?.kind() {
+            IdKind::Property { target, .. } => target.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// An option of any property of this view's own repository.
+    fn own_option(&self, id: &str) -> Option<String> {
+        let IdKind::Option { property } = self.ids.get(id)?.kind() else {
+            return None;
+        };
+        self.property_kind(self.database, property)?;
+        self.option(property, id)
+    }
+
+    fn optional_property(
+        &mut self,
+        id: Option<String>,
+        kind: PropertyKind,
+        setting: &'static str,
+    ) -> Option<String> {
+        // The client stores an empty string when nothing is chosen.
+        let id = id.filter(|id| !id.is_empty())?;
+        let mapped = self.own(&id, Some(kind));
+        if mapped.is_none() {
+            self.dropped(setting);
+        }
+        mapped
+    }
+
+    fn keep_all(
+        &mut self,
+        ids: Vec<String>,
+        setting: &'static str,
+        map: impl Fn(&Self, &str) -> Option<String>,
+    ) -> Vec<String> {
+        ids.iter()
+            .filter_map(|id| {
+                let mapped = map(self, id);
+                if mapped.is_none() {
+                    self.dropped_quietly(setting);
+                }
+                mapped
+            })
+            .collect()
+    }
+
+    fn fixed_or(
+        &mut self,
+        value: String,
+        allowed: &[&str],
+        fallback: &str,
+        setting: &'static str,
+    ) -> String {
+        if allowed.contains(&value.as_str()) {
+            return value;
+        }
+        self.dropped_quietly(setting);
+        fallback.to_owned()
+    }
+
+    fn column(&self, id: &str) -> Option<String> {
+        if FIXED_COLUMNS.contains(&id) {
+            return Some(id.to_owned());
+        }
+        self.own(id, None)
+    }
+
+    /// Values never include people or records.
+    fn filter_value(&self, property: &str, value: &str) -> Option<String> {
+        match self.property_kind(self.database, property)? {
+            PropertyKind::Select | PropertyKind::MultiSelect => {
+                self.option(property, value)
+            }
+            PropertyKind::Boolean if matches!(value, "true" | "false") => {
+                Some(value.to_owned())
+            }
+            _ => None,
+        }
+    }
+
+    fn filters(&mut self, filters: ViewFilters) -> ViewFilters {
+        let ViewFilters {
+            options,
+            conditions,
+            match_any,
+            status,
+            priority,
+            assignee,
+            project,
+            labels,
+        } = filters;
+        let options = options
+            .into_iter()
+            .filter_map(|(property, value)| {
+                let mapped = self.own(&property, None).and_then(|mapped| {
+                    let unassigned = value == "unassigned"
+                        && self.property_kind(self.database, &property)
+                            == Some(PropertyKind::Member);
+                    let value = if unassigned {
+                        Some(value)
+                    } else {
+                        self.filter_value(&property, &value)
+                    };
+                    Some((mapped, value?))
+                });
+                if mapped.is_none() {
+                    self.dropped("filters");
+                }
+                mapped
+            })
+            .collect();
+        let conditions = conditions
+            .into_iter()
+            .filter_map(|rule| self.condition(rule))
+            .collect();
+        // Display names of people, repositories and labels, not ids.
+        if assignee.is_some() || project.is_some() || !labels.is_empty() {
+            self.dropped("filters");
+        }
+        ViewFilters {
+            options,
+            conditions,
+            match_any,
+            status,
+            priority,
+            assignee: None,
+            project: None,
+            labels: vec![],
+        }
+    }
+
+    fn condition(&mut self, rule: ViewCondition) -> Option<ViewCondition> {
+        let period = rule.is_period();
+        let ViewCondition {
+            property_id,
+            op,
+            values,
+            start_id,
+            end_id,
+        } = rule;
+        let Some(mapped) = self.own(&property_id, None) else {
+            self.dropped("filters");
+            return None;
+        };
+        let wanted = values.len();
+        let values: Vec<_> = values
+            .iter()
+            .filter_map(|value| self.filter_value(&property_id, value))
+            .collect();
+        if values.len() != wanted {
+            self.dropped("filters");
+            if values.is_empty() {
+                return None;
+            }
+        }
+        // Boundaries are Date properties of the related repository.
+        let boundary = |id: Option<String>| {
+            self.property(
+                self.relation_target(&property_id)?,
+                id.as_deref()?,
+                Some(PropertyKind::Date),
+            )
+        };
+        let bounded = start_id.is_some() || end_id.is_some();
+        let (start_id, end_id) = (boundary(start_id), boundary(end_id));
+        if (period || bounded) && (start_id.is_none() || end_id.is_none()) {
+            self.dropped("filters");
+            return None;
+        }
+        Some(ViewCondition {
+            property_id: mapped,
+            op,
+            values,
+            start_id,
+            end_id,
+        })
+    }
+
+    fn timeline(&mut self, timeline: ViewTimeline) -> ViewTimeline {
+        let ViewTimeline {
+            start_field,
+            scale,
+            start_property_id,
+            end_property_id,
+        } = timeline;
+        let start_property_id = self.optional_property(
+            start_property_id,
+            PropertyKind::Date,
+            "timeline",
+        );
+        let mut end_property_id = self.optional_property(
+            end_property_id,
+            PropertyKind::Date,
+            "timeline",
+        );
+        // The client ignores an end without a start.
+        if start_property_id.is_none() && end_property_id.is_some() {
+            end_property_id = None;
+            self.dropped("timeline");
+        }
+        ViewTimeline {
+            start_field: self.fixed_or(
+                start_field,
+                &START_FIELDS,
+                "createdAt",
+                "timeline",
+            ),
+            scale: self.fixed_or(
+                scale,
+                &TIMELINE_SCALES,
+                "day",
+                "timeline",
+            ),
+            start_property_id,
+            end_property_id,
+        }
+    }
+
+    fn layout(&mut self, layout: ViewLayout) -> ViewLayout {
+        let ViewLayout {
+            summary,
+            order,
+            hidden,
+            widths,
+            hierarchy,
+            show_updated_at,
+            sort,
+        } = layout;
+        let summary = summary.and_then(|summary| {
+            let mapped = self.summary(summary);
+            if mapped.is_none() {
+                self.dropped("summary");
+            }
+            mapped
+        });
+        let sort = sort.and_then(|ViewSort { id, desc }| {
+            let mapped = if FIXED_SORTS.contains(&id.as_str()) {
+                Some(id)
+            } else {
+                id.strip_prefix("property:")
+                    .and_then(|id| self.own(id, None))
+                    .map(|id| format!("property:{id}"))
+            };
+            if mapped.is_none() {
+                self.dropped("sorting");
+            }
+            Some(ViewSort { id: mapped?, desc })
+        });
+        ViewLayout {
+            summary,
+            order: self.keep_all(order, "columns", Self::column),
+            hidden: self.keep_all(hidden, "columns", Self::column),
+            widths: widths
+                .into_iter()
+                .filter_map(|(id, width)| {
+                    let mapped = self.column(&id);
+                    if mapped.is_none() {
+                        self.dropped_quietly("columns");
+                    }
+                    Some((mapped?, width))
+                })
+                .collect(),
+            hierarchy,
+            show_updated_at,
+            sort,
+        }
+    }
+
+    /// All four ids live in the repository whose records are counted.
+    fn summary(&self, summary: SummaryColumn) -> Option<SummaryColumn> {
+        let SummaryColumn {
+            database_id,
+            relation_id,
+            group_id,
+            complete_id,
+        } = summary;
+        let database = self.ids.get(&database_id)?;
+        if !matches!(database.kind(), IdKind::Database)
+            || self.relation_target(&relation_id) != Some(self.database)
+        {
+            return None;
+        }
+        let complete_id = match (&group_id, complete_id) {
+            (_, None) => None,
+            (None, Some(_)) => return None,
+            (Some(group), Some(id)) => Some(self.option(group, &id)?),
+        };
+        let group_id = match group_id {
+            None => None,
+            Some(id) => Some(self.property(
+                &database_id,
+                &id,
+                Some(PropertyKind::Select),
+            )?),
+        };
+        Some(SummaryColumn {
+            relation_id: self.property(
+                &database_id,
+                &relation_id,
+                Some(PropertyKind::Relation),
+            )?,
+            database_id: database.id().to_owned(),
+            group_id,
+            complete_id,
+        })
+    }
+
+    /// Nodes are records, so only the settings travel.
+    fn canvas(&mut self, canvas: ViewCanvas) -> ViewCanvas {
+        let ViewCanvas {
+            selected_template_id,
+            nodes,
+            edges,
+            settings,
+        } = canvas;
+        let ViewCanvasSettings {
+            visible_property_ids,
+            relation_property_id,
+            collapsed_node_ids,
+            overlay_relation_property_ids,
+            hidden_status_option_ids,
+            maintenance,
+        } = settings;
+        let ViewMaintenance {
+            status_property_id,
+            replaces_property_id,
+            replaced_option_ids,
+            draft_option_ids,
+            stale_days,
+        } = maintenance;
+        if !nodes.is_empty() || !edges.is_empty() {
+            self.dropped("canvas");
+        }
+        if !collapsed_node_ids.is_empty() {
+            self.dropped_quietly("canvas");
+        }
+        let relation = Some(PropertyKind::Relation);
+        ViewCanvas {
+            selected_template_id: self.fixed_or(
+                selected_template_id,
+                &CANVAS_TEMPLATES,
+                "business-flow",
+                "canvas",
+            ),
+            nodes: vec![],
+            edges: vec![],
+            settings: ViewCanvasSettings {
+                visible_property_ids: self.keep_all(
+                    visible_property_ids,
+                    "canvas",
+                    |mapper, id| mapper.own(id, None),
+                ),
+                relation_property_id: self
+                    .optional_property(
+                        Some(relation_property_id),
+                        PropertyKind::Relation,
+                        "canvas",
+                    )
+                    .unwrap_or_default(),
+                collapsed_node_ids: vec![],
+                overlay_relation_property_ids: self.keep_all(
+                    overlay_relation_property_ids,
+                    "canvas",
+                    |mapper, id| mapper.own(id, relation),
+                ),
+                hidden_status_option_ids: self.keep_all(
+                    hidden_status_option_ids,
+                    "canvas",
+                    Self::own_option,
+                ),
+                maintenance: ViewMaintenance {
+                    status_property_id: self.optional_property(
+                        status_property_id,
+                        PropertyKind::Select,
+                        "canvas",
+                    ),
+                    replaces_property_id: self.optional_property(
+                        replaces_property_id,
+                        PropertyKind::Relation,
+                        "canvas",
+                    ),
+                    replaced_option_ids: replaced_option_ids.map(|ids| {
+                        self.keep_all(ids, "canvas", Self::own_option)
+                    }),
+                    draft_option_ids: draft_option_ids.map(|ids| {
+                        self.keep_all(ids, "canvas", Self::own_option)
+                    }),
+                    stale_days,
+                },
+            },
+        }
+    }
+}
+
+impl RepositoryViewDefinition {
+    /// Rewrite every id of a view of `database` for another set of
+    /// repositories. Anything that cannot be mapped is left out and
+    /// reported. Structs are taken apart without `..` on purpose: a new
+    /// field must be given a rule here before it compiles.
+    pub fn remap(self, ids: &Ids, database: &str) -> (Self, Vec<ViewDrop>) {
+        let Self {
+            name,
+            kind,
+            filters,
+            sorting,
+            visible_properties,
+            board,
+            timeline,
+            layout,
+            canvas,
+        } = self;
+        let mut mapper = ViewMapper {
+            ids,
+            database,
+            drops: vec![],
+        };
+        let known = |id: &str| RECORD_KEYS.contains(&id);
+        let view = Self {
+            name,
+            kind,
+            filters: mapper.filters(filters),
+            sorting: sorting.and_then(|ViewSort { id, desc }| {
+                if !known(&id) {
+                    mapper.dropped_quietly("sorting");
+                    return None;
+                }
+                Some(ViewSort { id, desc })
+            }),
+            visible_properties: mapper.keep_all(
+                visible_properties,
+                "visibleProperties",
+                |_, id| known(id).then(|| id.to_owned()),
+            ),
+            board: board.map(
+                |ViewBoard {
+                     compact,
+                     group_property_id,
+                     show_empty,
+                 }| ViewBoard {
+                    compact,
+                    group_property_id: mapper.optional_property(
+                        group_property_id,
+                        PropertyKind::Select,
+                        "board",
+                    ),
+                    show_empty,
+                },
+            ),
+            timeline: timeline.map(|timeline| mapper.timeline(timeline)),
+            layout: layout.map(|layout| mapper.layout(layout)),
+            canvas: canvas.map(|canvas| mapper.canvas(canvas)),
+        };
+        (view, mapper.drops)
     }
 }
 
