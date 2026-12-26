@@ -1,3 +1,4 @@
+import LibraryKit
 import SwiftUI
 import UIKit
 import WebKit
@@ -7,20 +8,12 @@ import WebKit
 struct BlockWebView: UIViewRepresentable {
     let editor: EditorModel
 
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(context.coordinator, name: "library")
-        let view = EditorWebView(frame: .zero, configuration: configuration)
-        if editor.editable { view.formatBar = Self.formatBar(editor) }
-        if editor.editable { view.installBlockPress() }
-        view.navigationDelegate = context.coordinator
-        view.isOpaque = false
-        view.backgroundColor = .systemBackground
-        view.scrollView.keyboardDismissMode = .interactive
-        #if DEBUG
-        view.isInspectable = true
-        #endif
-        context.coordinator.view = view
+    func makeUIView(context: Context) -> EditorWebView {
+        let view = EditorWebView.take()
+        if editor.editable {
+            view.formatBar = Self.formatBar(editor)
+            view.installBlockPress()
+        }
         editor.run = { [weak view] command, argument in
             view?.callAsyncJavaScript(
                 "window.libraryEditor.command(name, argument ?? undefined)",
@@ -31,16 +24,24 @@ struct BlockWebView: UIViewRepresentable {
             view?.callAsyncJavaScript(
                 "window.libraryEditor.properties(rows)", arguments: ["rows": rows], in: nil, in: .page)
         }
-        if let page = Bundle.main.url(forResource: "editor", withExtension: "html") {
-            view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        editor.showTitle = { [weak view] title in
+            view?.callAsyncJavaScript(
+                "window.libraryEditor.title(title)", arguments: ["title": title], in: nil, in: .page)
         }
+        editor.page = { [weak view] call in await view?.page.call(call.rawValue) }
+        view.page.editor = editor
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: EditorWebView, context: Context) {}
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "library")
+    static func dismantleUIView(_ view: EditorWebView, coordinator: ()) {
+        // The page may still hold the last words typed: it leaves the room only
+        // once they are saved, and keeps the view and its model until then.
+        inBackground {
+            await view.page.call("close", within: .seconds(15))
+            view.configuration.userContentController.removeAllScriptMessageHandlers()
+        }
     }
 
     /// The format bar, hosted as the keyboard's accessory so it stays on top
@@ -57,62 +58,144 @@ struct BlockWebView: UIViewRepresentable {
         objc_setAssociatedObject(bar, &hostKey, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return bar
     }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator(editor: editor) }
+/// Talks with the page in one web view, for the document open in it.
+@MainActor
+final class EditorPage: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+    weak var view: EditorWebView?
+    var editor: EditorModel? { didSet { open() } }
+    private var ready = false
 
-    @MainActor
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        let editor: EditorModel
-        weak var view: WKWebView?
+    /// Hands the document over once the page runs and is on screen, where
+    /// it can tell light from dark.
+    func open() {
+        guard ready, let editor, let view, view.window != nil, !editor.shown else { return }
+        view.installFormatBar()
+        editor.pageRestarted()
+        view.callAsyncJavaScript(
+            "window.libraryEditor.load(payload)",
+            arguments: ["payload": [
+                "title": editor.title,
+                "body": editor.body,
+                "savedBody": editor.savedBody,
+                "live": Self.live(editor.access),
+                "format": editor.document.format.rawValue,
+                "editable": editor.editable,
+                "properties": editor.pageProperties,
+            ] as [String: Any]],
+            in: nil, in: .page)
+    }
 
-        init(editor: EditorModel) { self.editor = editor }
+    private static func live(_ access: LiveAccess?) -> Any {
+        guard let access else { return NSNull() }
+        let target = access.target
+        return [
+            "org": target.org, "repo": target.repo, "dataId": target.id, "propertyId": target.property.id,
+            "baseUrl": target.base.absoluteString, "user": access.user,
+        ]
+    }
 
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let message = message.body as? [String: Any], let type = message["type"] as? String else { return }
-            switch type {
-            case "ready":
-                (view as? EditorWebView)?.installFormatBar()
-                view?.callAsyncJavaScript(
-                    "window.libraryEditor.load(payload)",
-                    arguments: ["payload": [
-                        "title": editor.title,
-                        "body": editor.body,
-                        "format": editor.document.format.rawValue,
-                        "editable": editor.editable,
-                        "properties": editor.pageProperties,
-                    ] as [String: Any]],
-                    in: nil, in: .page)
-            case "context":
-                editor.mode = (message["mode"] as? String).flatMap(EditorModel.Mode.init) ?? .text
-                editor.styles = Set(message["styles"] as? [String] ?? [])
-                editor.selectedLink = message["link"] as? String ?? ""
-            case "property":
-                if let id = message["id"] as? String { editor.open(property: id) }
-            case "sheet":
-                editor.sheet = PageSheet(message)
-            case "touch":
-                (view as? EditorWebView)?.touchesControl = message["control"] as? Bool ?? false
-            case "tick":
-                (view as? EditorWebView)?.dropMoved()
-            case "change":
-                if let title = message["title"] as? String, let body = message["body"] as? String {
-                    editor.update(title: title, body: body)
-                }
-            default:
-                break
-            }
+    /// Runs one of the page's steps, not waiting for a page that stopped answering.
+    func call(_ step: String, within limit: Duration = .seconds(5)) async {
+        guard ready, let view else { return }
+        let deadline = ContinuousClock.now + limit
+        var done = false
+        Task {
+            _ = try? await view.callAsyncJavaScript(
+                "await window.libraryEditor[step]()", arguments: ["step": step], in: nil, contentWorld: .page)
+            done = true
         }
+        while !done, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(30)) }
+    }
 
-        /// Only the editor page loads here; a tapped link opens in Safari.
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            guard action.targetFrame?.isMainFrame == true, let url = action.request.url, !url.isFileURL else {
-                return .allow
+    /// What the page asks for and waits on.
+    func userContentController(
+        _ controller: WKUserContentController, didReceive message: WKScriptMessage
+    ) async -> (Any?, String?) {
+        // HTML inside a document runs its own scripts, in a frame.
+        guard message.frameInfo.isMainFrame, let editor, let message = message.body as? [String: Any]
+        else { return (nil, "closed") }
+        let body = message["body"] as? String ?? ""
+        do {
+            switch message["type"] as? String {
+            case "commitBody": return (await editor.commitBody(body), nil)
+            case "session": return (try await editor.access?.openSession(), nil)
+            case "checkpoint":
+                try await editor.access?.checkpoint(body, version: message["version"] as? String ?? "")
+                return (true, nil)
+            default: return (nil, "unknown")
             }
-            if ["http", "https", "mailto"].contains(url.scheme) {
-                await UIApplication.shared.open(url)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let message = message.body as? [String: Any],
+              let type = message["type"] as? String else { return }
+        if type == "ready" {
+            ready = true
+            open()
+        }
+        guard let editor else { return }
+        switch type {
+        case "opened":
+            editor.shown = true
+        case "context":
+            editor.mode = (message["mode"] as? String).flatMap(EditorModel.Mode.init) ?? .text
+            editor.styles = Set(message["styles"] as? [String] ?? [])
+            editor.selectedLink = message["link"] as? String ?? ""
+        case "open":
+            if let href = message["href"] as? String, let url = URL(string: href, relativeTo: URL(filePath: "/")) {
+                follow(url.absoluteURL)
             }
+        case "property":
+            if let id = message["id"] as? String { editor.open(property: id) }
+        case "sheet":
+            editor.sheet = PageSheet(message)
+        case "touch":
+            view?.touchesControl = message["control"] as? Bool ?? false
+        case "tick":
+            view?.dropMoved()
+        case "change":
+            if let body = message["body"] as? String {
+                editor.update(title: message["title"] as? String ?? editor.title, body: body, mine: message["mine"] as? Bool ?? true)
+            }
+        case "live":
+            if let report = LiveReport(message) { editor.liveChanged(report) }
+        default:
+            break
+        }
+    }
+
+    /// The system ends the page's process when memory runs low. The edits
+    /// live in the model, so the page is loaded again from there.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        editor?.shown = false
+        webView.reload()
+    }
+
+    /// Only the editor page loads here. A link to another document opens
+    /// in the app, any other in Safari.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        // A link for a new window has no target frame.
+        guard let url = action.request.url else { return .allow }
+        guard action.targetFrame?.isMainFrame ?? true else {
+            // HTML in a frame stays; the links in it open elsewhere.
+            guard action.navigationType == .linkActivated, url.scheme != "about" else { return .allow }
+            follow(url)
             return .cancel
         }
+        if url == EditorFiles.page { return .allow }
+        // A link without a host is to a page of the web client.
+        follow(url.scheme == EditorFiles.scheme ? URL(filePath: url.path()) : url)
+        return .cancel
+    }
+
+    private func follow(_ url: URL) {
+        url.follow { editor?.openPage($0) }
     }
 }
 
@@ -226,6 +309,52 @@ extension EditorWebView: UIGestureRecognizerDelegate {
 /// child is given a subclass answering `inputAccessoryView` with our bar. If
 /// WebKit changes its view tree, the system bar simply stays.
 final class EditorWebView: WKWebView {
+    let page = EditorPage()
+
+    /// The next view to show. The page takes seconds to start, so one waits
+    /// with it already running.
+    private static var spare: EditorWebView?
+
+    static func warmUp() {
+        if spare == nil { spare = EditorWebView() }
+    }
+
+    static func take() -> EditorWebView {
+        defer {
+            spare = nil
+            // After this document had its turn to load.
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                warmUp()
+            }
+        }
+        return spare ?? EditorWebView()
+    }
+
+    private init() {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(page, name: "library")
+        configuration.userContentController.addScriptMessageHandler(page, contentWorld: .page, name: "libraryAsk")
+        configuration.setURLSchemeHandler(EditorFiles(), forURLScheme: EditorFiles.scheme)
+        super.init(frame: .zero, configuration: configuration)
+        page.view = self
+        navigationDelegate = page
+        isOpaque = false
+        backgroundColor = .systemBackground
+        scrollView.keyboardDismissMode = .interactive
+        #if DEBUG
+        isInspectable = true
+        #endif
+        load(URLRequest(url: EditorFiles.page))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        page.open()
+    }
+
     var formatBar: UIView?
     /// The finger is down on a hold; `held` once the page lifted a block for it.
     fileprivate var pressing = false

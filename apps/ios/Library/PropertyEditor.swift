@@ -1,4 +1,5 @@
 import LibraryKit
+import PhotosUI
 import SwiftUI
 
 /// Edits one property. A choice applies at once; typed values and dates apply
@@ -10,10 +11,15 @@ struct PropertyEditor: View {
     @State private var unit = ""
     @State private var date = Date()
     @State private var search = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var uploading = false
+    @State private var uploadError: String?
     @FocusState private var focused: Bool
+    let upload: (Data) async throws -> String
     let save: (RecordProperty) -> Void
 
-    init(property: RecordProperty, save: @escaping (RecordProperty) -> Void) {
+    init(property: RecordProperty, upload: @escaping (Data) async throws -> String, save: @escaping (RecordProperty) -> Void) {
+        self.upload = upload
         self.save = save
         _property = State(initialValue: property)
         _unit = State(initialValue: property.units.first ?? "")
@@ -33,8 +39,11 @@ struct PropertyEditor: View {
         NavigationStack {
             Form {
                 switch property.kind {
-                case .select, .multiselect: options
+                case .select, .multiselect, .member: options
                 case .date: dates
+                case .image:
+                    field
+                    picture
                 default: field
                 }
                 if property.value != .empty {
@@ -45,15 +54,15 @@ struct PropertyEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
-                if property.kind != .select {
+                if ![.select, .member].contains(property.kind) {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完了") { finish(typed) }.disabled(!valid)
+                        Button("完了") { finish(typed) }.disabled(!valid || uploading)
                     }
                 }
             }
         }
         .presentationDetents(property.kind == .date ? [.large] : [.medium, .large])
-        .onAppear { focused = true }
+        .onAppear { focused = property.kind != .image }
     }
 
     @ViewBuilder private var options: some View {
@@ -67,7 +76,7 @@ struct PropertyEditor: View {
             ForEach(property.options.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { option in
                 let on = chosen.contains(option.id)
                 Button {
-                    if property.kind == .select {
+                    if [.select, .member].contains(property.kind) {
                         finish(.text(option.id))
                     } else {
                         let next = on ? chosen.filter { $0 != option.id } : chosen + [option.id]
@@ -116,7 +125,44 @@ struct PropertyEditor: View {
                 }
             }
         } footer: {
-            if !valid { Text("数値を入力してください").foregroundStyle(.red) }
+            if !valid { Text(numberRule).foregroundStyle(.red) }
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        Section {
+            PhotosPicker(selection: $photo, matching: .images) {
+                HStack {
+                    Label("写真を選ぶ", systemImage: "photo")
+                    if uploading {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(uploading)
+            if let url = URL(string: text.trimmingCharacters(in: .whitespaces)), ["http", "https"].contains(url.scheme) {
+                AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
+                    .frame(maxWidth: .infinity, maxHeight: 240)
+                    .accessibilityLabel("現在の画像")
+            }
+        } footer: {
+            if let uploadError { Text(uploadError).foregroundStyle(.red) }
+        }
+        .onChange(of: photo) {
+            guard let photo else { return }
+            self.photo = nil
+            uploading = true
+            uploadError = nil
+            Task {
+                defer { uploading = false }
+                do {
+                    guard let data = try await photo.loadTransferable(type: Data.self) else { return }
+                    text = try await upload(data)
+                } catch {
+                    uploadError = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -132,12 +178,18 @@ struct PropertyEditor: View {
     }
 
     private var valid: Bool {
-        let number = text.trimmingCharacters(in: .whitespaces)
-        return switch property.kind {
-        case .integer: number.isEmpty || Int(number) != nil
-        case .decimal, .quantity: number.isEmpty || number.wholeMatch(of: #/-?\d+(\.\d+)?/#) != nil
+        switch property.kind {
+        case .integer, .decimal, .quantity:
+            text.trimmingCharacters(in: .whitespaces).isEmpty || property.number(text) != nil
         default: true
         }
+    }
+
+    private var numberRule: String {
+        if property.kind == .integer { return "整数を入力してください" }
+        guard let scale = property.scale else { return "数値を入力してください" }
+        let whole = property.precision.map { "整数部は \($0 - scale) 桁まで、" } ?? ""
+        return "数値を入力してください(\(whole)小数点以下は \(scale) 桁まで)"
     }
 
     private var typed: RecordProperty.Value {
@@ -148,7 +200,12 @@ struct PropertyEditor: View {
         default:
             let trimmed = text.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { return .empty }
-            return property.kind == .quantity ? .quantity(trimmed, unit: unit) : .text(trimmed)
+            let number = property.number(text) ?? trimmed
+            return switch property.kind {
+            case .quantity: .quantity(number, unit: unit)
+            case .integer, .decimal: .text(number)
+            default: .text(trimmed)
+            }
         }
     }
 

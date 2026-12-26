@@ -493,7 +493,7 @@ spec:
             - name: PHOTON_LIVE_ENABLED
               value: "true"
             - name: PHOTON_LIVE_ALLOWED_ORIGINS
-              value: "https://planetlibrary.txcloud.app,https://library-client.txcloud.app,tauri://localhost,http://tauri.localhost"
+              value: "https://planetlibrary.txcloud.app,https://library-client.txcloud.app,tauri://localhost,http://tauri.localhost,library-ios://localhost"
             - name: PHOTON_LIVE_API_BASE_URL
               value: "https://library-api.txcloud.app"
             - name: EXTERNAL_SYNC_SCANNER_ENABLED
