@@ -266,7 +266,7 @@ describe('RecordBodyEditor with Photon Live', () => {
     act(() => mocks.rooms[1].ready())
 
     expect(getByTestId('data-editor-live-status').textContent).toBe(
-      'Shared editing stopped after a conflicting change. Edits are saved normally',
+      'Shared editing stopped after a conflicting change. This text isn’t saved yet. It will be saved the next time you edit it',
     )
     expect(container.querySelector('.record-body-blocknote')?.getAttribute('data-live-collab')).toBe('off')
     expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('unsaved')

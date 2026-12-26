@@ -1336,7 +1336,7 @@ export const de: LocaleMessages = {
   'dataEditor.noProperties': 'Noch keine Eigenschaften.',
   'dataEditor.liveOffline': 'Offline – Ihre Änderungen werden synchronisiert, sobald die Verbindung zurück ist',
   'dataEditor.liveOfflineShort': 'Offline',
-  'dataEditor.liveConflict': 'Gemeinsame Bearbeitung nach einer widersprüchlichen Änderung beendet. Änderungen werden normal gespeichert',
+  'dataEditor.liveConflict': 'Gemeinsame Bearbeitung nach einer widersprüchlichen Änderung beendet. Dieser Text ist noch nicht gespeichert. Er wird bei der nächsten Bearbeitung gespeichert',
   'dataEditor.liveUnavailable': 'Gemeinsame Bearbeitung nicht verfügbar. Änderungen werden normal gespeichert',
   'libraryTable.loadFailed': 'Repository-Daten konnten nicht geladen werden',
   'libraryTable.loading': 'Repository-Daten werden geladen…',

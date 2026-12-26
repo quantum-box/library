@@ -1336,7 +1336,7 @@ export const zhHant: LocaleMessages = {
   'dataEditor.noProperties': '尚無屬性。',
   'dataEditor.liveOffline': '離線中 — 恢復連線後會同步你的編輯',
   'dataEditor.liveOfflineShort': '離線',
-  'dataEditor.liveConflict': '因為有衝突的變更，共同編輯已停止。編輯會照常儲存',
+  'dataEditor.liveConflict': '因為有衝突的變更，共同編輯已停止。此內容尚未儲存，下次編輯時會儲存',
   'dataEditor.liveUnavailable': '共同編輯無法使用。編輯會照常儲存',
   'libraryTable.loadFailed': '無法載入儲存庫資料',
   'libraryTable.loading': '載入儲存庫資料中…',
