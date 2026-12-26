@@ -691,7 +691,6 @@ export const ptBR: LocaleMessages = {
   'repository.notFound': 'Repositório não encontrado',
   'repository.notFoundDetail': '{path} não está disponível neste workspace.',
   'repository.backToHome': 'Voltar ao início',
-  'repository.backTo': 'Voltar para {path}',
   'repository.openData': 'Abrir dados',
   'repository.sections': 'Seções do repositório',
   'repository.overview': 'Visão geral',

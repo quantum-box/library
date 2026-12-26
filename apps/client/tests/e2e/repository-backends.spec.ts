@@ -16,6 +16,12 @@ test('creates a Library Git Server repo, saves a Markdown file, and edits it aft
     has: page.getByRole('heading', { name: 'git-handbook', exact: true }),
   })
   await expect(repositoryHeader.getByText('Library Git Server (Beta)', { exact: true })).toBeVisible()
+  const tabs = page.getByTestId('repository-tabs').locator(':scope > a, :scope > span')
+  await expect(tabs).toHaveText(['Overview', 'API', 'Settings'])
+  await page.getByTestId('repository-tabs').getByRole('link', { name: 'API' }).click()
+  await expect(page.getByTestId('repository-api-keys-page')).toBeVisible()
+  await expect(tabs).toHaveText(['Overview', 'API', 'Settings'])
+  await page.getByTestId('repository-tabs').getByRole('link', { name: 'Overview' }).click()
   await page.getByRole('button', { name: 'New Markdown file' }).click()
   await page.getByLabel('File path').fill('docs/guide.md')
   await page.getByLabel('Markdown', { exact: true }).fill('# Original guide')

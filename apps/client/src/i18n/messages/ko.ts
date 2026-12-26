@@ -691,7 +691,6 @@ export const ko: LocaleMessages = {
   'repository.notFound': '리포지터리를 찾을 수 없습니다',
   'repository.notFoundDetail': '{path}은(는) 이 워크스페이스에 없습니다.',
   'repository.backToHome': '홈으로',
-  'repository.backTo': '{path}(으)로 돌아가기',
   'repository.openData': '데이터 열기',
   'repository.sections': '리포지터리 섹션',
   'repository.overview': '개요',

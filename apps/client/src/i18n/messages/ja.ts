@@ -694,7 +694,6 @@ export const ja: LocaleMessages = {
   'repository.notFound': 'リポジトリが見つかりません',
   'repository.notFoundDetail': '{path} はこのワークスペースにありません。',
   'repository.backToHome': 'ホームに戻る',
-  'repository.backTo': '{path} に戻る',
   'repository.openData': 'データを開く',
   'repository.sections': 'リポジトリのセクション',
   'repository.overview': '概要',

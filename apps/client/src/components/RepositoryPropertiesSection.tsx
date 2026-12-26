@@ -462,6 +462,7 @@ export function RepositoryPropertiesSection({
   properties,
   readOnly,
   heading,
+  headingLevel: Heading = 'h2',
   detail,
   onPropertiesChange,
   onNotice,
@@ -471,6 +472,8 @@ export function RepositoryPropertiesSection({
   properties: RepositoryPropertyDefinition[]
   readOnly: boolean
   heading?: string
+  /** `h1` where the section is the whole screen. */
+  headingLevel?: 'h1' | 'h2'
   detail?: string
   onPropertiesChange: (properties: RepositoryPropertyDefinition[]) => void
   onNotice: (message: string) => void
@@ -556,9 +559,9 @@ export function RepositoryPropertiesSection({
             <FileKey2 className="size-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h2 id="repository-properties-heading" className="text-sm font-semibold">
+            <Heading id="repository-properties-heading" className="text-sm font-semibold">
               {heading ?? t('repoSettings.schemaLedger')}
-            </h2>
+            </Heading>
             <p className="text-2xs text-muted-foreground">
               {detail ?? t('repoSettings.schemaLedgerSubtitle')}
             </p>

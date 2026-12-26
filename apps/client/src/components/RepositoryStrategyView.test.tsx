@@ -4,7 +4,7 @@ import { RepositoryStrategyView } from './RepositoryStrategyView'
 import { ProjectionApiError, type ProjectionRecord } from '../lib/strategyProjectionApi'
 const api = vi.hoisted(() => ({ page: vi.fn(), record: vi.fn(), save: vi.fn() }))
 vi.mock('../lib/strategyProjectionApi', async () => ({ ...await vi.importActual('../lib/strategyProjectionApi'), fetchProjectionPage: api.page, fetchProjectionRecord: api.record, saveProjectionContext: api.save }))
-vi.mock('./RepositoryTabs', () => ({ RepositoryTabs: () => <nav>Repository sections</nav> }))
+vi.mock('./RepositoryHeader', () => ({ RepositoryHeader: () => <nav>Repository sections</nav> }))
 vi.mock('./DataLink', () => ({ DataLink: ({ children }: { children: React.ReactNode }) => <span>{children}</span> }))
 const ref = (id: string, kind: 'initiative' | 'project') => ({ provider: 'linear', workspace_id: 'w', kind, external_id: id })
 const record = (id: string, kind: 'initiative' | 'project', name: string): ProjectionRecord => ({ id, resource_ref: ref(id, kind), projection: { resource_ref: ref(id, kind), name, archived: false, status: 'Active', owner: null, target_date: null, source_updated_at: '2026-10-24T00:00:00Z', url: 'https://linear.app/project' }, observed_at: '2026-10-24T00:00:00Z', observed_revision: 1, lifecycle: 'active', note: 'Existing note', document_ids: [] })

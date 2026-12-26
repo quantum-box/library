@@ -13,6 +13,9 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
 }))
 
+// The section tabs look up the public docs on their own; keep that out of the ordered replies.
+vi.mock('./public/PublicDocsActions', () => ({ PublicDocsActions: () => null }))
+
 const invoke = vi.fn()
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }))
 const path = 'docs/売上 + #1.IPYNB'

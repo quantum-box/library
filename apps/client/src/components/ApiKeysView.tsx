@@ -16,10 +16,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@tachyon-sdk/native-ui'
-import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   Copy,
   KeyRound,
@@ -46,7 +44,7 @@ import {
   type ApiKeyTarget,
   type CreatedApiKey,
 } from '../lib/apiKeysApi'
-import { RepositoryTabs } from './RepositoryTabs'
+import { RepositoryHeader } from './RepositoryHeader'
 import { WorkloadConnectionsCard } from './WorkloadConnectionsCard'
 import {
   ApiCard,
@@ -60,6 +58,7 @@ interface ApiKeysViewProps {
   organization: string
   repository: string
   operatorId?: string
+  externalRepository?: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -94,7 +93,7 @@ const ROLE_DESCRIPTION: Record<RoleChoice, MessageKey> = {
   OWNER: 'apiKeys.roleOwnerDescription',
 }
 
-export function ApiKeysView({ organization, repository, operatorId }: ApiKeysViewProps) {
+export function ApiKeysView({ organization, repository, operatorId, externalRepository }: ApiKeysViewProps) {
   const { t, tPlural, formatDate } = useI18n()
   const target = useMemo<ApiKeyTarget>(
     () => ({ orgUsername: organization, operatorId }),
@@ -210,38 +209,8 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
       data-testid="repository-api-keys-page"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-        <Button variant="ghost" size="icon" className="size-7" asChild>
-          <Link
-            to="/$organization/$repository"
-            params={{ organization, repository }}
-            aria-label={t('repository.backTo', { path: `${organization}/${repository}` })}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Link>
-        </Button>
-        <KeyRound className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <Link
-            to="/organizations/$organization"
-            params={{ organization }}
-            className="truncate text-muted-foreground no-underline hover:text-foreground"
-          >
-            {organization}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <Link
-            to="/$organization/$repository"
-            params={{ organization, repository }}
-            className="truncate font-semibold no-underline hover:text-primary"
-          >
-            {repository}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <span className="truncate text-muted-foreground">{t('apiKeys.breadcrumb')}</span>
-        </div>
+      <RepositoryHeader organization={organization} repository={repository} active="api" externalRepository={externalRepository}>
         <Button
-          className="ml-auto"
           size="sm"
           variant="ghost"
           onClick={() => void loadApiKeys()}
@@ -254,9 +223,7 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
           />
           <span className="hidden sm:inline">{t('common.refresh')}</span>
         </Button>
-      </header>
-
-      <RepositoryTabs organization={organization} repository={repository} active="api" />
+      </RepositoryHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface/50">
         <div className="mx-auto w-full max-w-5xl px-4 py-5 md:px-6 md:py-6">

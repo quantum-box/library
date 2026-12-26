@@ -691,7 +691,6 @@ export const fr: LocaleMessages = {
   'repository.notFound': 'Dépôt introuvable',
   'repository.notFoundDetail': '{path} n’est pas disponible dans cet espace de travail.',
   'repository.backToHome': 'Retour à l’accueil',
-  'repository.backTo': 'Retour à {path}',
   'repository.openData': 'Ouvrir les données',
   'repository.sections': 'Sections du dépôt',
   'repository.overview': 'Aperçu',

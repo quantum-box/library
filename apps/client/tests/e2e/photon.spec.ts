@@ -544,7 +544,7 @@ test.describe('Library shell', () => {
       'page',
     )
 
-    await page.getByTestId('repository-open-data').click()
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Data', exact: true }).click()
 
     await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data$/)
     await expect(page.getByTestId('selected-database-pill')).toHaveText('Repository data')
@@ -848,8 +848,22 @@ test.describe('Library shell', () => {
     await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
 
-    await page.getByTestId('repository-settings-back').click()
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Overview' }).click()
     await expect(page.getByTestId('repository-page')).toBeVisible()
+  })
+
+  test('keeps the repository tabs in the same place and order on every section', async ({ page }) => {
+    const tabs = page.getByTestId('repository-tabs')
+    const labels = ['Overview', 'Data', 'Properties', 'API', 'Settings']
+    let position: { x: number; y: number } | undefined
+    for (const [index, path] of ['', '/data', '/properties', '/api', '/settings'].entries()) {
+      await page.goto(`/quantum-box/photon-core${path}`)
+      await expect(tabs.locator('[aria-current="page"]')).toHaveText(labels[index])
+      await expect(tabs.locator(':scope > a, :scope > span')).toHaveText(labels)
+      const box = await tabs.boundingBox()
+      position ??= { x: box!.x, y: box!.y }
+      expect({ x: box!.x, y: box!.y }).toEqual(position)
+    }
   })
 
   test('keeps the repository tabs on the data screen alongside the view tabs', async ({ page }) => {

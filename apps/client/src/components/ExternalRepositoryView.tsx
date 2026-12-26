@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router'
 import { Button, Input, Label } from '@tachyon-sdk/native-ui'
 import { FileText, NotebookText, Pencil } from 'lucide-react'
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -20,6 +19,7 @@ import {
   type RepositoryNotebookFile,
 } from '../lib/recordsApi'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
+import { RepositoryHeader } from './RepositoryHeader'
 
 const NotebookPreview = lazy(() => import('./notebook/NotebookPreview'))
 const RepositoryNotebookEditor = lazy(() => import('./notebook/RepositoryNotebookEditor'))
@@ -37,25 +37,23 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
   const { t } = useI18n()
   const target = useMemo(() => ({ org: organization, repo: repository, operatorId, anonymous }), [organization, repository, operatorId, anonymous])
   return (
-    <main className="min-h-0 min-w-0 flex-1 overflow-auto bg-background">
-      <div className="mx-auto flex max-w-6xl flex-col gap-6 p-4 sm:p-8">
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-          <div className="min-w-0">
-            {anonymous ? <p className="text-sm text-muted-foreground">{organization}</p> : (
-              <Link to="/organizations/$organization" params={{ organization }} className="text-sm text-muted-foreground hover:underline">
-                {organization}
-              </Link>
-            )}
-            <h1 className="break-words text-2xl font-semibold">{repository}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t(`repoBackend.${kind}`)}</p>
-          </div>
-          {!anonymous ? <Link to="/$organization/$repository/settings" params={{ organization, repository }} className="text-sm text-muted-foreground hover:underline">
-            {t('common.settings')}
-          </Link> : null}
-        </header>
-        {kind === 'CLOUDFLARE_ARTIFACTS'
-          ? <GitRepository key={JSON.stringify([organization, repository, operatorId, anonymous])} target={target} />
-          : <DatasetRepository target={target} />}
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      {!anonymous ? (
+        <RepositoryHeader organization={organization} repository={repository} active="overview" externalRepository />
+      ) : null}
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="mx-auto flex max-w-6xl flex-col gap-6 p-4 sm:p-8">
+          <header className="border-b border-border pb-4">
+            <div className="min-w-0">
+              {anonymous ? <p className="text-sm text-muted-foreground">{organization}</p> : null}
+              <h1 className="break-words text-2xl font-semibold">{repository}</h1>
+              <p className="mt-1 text-sm text-muted-foreground">{t(`repoBackend.${kind}`)}</p>
+            </div>
+          </header>
+          {kind === 'CLOUDFLARE_ARTIFACTS'
+            ? <GitRepository key={JSON.stringify([organization, repository, operatorId, anonymous])} target={target} />
+            : <DatasetRepository target={target} />}
+        </div>
       </div>
     </main>
   )
