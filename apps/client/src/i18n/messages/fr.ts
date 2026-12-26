@@ -948,7 +948,6 @@ export const fr: LocaleMessages = {
   'apiUsage.fullListNote': 'La liste complète est générée depuis OpenAPI dans Swagger UI et le guide utilisateur.',
   'apiUsage.documentation': 'Documentation',
   'apiUsage.documentationSubtitle': 'Référence et guides',
-  'apiDocs.userGuide': 'De l’émission d’une clé à la première requête',
   'apiDocs.swagger': 'Tous les points de terminaison et schémas',
   'apiDocs.redoc': 'La référence rédigée',
   'apiDocs.graphql': 'Composez et exécutez une requête',
