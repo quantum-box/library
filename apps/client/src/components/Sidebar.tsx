@@ -65,7 +65,6 @@ import {
 } from 'lucide-react'
 import type { DraggableSyntheticListeners } from '@dnd-kit/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import libraryAppIcon from '../assets/brand/library-logo/app-icon.svg'
 import libraryAppbarLogoDark from '../assets/brand/library-logo/library-logo-appbar-dark.png'
 import libraryAppbarLogo from '../assets/brand/library-logo/library-logo-appbar.png'
 import { appKitConfig, switchTenantWorkspace } from '../app/kitConfig'
@@ -104,6 +103,7 @@ import { WorkspaceModeSwitch } from './desktop/WorkspaceModeSwitch'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
+import { LibraryMark } from './LibraryMark'
 import { SidebarGuideLinks } from './SidebarGuideLinks'
 import { SidebarRepositoryTree } from './SidebarPageTree'
 import { SidebarRepositoryItem, SidebarRepositoryList } from './SidebarRepositoryList'
@@ -600,7 +600,7 @@ export function Sidebar() {
           >
             <Menu aria-hidden="true" />
           </Button>
-          <img src={libraryAppIcon} alt="" className="size-4 shrink-0" />
+          <LibraryMark className="size-4 shrink-0" />
           <span className="shrink-0 text-sm font-semibold">Library</span>
           <span data-testid="sync-presence-status-mobile" className="ml-1">
             {connectionIndicator}
@@ -628,7 +628,7 @@ export function Sidebar() {
             className="absolute inset-y-0 left-0 flex w-[min(19rem,86vw)] flex-col border-r border-border bg-surface pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] shadow-modal"
           >
             <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-              <img src={libraryAppIcon} alt="" className="size-4" />
+              <LibraryMark className="size-4" />
               <span className="text-sm font-semibold">Library</span>
               <Button
                 type="button"
@@ -937,7 +937,7 @@ export function Sidebar() {
                 />
               </Link>
             ) : (
-              <img src={libraryAppIcon} alt="Library" className="size-4" />
+              <LibraryMark alt="Library" className="size-4" />
             )}
             {expanded && <span data-testid="sync-presence-status">{connectionIndicator}</span>}
             {expanded && (

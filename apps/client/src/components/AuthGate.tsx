@@ -1,7 +1,6 @@
 import { Badge, Button, Label, Separator } from '@tachyon-sdk/native-ui'
 import { FolderOpen, GitBranch, LoaderCircle, LockKeyhole, Network, UserRound } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import libraryAppIcon from '../assets/brand/library-logo/app-icon.svg'
 import {
   getValidAuthTokens,
   listAuthAccounts,
@@ -14,6 +13,7 @@ import { useI18n } from '../i18n'
 import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
 import { saveWorkspaceMode } from '../lib/desktop/workspaceMode'
 import { accountDisplayName, switchToAccount } from '../lib/accountSwitching'
+import { LibraryMark } from './LibraryMark'
 import { SignInForm } from './SignInForm'
 
 interface AuthGateProps {
@@ -94,7 +94,7 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
         <div className="relative flex w-full flex-col justify-between p-10 xl:p-14">
           <div className="flex items-center gap-2.5">
             <span className="flex size-8 items-center justify-center rounded-md border border-border bg-background shadow-soft">
-              <img src={libraryAppIcon} alt="" className="size-5" />
+              <LibraryMark className="size-5" />
             </span>
             <div>
               <div className="text-sm font-semibold">Library</div>
@@ -138,7 +138,7 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
         <div className="mx-auto flex min-h-full w-full max-w-[380px] flex-col justify-center">
           <div className="mb-8 lg:hidden">
             <span className="mb-4 flex size-9 items-center justify-center rounded-md border border-border bg-surface shadow-soft">
-              <img src={libraryAppIcon} alt="" className="size-5" />
+              <LibraryMark className="size-5" />
             </span>
             <h1 className="text-2xl font-semibold tracking-tight">Library</h1>
             <p className="mt-1 text-sm text-muted-foreground">{t('auth.mobileSubtitle')}</p>

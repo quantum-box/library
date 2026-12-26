@@ -1,5 +1,5 @@
 use database_manager::{
-    domain::{PropertyType, PropertyValueCommand},
+    domain::{DataId, PropertyType, PropertyValueCommand},
     AddDataInputData, AddPropertyInputData, CreateDatabaseInputData,
     DeleteDataInputData, PropertyDataInputData, UpdateDataInputData,
 };
@@ -230,5 +230,197 @@ async fn revision_moves_with_every_record_write() -> anyhow::Result<()> {
         .revision(&TenantId::default(), database.id())
         .await
         .is_err());
+    Ok(())
+}
+
+/// A large Database is listed from `record_projections`. The copy must give
+/// what `data` gives after every kind of change, and never be required.
+#[tokio::test]
+#[ignore]
+async fn a_large_database_is_listed_from_a_current_copy(
+) -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    let tenant = TenantId::default();
+    let dsn: DatabaseUrl = std::env::var("DEV_DATABASE_URL")
+        .unwrap_or_else(|_| "mysql://root:@localhost:15000".to_string())
+        .parse::<DatabaseUrl>()?
+        .use_database("tachyon_apps_database_manager");
+    let app = database_manager::factory_client(&dsn).await?;
+    let pool = sqlx::MySqlPool::connect(&dsn.to_string()).await?;
+    let executor = &auth::Executor::SystemUser;
+    let multi_tenancy = &auth::MultiTenancy::new_operator(tenant.clone());
+    let database = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant,
+            database_id: None,
+            name: "projection",
+        })
+        .await?;
+    let add = |name: &'static str, property_type| {
+        app.add_property().execute(AddPropertyInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant,
+            database_id: database.id(),
+            display_name: None,
+            name,
+            property_type,
+        })
+    };
+    let body = add("body", PropertyType::Markdown).await?;
+    let label = add("label", PropertyType::String).await?;
+    let count = add("count", PropertyType::Integer).await?;
+    let columns = [label.id().clone(), count.id().clone()];
+    let snapshot = app.data_snapshot();
+    let copied = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM record_projections \
+             WHERE tenant_id = ? AND database_id = ?",
+        )
+        .bind(tenant.to_string())
+        .bind(database.id().to_string())
+        .fetch_one(&pool)
+    };
+    // `load_columns` falls back to `data`, so look at the copy as well.
+    let kept = |id: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, String)>(
+                "SELECT name, document_slots, slot_values \
+                 FROM record_projections WHERE data_id = ?",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+        }
+    };
+    let same = || async {
+        let mut listed = snapshot
+            .load_columns(&tenant, database.id(), &columns)
+            .await?;
+        let mut all = snapshot.load_all(&tenant, database.id()).await?;
+        listed.sort_by_key(|row| row.id().to_string());
+        all.sort_by_key(|row| row.id().to_string());
+        assert_eq!(listed.len(), all.len());
+        for (listed, full) in listed.iter().zip(&all) {
+            assert_eq!(listed.id(), full.id());
+            assert_eq!(listed.name(), full.name());
+            assert_eq!(listed.record_version(), full.record_version());
+            assert_eq!(listed.created_at(), full.created_at());
+            assert_eq!(listed.updated_at(), full.updated_at());
+            assert_eq!(listed.property_data().len(), columns.len());
+            for id in &columns {
+                assert_eq!(
+                    listed.get_property_data(id).unwrap().value(),
+                    full.get_property_data(id).unwrap().value()
+                );
+            }
+        }
+        anyhow::Ok(())
+    };
+
+    let ids = (0..1_100)
+        .map(|_| DataId::default().to_string())
+        .collect::<Vec<_>>();
+    let insert = |ids: Vec<String>| {
+        let mut query = sqlx::QueryBuilder::<sqlx::MySql>::new(format!(
+            "INSERT INTO data (id, tenant_id, object_id, name, \
+             value{}, value{}, value{}) ",
+            body.property_num(),
+            label.property_num(),
+            count.property_num()
+        ));
+        query.push_values(
+            ids.into_iter().enumerate(),
+            |mut row, (n, id)| {
+                row.push_bind(id)
+                    .push_bind(tenant.to_string())
+                    .push_bind(database.id().to_string())
+                    .push_bind(format!("カード {n}"))
+                    .push_bind("本文 ".repeat(50))
+                    .push_bind(
+                        (n % 3 != 0).then(|| format!("\"引用\" \\ 😀 {n}")),
+                    )
+                    .push_bind(n.to_string());
+            },
+        );
+        query
+    };
+
+    insert(ids[..100].to_vec()).build().execute(&pool).await?;
+    same().await?;
+    assert_eq!(copied().await?, 0, "a small Database is not copied");
+
+    insert(ids[100..].to_vec()).build().execute(&pool).await?;
+    same().await?;
+    assert_eq!(copied().await?, 1_100, "more than one batch is copied");
+    let (_, documents, values) = kept(ids[0].clone()).await?;
+    assert_eq!(documents, body.property_num().to_string());
+    assert!(!values.contains("本文"), "documents are left out: {values}");
+
+    // A document is always read from `data`.
+    let with_body = snapshot
+        .load_columns(
+            &tenant,
+            database.id(),
+            std::slice::from_ref(body.id()),
+        )
+        .await?;
+    assert!(with_body[0].property_data()[0].value().is_some());
+
+    let changed = ids[1].parse::<DataId>()?;
+    app.update_data_usecase()
+        .execute(UpdateDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant,
+            database_id: database.id(),
+            data_id: &changed,
+            name: "改名",
+            data: vec![PropertyDataInputData {
+                property_id: label.id().clone(),
+                value: PropertyValueCommand::String("更新".into()),
+            }],
+        })
+        .await?;
+    same().await?;
+    let (name, _, values) = kept(ids[1].clone()).await?;
+    assert_eq!(name, "改名");
+    assert!(values.contains("更新"), "{values}");
+
+    app.delete_data_usecase()
+        .execute(&DeleteDataInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: tenant.as_ref(),
+            database_id: database.id().as_ref(),
+            data_id: &ids[2],
+        })
+        .await?;
+    assert_eq!(copied().await?, 1_099, "a deleted record leaves no copy");
+    same().await?;
+
+    // Properties added later: an ordinary one, and a document, which
+    // changes what a copy may hold.
+    add("later", PropertyType::String).await?;
+    same().await?;
+    let notes = add("notes", PropertyType::Html).await?;
+    same().await?;
+    assert_eq!(
+        kept(ids[0].clone()).await?.1,
+        format!("{},{}", body.property_num(), notes.property_num())
+    );
+
+    // A damaged copy is not an error for the reader.
+    sqlx::query(
+        "UPDATE record_projections SET slot_values = 'x' WHERE data_id = ?",
+    )
+    .bind(&ids[3])
+    .execute(&pool)
+    .await?;
+    same().await?;
     Ok(())
 }

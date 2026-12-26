@@ -81,18 +81,13 @@ describe('status on the overview screens', () => {
     expect(screen.getByRole('heading', { name: 'Labels' })).toBeInTheDocument()
   })
 
-  it('leaves documents out of open work on Home', () => {
-    const { rerender } = render(<LibraryHome />)
+  it('lists each record once on Home, with a status only where it is known', () => {
+    mocks.records.push(record('c', { status: 'todo', statusKnown: true }))
+    render(<LibraryHome />)
 
-    expect(screen.getAllByText('Document a').length).toBeGreaterThan(0)
-    expect(screen.queryByRole('region', { name: 'Working set' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Backlog')).not.toBeInTheDocument()
-
-    mocks.records = [...mocks.records, record('c', { status: 'todo', statusKnown: true })]
-    rerender(<LibraryHome />)
-
-    const workingSet = screen.getByRole('region', { name: 'Working set' })
-    expect(workingSet).toHaveTextContent('Document c')
-    expect(workingSet).not.toHaveTextContent('Document a')
+    for (const id of ['a', 'b', 'c']) expect(screen.getAllByText(`Document ${id}`)).toHaveLength(1)
+    expect(screen.getByLabelText('Todo')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Backlog')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'New data' })).toHaveLength(1)
   })
 })
