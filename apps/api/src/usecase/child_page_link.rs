@@ -38,7 +38,8 @@ pub(crate) fn parent_data_id(
 }
 
 /// Add a child-page link to the parent's RichText body without replacing edits
-/// made by another writer since the parent was read.
+/// made by another writer since the parent was read. The caller must already
+/// have been allowed to edit the organization's repository.
 pub(crate) struct ChildPageLinkContext<'a> {
     pub(crate) database: &'a database_manager::App,
     pub(crate) executor: &'a dyn ExecutorAction,
@@ -63,6 +64,10 @@ pub(crate) async fn append_child_page_link(
         org_username,
         repo_username,
     } = context;
+    // The caller has already been allowed to edit this organization.
+    let scope =
+        super::authorization_scope_for_org(multi_tenancy, tenant_id)?;
+    let editor = super::AuthorizedEditor::new(executor, tenant_id);
     let properties = database
         .find_all_properties()
         .execute(FindAllPropertiesInputData {
@@ -119,8 +124,8 @@ pub(crate) async fn append_child_page_link(
         let decision = database
             .patch_record_usecase()
             .execute(PatchRecordInputData {
-                executor,
-                multi_tenancy,
+                executor: &editor,
+                multi_tenancy: &scope,
                 tenant_id,
                 database_id,
                 data_id: parent_id,

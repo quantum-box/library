@@ -353,12 +353,18 @@ impl UpdateDataInputPort for UpdateData {
                 None => *read_current().await?.record_version(),
             };
             let operation_id = RecordOperationId::default();
+            // The policy check above decided who may edit. This writer also
+            // compares the scope and the caller's memberships with the
+            // organization, and a request can name Library's own tenant or
+            // carry no membership list.
+            let editor =
+                super::AuthorizedEditor::new(input.executor, org.id());
             let decision = self
                 .database
                 .patch_record_usecase()
                 .execute(PatchRecordInputData {
-                    executor: input.executor,
-                    multi_tenancy: input.multi_tenancy,
+                    executor: &editor,
+                    multi_tenancy: &scope,
                     tenant_id: org.id(),
                     database_id: &database_id,
                     data_id: &data_id,

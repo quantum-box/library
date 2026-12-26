@@ -311,3 +311,107 @@ async fn mcp_exchange_db_create_org_says_where_to_create_it() {
     assert!(refused.contains(MCP_WEBSITE_URL), "{refused}");
     assert!(fixture.tachyon.calls().is_empty());
 }
+
+/// With the external sync engine on, an edit goes through the versioned
+/// writer. The policy alone decides who may edit: neither a connection
+/// without a membership list nor a request naming Library's own tenant, as
+/// the apps send by default, may be answered "resource not found".
+#[tokio::test]
+#[ignore = "requires MySQL with the library migrations applied"]
+async fn mcp_exchange_db_versioned_edits_follow_the_policy() {
+    use crate::usecase::{
+        DataEdit, UpdateData, UpdateDataInputData, UpdateDataInputPort,
+    };
+    use tachyon_sdk::auth::MultiTenancy;
+
+    let company = TenantId::default();
+    let fixture = Fixture::new(&[(company.as_str(), Role::Member)]).await;
+    let org = fixture.import(&company).await;
+    let token = choosing(&[company.as_str()]);
+    fixture
+        .call(&token, "create_repo", repo(&org, "notes"))
+        .await
+        .unwrap();
+    let created = fixture
+        .call(
+            &token,
+            "create_data",
+            json!({
+                "org": org, "repo": "notes", "name": "before",
+                "property_data": [],
+            }),
+        )
+        .await
+        .unwrap();
+    let data_id = created["data"]["id"].as_str().unwrap().to_string();
+
+    let url = std::env::var("DEV_DATABASE_URL")
+        .unwrap_or_else(|_| "mysql://root:@localhost:15000".into());
+    // The storage mode production runs with.
+    let records = database_manager::factory_client_with_property_value_mode(
+        format!("{url}/tachyon_apps_database_manager"),
+        database_manager::property_value_rollout::PropertyValueStorageMode::DualWriteLegacyRead,
+    )
+    .await
+    .unwrap();
+    let update = UpdateData::new_with_versioned_record_mutation(
+        fixture.library.get_organization_by_username.clone(),
+        crate::interface_adapter::GetRepoByUsernameQueryImpl::new(
+            persistence::test_helper::setup_test_db("library").await,
+        ),
+        fixture.sdk.clone(),
+        Arc::new(records),
+    );
+    let edit = |scope: MultiTenancy, name: &'static str| {
+        let (update, token) = (update.clone(), token.clone());
+        let (org, data_id) = (org.clone(), data_id.clone());
+        async move {
+            let executor = LibraryExecutor {
+                inner: LibraryExecutorKind::User(Box::new(user(&[]))),
+                original_token: Some(token.clone()),
+            };
+            crate::sdk_auth::caller_token_scope(
+                Some(token),
+                update.execute(UpdateDataInputData {
+                    executor: &executor,
+                    multi_tenancy: &scope,
+                    actor: "",
+                    org_username: &org,
+                    repo_username: "notes",
+                    data_id: &data_id,
+                    edit: DataEdit::Patch {
+                        name,
+                        property_data: vec![],
+                        expected_version: None,
+                    },
+                }),
+            )
+            .await
+        }
+    };
+    let platform = Some(LIBRARY_TENANT.clone());
+    for (operator, name) in [
+        (Some(company.clone()), "named the organization"),
+        (platform.clone(), "named the platform"),
+        (None, "named nothing"),
+    ] {
+        let scope = MultiTenancy::new(platform.clone(), operator);
+        let (data, _) = edit(scope, name).await.unwrap();
+        assert_eq!(data.name().to_string(), name);
+    }
+
+    // Still refused without the permission, and across organizations.
+    let scope = |id: &TenantId| {
+        MultiTenancy::new(platform.clone(), Some(id.clone()))
+    };
+    edit(scope(&TenantId::default()), "elsewhere")
+        .await
+        .unwrap_err();
+    fixture
+        .tachyon
+        .members
+        .lock()
+        .unwrap()
+        .insert(company.to_string(), Role::Reader);
+    edit(scope(&company), "reader").await.unwrap_err();
+}
