@@ -47,6 +47,7 @@ import {
   type CreatedApiKey,
 } from '../lib/apiKeysApi'
 import { RepositoryTabs } from './RepositoryTabs'
+import { WorkloadConnectionsCard } from './WorkloadConnectionsCard'
 import {
   ApiCard,
   DocumentationCard,
@@ -393,6 +394,8 @@ export function ApiKeysView({ organization, repository, operatorId }: ApiKeysVie
                   </ol>
                 )}
               </ApiCard>
+
+              <WorkloadConnectionsCard target={target} />
 
               <EndpointsCard organization={organization} repository={repository} />
             </div>
