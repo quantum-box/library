@@ -37,12 +37,7 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
-  font-family:
-    Inter,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Hiragino Kaku Gothic ProN",
-    sans-serif;
+  font-family: var(--nui-font-sans);
   color-scheme: light;
 }
 .public-docs * {
@@ -289,7 +284,7 @@
 .docs-banner {
   background: #f4f7fe;
   border: 1px solid #e7edfa;
-  border-radius: 10px;
+  border-radius: 8px;
   min-height: 160px;
   display: flex;
   align-items: center;
