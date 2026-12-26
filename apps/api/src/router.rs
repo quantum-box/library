@@ -395,6 +395,7 @@ pub async fn router(
                 external_sync_lifecycle.clone(),
                 connection_repository.clone(),
                 sync_state_repo.clone(),
+                github_client.clone(),
             ),
         )),
     ));
