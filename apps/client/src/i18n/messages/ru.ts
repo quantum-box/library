@@ -700,7 +700,6 @@ export const ru: LocaleMessages = {
   'repository.notFound': 'Репозиторий не найден',
   'repository.notFoundDetail': '{path} недоступен в этом рабочем пространстве.',
   'repository.backToHome': 'На главную',
-  'repository.backTo': 'Назад к {path}',
   'repository.openData': 'Открыть данные',
   'repository.sections': 'Разделы репозитория',
   'repository.overview': 'Обзор',

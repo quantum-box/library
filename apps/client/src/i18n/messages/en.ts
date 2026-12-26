@@ -743,7 +743,6 @@ export const en = {
   'repository.notFound': 'Repository not found',
   'repository.notFoundDetail': '{path} is not available in this workspace.',
   'repository.backToHome': 'Back to Home',
-  'repository.backTo': 'Back to {path}',
   'repository.openData': 'Open data',
   'repository.sections': 'Repository sections',
   'repository.overview': 'Overview',

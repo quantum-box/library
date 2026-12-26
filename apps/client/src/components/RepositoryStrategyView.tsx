@@ -3,7 +3,7 @@ import { Button } from '@tachyon-sdk/native-ui'
 import { ArrowRight, ExternalLink, GitBranch, LockKeyhole, RefreshCw, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
 import { handleExternalLinkClick } from '../lib/desktop/openExternalUrl'
-import { RepositoryTabs } from './RepositoryTabs'
+import { RepositoryHeader } from './RepositoryHeader'
 import { DataLink } from './DataLink'
 import {
   fetchProjectionPage, fetchProjectionRecord, saveProjectionContext,
@@ -119,7 +119,7 @@ export function RepositoryStrategyView({ organization, repository, operatorId }:
   const date = (value: string | number | null) => value ? formatDate(value, { dateStyle: 'medium', timeStyle: 'short' }) ?? t('strategy.unknown') : t('strategy.unknown')
 
   return <section className="flex min-h-0 flex-1 flex-col bg-background" aria-labelledby="strategy-title">
-    <RepositoryTabs organization={organization} repository={repository} active="strategy" />
+    <RepositoryHeader organization={organization} repository={repository} active="strategy" />
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
       <div><h1 id="strategy-title" className="text-lg font-semibold">{t('strategy.title')}</h1><p className="mt-1 text-xs text-muted-foreground">{t('strategy.description')}</p></div>
       <Button variant="secondary" size="sm" onClick={() => void load()} disabled={loading}><RefreshCw className="mr-2 size-3.5" aria-hidden="true" />{t('common.refresh')}</Button>

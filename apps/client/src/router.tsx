@@ -12,7 +12,7 @@ import {
   useRouterState,
 } from '@tanstack/react-router'
 import { Badge, Button } from '@tachyon-sdk/native-ui'
-import { AlertTriangle, ChevronRight, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { createContext, useContext, useMemo, useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { AuthGate } from './components/AuthGate'
@@ -28,7 +28,7 @@ import { KanbanView } from './components/KanbanView'
 import { WorkflowView } from './components/WorkflowView'
 import { TimelineView } from './components/TimelineView'
 import { DatabaseViewTabs } from './components/DatabaseViewTabs'
-import { RepositoryTabs } from './components/RepositoryTabs'
+import { RepositoryHeader } from './components/RepositoryHeader'
 import {
   DeleteDatabaseViewDialog,
   RenameDatabaseViewDialog,
@@ -273,89 +273,73 @@ function DatabaseHeader({
 }) {
   const { t } = useI18n()
 
-  return (
+  const actions = (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
-        <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 shrink-0 items-center gap-1 text-sm max-md:max-w-[45%]">
-          {organization && repository ? (
-            <>
-              <Link
-                to="/organizations/$organization"
-                params={{ organization }}
-                className="hidden max-w-28 truncate text-muted-foreground no-underline md:block hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {organization}
-              </Link>
-              <ChevronRight className="hidden size-3.5 shrink-0 text-subtle-foreground md:block" aria-hidden="true" />
-              <Link
-                to="/$organization/$repository"
-                params={{ organization, repository }}
-                className="max-w-36 truncate text-muted-foreground no-underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {repository}
-              </Link>
-              <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
-            </>
-          ) : (
-            <h1 className="truncate font-semibold">{title}</h1>
-          )}
-        </div>
-        {organization && repository ? (
-          <>
-            <span data-testid="selected-database-pill" className="sr-only">{t('databaseHeader.repositoryData')}</span>
-            <RepositoryTabs organization={organization} repository={repository} active="data" inline />
-          </>
-        ) : (
-          <Badge data-testid="selected-database-pill" variant="outline" className="hidden sm:inline-flex">{databaseLabel}</Badge>
-        )}
-        {status && (
-          <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
-            {t(statusConfig[status].labelKey)}
-            {onClearStatus && (
-              <button
-                type="button"
-                onClick={onClearStatus}
-                className="rounded-sm text-subtle-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                aria-label={t('databaseHeader.clearStatusFilter')}
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            )}
-          </Badge>
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {onToggleFilters && (
-            <Button
-              data-testid="toggle-database-filters"
-              variant="ghost"
-              size="sm"
-              className="inline-flex"
-              onClick={onToggleFilters}
+      {status && (
+        <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
+          {t(statusConfig[status].labelKey)}
+          {onClearStatus && (
+            <button
+              type="button"
+              onClick={onClearStatus}
+              className="rounded-sm text-subtle-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              aria-label={t('databaseHeader.clearStatusFilter')}
             >
-              <Filter aria-hidden="true" />
-              <span className="hidden sm:inline">
-                {filtersOpen ? t('databaseHeader.hideFilters') : t('databaseHeader.filter')}
-              </span>
-            </Button>
+              <X className="size-3" aria-hidden="true" />
+            </button>
           )}
-          {onCreate && (
-            <Button
-              data-testid="open-create-record"
-              variant="primary"
-              size="sm"
-              onClick={onCreate}
-            >
-              <Plus aria-hidden="true" />
-              <span>{t('data.new')}</span>
-              <span className="hidden md:inline-flex">
-                <Kbd className="border-white/25 bg-white/15 text-white shadow-none">C</Kbd>
-              </span>
-            </Button>
-          )}
-        </div>
-      </header>
+        </Badge>
+      )}
+      {onToggleFilters && (
+        <Button
+          data-testid="toggle-database-filters"
+          variant="ghost"
+          size="sm"
+          className="inline-flex"
+          onClick={onToggleFilters}
+        >
+          <Filter aria-hidden="true" />
+          <span className="hidden sm:inline">
+            {filtersOpen ? t('databaseHeader.hideFilters') : t('databaseHeader.filter')}
+          </span>
+        </Button>
+      )}
+      {onCreate && (
+        <Button
+          data-testid="open-create-record"
+          variant="primary"
+          size="sm"
+          onClick={onCreate}
+        >
+          <Plus aria-hidden="true" />
+          <span>{t('data.new')}</span>
+          <span className="hidden md:inline-flex">
+            <Kbd className="border-white/25 bg-white/15 text-white shadow-none">C</Kbd>
+          </span>
+        </Button>
+      )}
     </>
+  )
+
+  if (organization && repository) {
+    return (
+      <>
+        <h1 className="sr-only">{t('repository.tab.data')}</h1>
+        <span data-testid="selected-database-pill" className="sr-only">{t('databaseHeader.repositoryData')}</span>
+        <RepositoryHeader organization={organization} repository={repository} active="data">
+          {actions}
+        </RepositoryHeader>
+      </>
+    )
+  }
+
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
+      <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
+      <h1 className="truncate text-sm font-semibold">{title}</h1>
+      <Badge data-testid="selected-database-pill" variant="outline" className="hidden sm:inline-flex">{databaseLabel}</Badge>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>
+    </header>
   )
 }
 
@@ -990,6 +974,11 @@ function OrganizationPage() {
   return <OrganizationOverview organization={organization} />
 }
 
+/** Backed by a Git server or a dataset, so it has no Library data or properties. */
+function isExternalRepository(workspace: WorkspaceDatabase | undefined) {
+  return workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM'
+}
+
 const repositoryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '$organization/$repository',
@@ -1046,7 +1035,7 @@ function RepositorySettingsPage() {
       organization={organization}
       repository={repository}
       operatorId={workspace?.operatorId}
-      externalRepository={workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM'}
+      externalRepository={isExternalRepository(workspace)}
       onDeleteRepository={async () => {
         await deleteRepository(organization, repository, workspace?.operatorId)
         await navigate({ to: '/repositories', replace: true })
@@ -1090,16 +1079,17 @@ function RepositoryApiKeysPage() {
   // Keys are verified against the organization that issued them, which
   // /v1/graphql cannot read off the path, so the operator travels as a
   // header. Resolved the same way repository settings resolves it.
-  const operatorId = databases.find(
+  const workspace = databases.find(
     (database) =>
       database.orgUsername === organization && database.repoUsername === repository,
-  )?.operatorId
+  )
 
   return (
     <ApiKeysView
       organization={organization}
       repository={repository}
-      operatorId={operatorId}
+      operatorId={workspace?.operatorId}
+      externalRepository={isExternalRepository(workspace)}
     />
   )
 }

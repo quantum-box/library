@@ -691,7 +691,6 @@ export const zhHant: LocaleMessages = {
   'repository.notFound': '找不到儲存庫',
   'repository.notFoundDetail': '{path} 不在此工作區中。',
   'repository.backToHome': '返回首頁',
-  'repository.backTo': '返回 {path}',
   'repository.openData': '開啟資料',
   'repository.sections': '儲存庫區塊',
   'repository.overview': '總覽',

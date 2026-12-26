@@ -15,7 +15,6 @@ import {
   GitBranch,
   LayoutList,
   RefreshCw,
-  Settings,
   Workflow,
 } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
@@ -25,7 +24,7 @@ import { priorityConfig, statusConfig, type DatabaseRecord, type Status } from '
 import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { DataLink } from './DataLink'
-import { RepositoryTabs } from './RepositoryTabs'
+import { RepositoryHeader } from './RepositoryHeader'
 
 const statusOrder: Status[] = ['in_progress', 'in_review', 'todo', 'backlog', 'done', 'cancelled']
 
@@ -174,40 +173,7 @@ export function RepositoryOverview({
       data-testid="repository-page"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-        <FolderGit2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <Link
-            to="/organizations/$organization"
-            params={{ organization }}
-            className="truncate text-muted-foreground no-underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            {organization}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <span className="truncate font-semibold">{repository}</span>
-        </div>
-        <Badge variant="outline" className="hidden sm:inline-flex">
-          {t('palette.repository.detail')}
-        </Badge>
-        <Button className="ml-auto" variant="ghost" size="sm" asChild>
-          <Link
-            to="/$organization/$repository/settings"
-            params={{ organization, repository }}
-          >
-            <Settings aria-hidden="true" />
-            <span className="hidden sm:inline">{t('common.settings')}</span>
-          </Link>
-        </Button>
-        <Button variant="primary" size="sm" asChild>
-          <DataLink data-testid="repository-open-data" databaseId={databaseId}>
-            <Database aria-hidden="true" />
-            {t('repository.openData')}
-          </DataLink>
-        </Button>
-      </header>
-
-      <RepositoryTabs organization={organization} repository={repository} active="overview" />
+      <RepositoryHeader organization={organization} repository={repository} active="overview" />
 
       {/* Only the body waits on the repository list: the header and the
           section strip stay put so switching tabs never blanks the screen. */}

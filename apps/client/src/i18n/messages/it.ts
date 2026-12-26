@@ -691,7 +691,6 @@ export const it: LocaleMessages = {
   'repository.notFound': 'Repository non trovato',
   'repository.notFoundDetail': '{path} non è disponibile in questo spazio di lavoro.',
   'repository.backToHome': 'Torna alla home',
-  'repository.backTo': 'Torna a {path}',
   'repository.openData': 'Apri i dati',
   'repository.sections': 'Sezioni del repository',
   'repository.overview': 'Panoramica',

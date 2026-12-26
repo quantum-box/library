@@ -691,7 +691,6 @@ export const zhHans: LocaleMessages = {
   'repository.notFound': '未找到仓库',
   'repository.notFoundDetail': '{path} 不在此工作区中。',
   'repository.backToHome': '返回首页',
-  'repository.backTo': '返回 {path}',
   'repository.openData': '打开数据',
   'repository.sections': '仓库分区',
   'repository.overview': '概览',

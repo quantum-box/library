@@ -1,12 +1,8 @@
-import { Link } from '@tanstack/react-router'
-import { Badge, Button } from '@tachyon-sdk/native-ui'
+import { Button } from '@tachyon-sdk/native-ui'
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
-  FileKey2,
   RefreshCw,
-  Settings,
   ShieldAlert,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -17,7 +13,7 @@ import {
   type RepositorySettingsTarget,
 } from '../lib/repositorySettingsApi'
 import { RepositoryPropertiesSection } from './RepositoryPropertiesSection'
-import { RepositoryTabs } from './RepositoryTabs'
+import { RepositoryHeader } from './RepositoryHeader'
 import { useI18n, t as translate } from '../i18n'
 
 interface RepositoryPropertiesViewProps {
@@ -88,60 +84,18 @@ export function RepositoryPropertiesView({
       data-testid="repository-properties-page"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-        <Button variant="ghost" size="icon" className="size-7" asChild>
-          <Link
-            to="/$organization/$repository"
-            params={{ organization, repository }}
-            aria-label={t('repository.backTo', { path: `${organization}/${repository}` })}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Link>
+      <RepositoryHeader organization={organization} repository={repository} active="properties">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void loadProperties()}
+          disabled={loading}
+          aria-label={t('repoProperties.refresh')}
+        >
+          <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
+          <span className="hidden sm:inline">{t('common.refresh')}</span>
         </Button>
-        <FileKey2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <Link
-            to="/organizations/$organization"
-            params={{ organization }}
-            className="truncate text-muted-foreground no-underline hover:text-foreground"
-          >
-            {organization}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <Link
-            to="/$organization/$repository"
-            params={{ organization, repository }}
-            className="truncate font-semibold no-underline hover:text-primary"
-          >
-            {repository}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <span className="truncate text-muted-foreground">{t('viewSettings.properties')}</span>
-        </div>
-        {properties ? (
-          <Badge variant="neutral" className="hidden sm:inline-flex">{properties.length}</Badge>
-        ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void loadProperties()}
-            disabled={loading}
-            aria-label={t('repoProperties.refresh')}
-          >
-            <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
-            <span className="hidden sm:inline">{t('common.refresh')}</span>
-          </Button>
-          <Button size="sm" variant="ghost" asChild>
-            <Link to="/$organization/$repository/settings" params={{ organization, repository }}>
-              <Settings aria-hidden="true" />
-              <span className="hidden sm:inline">{t('common.settings')}</span>
-            </Link>
-          </Button>
-        </div>
-      </header>
-
-      <RepositoryTabs organization={organization} repository={repository} active="properties" />
+      </RepositoryHeader>
 
       {/* Only the section body waits on the read: the header and the section
           strip stay put so switching tabs never blanks the whole screen. */}
@@ -177,7 +131,7 @@ export function RepositoryPropertiesView({
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto bg-surface/50">
-          <div className="mx-auto w-full max-w-3xl px-4 py-5 md:px-6 md:py-6">
+          <div className="mx-auto w-full max-w-5xl px-4 py-5 md:px-6 md:py-6">
             {writePermissionDenied ? (
               <div
                 role="alert"
@@ -207,6 +161,7 @@ export function RepositoryPropertiesView({
               properties={properties}
               readOnly={writePermissionDenied}
               heading={t('viewSettings.properties')}
+              headingLevel="h1"
               detail={t('repoProperties.sectionDetail')}
               onPropertiesChange={setProperties}
               onNotice={setNotice}

@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router'
 import {
   Badge,
   Button,
@@ -14,7 +13,6 @@ import {
 } from '@tachyon-sdk/native-ui'
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   Eye,
   FolderCog,
@@ -44,7 +42,7 @@ import { ExternalSyncSection } from './ExternalSyncSection'
 import { RepositoryAccessSection } from './RepositoryAccessSection'
 import { RepositoryPropertiesSection } from './RepositoryPropertiesSection'
 import { RichTextTemplatesSection } from './RichTextTemplatesSection'
-import { RepositoryTabs } from './RepositoryTabs'
+import { RepositoryHeader } from './RepositoryHeader'
 import { PublicDocsActions } from './public/PublicDocsActions'
 import { useI18n, t as translate } from '../i18n'
 
@@ -361,50 +359,14 @@ export function RepositorySettingsView({
       data-testid="repository-settings-page"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-        <Button
-          data-testid="repository-settings-back"
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          asChild
-        >
-          <Link
-            to="/$organization/$repository"
-            params={{ organization, repository }}
-            aria-label={t('repository.backTo', { path: `${organization}/${repository}` })}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Link>
-        </Button>
-        <FolderCog className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <Link
-            to="/organizations/$organization"
-            params={{ organization }}
-            className="truncate text-muted-foreground no-underline hover:text-foreground"
-          >
-            {organization}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <Link
-            to="/$organization/$repository"
-            params={{ organization, repository }}
-            className="truncate font-semibold no-underline hover:text-primary"
-          >
-            {settings?.repository.name || repository}
-          </Link>
-          <span className="text-subtle-foreground">/</span>
-          <span className="truncate text-muted-foreground">{t('common.settings')}</span>
-        </div>
+      <RepositoryHeader organization={organization} repository={repository} active="settings" externalRepository={externalRepository}>
         {settings ? (
           <Badge variant={settings.repository.isPublic ? 'success' : 'outline'} className="hidden sm:inline-flex">
-            {settings.repository.isPublic ? <Eye aria-hidden="true" /> : <Lock aria-hidden="true" />}
+            {settings.repository.isPublic ? <Eye className="size-3" aria-hidden="true" /> : <Lock className="size-3" aria-hidden="true" />}
             {settings.repository.isPublic ? t('createRepo.public') : t('createRepo.private')}
           </Badge>
         ) : null}
         <Button
-          className="ml-auto"
           size="sm"
           variant="ghost"
           onClick={() => void loadSettings()}
@@ -414,9 +376,7 @@ export function RepositorySettingsView({
           <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
           <span className="hidden sm:inline">{t('common.refresh')}</span>
         </Button>
-      </header>
-
-      <RepositoryTabs organization={organization} repository={repository} active="settings" externalRepository={externalRepository} />
+      </RepositoryHeader>
 
       {/* Only the body waits on the read: the header and the section strip
           stay put so switching tabs never blanks the whole screen. */}
