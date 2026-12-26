@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Library compact app icon for dark backgrounds</title>
+  <mask id="channel" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <rect width="1024" height="1024" fill="#fff"/>
+    <path d="M244 690C445 680 690 592 814 354" fill="none" stroke="#000" stroke-linecap="round" stroke-width="142"/>
+    <circle cx="244" cy="690" r="99" fill="#000"/>
+    <circle cx="814" cy="354" r="99" fill="#000"/>
+  </mask>
+  <circle cx="512" cy="512" r="286" fill="none" stroke="#fff" stroke-width="124" mask="url(#channel)"/>
+  <path d="M244 690C445 680 690 592 814 354" fill="none" stroke="#4d7cff" stroke-linecap="round" stroke-width="100"/>
+  <circle cx="244" cy="690" r="82" fill="#4d7cff"/>
+  <circle cx="814" cy="354" r="82" fill="#4d7cff"/>
+</svg>

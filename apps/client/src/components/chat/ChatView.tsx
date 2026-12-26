@@ -20,7 +20,7 @@ import {
   loadChatHistory,
   saveChatHistory,
 } from '../../lib/chat/chatHistory'
-import libraryMarkUrl from '../../assets/brand/library-logo/app-icon.svg'
+import { LibraryMark } from '../LibraryMark'
 import { useI18n, t as translate } from '../../i18n'
 
 const CHAT_SURFACE_ID = 'general'
@@ -610,11 +610,7 @@ export function ChatView() {
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center px-2">
             <div className="text-center">
-              <img
-                src={libraryMarkUrl}
-                alt=""
-                className="mx-auto mb-3 size-14 rounded-2xl shadow-soft"
-              />
+              <LibraryMark className="mx-auto mb-3 size-14 rounded-2xl shadow-soft" />
               <h2 className="text-lg font-semibold mb-1 text-foreground">
                 {appKitConfig.chat.productName}
               </h2>

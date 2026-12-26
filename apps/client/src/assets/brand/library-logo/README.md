@@ -12,6 +12,7 @@ channel keep it crisp at different sizes.
 - `streamlined.svg`: lighter-weight alternate.
 - `ring-forward.svg`: stronger outer ring and lighter orbit.
 - `app-icon.svg`: heavier small-size treatment.
+- `app-icon-dark.svg`: `app-icon.svg` on a transparent canvas for dark backgrounds.
 - `monochrome.svg`: one-color print and embossing source.
 - `monochrome-black.svg`: black reproduction on white.
 - `monochrome-blue.svg`: electric-blue reproduction on white.

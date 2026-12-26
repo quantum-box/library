@@ -499,7 +499,7 @@ test('does not merge a retained offline document into a replacement room', async
     const freshEditor = freshPage.locator('.record-body-blocknote [contenteditable="true"]').first()
     await expect(freshEditor).toContainText(externalText)
     await oldContext.setOffline(false)
-    await expect(oldPage.getByTestId('data-editor-live-status')).toHaveText('Shared editing stopped after a conflicting change. Edits are saved normally')
+    await expect(oldPage.getByTestId('data-editor-live-status')).toHaveText('Shared editing stopped after a conflicting change. This text isn’t saved yet. It will be saved the next time you edit it')
     await expect(oldPage.getByTestId('data-editor-save-status')).toHaveText('Unsaved')
     await expect(oldPage.locator('.record-body-blocknote')).toContainText(initialText.trim())
     await expect(oldPage.locator('.record-body-blocknote')).toContainText('Retained offline draft.')
