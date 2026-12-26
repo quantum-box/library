@@ -819,6 +819,7 @@ impl DataRepositoryImpl {
         // Resolve slot numbers from this tenant's schema, then read records.
         // Never interpolate column names or property IDs from a caller.
         let sql = if let Some(ids) = columns {
+            let all_fields = fields.clone();
             fields.retain(|field| {
                 ids.iter().any(|id| id.as_str() == field.id)
             });
@@ -826,6 +827,26 @@ impl DataRepositoryImpl {
                 return Err(errors::Error::conflict(
                     "Listing fields changed",
                 ));
+            }
+            // The copy holds the legacy representation.
+            if !uses_canonical_values(self.property_value_mode) {
+                if let Some(rows) = record_projection::read(
+                    self.db.as_ref(),
+                    tenant_id,
+                    id,
+                    &all_fields,
+                    &fields,
+                )
+                .await?
+                {
+                    return Ok(DataCollection::new(hydrate_data_rows(
+                        rows,
+                        &fields,
+                        &Default::default(),
+                        self.property_value_mode,
+                        self.property_definition_mode,
+                    )?));
+                }
             }
             snapshot_sql(fields.iter().map(|field| field.field_num))?
         } else {
