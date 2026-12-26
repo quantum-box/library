@@ -128,7 +128,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/\/home/)
     await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'New data', exact: true }).first().click()
+    await page.getByRole('button', { name: 'New data', exact: true }).click()
 
     // Only the repository is asked for; the name is written in the editor.
     await expect(page.getByTestId('create-record-modal')).toBeVisible()

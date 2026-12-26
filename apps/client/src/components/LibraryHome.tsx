@@ -2,7 +2,6 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { Badge, Button, Kbd } from '@tachyon-sdk/native-ui'
 import {
   Activity,
-  ArrowRight,
   ChevronRight,
   Clock3,
   FileText,
@@ -134,14 +133,6 @@ export function LibraryHome() {
     [visibleRecords],
   )
 
-  const workingSet = useMemo(
-    () => recentRecords.filter((record) => record.statusKnown && !['done', 'cancelled'].includes(record.status)).slice(0, 5),
-    [recentRecords],
-  )
-
-  // A workspace of documents alone has no work to call open or done.
-  const hasKnownStatus = visibleRecords.some((record) => record.statusKnown)
-
   const recordCountsByRepository = useMemo(() => {
     const counts = new Map<string, number>()
     for (const record of visibleRecords) {
@@ -179,9 +170,7 @@ export function LibraryHome() {
       {/*
         Desktop chrome only. On a phone the shell's own app bar already carries
         the Library mark, the drawer and the account menu, so this row would
-        repeat the branding and the "new data" button that the page body below
-        already offers -- two rows of duplication across the top of a screen
-        that has none to spare.
+        repeat the branding across the top of a screen that has no row to spare.
       */}
       <header className="hidden h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:flex md:px-4">
         <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -208,10 +197,6 @@ export function LibraryHome() {
         <Badge variant="outline" className={`hidden sm:inline-flex ${sidebarPinned ? 'ml-auto' : ''}`}>
           {tPlural('home.organizationCount', organizations.length)}
         </Badge>
-        <Button variant="primary" size="sm" onClick={openCreateData}>
-          <Plus aria-hidden="true" />
-          {t('data.new')}
-        </Button>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface">
@@ -230,49 +215,7 @@ export function LibraryHome() {
             </div>
           </section>
 
-          <section className="mt-7" aria-labelledby="continue-working-heading">
-            <div className="mb-2.5 flex h-7 items-center gap-2">
-              <h2 id="continue-working-heading" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {t('home.continueWorking')}
-              </h2>
-              <span className="text-2xs text-subtle-foreground">{Math.min(recentRecords.length, 3)}</span>
-            </div>
-            <div className="grid gap-2.5 md:grid-cols-3">
-              {recentRecords.slice(0, 3).map((record) => {
-                const status = statusConfig[record.status]
-                return (
-                  <button
-                    key={record.id}
-                    type="button"
-                    className="group flex min-h-32 flex-col rounded-lg border border-border bg-background p-3.5 text-left shadow-soft transition duration-fast hover:-translate-y-px hover:border-strong hover:shadow-overlay focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transform-none"
-                    onClick={() => openRecord(record)}
-                  >
-                    <div className="flex w-full items-center gap-2">
-                      <span className="flex size-7 items-center justify-center rounded-md bg-surface text-muted-foreground ring-1 ring-inset ring-border">
-                        <FileText className="size-3.5" aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 truncate font-mono text-2xs text-subtle-foreground">
-                        {recordPath(record)}
-                      </span>
-                      <ArrowRight className="ml-auto size-3.5 text-subtle-foreground opacity-0 transition-opacity duration-fast group-hover:opacity-100" aria-hidden="true" />
-                    </div>
-                    <span className="mt-3 line-clamp-2 text-sm font-semibold leading-5">{record.title}</span>
-                    <div className="mt-auto flex w-full items-center gap-2 pt-3">
-                      <span className="font-mono text-2xs text-subtle-foreground">{record.identifier}</span>
-                      {record.statusKnown && (
-                        <span className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
-                          <span className="text-xs" style={{ color: status.color }} aria-hidden="true">{status.icon}</span>
-                          {t(status.labelKey)}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-
-          <div className="mt-7 grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <div className={`mt-7 grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${sidebarPinned ? '' : 'xl:grid-cols-[minmax(0,1fr)_320px]'}`}>
             <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="activity-heading">
               <div className="flex h-11 items-center gap-2 border-b border-border px-3.5">
                 <Activity className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -339,30 +282,8 @@ export function LibraryHome() {
               )}
             </section>
 
-            <aside className="space-y-4">
-              {hasKnownStatus && <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="working-set-heading">
-                <div className="flex h-11 items-center gap-2 border-b border-border px-3.5">
-                  <h2 id="working-set-heading" className="text-sm font-semibold">{t('home.workingSet')}</h2>
-                  <span className="text-2xs text-subtle-foreground">{t('home.openWork')}</span>
-                </div>
-                {workingSet.length > 0 ? workingSet.map((record) => (
-                  <button
-                    key={record.id}
-                    type="button"
-                    className="flex min-h-11 w-full items-center gap-2.5 border-t border-border px-3.5 py-2 text-left first:border-t-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-                    onClick={() => openRecord(record)}
-                  >
-                    <span className="text-sm" style={{ color: statusConfig[record.status].color }} aria-hidden="true">
-                      {statusConfig[record.status].icon}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-xs font-medium">{record.title}</span>
-                    <span className="font-mono text-2xs text-subtle-foreground">{record.identifier}</span>
-                  </button>
-                )) : (
-                  <div className="px-4 py-5 text-xs text-muted-foreground">{t('home.workingSetEmpty')}</div>
-                )}
-              </section>}
-
+            {/* A pinned sidebar already lists them; a phone keeps its sidebar in a drawer. */}
+            <aside className={sidebarPinned ? 'md:hidden' : undefined}>
               <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="repositories-heading">
                 <div className="flex h-11 items-center gap-2 border-b border-border px-3.5">
                   <h2 id="repositories-heading" className="text-sm font-semibold">{t('sidebar.repositories.heading')}</h2>
