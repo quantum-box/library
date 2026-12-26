@@ -853,17 +853,13 @@ impl DataRepositoryImpl {
         } else {
             Default::default()
         };
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )?;
-            data_vec.push(data);
-        }
+        let data_vec = hydrate_data_rows(
+            data_rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )?;
         Ok(DataCollection::new(data_vec))
     }
 }
@@ -933,17 +929,13 @@ impl DataRepository for DataRepositoryImpl {
             self.property_value_mode,
         )
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                hydrate_data_row(
-                    row,
-                    &fields,
-                    &canonical,
-                    self.property_value_mode,
-                    self.property_definition_mode,
-                )
-            })
-            .collect()
+        hydrate_data_rows(
+            rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )
     }
 
     async fn find_by_id(
@@ -1181,17 +1173,13 @@ impl DataRepository for DataRepositoryImpl {
             .await?;
             (fields, data_rows, total, canonical)
         };
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )?;
-            data_vec.push(data);
-        }
+        let data_vec = hydrate_data_rows(
+            data_rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )?;
         let total = u32::try_from(total).map_err(|_| {
             errors::Error::internal_server_error(
                 "data count exceeds the supported pagination range",
