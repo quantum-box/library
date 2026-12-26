@@ -1016,7 +1016,6 @@ export const en = {
   'apiUsage.fullListNote': 'The full list is generated from OpenAPI in Swagger UI and the user guide.',
   'apiUsage.documentation': 'Documentation',
   'apiUsage.documentationSubtitle': 'Reference and guides',
-  'apiDocs.userGuide': 'Issuing a key through to the first request',
   'apiDocs.swagger': 'Every endpoint and schema',
   'apiDocs.redoc': 'The reference as prose',
   'apiDocs.graphql': 'Build and run a query',

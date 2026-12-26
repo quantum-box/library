@@ -951,7 +951,6 @@ export const ja: LocaleMessages = {
   'apiUsage.fullListNote': '完全な一覧は OpenAPI から Swagger UI とユーザーガイドに生成されます。',
   'apiUsage.documentation': 'ドキュメント',
   'apiUsage.documentationSubtitle': 'リファレンスとガイド',
-  'apiDocs.userGuide': 'キーの発行から最初のリクエストまで',
   'apiDocs.swagger': 'すべてのエンドポイントとスキーマ',
   'apiDocs.redoc': '読み物としてのリファレンス',
   'apiDocs.graphql': 'クエリを組み立てて実行',

@@ -948,7 +948,6 @@ export const ko: LocaleMessages = {
   'apiUsage.fullListNote': '전체 목록은 OpenAPI에서 생성되며 Swagger UI와 사용자 가이드에 있습니다.',
   'apiUsage.documentation': '문서',
   'apiUsage.documentationSubtitle': '레퍼런스와 가이드',
-  'apiDocs.userGuide': '키 발급부터 첫 요청까지',
   'apiDocs.swagger': '모든 엔드포인트와 스키마',
   'apiDocs.redoc': '읽는 형식의 레퍼런스',
   'apiDocs.graphql': '쿼리 작성 및 실행',

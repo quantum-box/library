@@ -948,7 +948,6 @@ export const zhHant: LocaleMessages = {
   'apiUsage.fullListNote': '完整清單由 OpenAPI 產生，請見 Swagger UI 與使用者指南。',
   'apiUsage.documentation': '文件',
   'apiUsage.documentationSubtitle': '參考資料與指南',
-  'apiDocs.userGuide': '從核發金鑰到第一個請求',
   'apiDocs.swagger': '所有端點與結構',
   'apiDocs.redoc': '以文章形式呈現的參考資料',
   'apiDocs.graphql': '組合並執行查詢',

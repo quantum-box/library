@@ -965,7 +965,6 @@ export const ru: LocaleMessages = {
   'apiUsage.fullListNote': 'Полный список формируется из OpenAPI в Swagger UI и руководстве пользователя.',
   'apiUsage.documentation': 'Документация',
   'apiUsage.documentationSubtitle': 'Справочник и руководства',
-  'apiDocs.userGuide': 'От выпуска ключа до первого запроса',
   'apiDocs.swagger': 'Все эндпоинты и схемы',
   'apiDocs.redoc': 'Справочник в виде текста',
   'apiDocs.graphql': 'Составьте и выполните запрос',
