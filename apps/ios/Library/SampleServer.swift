@@ -244,9 +244,17 @@ final class SampleServer {
                 SharedView.Rule(propertyId: $0["propertyId"] as! String, op: $0["op"] as! String, values: $0["values"] as? [String])
             }
             let conditions = SharedView.Filters(conditions: rules, matchAny: view["matchAny"] as? Bool)
+            let words = (view["search"] as? String ?? "").split(separator: " ")
+            let members = Set(view["memberMatches"] as? [String] ?? [])
             let rows = all.sorted { $0.0.updated > $1.0.updated }.map(\.1).filter { row in
                 conditions.matches(row, schema, context)
                     && filters.allSatisfy { SharedView.Filters(options: [$0["propertyId"]!: $0["value"]!]).matches(row, schema, context) }
+                    && (words.allSatisfy { word in
+                        row.title.localizedStandardContains(word) || properties.contains { property in
+                            guard case .text(let id) = row.values[property.id] else { return false }
+                            return property.options.contains { $0.id == id && property.kind != .member && $0.name.localizedStandardContains(word) }
+                        }
+                    } || row.values.values.contains { if case .text(let id) = $0 { members.contains(id) } else { false } })
             }
             let (order, descending) = (view["orderBy"] as? String ?? "", view["descending"] as? Bool ?? false)
             let sort: BoardSort = switch order {

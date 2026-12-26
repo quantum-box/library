@@ -24,7 +24,18 @@ public struct BoardQuery: Codable, Equatable, Sendable {
         var overlap: Part?
     }
 
+    /// Words to look for in titles and properties. The server leaves bodies
+    /// out, which a large repository has too many of.
+    struct Search: Codable, Equatable, Sendable {
+        var text: String
+        /// Members whose name matches. The server knows them by ID alone.
+        var members: [String]
+    }
+
     var columns: [Column]
+    /// Nil too in what an earlier version kept.
+    let search: Search?
+    public var searches: Bool { search != nil }
     public let sort: BoardSort
     let memberOrder: [String]
     /// The reader's day, when a rule depends on it.
@@ -34,8 +45,14 @@ public struct BoardQuery: Codable, Equatable, Sendable {
     /// `due` names the date rules of which one has to hold.
     public init?(
         filters: SharedView.Filters?, group: RecordProperty?, sort: BoardSort, schema: BoardSchema, context: BoardContext,
-        mine: Bool = false, due: [String] = [], options: [String: Set<String>] = [:]
+        mine: Bool = false, due: [String] = [], options: [String: Set<String>] = [:], search: String = ""
     ) {
+        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.utf8.count <= Self.maximumSearch else { return nil }
+        self.search = text.isEmpty ? nil : Search(
+            text: text,
+            members: Set(schema.properties.filter { $0.kind == .member }.flatMap(\.options)
+                .filter { $0.name.localizedStandardContains(text) }.map(\.id)).sorted())
         var base = Part()
         if let filters {
             guard !filters.namesOptions else { return nil }
@@ -119,6 +136,8 @@ public struct BoardQuery: Codable, Equatable, Sendable {
 
     /// The most values the server takes in one rule.
     private static let maximumValues = 64
+    /// The longest search the server takes, in bytes.
+    private static let maximumSearch = 2048
 }
 
 extension SharedView.Filters {
@@ -264,7 +283,7 @@ extension RecordReader {
             variables["f\(index)"] = listing.part.filters.map { ["propertyId": $0.propertyId, "value": $0.value] }
             variables["n\(index)"] = listing.size
             variables["p\(index)"] = listing.page
-            variables["v\(index)"] = [
+            var view: [String: Any] = [
                 "conditions": listing.part.conditions.map { rule in
                     var wire: [String: Any] = ["propertyId": rule.propertyId, "op": rule.op, "values": rule.values ?? []]
                     if let start = rule.startId { wire["startId"] = start }
@@ -274,7 +293,13 @@ extension RecordReader {
                 "matchAny": listing.part.matchAny, "orderBy": order.by, "descending": order.descending,
                 "locale": Locale.current.language.languageCode?.identifier ?? "en",
                 "offsetMinutes": TimeZone.current.secondsFromGMT() / 60, "memberOrder": query.memberOrder,
-            ] as [String: Any]
+            ]
+            if let search = query.search {
+                view["search"] = search.text
+                view["searchPropertiesOnly"] = true
+                view["memberMatches"] = search.members
+            }
+            variables["v\(index)"] = view
         }
         let document = """
             query BoardCards(\(parameters)) { repo(orgUsername: $org, repoUsername: $repo) {\(fields) } }
