@@ -186,6 +186,7 @@ export interface AppKitConfig {
     pagePropertiesKeyPrefix: string
     /** The organization the sidebar was last narrowed to (or "all"). */
     selectedOrganizationKey: string
+    workspaceModeKeyPrefix: string
     sidebarPreferencesKeyPrefix: string
   }
 }
@@ -697,6 +698,7 @@ export const appKitConfig: AppKitConfig = {
     databaseViewDraftKeyPrefix: namespacedKey(appProfile.storageNamespace, `${userStorageScope}:view-draft`),
     pagePropertiesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'page-properties'),
     selectedOrganizationKey: namespacedKey(appProfile.storageNamespace, 'selected-organization'),
+    workspaceModeKeyPrefix: namespacedKey(appProfile.storageNamespace, 'workspace-mode'),
     sidebarPreferencesKeyPrefix: namespacedKey(appProfile.storageNamespace, 'sidebar'),
   },
 }

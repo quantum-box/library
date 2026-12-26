@@ -53,8 +53,18 @@ export function closeWindowTab(label: string) {
   return invoke<void>('close_window_tab', { label })
 }
 
-export function updateWindowTabTitle(title: string) {
-  return invoke<void>('update_window_tab_title', { title })
+/** Reports where this tab is: its title for the strip, its path for the next launch. */
+export function updateWindowTab(title: string, path: string) {
+  return invoke<void>('update_window_tab_title', { title, path })
+}
+
+/**
+ * Tells the shell which account this page runs as, before anything mounts.
+ * At launch it reopens that account's other tabs and returns the path this one
+ * should load; after that it returns null.
+ */
+export function restoreWindowTabs(account: string) {
+  return invoke<string | null>('restore_window_tabs', { account })
 }
 
 /**

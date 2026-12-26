@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadWorkspaceMode } from '../../lib/desktop/workspaceMode'
 import { WorkspaceModeSwitch } from './WorkspaceModeSwitch'
 
 const supportsLocalWorkspace = vi.fn()
@@ -23,6 +24,23 @@ describe('WorkspaceModeSwitch', () => {
     expect(cloud).toHaveAttribute('aria-current', 'page')
     expect(local).toHaveAttribute('href', '/local')
     expect(local).not.toHaveAttribute('aria-current')
+  })
+
+  it('remembers the chosen workspace only once the switch goes ahead', () => {
+    supportsLocalWorkspace.mockReturnValue(true)
+    window.localStorage.clear()
+    let proceed: (() => void) | undefined
+    const guarded = render(
+      <WorkspaceModeSwitch current="cloud" beforeSwitch={(next) => { proceed = next }} />,
+    )
+    fireEvent.click(screen.getByTestId('workspace-mode-local'))
+    expect(proceed).toBeTypeOf('function')
+    expect(loadWorkspaceMode()).toBe('cloud')
+    guarded.unmount()
+
+    render(<WorkspaceModeSwitch current="cloud" />)
+    fireEvent.click(screen.getByTestId('workspace-mode-local'))
+    expect(loadWorkspaceMode()).toBe('local')
   })
 
   it('renders nothing outside the desktop app', () => {

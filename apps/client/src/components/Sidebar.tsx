@@ -98,6 +98,7 @@ import type { LibraryRepoBackendInput } from '../lib/recordsApi'
 import { OPEN_CREATE_REPOSITORY_EVENT, openCommandPalette } from '../lib/ui/workspaceEvents'
 import { isDesktopApp, requestUpdateCheck } from '../lib/appUpdate'
 import { supportsLocalWorkspace } from '../lib/desktop/localWorkspace'
+import { saveWorkspaceMode } from '../lib/desktop/workspaceMode'
 import { openPreviewFeatures, supportsJupyter } from '../lib/desktop/jupyter'
 import { WorkspaceModeSwitch } from './desktop/WorkspaceModeSwitch'
 import { useI18n } from '../i18n'
@@ -248,7 +249,7 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
           )}
           {supportsLocalWorkspace() && (
             <DropdownMenuItem asChild>
-              <a href="/local"><FolderOpen aria-hidden="true" />{t('local.title')}</a>
+              <a href="/local" onClick={() => saveWorkspaceMode('local')}><FolderOpen aria-hidden="true" />{t('local.title')}</a>
             </DropdownMenuItem>
           )}
           {isDesktopApp() && (
