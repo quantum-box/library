@@ -43,9 +43,19 @@ enum HTTP {
     }
 
     static func perform(_ request: URLRequest) async throws -> (Data, Int) {
+        let answer = try await answer(request)
+        return (answer.data, answer.status)
+    }
+
+    static func answer(_ request: URLRequest) async throws -> RESTAnswer {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            let http = response as? HTTPURLResponse
+            return RESTAnswer(status: http?.statusCode ?? 0, data: data, etag: http?.value(forHTTPHeaderField: "ETag"))
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError {
+            throw LibraryError("通信できませんでした: \(error.localizedDescription)", kind: .offline)
         } catch {
             throw LibraryError("通信できませんでした: \(error.localizedDescription)")
         }

@@ -27,6 +27,11 @@ does not keep a production `wrangler.jsonc`; `npm run worker:dev` uses
 `wrangler.local.jsonc` for local development, and production deploys are
 handled by Tachyon.
 
+The native iOS app (`apps/ios`) embeds only the body editor. It loads that page
+from `library-ios://localhost`, which production `PHOTON_LIVE_ALLOWED_ORIGINS`
+lists by its exact value. Until a Worker with that origin is deployed the app
+saves bodies the ordinary way.
+
 Preview keeps `PHOTON_LIVE_ENABLED=false`. Cloudflare deploy still requires
 `PHOTON_LIVE_ALLOWED_ORIGINS`, so `tachyon.yaml` uses the reserved
 `https://preview-disabled.invalid` origin to keep real clients excluded.
