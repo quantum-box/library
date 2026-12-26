@@ -30,8 +30,9 @@
   imported above, in the same HSL-triplet form.
 
   Fills keep the logo blue on both themes, because white text sits on them.
-  Text and icons do not: the logo blue is too dark to read on a dark screen, so
-  `text-primary` takes `--nui-primary-text`, the logo's reverse blue there.
+  Text, icons and focus rings do not: the logo blue is too dark to see on a dark
+  screen, so `text-primary` takes `--nui-primary-text`, and it and the ring are
+  the logo's reverse blue there.
 */
 :root {
   --nui-primary: 223.1 100% 54.1%; /* #1557ff */
@@ -42,6 +43,7 @@
 
 .dark {
   --nui-primary-text: 224.2 100% 65.1%; /* #4d7cff */
+  --nui-ring: 224.2 100% 65.1%;
   --nui-selected: 223 45% 21%;
 }
 
