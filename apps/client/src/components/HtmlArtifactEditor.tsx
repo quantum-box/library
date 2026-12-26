@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Minimize2 } from 'lucide-react'
 import { HtmlPreviewFrame } from './HtmlPreviewFrame'
 import { useI18n } from '../i18n'
 
+// Brings an HTML parser with it, which reading an artifact never needs.
+const HtmlDesignEditor = lazy(() => import('./HtmlDesignEditor'))
+
 /**
  * The body editor for an Html Property whose value really is markup: a
- * sandboxed live preview with the source one tab away, in the spirit of a
- * Claude artifact.
+ * sandboxed live preview with a visual editor and the source one tab away, in
+ * the spirit of a Claude artifact.
  *
  * The alternative — parsing the markup into BlockNote blocks, which is what
  * this format used to do — destroys exactly what makes an HTML value worth
@@ -37,7 +40,7 @@ export function HtmlArtifactEditor({
   // draft is the source of truth so a save echoing back does not stomp the
   // caret. Callers key this component by record id.
   const [source, setSource] = useState(value)
-  const [tab, setTab] = useState<'preview' | 'code'>(
+  const [tab, setTab] = useState<'preview' | 'design' | 'code'>(
     value.trim() === '' && editable ? 'code' : 'preview',
   )
   const lastCommitted = useRef(value)
@@ -107,7 +110,9 @@ export function HtmlArtifactEditor({
       return
     }
 
-    const request = frame.current?.requestFullscreen
+    // Fullscreen shows the preview element alone; the design editor also needs
+    // the tabs around it, which the overlay keeps.
+    const request = tab === 'design' ? undefined : frame.current?.requestFullscreen
     if (!request) {
       setOverlay(true)
       return
@@ -154,6 +159,15 @@ export function HtmlArtifactEditor({
         >
           {t('editor.previewTab')}
         </TabButton>
+        {editable && shown.trim() !== '' ? (
+          <TabButton
+            active={tab === 'design'}
+            onClick={() => setTab('design')}
+            testId="html-artifact-tab-design"
+          >
+            {t('editor.designTab')}
+          </TabButton>
+        ) : null}
         {editable || shown ? (
           <TabButton
             active={tab === 'code'}
@@ -169,7 +183,7 @@ export function HtmlArtifactEditor({
           outlive whatever put it there: switching to Code, or clearing the
           document, would otherwise strand a phone -- no button, no Esc key.
         */}
-        {expanded || (tab === 'preview' && shown.trim() !== '') ? (
+        {expanded || (tab !== 'code' && shown.trim() !== '') ? (
           <button
             type="button"
             data-testid="html-artifact-fullscreen"
@@ -223,6 +237,12 @@ export function HtmlArtifactEditor({
             */
             <HtmlPreviewFrame source={shown} lockOverscroll={fill || expanded} />
           )}
+        </div>
+      ) : tab === 'design' && editable ? (
+        <div className={overlay || fill ? 'min-h-0 flex-1' : 'h-[560px] resize-y overflow-hidden'}>
+          <Suspense fallback={null}>
+            <HtmlDesignEditor source={source} onChange={handleChange} />
+          </Suspense>
         </div>
       ) : (
         <textarea

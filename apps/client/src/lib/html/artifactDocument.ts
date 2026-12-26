@@ -48,12 +48,16 @@ function floorStyle(lockOverscroll: boolean): string {
 
 export function fitArtifactToFrame(
   source: string,
-  { lockOverscroll = false }: { lockOverscroll?: boolean } = {},
+  { lockOverscroll = false, prelude = '' }: {
+    lockOverscroll?: boolean
+    /** Trusted markup that has to run before anything the author wrote. */
+    prelude?: string
+  } = {},
 ): string {
   const floor = floorStyle(lockOverscroll)
-  const injected = AUTHOR_VIEWPORT.test(source)
+  const injected = prelude + (AUTHOR_VIEWPORT.test(source)
     ? floor
-    : `${VIEWPORT_META}${floor}`
+    : `${VIEWPORT_META}${floor}`)
 
   if (HEAD_OPEN.test(source)) {
     return source.replace(HEAD_OPEN, (head) => `${head}${injected}`)
