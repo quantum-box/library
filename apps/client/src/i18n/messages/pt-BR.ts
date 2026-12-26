@@ -1336,7 +1336,7 @@ export const ptBR: LocaleMessages = {
   'dataEditor.noProperties': 'Ainda não há propriedades.',
   'dataEditor.liveOffline': 'Offline — suas edições serão sincronizadas quando a conexão voltar',
   'dataEditor.liveOfflineShort': 'Offline',
-  'dataEditor.liveConflict': 'A edição compartilhada parou após uma alteração conflitante. As edições são salvas normalmente',
+  'dataEditor.liveConflict': 'A edição compartilhada parou após uma alteração conflitante. Este texto ainda não foi salvo. Ele será salvo na próxima edição',
   'dataEditor.liveUnavailable': 'A edição compartilhada não está disponível. As edições são salvas normalmente',
   'libraryTable.loadFailed': 'Não foi possível carregar os dados do repositório',
   'libraryTable.loading': 'Carregando os dados do repositório…',

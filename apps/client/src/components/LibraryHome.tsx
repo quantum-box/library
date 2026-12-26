@@ -11,7 +11,6 @@ import {
   Search,
 } from 'lucide-react'
 import { useMemo } from 'react'
-import libraryAppIcon from '../assets/brand/library-logo/app-icon.svg'
 import { openCommandPalette, openCreateData } from '../lib/ui/workspaceEvents'
 import {
   type WorkspaceDatabase,
@@ -27,6 +26,7 @@ import { isMacPlatform } from '../lib/ui/platform'
 import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { CreateRecordModal } from './CreateRecordModal'
+import { LibraryMark } from './LibraryMark'
 import { isPendingRecordId } from '../lib/pendingRecordId'
 
 /**
@@ -174,7 +174,7 @@ export function LibraryHome() {
       */}
       <header className="hidden h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:flex md:px-4">
         <div className="flex min-w-0 items-center gap-2 text-sm">
-          <img src={libraryAppIcon} alt="" className="size-4" />
+          <LibraryMark className="size-4" />
           <span className="font-semibold">Library</span>
           <span className="text-subtle-foreground">/</span>
           <span className="truncate text-muted-foreground">{t('home.title')}</span>
