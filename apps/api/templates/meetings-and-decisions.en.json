@@ -1,0 +1,575 @@
+{
+  "id": "meetings-and-decisions-en",
+  "language": "en",
+  "revision": 1,
+  "updatedAt": "2026-12-27T00:00:00Z",
+  "title": "Meetings and decisions",
+  "description": "Link notes, decisions and action items, so that what is decided gets done.",
+  "category": "meetings",
+  "manifest": {
+    "schemaVersion": 1,
+    "repos": [
+      {
+        "id": "db_1",
+        "name": "Meetings",
+        "slug": "meetings",
+        "description": "Agendas and notes.",
+        "properties": [
+          {
+            "id": "prop_1_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_1_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_1_3",
+            "name": "date",
+            "displayName": "Date",
+            "type": "DATE",
+            "meta": {
+              "include_time": true,
+              "date_format": "locale",
+              "time_format": "twenty_four_hour"
+            }
+          },
+          {
+            "id": "prop_1_4",
+            "name": "kind",
+            "displayName": "Kind",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_4_1",
+                  "key": "regular",
+                  "name": "Regular"
+                },
+                {
+                  "id": "op_1_4_2",
+                  "key": "project",
+                  "name": "Project"
+                },
+                {
+                  "id": "op_1_4_3",
+                  "key": "one_on_one",
+                  "name": "One-on-one"
+                },
+                {
+                  "id": "op_1_4_4",
+                  "key": "external",
+                  "name": "External"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_5",
+            "name": "facilitator",
+            "displayName": "Facilitator",
+            "type": "MEMBER",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Meetings and actions",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_1_1",
+                "prop_1_2"
+              ],
+              "widths": {},
+              "sort": {
+                "id": "property:prop_1_3",
+                "desc": true
+              },
+              "summary": {
+                "databaseId": "db_3",
+                "relationId": "prop_3_6",
+                "groupId": "prop_3_3",
+                "completeId": "op_3_3_3"
+              }
+            }
+          },
+          {
+            "name": "This week",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_3",
+                  "op": "thisWeek"
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "Meeting notes",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Purpose",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Agenda",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "bulletListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Discussion",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decisions",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "bulletListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Next actions",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "checkListItem",
+                "props": {
+                  "checked": false
+                },
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "db_2",
+        "name": "Decisions",
+        "slug": "decisions",
+        "description": "What was decided, and why.",
+        "properties": [
+          {
+            "id": "prop_2_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_2_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_2_3",
+            "name": "status",
+            "displayName": "Status",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_2_3_1",
+                  "key": "proposed",
+                  "name": "Proposed"
+                },
+                {
+                  "id": "op_2_3_2",
+                  "key": "decided",
+                  "name": "Decided"
+                },
+                {
+                  "id": "op_2_3_3",
+                  "key": "superseded",
+                  "name": "Superseded"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_2_4",
+            "name": "meeting",
+            "displayName": "Meeting",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_2_5",
+            "name": "owner",
+            "displayName": "Owner",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_2_6",
+            "name": "decided_on",
+            "displayName": "Decided on",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_2_7",
+            "name": "supersedes",
+            "displayName": "Supersedes",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          }
+        ],
+        "views": [
+          {
+            "name": "All decisions",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_2_1",
+                "prop_2_2"
+              ],
+              "widths": {},
+              "sort": {
+                "id": "property:prop_2_6",
+                "desc": true
+              }
+            }
+          },
+          {
+            "name": "Under discussion",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_2_3",
+                  "op": "is",
+                  "values": [
+                    "op_2_3_1"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "Decision record",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Context",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decision",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Alternatives considered",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "bulletListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Consequences",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "db_3",
+        "name": "Action items",
+        "slug": "action-items",
+        "description": "Follow-ups from meetings and decisions.",
+        "properties": [
+          {
+            "id": "prop_3_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_3_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_3_3",
+            "name": "status",
+            "displayName": "Status",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_3_3_1",
+                  "key": "todo",
+                  "name": "Todo"
+                },
+                {
+                  "id": "op_3_3_2",
+                  "key": "in_progress",
+                  "name": "In progress"
+                },
+                {
+                  "id": "op_3_3_3",
+                  "key": "done",
+                  "name": "Done"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_3_4",
+            "name": "assignee",
+            "displayName": "Assignee",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_3_5",
+            "name": "due_date",
+            "displayName": "Due date",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_3_6",
+            "name": "meeting",
+            "displayName": "Meeting",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_3_7",
+            "name": "decision",
+            "displayName": "Decision",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          }
+        ],
+        "views": [
+          {
+            "name": "Board",
+            "type": "board",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "board": {
+              "compact": false,
+              "groupPropertyId": "prop_3_3",
+              "showEmpty": true
+            }
+          },
+          {
+            "name": "My actions",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_3_4",
+                  "op": "me"
+                },
+                {
+                  "propertyId": "prop_3_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_3_3_3"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "Overdue",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_3_5",
+                  "op": "overdue"
+                },
+                {
+                  "propertyId": "prop_3_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_3_3_3"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": []
+      }
+    ]
+  }
+}

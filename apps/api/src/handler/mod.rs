@@ -19,6 +19,7 @@ pub mod organization;
 pub mod property;
 pub mod record_context;
 pub(crate) mod repo_backend;
+pub mod repo_templates;
 pub mod repository;
 pub mod repository_views;
 pub mod share_link;
