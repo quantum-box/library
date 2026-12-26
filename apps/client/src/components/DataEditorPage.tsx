@@ -65,6 +65,7 @@ import { FilePreviewModal } from './files/FilePreviewModal'
 import { DataEditorSaveStatus } from './DataEditorSaveStatus'
 import { DataEditorHeader } from './DataEditorHeader'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
+import { UnsavedChangesGuard } from './UnsavedChangesGuard'
 import { RecordBodyEditor } from './RecordBodyEditor'
 import { RecordContextDialog } from './RecordContextDialog'
 import { BranchDialog } from './branches/BranchDialog'
@@ -189,6 +190,7 @@ function RecordPage({
   const fieldRevisions = useRef(new Map<string | undefined, number>())
   const [liveOffline, setLiveOffline] = useState(false)
   const [bodyPending, setBodyPending] = useState(false)
+  const [bodyUnsaved, setBodyUnsaved] = useState(false)
   const [livePending, setLivePending] = useState(false)
   const [liveSaveState, setLiveSaveState] = useState<LiveBodySaveState>('idle')
   const [contextPanel, setContextPanel] = useState<'relations' | 'history'>()
@@ -739,6 +741,7 @@ function RecordPage({
     onOpenLink={openLibraryLink}
     onLiveOfflineChange={handleLiveOfflineChange}
     onPendingChange={setBodyPending}
+    onUnsavedChange={setBodyUnsaved}
     onLivePendingChange={setLivePending}
     onLiveSaveStateChange={setLiveSaveState}
     liveTarget={
@@ -825,7 +828,7 @@ function RecordPage({
           dataId={item.id}
           name={item.name}
           properties={properties}
-          restoreBlocked={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
+          restoreBlocked={!confirmed || liveOffline || livePending || bodyPending || bodyUnsaved || saveState === 'saving' || saveState === 'failed'}
           onClose={() => setContextPanel(undefined)}
           onRestored={afterRestore}
           onBranch={(version) => {
@@ -859,13 +862,14 @@ function RecordPage({
           <DataEditorSaveStatus
             saveState={pendingSave ? 'saving' : saveState}
             bodyPending={bodyPending}
+            bodyUnsaved={bodyUnsaved}
             liveBody={liveSaveState}
             offline={liveOffline}
             clean={confirmed && !liveBodyConfigured}
             error={saveError}
           />
           <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
-            disabled={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
+            disabled={!confirmed || liveOffline || livePending || bodyPending || bodyUnsaved || saveState === 'saving' || saveState === 'failed'}
             onClick={() => setBranchSource({ dataId: item.id, name: item.name, baseVersion: item.recordVersion })}
             aria-label={t('branch.branches')} title={t('branch.branches')}>
             <GitBranch className="size-3.5" aria-hidden="true" />
@@ -1010,6 +1014,7 @@ function RecordPage({
         </div>
       )}
 
+      {bodyUnsaved ? <UnsavedChangesGuard /> : null}
       {previewFile ? <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} /> : null}
     </PageRoot>
   )
