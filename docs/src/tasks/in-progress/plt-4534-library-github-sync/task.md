@@ -190,22 +190,33 @@ Preview surface で別 gate として記録する。
 - **全組織のリンク編集**: engine を有効にすると更新経路が全組織で versioned writer に替わり、
   リンク列と index 対象列の編集が拒否される。この2つの拒否と、版の指定がない編集の競合は、
   従来の writer で保存する。
+- **リネーム**: hook は push だけを受け取り、push はリネームを削除と追加の2件で通知する。
+  両方を受理すると Record が二重になり、次の編集で古いパスのファイルが復活した。
+  削除と追加を含む push では GitHub の compare API でリネームの組を確かめ、1件の rename として review に出す。
+- **古い送信の再試行**: 失敗した送信を後から手動で再試行すると、送信済みの新しい本文を古い本文で上書きした。
+  同じ Record のより新しい版を送信済みなら、再試行を 409 で断る。
 
-検証: `library-api` lib 690件、`inbound_sync` 155件、`integration_domain` 15件、
-`outbound_sync` 7件、MySQL 8.0 での scanner / capture 2件、clippy、fmt が成功。
-実 GitHub との往復は未実施。
+検証: `library-api` lib 691件、`inbound_sync` 156件、`integration_domain` 15件、
+`outbound_sync` 7件、MySQL 8.0 での scanner / capture / 再試行 3件、clippy、fmt が成功。
+実 GitHub との往復は `verification-report.md` の 2026-12-26 の節に記録した。
 
 #### 残っている制約
 
 - Library で新しく作ったレコードは、GitHub にファイルを作らない。送信されるのは、
   GitHub から受理したレコードと、旧 `ext_github` で同期を有効にしたレコードだけである。
 - event を書かない保存の直後に API process が停止すると、その送信は scanner で回収されない。
-- 失敗した古い配信を手動で再試行すると、保存時点の古い本文を送る。
+- 競合した送信は、GitHub 側の変更を受理した後に手動で再試行すると、競合時点の Library の本文を送る。
+  Library は受理した GitHub の本文のままなので、次に保存するまで両者の内容が食い違う。
+- GitHub での削除を受理しても Record と link は残る。その Record を Library で編集すると、
+  GitHub に同じファイルを作り直す。
+- リネームは compare API が返す先頭 300 ファイルの範囲で判定する。範囲外は削除と追加の2件になる。
 
 #### 有効化の手順
 
-1. この修正を Preview に配備し、専用 repository で次を確認する: 無関係なコミット後の送受信、
-   同じファイルの同時編集、再試行、リネーム、削除、upsert、リンク列の編集。
+1. GitHub の許可画面と、GitHub から API への実際の webhook 配信を確認する。Preview ではできない。
+   #524 以降、Preview の service account には `auth:AttachUserPolicy` と GitHub token の読み取り権限がなく、
+   サインインが `Upstream authorization rejected` で止まる。Preview の client は本番 API に接続し、
+   Preview API には `LIBRARY_API_BASE_URL` と `EXTERNAL_SYNC_DISPATCHER_URL` もない。
 2. Tachyon の GitHub OAuth broker に本番 client の origin を登録し、GitHub App の webhook 権限を確認する。
 3. `tachyon.yaml` の `library-api` の production で有効になる環境変数に
    `LIBRARY_ENABLE_EXPERIMENTAL_INTEGRATIONS`、`LIBRARY_EXTERNAL_SYNC_ENGINE_ENABLED`、

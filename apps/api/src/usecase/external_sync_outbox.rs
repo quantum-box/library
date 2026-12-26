@@ -145,6 +145,31 @@ async fn find_capture_event_id(
         .transpose()
 }
 
+async fn newer_version_was_delivered(
+    pool: &sqlx::MySqlPool,
+    tenant_id: &value_object::TenantId,
+    delivery_id: &OutboundDeliveryId,
+) -> errors::Result<bool> {
+    let newer: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT 1
+        FROM outbound_deliveries AS retried
+        JOIN outbound_deliveries AS newer
+          ON newer.binding_id = retried.binding_id
+         AND newer.data_id = retried.data_id
+         AND newer.created_at > retried.created_at
+        WHERE retried.id = ? AND retried.tenant_id = ?
+          AND newer.status = 'delivered'
+        LIMIT 1
+        "#,
+    )
+    .bind(delivery_id.as_str())
+    .bind(tenant_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+    Ok(newer.is_some())
+}
+
 async fn register_record_events(
     pool: &MySqlPool,
     scan_after: DateTime<Utc>,
@@ -1003,6 +1028,19 @@ impl ExternalSyncOutboxDispatch {
         tenant_id: &value_object::TenantId,
         delivery_id: &OutboundDeliveryId,
     ) -> errors::Result<OutboundDelivery> {
+        // A retry sends the content captured with the delivery. Once a later
+        // version reached the provider, that would put the old text back.
+        if newer_version_was_delivered(
+            self.library_pool.as_ref(),
+            tenant_id,
+            delivery_id,
+        )
+        .await?
+        {
+            return Err(errors::Error::conflict(
+                "a newer version of this record was already sent",
+            ));
+        }
         let claim_owner = scanner_lease_owner();
         let claimed = sqlx::query(
             r#"
@@ -1262,7 +1300,8 @@ mod scanner_database_tests {
 
     use super::{
         claim_record_events, complete_record_event, find_capture_event_id,
-        register_record_events, retry_record_event, OUTBOX_CONSUMER,
+        newer_version_was_delivered, register_record_events,
+        retry_record_event, OutboundDeliveryId, OUTBOX_CONSUMER,
         OUTBOX_MAX_ATTEMPTS,
     };
 
@@ -1474,6 +1513,86 @@ mod scanner_database_tests {
         .await?;
         pool.close().await;
         admin.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires MySQL configured by DEV_DATABASE_URL"]
+    async fn only_a_later_delivered_version_blocks_a_retry(
+    ) -> anyhow::Result<()> {
+        dotenvy::dotenv().ok();
+        let base_url =
+            std::env::var("DEV_DATABASE_URL").unwrap_or_else(|_| {
+                "mysql://root:@127.0.0.1:15000/library".to_string()
+            });
+        let options = MySqlConnectOptions::from_str(&base_url)?;
+        let admin =
+            MySqlPool::connect_with(options.clone().database("mysql"))
+                .await?;
+        let database = format!(
+            "retry_guard_{}",
+            chrono::Utc::now().timestamp_micros()
+        );
+        sqlx::query(&format!("CREATE DATABASE `{database}`"))
+            .execute(&admin)
+            .await?;
+        let pool =
+            MySqlPool::connect_with(options.database(&database)).await?;
+        sqlx::query(
+            r#"
+            CREATE TABLE outbound_deliveries (
+                id VARCHAR(64), tenant_id VARCHAR(29),
+                binding_id VARCHAR(29), data_id VARCHAR(29),
+                status VARCHAR(16), created_at TIMESTAMP(6)
+            )
+            "#,
+        )
+        .execute(&pool)
+        .await?;
+        let tenant_id = TenantId::default();
+        let first = OutboundDeliveryId::generate();
+        let second = OutboundDeliveryId::generate();
+        for (id, data_id, status, second_of_day) in [
+            (first.as_str(), "record", "retrying", 1),
+            (second.as_str(), "record", "failed", 2),
+            ("unrelated", "other", "delivered", 3),
+        ] {
+            sqlx::query(
+                r#"
+                INSERT INTO outbound_deliveries VALUES (
+                    ?, ?, 'binding', ?, ?,
+                    TIMESTAMPADD(SECOND, ?, '2026-12-26 00:00:00')
+                )
+                "#,
+            )
+            .bind(id)
+            .bind(tenant_id.to_string())
+            .bind(data_id)
+            .bind(status)
+            .bind(second_of_day)
+            .execute(&pool)
+            .await?;
+        }
+        assert!(
+            !newer_version_was_delivered(&pool, &tenant_id, &first).await?
+        );
+        sqlx::query(
+            "UPDATE outbound_deliveries SET status = 'delivered' WHERE id = ?",
+        )
+        .bind(second.as_str())
+        .execute(&pool)
+        .await?;
+        assert!(
+            newer_version_was_delivered(&pool, &tenant_id, &first).await?
+        );
+        assert!(
+            !newer_version_was_delivered(&pool, &tenant_id, &second)
+                .await?
+        );
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE `{database}`"))
+            .execute(&admin)
+            .await?;
         Ok(())
     }
 
