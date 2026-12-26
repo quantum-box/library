@@ -5,80 +5,40 @@ import SwiftUI
 @main
 struct LibraryApp: App {
     @State private var model = AppModel()
+    @AppStorage("appearance") private var appearance = Appearance.system
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .preferredColorScheme(appearance.scheme)
+        }
+        .onChange(of: phase, initial: true) {
+            model.active = phase == .active
+            if phase == .active { model.sendDrafts() }
         }
     }
 }
 
-/// The signed-in session, kept in the Keychain, and the client built on it.
-@Observable @MainActor
-final class AppModel {
-    var session: Session? = SessionStore.load()
-    var signingIn = false
-    var signInError: String?
-    private var refreshing: Task<Session, Error>?
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
 
-    var client: LibraryClient {
-        LibraryClient(
-            token: { [weak self] in
-                guard let self else { throw LibraryError("ログインしていません") }
-                return try await self.validToken()
-            },
-            unauthorized: { [weak self] in await self?.forget() })
-    }
+    var id: Self { self }
 
-    func signIn(using authentication: WebAuthenticationSession) async {
-        signingIn = true
-        signInError = nil
-        defer { signingIn = false }
-        do {
-            let pending = try await OAuth.prepare()
-            let callback = try await authentication.authenticate(
-                using: pending.authorizeURL,
-                callbackURLScheme: OAuth.callbackScheme)
-            let session = try await OAuth.complete(pending, callback: callback)
-            SessionStore.save(session)
-            self.session = session
-        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-            // The user closed the sheet.
-        } catch {
-            signInError = error.localizedDescription
+    var name: String {
+        switch self {
+        case .system: "自動"
+        case .light: "ライト"
+        case .dark: "ダーク"
         }
     }
 
-    func signOut() async {
-        guard let session else { return }
-        LastOrg.clear()
-        forget()
-        await OAuth.revoke(session)
-    }
-
-    private func forget() {
-        SessionStore.clear()
-        session = nil
-    }
-
-    /// A token good for at least another minute. Concurrent callers share one
-    /// refresh, since the server may rotate the refresh token.
-    private func validToken() async throws -> String {
-        guard let current = session else { throw LibraryError("ログインしていません") }
-        guard current.needsRefresh() else { return current.accessToken }
-        if let refreshing { return try await refreshing.value.accessToken }
-        let task = Task { try await OAuth.refresh(current) }
-        refreshing = task
-        defer { refreshing = nil }
-        do {
-            let renewed = try await task.value
-            SessionStore.save(renewed)
-            session = renewed
-            return renewed.accessToken
-        } catch {
-            forget()
-            throw error
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
         }
     }
 }
@@ -97,10 +57,10 @@ struct RootView: View {
     }
 
     @ViewBuilder private var signedInOrOut: some View {
-        if model.session == nil {
-            SignInView()
+        if model.signedIn {
+            BrowserView().task { await model.loadMe() }
         } else {
-            BrowserView()
+            SignInView()
         }
     }
 }
@@ -115,6 +75,7 @@ struct SignInView: View {
             Image(systemName: "books.vertical.fill")
                 .font(.system(size: 64))
                 .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             Text("Library")
                 .font(.largeTitle.bold())
             Text("GitHub のようにデータを持ち、\nNotion のように編集する")
@@ -122,6 +83,12 @@ struct SignInView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Spacer()
+            if !model.unsent.isEmpty {
+                Text("未送信の変更が \(model.unsent.count) 件あります。同じアカウントでログインすると送信します。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
             if let error = model.signInError {
                 Text(error)
                     .font(.footnote)
@@ -143,7 +110,12 @@ struct SignInView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(model.signingIn)
+            #if DEBUG
+            Button("サンプルデータで試す") { model.trySample() }
+                .disabled(model.signingIn)
+            #endif
         }
+        .frame(maxWidth: 480)
         .padding(24)
     }
 }

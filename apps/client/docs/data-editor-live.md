@@ -52,13 +52,29 @@ Worker の Live用 Durable Object binding は `PHOTON_LIVE_ROOMS` と
 デスクトップの配布ビルドは `.env.production` の本文Live URLを読み込む。
 Tauriの本番CSPには同じWorkerの `https:`（session）と `wss:`（接続）の
 両方を許可する。Workerの本番OriginはWebの2種類に加え、macOS/Linuxの
-`tauri://localhost` とWindowsの `http://tauri.localhost` のみを完全一致で許可する。
+`tauri://localhost`、Windowsの `http://tauri.localhost`、iOSネイティブアプリの
+`library-ios://localhost` のみを完全一致で許可する。
 `null`、任意のlocalhost、ワイルドカードは許可しない。
 
 Liveは補助機能であり、接続待ち・失敗中も本文の表示・入力・通常保存を続ける。
 Liveを有効にするために入力を待たせたり、入力中のエディタを差し替えたりしない。
 同時編集の検証では接続済みの本文Liveと、通常保存へのフォールバックを分けて確認する
 （オンライン人数だけでは本文Liveの証明にならない）。
+
+### iOSネイティブアプリ（apps/ios）
+
+アプリの本文エディタ（`mobile-editor`）は、webと同じ `LiveBodySession` と
+ルームへの付け替え（`src/components/blocknote/liveBinding.ts`）を使う。違いは次のとおり。
+
+- ページは `library-ios://localhost/editor.html` として読み込む。`file:` のままだと
+  Originが `null` になり、Workerに接続できない。
+- ログインtokenはページに渡さない。`POST /live/session` はアプリ側が送り、
+  応答だけをページに返す。
+- Worker がまだこのOriginを許可していない環境では、アプリは最初の403
+  （`Live origin is not allowed`）でLiveを「無効」として扱い、通常保存に切り替える。
+- 未保存の本文は、ルームへ送る前に必ず端末へ保存する。ルームが保存したと答えるまで
+  端末の下書きは消さない。
+- アプリがバックグラウンドに移るときは本文を送ってからルームを出て、戻ったら入り直す。
 
 ### 接続前の入力と再参加（2026-09-23）
 
