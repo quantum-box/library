@@ -125,7 +125,7 @@ Library GA 後 1 週間の監視、アラート、ステータス更新、一次
 ## 一次検知経路
 
 - Deploy failure: Library repo には `library-api` の deploy / migration CI を置かない。txcloud Cloud App の build / deployment status と PR status check を一次検知にし、失敗時は txcloud build logs、deployment、既存 runtime logs を確認する。migration の deploy hook は PLT-1954 で Tachyon 側に実装する。
-- Health failure: Library API health/version checks use `https://library-api.txcloud.app`, and public web checks use `https://planet-library.txcloud.app/sign_in`. Consecutive failures should be handled as the primary availability signal.
+- Health failure: Library API health/version checks use `https://library-api.txcloud.app`, and public web checks use `https://planet-library.txcloud.app/`. Consecutive failures should be handled as the primary availability signal.
 - Runtime error spike: Sentry production project と既存 runtime logs を確認する。Sentry Team plan で OTEL 直接送信が使えるため、PLT-1680 では CloudWatch log metric filter / alarm の新規作成はしない。全 backend の OTEL + Sentry OTLP exporter 導入は PLT-1696 で扱う。
 
 ## Dashboard 最低構成
