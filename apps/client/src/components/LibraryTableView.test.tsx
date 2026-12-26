@@ -710,6 +710,37 @@ describe('LibraryTableView', () => {
     )
   })
 
+  it('keeps a cell editor open when the add-column panel hands back focus late', async () => {
+    mocks.createRepositoryProperty.mockResolvedValue({
+      id: 'prop-owner', name: 'owner', displayName: 'Owner', typ: 'String', meta: null,
+    })
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    await screen.findByText('First item')
+    fireEvent.click(screen.getByTestId('library-table-add-column'))
+    fireEvent.change(screen.getByTestId('library-table-add-column-name'), { target: { value: 'owner' } })
+    fireEvent.change(screen.getByTestId('library-table-add-column-display-name'), { target: { value: 'Owner' } })
+
+    // Radix returns focus in a timer after the panel leaves the DOM. Click in
+    // that gap, when the panel no longer sees the click as an outside one.
+    const panel = screen.getByTestId('library-table-add-column-panel')
+    const opened = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (panel.isConnected) return
+        observer.disconnect()
+        fireEvent.click(screen.getAllByRole('button', { name: 'Edit Owner' })[0])
+        resolve()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
+    fireEvent.click(screen.getByTestId('library-table-add-column-submit'))
+    await opened
+    const input = screen.getByTestId('library-editable-input-prop-owner')
+    expect(input).toHaveFocus()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(input).toBeInTheDocument()
+    expect(input).toHaveFocus()
+  })
+
   it('creates a Relation from the table with a same-organization Database target', async () => {
     HTMLElement.prototype.scrollIntoView = vi.fn()
     mocks.fetchLibraryRepositories.mockResolvedValue([
