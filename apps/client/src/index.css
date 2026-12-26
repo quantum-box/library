@@ -571,7 +571,8 @@
   padding-inline: 0;
 }
 
-.record-body-blocknote img.bn-visual-media {
+.record-body-blocknote img.bn-visual-media,
+.record-body-blocknote .library-diagram-image {
   cursor: zoom-in;
 }
 
