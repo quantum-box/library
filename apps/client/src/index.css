@@ -22,6 +22,31 @@
 */
 @custom-variant md (@media (min-width: 768px) and (min-height: 500px));
 
+/* ─── Library Main Color ───────────────────────────────────────── */
+
+/*
+  Native UI ships an indigo; Library's main color is the blue of its logo
+  (`src/assets/brand/library-logo/README.md`). These override the tokens
+  imported above, in the same HSL-triplet form.
+
+  Fills keep the logo blue on both themes, because white text sits on them.
+  Text, icons and focus rings do not: the logo blue is too dark to see on a dark
+  screen, so `text-primary` takes `--nui-primary-text`, and it and the ring are
+  the logo's reverse blue there.
+*/
+:root {
+  --nui-primary: 223.1 100% 54.1%; /* #1557ff */
+  --nui-primary-text: 223.1 100% 54.1%;
+  --nui-ring: 223.1 100% 54.1%;
+  --nui-selected: 223 100% 96%;
+}
+
+.dark {
+  --nui-primary-text: 224.2 100% 65.1%; /* #4d7cff */
+  --nui-ring: 224.2 100% 65.1%;
+  --nui-selected: 223 45% 21%;
+}
+
 /* ─── Library Design Tokens ────────────────────────────────────── */
 
 :root {
@@ -217,6 +242,8 @@
   --color-surface: hsl(var(--nui-surface));
   --color-primary: hsl(var(--nui-primary));
   --color-primary-foreground: hsl(var(--nui-primary-foreground));
+  /* `text-primary` only; every other `*-primary` utility uses the fill. */
+  --text-color-primary: hsl(var(--nui-primary-text));
   --color-secondary: hsl(var(--nui-surface));
   --color-secondary-foreground: hsl(var(--nui-foreground));
   --color-destructive: hsl(var(--nui-destructive));
@@ -603,6 +630,12 @@
   color: var(--text-primary);
 }
 
+/* BlockNote reverts link colors to the browser's default, a lavender on dark
+   screens. The public reader keeps its own link color. */
+.record-body-blocknote:not(.docs-body *) .bn-editor a[data-inline-content-type="link"] {
+  color: hsl(var(--nui-primary-text));
+}
+
 .record-body-blocknote {
   --video-speed-active: var(--accent);
 }
@@ -861,7 +894,7 @@
 .record-body-page .bn-block-content[data-content-type="checkListItem"] > div > input {
   width: 1rem;
   margin-inline: 0 0.5rem;
-  accent-color: var(--color-indigo-500);
+  accent-color: hsl(var(--nui-primary));
 }
 
 .record-body-page .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
