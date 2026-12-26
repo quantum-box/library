@@ -80,6 +80,14 @@ fn calculate_backoff(attempt: u32) -> Duration {
     Duration::from_millis(delay_ms.min(MAX_BACKOFF_MS))
 }
 
+/// Whether two reads of one path saw the same blob, or both saw no file.
+fn is_same_file(
+    accepted: Option<&RemoteData>,
+    current: Option<&RemoteData>,
+) -> bool {
+    accepted.map(|file| &file.id) == current.map(|file| &file.id)
+}
+
 /// GitHub sync provider.
 ///
 /// Implements file synchronization using the GitHub Contents API.
@@ -346,16 +354,6 @@ struct GitHubCommit {
     html_url: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct GitHubRefResponse {
-    object: GitHubRefObject,
-}
-
-#[derive(Debug, Deserialize)]
-struct GitHubRefObject {
-    sha: String,
-}
-
 #[derive(Debug, Serialize)]
 struct GitHubCreateUpdateRequest {
     message: String,
@@ -488,32 +486,23 @@ impl SyncProvider for GitHubSyncProvider {
         if let Some(expected) =
             payload.metadata.expected_revision.as_deref()
         {
-            let branch = target.version.as_deref().unwrap_or("main");
-            api_url::validate_ref(branch)?;
-            let url: String = api_url::full_name_url(
-                &target.container,
-                &["git", "ref", "heads", branch],
-            )?
-            .into();
-            let response = self.get_with_retry(&url, auth).await?;
-            if !response.status().is_success() {
-                return Err(errors::Error::provider_error(
-                    "github",
-                    format!(
-                        "Failed to read GitHub branch revision: HTTP {}",
-                        response.status()
+            // Compare the file, not the branch head: any other commit moves
+            // the head, and a document would then never be deliverable in a
+            // repository that also receives unrelated work. The blob SHA in
+            // the PUT below still rejects a write that lands after this read.
+            let accepted = self
+                .get_data(
+                    auth,
+                    &SyncTarget::git_with_branch(
+                        &target.container,
+                        path,
+                        expected,
                     ),
-                ));
-            }
-            let current: GitHubRefResponse = response.json().await.map_err(|error| {
-                errors::Error::provider_error(
-                    "github",
-                    format!("Failed to parse GitHub branch revision: {error}"),
                 )
-            })?;
-            if current.object.sha != expected {
+                .await?;
+            if !is_same_file(accepted.as_ref(), existing.as_ref()) {
                 return Err(errors::Error::conflict(
-                    "GitHub branch changed after the last accepted revision",
+                    "GitHub file changed after the last accepted revision",
                 ));
             }
         }
@@ -655,6 +644,28 @@ impl SyncProvider for GitHubSyncProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file(blob_sha: &str) -> RemoteData {
+        RemoteData {
+            id: blob_sha.into(),
+            content: String::new(),
+            content_type: None,
+            size: None,
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn only_a_change_to_the_file_itself_is_a_conflict() {
+        let accepted = file("blob-a");
+        // An unrelated commit moves the branch but keeps the blob.
+        assert!(is_same_file(Some(&accepted), Some(&file("blob-a"))));
+        assert!(is_same_file(None, None));
+
+        assert!(!is_same_file(Some(&accepted), Some(&file("blob-b"))));
+        assert!(!is_same_file(Some(&accepted), None));
+        assert!(!is_same_file(None, Some(&accepted)));
+    }
 
     #[test]
     fn test_contents_url() {

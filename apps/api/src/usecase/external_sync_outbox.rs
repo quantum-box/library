@@ -92,15 +92,30 @@ fn decode_ascii_column(
     })
 }
 
-/// The Record event a request-path capture delivers under: the latest one
-/// at or below the version the caller holds, not an exact match.
+/// The Library revision a request-path capture delivers under: the Record
+/// event of exactly the version the caller holds, the same key the scanner
+/// uses for it.
 ///
-/// Legacy compatibility writes (upsert, inbound sync, Property deletes)
-/// advance `record_version` without writing an event, so a record read
-/// after one of them is ahead of its last event. Before those writes
-/// advanced the version, an exact match found this same event; `<=` keeps
-/// that outcome instead of failing every capture that follows a legacy
+/// Compatibility writes (upsert, link edits) advance `record_version` without
+/// writing an event. They get a revision of their own; borrowing the last
+/// event would find that event's delivery already done and never send the
 /// write.
+async fn capture_revision(
+    pool: &MySqlPool,
+    data: &Data,
+) -> errors::Result<String> {
+    let version = data.record_version().get();
+    Ok(find_capture_event_id(
+        pool,
+        data.tenant_id(),
+        data.database_id(),
+        data.id(),
+        version,
+    )
+    .await?
+    .unwrap_or_else(|| format!("{}@{version}", data.id())))
+}
+
 async fn find_capture_event_id(
     pool: &MySqlPool,
     tenant_id: &value_object::TenantId,
@@ -115,8 +130,7 @@ async fn find_capture_event_id(
         FROM domain_outbox_events
         WHERE tenant_id = ? AND database_id = ?
           AND aggregate_type = 'RECORD' AND aggregate_id = ?
-          AND aggregate_version <= ?
-        ORDER BY aggregate_version DESC
+          AND aggregate_version = ?
         LIMIT 1
         "#,
     )
@@ -418,25 +432,14 @@ impl ExternalSyncOutboxDispatch {
         data: &Data,
         properties: &[Property],
     ) -> errors::Result<()> {
-        let event_id = find_capture_event_id(
-            self.source_pool.as_ref(),
-            data.tenant_id(),
-            data.database_id(),
-            data.id(),
-            data.record_version().get(),
-        )
-        .await?
-        .ok_or_else(|| {
-            errors::Error::service_unavailable(
-                "Transactional record outbox event is not available yet",
-            )
-        })?;
+        let revision =
+            capture_revision(self.source_pool.as_ref(), data).await?;
         self.capture_and_deliver_event(
             executor,
             multi_tenancy,
             data,
             properties,
-            &event_id,
+            &revision,
             true,
         )
         .await
@@ -448,7 +451,7 @@ impl ExternalSyncOutboxDispatch {
         multi_tenancy: &dyn MultiTenancyAction,
         data: &Data,
         properties: &[Property],
-        event_id: &str,
+        library_revision: &str,
         deliver_now: bool,
     ) -> errors::Result<()> {
         let data_id = LibraryDataId::parse(data.id().to_string())?;
@@ -486,7 +489,7 @@ impl ExternalSyncOutboxDispatch {
                 binding.id().clone(),
                 data_id.clone(),
                 link.external_object_id(),
-                event_id,
+                library_revision,
                 link.last_accepted_external_revision().map(str::to_owned),
                 serde_json::json!({
                     "content": markdown,
@@ -689,10 +692,7 @@ impl ExternalSyncOutboxDispatch {
             })
             .await?;
         // A record that moved past this event is left to the newer write.
-        // Legacy compatibility writes also move it but emit no event, so an
-        // event the request path failed to capture is dropped here if one
-        // lands before the scan. Preview-only; routing legacy writers
-        // through the versioned boundary before cutover closes it.
+        // One that emitted no event was delivered by its own request.
         if data.record_version().get() != event.aggregate_version {
             return Ok(());
         }
@@ -1573,18 +1573,12 @@ mod scanner_database_tests {
             }
         };
         // Each versioned write is found at its own version.
-        assert_eq!(
-            lookup(1, data_id.clone()).await?,
-            Some(first_event.clone())
-        );
-        assert_eq!(
-            lookup(3, data_id.clone()).await?,
-            Some(second_event.clone())
-        );
-        // A legacy write after either one moves the record past it without
-        // an event; the capture still resolves to that versioned write.
-        assert_eq!(lookup(2, data_id.clone()).await?, Some(first_event));
-        assert_eq!(lookup(5, data_id.clone()).await?, Some(second_event));
+        assert_eq!(lookup(1, data_id.clone()).await?, Some(first_event));
+        assert_eq!(lookup(3, data_id.clone()).await?, Some(second_event));
+        // A compatibility write moves the record past both without an event;
+        // it must not be taken for a write that was already delivered.
+        assert_eq!(lookup(2, data_id.clone()).await?, None);
+        assert_eq!(lookup(5, data_id.clone()).await?, None);
         // Another record's events are never borrowed.
         assert_eq!(lookup(5, DataId::default()).await?, None);
 
