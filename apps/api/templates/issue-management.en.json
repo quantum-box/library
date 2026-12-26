@@ -1,0 +1,695 @@
+{
+  "id": "issue-management-en",
+  "language": "en",
+  "revision": 1,
+  "updatedAt": "2026-12-27T00:00:00Z",
+  "title": "Issue management",
+  "description": "Run team work with linked issues, projects, cycles and initiatives.",
+  "category": "project",
+  "manifest": {
+    "schemaVersion": 1,
+    "repos": [
+      {
+        "id": "db_1",
+        "name": "Issues",
+        "slug": "issues",
+        "description": "Track tasks, bugs and requests one by one.",
+        "properties": [
+          {
+            "id": "prop_1_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_1_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_1_3",
+            "name": "status",
+            "displayName": "Status",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_3_1",
+                  "key": "backlog",
+                  "name": "Backlog"
+                },
+                {
+                  "id": "op_1_3_2",
+                  "key": "todo",
+                  "name": "Todo"
+                },
+                {
+                  "id": "op_1_3_3",
+                  "key": "in_progress",
+                  "name": "In progress"
+                },
+                {
+                  "id": "op_1_3_4",
+                  "key": "in_review",
+                  "name": "In review"
+                },
+                {
+                  "id": "op_1_3_5",
+                  "key": "done",
+                  "name": "Done"
+                },
+                {
+                  "id": "op_1_3_6",
+                  "key": "cancelled",
+                  "name": "Cancelled"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_4",
+            "name": "priority",
+            "displayName": "Priority",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_4_1",
+                  "key": "urgent",
+                  "name": "Urgent"
+                },
+                {
+                  "id": "op_1_4_2",
+                  "key": "high",
+                  "name": "High"
+                },
+                {
+                  "id": "op_1_4_3",
+                  "key": "medium",
+                  "name": "Medium"
+                },
+                {
+                  "id": "op_1_4_4",
+                  "key": "low",
+                  "name": "Low"
+                },
+                {
+                  "id": "op_1_4_5",
+                  "key": "none",
+                  "name": "None"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_5",
+            "name": "assignee",
+            "displayName": "Assignee",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_1_6",
+            "name": "project",
+            "displayName": "Project",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          },
+          {
+            "id": "prop_1_7",
+            "name": "cycle",
+            "displayName": "Cycle",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_3"
+            }
+          },
+          {
+            "id": "prop_1_8",
+            "name": "parent",
+            "displayName": "Parent issue",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1",
+              "parent": true
+            }
+          },
+          {
+            "id": "prop_1_9",
+            "name": "labels",
+            "displayName": "Labels",
+            "type": "MULTI_SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_9_1",
+                  "key": "bug",
+                  "name": "Bug"
+                },
+                {
+                  "id": "op_1_9_2",
+                  "key": "feature",
+                  "name": "Feature"
+                },
+                {
+                  "id": "op_1_9_3",
+                  "key": "improvement",
+                  "name": "Improvement"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_10",
+            "name": "due_date",
+            "displayName": "Due date",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_1_11",
+            "name": "estimate",
+            "displayName": "Estimate",
+            "type": "INTEGER",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Board",
+            "type": "board",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "board": {
+              "compact": false,
+              "groupPropertyId": "prop_1_3",
+              "showEmpty": true
+            }
+          },
+          {
+            "name": "This cycle",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_7",
+                  "op": "currentPeriod",
+                  "startId": "prop_3_3",
+                  "endId": "prop_3_4"
+                }
+              ]
+            }
+          },
+          {
+            "name": "My issues",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_5",
+                  "op": "me"
+                },
+                {
+                  "propertyId": "prop_1_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_1_3_5",
+                    "op_1_3_6"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "All issues",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_1_1",
+                "prop_1_2",
+                "prop_1_8"
+              ],
+              "widths": {},
+              "hierarchy": true
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "Bug report",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "What happens",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Steps to reproduce",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "numberedListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Expected behavior",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Environment",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Feature request",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Problem",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Proposal",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Done when",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "checkListItem",
+                "props": {
+                  "checked": false
+                },
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "db_2",
+        "name": "Projects",
+        "slug": "projects",
+        "description": "Group issues by the outcome they lead to.",
+        "properties": [
+          {
+            "id": "prop_2_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_2_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_2_3",
+            "name": "status",
+            "displayName": "Status",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_2_3_1",
+                  "key": "planned",
+                  "name": "Planned"
+                },
+                {
+                  "id": "op_2_3_2",
+                  "key": "active",
+                  "name": "Active"
+                },
+                {
+                  "id": "op_2_3_3",
+                  "key": "paused",
+                  "name": "Paused"
+                },
+                {
+                  "id": "op_2_3_4",
+                  "key": "completed",
+                  "name": "Completed"
+                },
+                {
+                  "id": "op_2_3_5",
+                  "key": "cancelled",
+                  "name": "Cancelled"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_2_4",
+            "name": "lead",
+            "displayName": "Lead",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_2_5",
+            "name": "initiative",
+            "displayName": "Initiative",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_4"
+            }
+          },
+          {
+            "id": "prop_2_6",
+            "name": "start_date",
+            "displayName": "Start date",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_2_7",
+            "name": "target_date",
+            "displayName": "Target date",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Progress",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_2_1",
+                "prop_2_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_1",
+                "relationId": "prop_1_6",
+                "groupId": "prop_1_3",
+                "completeId": "op_1_3_5"
+              }
+            }
+          },
+          {
+            "name": "Timeline",
+            "type": "timeline",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "timeline": {
+              "startField": "createdAt",
+              "scale": "month",
+              "startPropertyId": "prop_2_6",
+              "endPropertyId": "prop_2_7"
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_3",
+        "name": "Cycles",
+        "slug": "cycles",
+        "description": "Working periods of a week or two. The dates decide what \"This cycle\" shows in Issues.",
+        "properties": [
+          {
+            "id": "prop_3_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_3_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_3_3",
+            "name": "start_date",
+            "displayName": "Start date",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_3_4",
+            "name": "end_date",
+            "displayName": "End date",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Progress",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_3_1",
+                "prop_3_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_1",
+                "relationId": "prop_1_7",
+                "groupId": "prop_1_3",
+                "completeId": "op_1_3_5"
+              }
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_4",
+        "name": "Initiatives",
+        "slug": "initiatives",
+        "description": "Larger goals that span several projects.",
+        "properties": [
+          {
+            "id": "prop_4_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_4_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_4_3",
+            "name": "status",
+            "displayName": "Status",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_4_3_1",
+                  "key": "planned",
+                  "name": "Planned"
+                },
+                {
+                  "id": "op_4_3_2",
+                  "key": "active",
+                  "name": "Active"
+                },
+                {
+                  "id": "op_4_3_3",
+                  "key": "paused",
+                  "name": "Paused"
+                },
+                {
+                  "id": "op_4_3_4",
+                  "key": "completed",
+                  "name": "Completed"
+                },
+                {
+                  "id": "op_4_3_5",
+                  "key": "cancelled",
+                  "name": "Cancelled"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_4_4",
+            "name": "owner",
+            "displayName": "Owner",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_4_5",
+            "name": "target_date",
+            "displayName": "Target date",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Progress",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_4_1",
+                "prop_4_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_2",
+                "relationId": "prop_2_5",
+                "groupId": "prop_2_3",
+                "completeId": "op_2_3_4"
+              }
+            }
+          }
+        ],
+        "richTextTemplates": []
+      }
+    ]
+  }
+}

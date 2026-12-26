@@ -16,6 +16,7 @@ import { AlertTriangle, Database, Filter, FolderGit2, Home, Plus, RefreshCw, Rot
 import { createContext, useContext, useMemo, useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { AuthGate } from './components/AuthGate'
+import { StartFromTemplateLink } from './components/StartFromTemplateLink'
 import { PublicShell } from './components/public/PublicShell'
 import { PublicDocsView } from './components/public/PublicDocsView'
 import { SharedDataView } from './components/public/SharedDataView'
@@ -94,6 +95,8 @@ import {
 } from './lib/ui/dataLocation'
 import { organizationUsernameFromLocation } from './lib/ui/organizationLocation'
 import { RepositoriesPage } from './components/RepositoriesPage'
+import { TemplateDetailPage } from './components/TemplateDetailPage'
+import { TemplatesPage } from './components/TemplatesPage'
 import {
   clearDatabaseViewDraft,
   loadDatabaseViewDraft,
@@ -360,10 +363,13 @@ function SignedInLibraryDashboard({
         <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
           {t('dashboard.noRepositoryDataHint')}
         </p>
-        <Button className="mt-5" variant="primary" onClick={() => openCreateRepository()}>
-          <Plus aria-hidden="true" />
-          {t('sidebar.repositories.create')}
-        </Button>
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <Button variant="primary" onClick={() => openCreateRepository()}>
+            <Plus aria-hidden="true" />
+            {t('sidebar.repositories.create')}
+          </Button>
+          <StartFromTemplateLink />
+        </div>
         <div className="mt-5 flex items-center justify-center gap-3 font-mono text-2xs text-subtle-foreground">
           <span>{tPlural('home.organizationCount', organizationCount)}</span>
           <span aria-hidden="true">·</span>
@@ -2147,6 +2153,34 @@ const repositoriesRoute = createRoute({
   component: RepositoriesPage,
 })
 
+// ── Repository Template Routes (/t, /t/$templateId) ───────────
+
+// `/t` hides no organization: a username is at least three characters.
+const repoTemplatesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 't',
+  validateSearch: (search: Record<string, unknown>): { org?: string } => ({
+    org: typeof search.org === 'string' && search.org ? search.org : undefined,
+  }),
+  component: RepoTemplatesPage,
+})
+
+function RepoTemplatesPage() {
+  const { org } = repoTemplatesRoute.useSearch()
+  return <TemplatesPage org={org} />
+}
+
+const repoTemplateRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 't/$templateId',
+  component: RepoTemplatePage,
+})
+
+function RepoTemplatePage() {
+  const { templateId } = repoTemplateRoute.useParams()
+  return <TemplateDetailPage key={templateId} templateId={templateId} />
+}
+
 // ── Board Route (/databases/board) ────────────────────────────
 
 const kanbanRoute = createRoute({
@@ -2339,6 +2373,8 @@ const routeTree = rootRoute.addChildren([
   legacyRepositorySettingsRoute,
   repoDataRoute.addChildren([repoDataIndexRoute, repoDataRecordRoute]),
   repositoriesRoute,
+  repoTemplatesRoute,
+  repoTemplateRoute,
   databasesRoute.addChildren([recordsIndexRoute, recordDetailRoute]),
   kanbanRoute,
   workflowRoute,

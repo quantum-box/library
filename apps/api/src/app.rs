@@ -58,6 +58,9 @@ pub struct LibraryApp {
     pub view_data: Arc<dyn usecase::ViewDataInputPort>,
     pub branches: Arc<usecase::branches::Branches>,
     pub repository_views: Arc<usecase::repository_views::RepositoryViews>,
+    pub repo_templates: Arc<usecase::repo_templates::RepoTemplates>,
+    pub install_repo_template:
+        Arc<usecase::install_repo_template::InstallRepoTemplate>,
     pub update_data: Arc<dyn usecase::UpdateDataInputPort>,
     pub upsert_data: Arc<dyn usecase::UpsertDataInputPort>,
     pub delete_data: Arc<dyn usecase::DeleteDataInputPort>,
@@ -552,8 +555,35 @@ impl LibraryApp {
             Arc::new(usecase::DeleteRichTextTemplate::new(
                 auth_app.clone(),
                 view_repo.clone(),
-                rich_text_template_repo,
+                rich_text_template_repo.clone(),
             ));
+
+        let repo_template_store =
+            Arc::new(interface_adapter::RepoTemplateStoreImpl::new(
+                library_db.clone(),
+            ));
+        let repo_templates =
+            Arc::new(usecase::repo_templates::RepoTemplates::new(
+                get_organization_by_username.clone(),
+                get_repo_by_username.clone(),
+                database_app.clone(),
+                Arc::new(interface_adapter::RepositoryViewStore::new(
+                    library_db.clone(),
+                )),
+                rich_text_template_repo,
+                repo_template_store.clone(),
+            ));
+        let install_repo_template = Arc::new(
+            usecase::install_repo_template::InstallRepoTemplate::new(
+                get_organization_by_username.clone(),
+                repo_repo.clone(),
+                database_app.clone(),
+                repo_template_store,
+                Arc::new(interface_adapter::TemplateInstallStoreImpl::new(
+                    library_db.clone(),
+                )),
+            ),
+        );
 
         let tachyon_translator =
             interface_adapter::TachyonTranslator::from_env(sdk.clone());
@@ -752,6 +782,8 @@ impl LibraryApp {
             view_data,
             branches,
             repository_views,
+            repo_templates,
+            install_repo_template,
             update_data,
             upsert_data,
             delete_data,

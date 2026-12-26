@@ -160,6 +160,46 @@ export const ImagePreviewZoom: Story = {
   ],
 }
 
+/** A diagram too wide to read in the page column. */
+export const DiagramPreviewZoom: Story = {
+  name: '図の拡大とズーム',
+  globals: { locale: 'ja' },
+  args: {
+    value: JSON.stringify([{
+      id: 'wide-diagram',
+      type: 'codeBlock',
+      props: { language: 'mermaid' },
+      content: [{
+        type: 'text',
+        text: `flowchart LR
+  Chrome -->|パスキー| Ext[macOSの自動入力の拡張]
+  Chrome -->|パスワードとTOTP| CE[Chromeの拡張機能]
+  Safari --> Ext
+  CE --> Host[Chrome用の接続プログラム]
+  subgraph Mac
+    App[アプリ] --> D[保管庫デーモン]
+    Ext --> D
+    Host --> D
+    D --> DB[(暗号文だけのDB)]
+    D -->|ルールで許した鍵だけ| P[代行プロセス]
+    AI[AI・git・ssh] --> P
+  end
+  D <-->|暗号文だけ| S[同期サーバー]
+  S <-->|暗号文だけ| I[iPhoneアプリ]
+  P --> G[GitHubなど]`,
+        styles: {},
+      }],
+      children: [],
+    }]),
+    format: 'richText',
+    editable: false,
+    surface: 'page',
+  },
+  decorators: [
+    (Story) => <div className="mx-auto max-w-4xl py-6"><Story /></div>,
+  ],
+}
+
 const untitled = '無題'
 const parentTitle = 'リリースノート'
 const parentId = 'release-notes'
