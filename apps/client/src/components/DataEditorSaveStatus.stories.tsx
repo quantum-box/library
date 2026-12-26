@@ -1,38 +1,38 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Badge, Button, TooltipProvider } from '@tachyon-sdk/native-ui'
-import { ArrowLeft, Check, Database, Link2, Trash2 } from 'lucide-react'
+import { ArrowLeft, Database, Link2, Trash2 } from 'lucide-react'
 import { I18nProvider, loadCatalog, useI18n } from '../i18n'
-import { DataEditorOfflineIndicator } from './DataEditorOfflineIndicator'
+import { DataEditorSaveStatus } from './DataEditorSaveStatus'
 
 /**
- * The data screen app bar, with the Live offline indicator in the same place
+ * The data screen app bar, with the save status in the same place
  * DataEditorPage renders it. Japanese, so the short label and the tooltip
  * match the copy the data screen shows.
  */
-function OfflineAppBar() {
+function SaveStatusAppBar(input: ComponentProps<typeof DataEditorSaveStatus>) {
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
     void loadCatalog('ja').then(() => setReady(true))
   }, [])
 
-  if (!ready) return <div className="h-12 w-[920px] bg-background" />
+  if (!ready) return <div className="h-12 w-full max-w-[920px] bg-background" />
 
   return (
     <I18nProvider initial="ja">
       <TooltipProvider delayDuration={0}>
-        <OfflineAppBarChrome />
+        <AppBarChrome {...input} />
       </TooltipProvider>
     </I18nProvider>
   )
 }
 
-function OfflineAppBarChrome() {
+function AppBarChrome(input: ComponentProps<typeof DataEditorSaveStatus>) {
   const { t } = useI18n()
 
   return (
-    <header className="flex h-12 w-[920px] items-center gap-2 border-b border-border bg-background px-4 text-foreground">
+    <header className="flex h-12 w-full max-w-[920px] items-center gap-2 border-b border-border bg-background px-4 text-foreground">
       <Button
         variant="ghost"
         size="icon"
@@ -51,11 +51,7 @@ function OfflineAppBarChrome() {
       </div>
       <Badge variant="outline">{t('repository.tab.data')}</Badge>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <DataEditorOfflineIndicator offline />
-        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Check className="size-3.5 text-status-done" aria-hidden="true" />
-          {t('common.saved')}
-        </span>
+        <DataEditorSaveStatus {...input} />
         <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label={t('share.shareData')}>
           <Link2 className="size-3.5" aria-hidden="true" />
         </Button>
@@ -68,11 +64,16 @@ function OfflineAppBarChrome() {
 }
 
 const meta = {
-  title: 'Library/DataEditorOfflineIndicator',
-  component: OfflineAppBar,
-} satisfies Meta<typeof OfflineAppBar>
+  title: 'Library/DataEditorSaveStatus',
+  component: SaveStatusAppBar,
+  args: { saveState: 'saved', bodyPending: false, liveBody: 'idle', offline: false, clean: true },
+} satisfies Meta<typeof SaveStatusAppBar>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const InAppBar: Story = {}
+export const Saved: Story = {}
+export const Saving: Story = { args: { bodyPending: true } }
+export const Failed: Story = { args: { saveState: 'failed', error: '変更を保存できませんでした' } }
+export const Unsaved: Story = { args: { liveBody: 'unsaved' } }
+export const Offline: Story = { args: { offline: true } }

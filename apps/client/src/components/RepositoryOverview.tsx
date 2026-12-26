@@ -133,15 +133,19 @@ export function RepositoryOverview({
   const statusCounts = useMemo(() => {
     const counts = new Map<Status, number>()
     for (const record of repositoryRecords) {
+      if (!record.statusKnown) continue
       counts.set(record.status, (counts.get(record.status) ?? 0) + 1)
     }
     return counts
   }, [repositoryRecords])
 
   const visibleStatuses = statusOrder.filter((status) => statusCounts.has(status))
-  const openCount = repositoryRecords.filter(
-    (record) => !['done', 'cancelled'].includes(record.status),
-  ).length
+  // Documents without a status are neither open nor done, so every status
+  // figure covers only the records that really have one.
+  const knownStatusCount = [...statusCounts.values()].reduce((sum, count) => sum + count, 0)
+  const openCount = knownStatusCount
+    - (statusCounts.get('done') ?? 0)
+    - (statusCounts.get('cancelled') ?? 0)
   const labels = [...new Set(repositoryRecords.flatMap((record) => record.labels))].slice(0, 8)
 
   // A repository that never resolved has no section strip worth showing — its
@@ -318,15 +322,23 @@ export function RepositoryOverview({
                           className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-border px-4 py-2 text-left no-underline hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 sm:grid-cols-[minmax(0,1fr)_110px_78px] md:px-5"
                         >
                           <span className="flex min-w-0 items-center gap-3">
-                            <span className="text-base" style={{ color: status.color }} aria-label={t(status.labelKey)}>{status.icon}</span>
+                            {record.statusKnown ? (
+                              <span className="text-base" style={{ color: status.color }} aria-label={t(status.labelKey)}>{status.icon}</span>
+                            ) : (
+                              <FileText className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                            )}
                             <span className="min-w-0">
                               <span className="block truncate text-sm font-medium">{record.title}</span>
                               <span className="mt-0.5 block font-mono text-2xs text-subtle-foreground">{record.identifier}</span>
                             </span>
                           </span>
                           <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
-                            <span style={{ color: priority.color }} aria-hidden="true">{priority.icon}</span>
-                            {t(priority.labelKey)}
+                            {record.priority !== 'none' && (
+                              <>
+                                <span style={{ color: priority.color }} aria-hidden="true">{priority.icon}</span>
+                                {t(priority.labelKey)}
+                              </>
+                            )}
                           </span>
                           <span className="text-right text-2xs text-subtle-foreground">{relativeDate(record.updatedAt, i18n)}</span>
                         </DataLink>
@@ -356,23 +368,23 @@ export function RepositoryOverview({
                       {t('repository.dataHeading')}
                     </h2>
                   </div>
-                  <div className="grid grid-cols-2 border-b border-border">
+                  <div className={`grid ${knownStatusCount > 0 ? 'grid-cols-2 border-b border-border' : ''}`}>
                     <div className="p-3.5">
                       <span className="block text-xl font-semibold tabular-nums">{repositoryRecords.length}</span>
                       <span className="mt-0.5 block text-2xs text-muted-foreground">{t('repository.total')}</span>
                     </div>
-                    <div className="border-l border-border p-3.5">
-                      <span className="block text-xl font-semibold tabular-nums">{openCount}</span>
-                      <span className="mt-0.5 block text-2xs text-muted-foreground">{t('repository.open')}</span>
-                    </div>
+                    {knownStatusCount > 0 && (
+                      <div className="border-l border-border p-3.5">
+                        <span className="block text-xl font-semibold tabular-nums">{openCount}</span>
+                        <span className="mt-0.5 block text-2xs text-muted-foreground">{t('repository.open')}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="space-y-2.5 p-3.5">
-                    {visibleStatuses.length > 0 ? visibleStatuses.map((status) => {
+                  {knownStatusCount > 0 && <div className="space-y-2.5 p-3.5">
+                    {visibleStatuses.map((status) => {
                       const config = statusConfig[status]
                       const count = statusCounts.get(status) ?? 0
-                      const width = repositoryRecords.length > 0
-                        ? Math.max(8, Math.round((count / repositoryRecords.length) * 100))
-                        : 0
+                      const width = Math.max(8, Math.round((count / knownStatusCount) * 100))
                       return (
                         <div key={status}>
                           <div className="flex items-center gap-2 text-xs">
@@ -385,10 +397,8 @@ export function RepositoryOverview({
                           </div>
                         </div>
                       )
-                    }) : (
-                      <p className="text-xs leading-5 text-muted-foreground">{t('repository.statusEmpty')}</p>
-                    )}
-                  </div>
+                    })}
+                  </div>}
                 </section>
 
                 <section className="border-b border-border" aria-labelledby="repository-about-heading">
@@ -422,7 +432,7 @@ export function RepositoryOverview({
                   </dl>
                 </section>
 
-                <section className="border-b border-border" aria-labelledby="repository-labels-heading">
+                {labels.length > 0 && <section className="border-b border-border" aria-labelledby="repository-labels-heading">
                   <div className="flex h-10 items-center gap-2 border-b border-border px-3.5">
                     <CircleDot className="size-4 text-muted-foreground" aria-hidden="true" />
                     <h2 id="repository-labels-heading" className="text-sm font-semibold">
@@ -430,13 +440,11 @@ export function RepositoryOverview({
                     </h2>
                   </div>
                   <div className="flex flex-wrap gap-1.5 p-3.5">
-                    {labels.length > 0 ? labels.map((label) => (
+                    {labels.map((label) => (
                       <Badge key={label} variant="neutral">{label}</Badge>
-                    )) : (
-                      <span className="text-xs text-muted-foreground">{t('repository.noLabels')}</span>
-                    )}
+                    ))}
                   </div>
-                </section>
+                </section>}
               </aside>
             </div>
           </div>

@@ -144,7 +144,7 @@ export function PptxViewer({ file, name }: PptxViewerProps) {
               onClick={() => setActiveSlide(i)}
               className={`flex-shrink-0 rounded px-3 py-2 text-xs cursor-pointer transition-colors ${
                 i === activeSlide
-                  ? 'bg-accent text-white'
+                  ? 'bg-primary text-primary-foreground'
                   : 'bg-surface-hover text-subtle'
               }`}
               style={{ minWidth: 60 }}

@@ -18,6 +18,7 @@ import { useWorkspaceDatabases } from '../contexts/DatabasesContext'
 import { useDatabaseRecords } from '../contexts/RecordsContext'
 import type { DatabaseRecord } from '../data/mock'
 import { databaseIdFromLocation, navigateToData } from '../lib/ui/dataLocation'
+import { offersChat, offersSyncStatus } from '../lib/ui/navigationAvailability'
 import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { useI18n } from '../i18n'
 import { useDialogFocus } from './useDialogFocus'
@@ -89,22 +90,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         keywords: t('palette.nav.home.keywords'),
         run: () => void navigate({ to: '/home' }),
       },
-      {
+      ...(offersChat() ? [{
         id: 'nav-chat',
         label: t('palette.nav.chat.label'),
         detail: t('palette.nav.chat.detail'),
         icon: Bot,
         keywords: t('palette.nav.chat.keywords'),
         run: () => void navigate({ to: '/chat' }),
-      },
-      {
+      }] : []),
+      ...(offersSyncStatus() ? [{
         id: 'nav-sync',
         label: t('palette.nav.sync.label'),
         detail: t('palette.nav.sync.detail'),
         icon: Cloud,
         keywords: t('palette.nav.sync.keywords'),
         run: () => void navigate({ to: '/sync' }),
-      },
+      }] : []),
     ]
     const databaseViewItems: PaletteItem[] = scopedDatabaseId
       ? [

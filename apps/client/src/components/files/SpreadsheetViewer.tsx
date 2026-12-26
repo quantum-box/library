@@ -135,7 +135,7 @@ export function SpreadsheetViewer({ file, name }: SpreadsheetViewerProps) {
                   className="sticky top-0 px-3 py-2 text-left font-medium border-b border-r border-border bg-surface text-foreground whitespace-nowrap"
                   style={{ minWidth: 100 }}
                 >
-                  {h || `Col ${i + 1}`}
+                  {h || t('files.columnNumber', { index: i + 1 })}
                 </th>
               ))}
             </tr>

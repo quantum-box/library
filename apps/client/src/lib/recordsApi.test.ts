@@ -79,6 +79,7 @@ describe('recordsApi', () => {
       title: 'Persist record writes',
       description: 'Route frontend writes through the server.',
       status: 'in_progress',
+      statusKnown: true,
       priority: 'high',
       assignee: null,
       labels: ['Feature', 'sync'],
@@ -160,6 +161,7 @@ describe('recordsApi', () => {
       identifier: 'data-1',
       title: 'GraphQL integration',
       status: 'in_progress',
+      statusKnown: true,
       priority: 'high',
       assignee: 'Library Team',
       labels: ['API', 'Sync'],
@@ -168,6 +170,19 @@ describe('recordsApi', () => {
       updatedAt: '2026-05-21T02:00:00.000Z',
       description: 'Repo data from Library API.',
     })
+  })
+
+  it('marks a status it was not given or does not recognize as unknown', () => {
+    const properties: LibraryProperty[] = [{ id: 'prop-status', name: 'Status', typ: 'String' }]
+    const document = (value?: string) => libraryDataToRecord({
+      id: 'adr-1',
+      name: 'Decision',
+      propertyData: value ? [{ propertyId: 'prop-status', value: { string: value } }] : [],
+    }, properties, 'ADR')
+
+    expect(document()).toMatchObject({ status: 'backlog', statusKnown: false })
+    expect(document('Accepted')).toMatchObject({ status: 'backlog', statusKnown: false })
+    expect(document('Backlog')).toMatchObject({ status: 'backlog', statusKnown: true })
   })
 
   it('fetches Library repo table data through GraphQL data-list + properties', async () => {
@@ -1641,7 +1656,7 @@ describe('the destination of a write', () => {
     expect(photonEngine.patchAndPushClientEngineRecord).toHaveBeenCalledWith(
       'data:repo-2',
       'data-9',
-      expect.objectContaining({ status: 'done' })
+      expect.objectContaining({ status: 'done', statusKnown: true })
     )
   })
 

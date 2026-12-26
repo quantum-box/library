@@ -101,8 +101,10 @@ test.describe('Library mobile shell', () => {
 
     await page.getByTestId('open-mobile-nav').click()
     await page.getByTestId('open-command-palette-mobile').click()
-    await page.getByRole('option', { name: /Ask Library/ }).click()
-    await expect(page).toHaveURL(/\/chat/)
+    await expect(page.getByRole('option', { name: /Sync status/ })).toBeVisible()
+    await expect(page.getByRole('option', { name: /Ask Library/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.goto('/chat')
     await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
 
     await page.getByTestId('open-mobile-nav').click()

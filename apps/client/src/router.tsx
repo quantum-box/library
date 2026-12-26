@@ -109,6 +109,8 @@ import {
   focusRecordSearchInput,
   focusRecordSearchInputWhenReady,
 } from './lib/ui/focusRecordSearch'
+import { offersChat, offersSyncStatus } from './lib/ui/navigationAvailability'
+import { isMacPlatform } from './lib/ui/platform'
 import { useI18n, t as translate, type MessageKey } from './i18n'
 
 // ── Search params ──────────────────────────────────────────────
@@ -127,9 +129,6 @@ function parseRecordStatus(value: unknown): Status | undefined {
     : undefined
 }
 
-const isMacPlatform = () =>
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform)
-
 function isEditableShortcutTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
@@ -139,9 +138,11 @@ function isEditableShortcutTarget(target: EventTarget | null) {
 }
 
 function shortcutViewLabelKey(
-  view: DatabaseViewType | 'chat' | 'sync'
+  view: ShortcutAction
 ): MessageKey {
   switch (view) {
+    case 'home':
+      return 'sidebar.nav.home'
     case 'table':
       return 'viewTabs.table'
     case 'list':
@@ -159,9 +160,10 @@ function shortcutViewLabelKey(
   }
 }
 
-type ShortcutAction = DatabaseViewType | 'chat' | 'sync'
+type ShortcutAction = DatabaseViewType | 'home' | 'chat' | 'sync'
 
 const goShortcutActions: Record<string, ShortcutAction> = {
+  h: 'home',
   t: 'table',
   b: 'board',
   w: 'workflow',
@@ -189,7 +191,7 @@ function renderShortcutSequence(keys: string[]) {
     <KbdGroup>
       {keys.map((key, index) => (
         <span key={`${key}-${index}`} className="inline-flex items-center gap-1">
-          {index > 0 && <span className="text-[10px] text-subtle">then</span>}
+          {index > 0 && <span className="text-[10px] text-subtle">{translate('shortcuts.then')}</span>}
           <Kbd>{key}</Kbd>
         </span>
       ))}
@@ -442,8 +444,13 @@ function KeyboardShortcutsPanel({
     ...(desktop
       ? [{ keys: renderShortcutKeys([modifier, 'L']), label: t('shortcuts.copyPageUrl') }]
       : []),
-    { keys: renderShortcutSequence(['G', 'C']), label: t(shortcutViewLabelKey('chat')) },
-    { keys: renderShortcutSequence(['G', 'S']), label: t(shortcutViewLabelKey('sync')) },
+    { keys: renderShortcutSequence(['G', 'H']), label: t(shortcutViewLabelKey('home')) },
+    ...(offersChat()
+      ? [{ keys: renderShortcutSequence(['G', 'C']), label: t(shortcutViewLabelKey('chat')) }]
+      : []),
+    ...(offersSyncStatus()
+      ? [{ keys: renderShortcutSequence(['G', 'S']), label: t(shortcutViewLabelKey('sync')) }]
+      : []),
     { keys: renderShortcutKeys(['?']), label: t('shortcuts.showShortcuts') },
   ]
 
@@ -519,10 +526,12 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
 
   const runShortcutAction = useCallback(
     (target: ShortcutAction) => {
-      if (target === 'chat') {
-        void navigate({ to: '/chat' })
+      if (target === 'home') {
+        void navigate({ to: '/home' })
+      } else if (target === 'chat') {
+        if (offersChat()) void navigate({ to: '/chat' })
       } else if (target === 'sync') {
-        void navigate({ to: '/sync' })
+        if (offersSyncStatus()) void navigate({ to: '/sync' })
       } else {
         void navigateToDatabaseView(target)
       }
@@ -2215,6 +2224,7 @@ const chatRoute = createRoute({
 })
 
 function ChatPage() {
+  const { t } = useI18n()
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col p-1 md:p-2">
       {/* Header */}
@@ -2223,7 +2233,7 @@ function ChatPage() {
         style={{ borderColor: 'var(--border-color)' }}
       >
         <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold">Chat</h1>
+          <h1 className="text-sm font-semibold">{t('shortcuts.chat')}</h1>
         </div>
       </div>
 

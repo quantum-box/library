@@ -372,7 +372,7 @@ export function RepositorySettingsView({
           <Link
             to="/$organization/$repository"
             params={{ organization, repository }}
-            aria-label={`Back to ${organization}/${repository}`}
+            aria-label={t('repository.backTo', { path: `${organization}/${repository}` })}
           >
             <ArrowLeft className="size-4" aria-hidden="true" />
           </Link>

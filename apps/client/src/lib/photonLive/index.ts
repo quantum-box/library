@@ -19,11 +19,13 @@ export {
 } from './types'
 export {
   LiveBodySession,
+  liveBodySaveState,
   type CommitRest,
   type FlushReason,
   type LiveBodyEditorPort,
   type LiveBodyMode,
   type LiveBodySessionOptions,
   type LiveBodyTiming,
+  type LiveBodySaveState,
   type LiveBodyView,
 } from './liveBody'

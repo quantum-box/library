@@ -140,7 +140,7 @@ export function PublicRepositoryView({
             <h1 className="text-xl font-semibold tracking-tight">{profile.name}</h1>
             <Badge variant="outline" className="gap-1">
               <Globe className="size-3" aria-hidden="true" />
-              Public
+              {t('createRepo.public')}
             </Badge>
           </div>
           {profile.description ? (

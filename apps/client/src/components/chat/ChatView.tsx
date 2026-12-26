@@ -782,8 +782,8 @@ export function ChatView() {
               data-testid="chat-send"
               onClick={handleSend}
               disabled={!input.trim() && pendingFiles.length === 0}
-              className={`flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 text-white ${
-                (input.trim() || pendingFiles.length > 0) ? 'bg-accent' : 'bg-surface-hover'
+              className={`flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:cursor-default ${
+                (input.trim() || pendingFiles.length > 0) ? 'bg-primary text-primary-foreground' : 'bg-surface-hover text-muted-foreground'
               }`}
               aria-label={t('chat.sendMessage')}
             >

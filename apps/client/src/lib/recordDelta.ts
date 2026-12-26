@@ -29,11 +29,18 @@ export function hasComputedProperty(properties: readonly { typ: string }[]): boo
   return properties.some((property) => /formula|rollup/i.test(property.typ))
 }
 
+/**
+ * Bump when a stored record gains a field that has to be read again from the
+ * server, so a device's older copies are listed in full once.
+ * 2: `statusKnown`.
+ */
+const RECORD_FORMAT_VERSION = 2
+
 export function recordSchemaSignature(
   repoName: string,
   properties: readonly unknown[],
 ): string {
-  return JSON.stringify([repoName, properties])
+  return JSON.stringify([RECORD_FORMAT_VERSION, repoName, properties])
 }
 
 export function canReuseRecords(
