@@ -15,8 +15,8 @@ use crate::handler::{
     auth::*, branches::*, data::*, data_search::*, docs::*,
     global_id_mapping::*, image::*, ingredient_catalog::*, live::*,
     organization::*, property::*, record_context::*, repo_backend::*,
-    repository::*, repository_views::*, share_link::*, source::*,
-    translation::*,
+    repo_templates::*, repository::*, repository_views::*, share_link::*,
+    source::*, translation::*,
 };
 
 // TODO: add English comment
@@ -47,6 +47,13 @@ use crate::handler::{
         create_repository_view,
         update_repository_view,
         delete_repository_view,
+        list_repo_templates,
+        get_repo_template,
+        draft_repo_template,
+        publish_repo_template,
+        update_repo_template,
+        unpublish_repo_template,
+        install_repo_template,
         list_record_branches,
         create_record_branch,
         get_record_branch,
@@ -117,6 +124,23 @@ use crate::handler::{
         crate::domain::repository_view::RepositoryView,
         crate::domain::repository_view::RepositoryViewDefinition,
         crate::usecase::repository_views::RepositoryViewList,
+        crate::domain::repo_template::TemplateManifest,
+        crate::domain::repo_template::TemplateRepo,
+        crate::domain::repo_template::TemplateProperty,
+        crate::domain::repo_template::TemplateBody,
+        crate::domain::repo_template::TemplateCategory,
+        crate::usecase::repo_templates::TemplateCard,
+        crate::usecase::repo_templates::TemplatePublisher,
+        crate::usecase::repo_templates::TemplateDetail,
+        crate::usecase::repo_templates::TemplatePage,
+        crate::usecase::repo_templates::TemplateContent,
+        crate::usecase::repo_templates::TemplateDraft,
+        crate::usecase::repo_templates::DraftWarning,
+        crate::usecase::install_repo_template::InstallTemplate,
+        crate::usecase::install_repo_template::InstallTemplateRepo,
+        crate::usecase::install_repo_template::InstalledTemplateRepo,
+        crate::handler::repo_templates::TemplateDraftRequest,
+        crate::handler::repo_templates::TemplateInstallResponse,
         crate::usecase::branches::CreateBranchRequest,
         crate::usecase::branches::BranchFieldInput,
         crate::usecase::branches::ConflictChoice,
@@ -232,6 +256,15 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(view_data))
         .routes(routes!(list_repository_views, create_repository_view))
         .routes(routes!(update_repository_view, delete_repository_view))
+        .routes(routes!(list_repo_templates))
+        .routes(routes!(get_repo_template))
+        .routes(routes!(draft_repo_template).layer(template_body_limit()))
+        .routes(routes!(publish_repo_template).layer(template_body_limit()))
+        .routes(
+            routes!(update_repo_template, unpublish_repo_template)
+                .layer(template_body_limit()),
+        )
+        .routes(routes!(install_repo_template).layer(template_body_limit()))
         .routes(routes!(list_record_branches, create_record_branch))
         .routes(routes!(get_record_branch))
         .routes(routes!(edit_record_branch))
@@ -359,6 +392,31 @@ mod tests {
                 .iter()
                 .any(|p| p.name == "revision"));
         }
+    }
+
+    #[test]
+    fn template_routes_separate_public_reads_from_publishing() {
+        let router = create_openapi_router();
+        let paths = &router.get_openapi().paths.paths;
+        for path in ["/v1beta/templates", "/v1beta/templates/{template_id}"]
+        {
+            let item = &paths[path];
+            assert!(item.get.is_some());
+            assert!(item.post.is_none() && item.put.is_none());
+        }
+        for path in ["templates", "template-drafts", "template-installs"] {
+            assert!(paths[&format!("/v1beta/orgs/{{org}}/{path}")]
+                .post
+                .is_some());
+        }
+        let item = &paths["/v1beta/orgs/{org}/templates/{template_id}"];
+        for operation in
+            [item.put.as_ref().unwrap(), item.delete.as_ref().unwrap()]
+        {
+            assert!(operation.responses.responses.contains_key("409"));
+        }
+        // Panics on a conflicting pattern.
+        let _ = create_router();
     }
 
     /// The upsert route has to survive two conversions that silently drop it:

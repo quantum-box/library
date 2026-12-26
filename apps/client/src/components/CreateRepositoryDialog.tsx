@@ -23,6 +23,7 @@ import type {
 } from '../contexts/DatabasesContext'
 import { useI18n } from '../i18n'
 import type { LibraryRepoBackendInput, LibraryRepoBackendKind } from '../lib/recordsApi'
+import { normalizeRepositorySlug } from '../lib/repositorySlug'
 
 interface CreateRepositoryDialogProps {
   open: boolean
@@ -37,13 +38,6 @@ interface CreateRepositoryDialogProps {
     isPublic: boolean,
     backend?: LibraryRepoBackendInput,
   ) => WorkspaceDatabase | Promise<WorkspaceDatabase>
-}
-
-function normalizeUsername(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
 }
 
 export function CreateRepositoryDialog({
@@ -169,7 +163,7 @@ export function CreateRepositoryDialog({
               onChange={(event) => {
                 const nextName = event.target.value
                 setName(nextName)
-                if (!usernameEdited) setUsername(normalizeUsername(nextName))
+                if (!usernameEdited) setUsername(normalizeRepositorySlug(nextName))
                 if (error) setError(null)
               }}
               placeholder={t('createRepo.namePlaceholder')}

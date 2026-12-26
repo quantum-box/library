@@ -294,7 +294,7 @@ fn repository_route(path: &str) -> Option<Vec<String>> {
     };
     if matches!(
         parts[0],
-        "public" | "s" | "assets" | "organizations" | "databases"
+        "public" | "s" | "t" | "assets" | "organizations" | "databases"
     ) {
         return None;
     }

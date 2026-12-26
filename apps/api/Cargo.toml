@@ -204,3 +204,8 @@ required-features = ["integration_tests"]
 name = "repos"
 path = "tests/repos.rs"
 required-features = ["integration_tests"]
+
+[[test]]
+name = "repo_templates"
+path = "tests/repo_templates.rs"
+required-features = ["integration_tests"]

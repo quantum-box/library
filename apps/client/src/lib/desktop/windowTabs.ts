@@ -121,6 +121,7 @@ export function tabTitleForPath(pathname: string): string {
   if (segments.length === 1 && first in STATIC_TITLE_KEYS) return t(STATIC_TITLE_KEYS[first])
   if (first === 'databases') return t('repository.tab.data')
 
+  if (first === 't') return t('repoTemplates.title')
   if (first === 'organizations' && second) return second
   if (first === 'public' && second && third) {
     return `${second}/${third} · ${t('createRepo.public')}`

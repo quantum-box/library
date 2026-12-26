@@ -9,6 +9,8 @@ describe('tabTitleForPath', () => {
     expect(tabTitleForPath('/databases')).toBe('Data')
     expect(tabTitleForPath('/chat')).toBe('Ask Library')
     expect(tabTitleForPath('/sync')).toBe('Sync status')
+    expect(tabTitleForPath('/t')).toBe('Templates')
+    expect(tabTitleForPath('/t/tpl_1')).toBe('Templates')
   })
 
   it('keeps the view name for legacy database view routes', () => {

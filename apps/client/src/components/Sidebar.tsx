@@ -45,6 +45,7 @@ import {
   FolderGit2,
   FolderOpen,
   Home,
+  LayoutTemplate,
   Loader2,
   LogOut,
   Menu,
@@ -371,6 +372,7 @@ export function Sidebar() {
           ? 'board'
           : 'table'
   const homeActive = pathname.startsWith('/home')
+  const templatesActive = pathname === '/t' || pathname.startsWith('/t/')
 
   const { sortRepositories, moveRepository } = useSidebarRepositoryOrder(viewerId)
   const sortedDatabases = useMemo(() => sortRepositories(databases), [databases, sortRepositories])
@@ -736,6 +738,21 @@ export function Sidebar() {
                   <Home className="size-4 shrink-0" aria-hidden="true" />
                   <span className="truncate">{t('sidebar.nav.home')}</span>
                 </button>
+                <button
+                  type="button"
+                  data-testid="view-templates-mobile"
+                  aria-current={templatesActive ? 'page' : undefined}
+                  className={`flex h-10 w-full items-center gap-2 rounded-md px-2 text-sm ${
+                    templatesActive ? 'bg-selected font-medium text-foreground' : 'text-muted-foreground'
+                  }`}
+                  onClick={() => {
+                    closeMobileNav()
+                    void navigate({ to: '/t', search: {} })
+                  }}
+                >
+                  <LayoutTemplate className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('repoTemplates.title')}</span>
+                </button>
               </nav>
 
               <div className="mt-3 flex items-center gap-1 px-2 text-2xs font-medium uppercase tracking-wide text-subtle-foreground">
@@ -1096,6 +1113,17 @@ export function Sidebar() {
                 </SidebarItem>
               </TooltipTrigger>
               {!expanded && <TooltipContent side="right">{t('sidebar.nav.home')}</TooltipContent>}
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <SidebarItem asChild active={templatesActive} className={denseSidebarItemClass}>
+                  <Link data-testid="view-templates" aria-label={t('repoTemplates.title')} to="/t" search={{}}>
+                    <LayoutTemplate aria-hidden="true" />
+                    <SidebarItemLabel>{t('repoTemplates.title')}</SidebarItemLabel>
+                  </Link>
+                </SidebarItem>
+              </TooltipTrigger>
+              {!expanded && <TooltipContent side="right">{t('repoTemplates.title')}</TooltipContent>}
             </Tooltip>
           </SidebarSection>
 

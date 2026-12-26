@@ -873,6 +873,36 @@ components:
       - name
       - updated_at
       type: object
+    DraftWarning:
+      description: One thing that did not make it into a draft, in the publisher's terms.
+      properties:
+        code:
+          description: |-
+            `relation_outside_selection`, `property_dropped`, `property_changed`,
+            `view_dropped`, `view_changed`, `rich_text_dropped` or
+            `rich_text_changed`.
+          type: string
+        message:
+          type: string
+        name:
+          description: The column, view or body template.
+          type: string
+        repo:
+          description: Username of the source repository.
+          type: string
+        targetRepo:
+          description: |-
+            Username of the repository that an omitted relation points at, when
+            the caller may read it.
+          type:
+          - string
+          - 'null'
+      required:
+      - code
+      - message
+      - repo
+      - name
+      type: object
     Execution:
       properties:
         execution_count:
@@ -1177,6 +1207,59 @@ components:
       - page
       - page_size
       - total_items
+      type: object
+    InstallTemplate:
+      additionalProperties: false
+      properties:
+        isPublic:
+          type: boolean
+        repos:
+          description: One entry for each repository of the template.
+          items:
+            $ref: '#/components/schemas/InstallTemplateRepo'
+          type: array
+        revision:
+          description: The revision that the user looked at.
+          format: int32
+          minimum: 0
+          type: integer
+        templateId:
+          type: string
+      required:
+      - templateId
+      - revision
+      - repos
+      type: object
+    InstallTemplateRepo:
+      additionalProperties: false
+      properties:
+        id:
+          description: The repository in the template, such as `db_1`.
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+      required:
+      - id
+      - name
+      - slug
+      type: object
+    InstalledTemplateRepo:
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        templateRepoId:
+          type: string
+        username:
+          type: string
+      required:
+      - templateRepoId
+      - id
+      - name
+      - username
       type: object
     LinkDependency:
       enum:
@@ -2593,6 +2676,220 @@ components:
       - databaseId
       - relationId
       type: object
+    TemplateBody:
+      additionalProperties: false
+      description: A starting document for new records.
+      properties:
+        name:
+          type: string
+        richText: {}
+      required:
+      - name
+      - richText
+      type: object
+    TemplateCard:
+      description: What the gallery shows. Holds no id of a person or a tenant.
+      properties:
+        category:
+          $ref: '#/components/schemas/TemplateCategory'
+        description:
+          type: string
+        id:
+          type: string
+        publisher:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/TemplatePublisher'
+            description: Null for the templates that ship with Library.
+        repoNames:
+          items:
+            type: string
+          type: array
+        revision:
+          format: int32
+          minimum: 0
+          type: integer
+        title:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - title
+      - description
+      - category
+      - repoNames
+      - revision
+      - updatedAt
+      type: object
+    TemplateCategory:
+      enum:
+      - project
+      - sales
+      - meetings
+      - knowledge
+      - operations
+      - other
+      type: string
+    TemplateContent:
+      additionalProperties: false
+      description: What a publisher writes.
+      properties:
+        category:
+          $ref: '#/components/schemas/TemplateCategory'
+        description:
+          type: string
+        manifest:
+          $ref: '#/components/schemas/TemplateManifest'
+        title:
+          type: string
+      required:
+      - title
+      - description
+      - category
+      - manifest
+      type: object
+    TemplateDetail:
+      allOf:
+      - $ref: '#/components/schemas/TemplateCard'
+      - properties:
+          manifest:
+            $ref: '#/components/schemas/TemplateManifest'
+        required:
+        - manifest
+        type: object
+    TemplateDraft:
+      properties:
+        manifest:
+          $ref: '#/components/schemas/TemplateManifest'
+        warnings:
+          items:
+            $ref: '#/components/schemas/DraftWarning'
+          type: array
+      required:
+      - manifest
+      - warnings
+      type: object
+    TemplateDraftRequest:
+      additionalProperties: false
+      properties:
+        repos:
+          description: Usernames of repositories in the organization.
+          items:
+            type: string
+          type: array
+      required:
+      - repos
+      type: object
+    TemplateInstallResponse:
+      properties:
+        repos:
+          items:
+            $ref: '#/components/schemas/InstalledTemplateRepo'
+          type: array
+      required:
+      - repos
+      type: object
+    TemplateManifest:
+      additionalProperties: false
+      properties:
+        repos:
+          items:
+            $ref: '#/components/schemas/TemplateRepo'
+          type: array
+        schemaVersion:
+          format: int32
+          minimum: 0
+          type: integer
+      required:
+      - schemaVersion
+      - repos
+      type: object
+    TemplatePage:
+      properties:
+        featured:
+          description: Official templates. Only on the first page.
+          items:
+            $ref: '#/components/schemas/TemplateCard'
+          type: array
+        items:
+          items:
+            $ref: '#/components/schemas/TemplateCard'
+          type: array
+        nextCursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - featured
+      - items
+      type: object
+    TemplateProperty:
+      additionalProperties: false
+      properties:
+        displayName:
+          type: string
+        id:
+          description: '`prop_1_3`'
+          type: string
+        meta:
+          description: The configuration of the type, in the encoding of the property API.
+        name:
+          description: The API key.
+          type: string
+        type:
+          description: '`SELECT`, `RELATION`, ...'
+          type: string
+      required:
+      - id
+      - name
+      - displayName
+      - type
+      type: object
+    TemplatePublisher:
+      properties:
+        name:
+          type: string
+        username:
+          type: string
+      required:
+      - name
+      - username
+      type: object
+    TemplateRepo:
+      additionalProperties: false
+      description: A repository and its database.
+      properties:
+        description:
+          type:
+          - string
+          - 'null'
+        id:
+          description: '`db_1`. Also what a relation to this repository names.'
+          type: string
+        name:
+          type: string
+        properties:
+          items:
+            $ref: '#/components/schemas/TemplateProperty'
+          type: array
+        richTextTemplates:
+          items:
+            $ref: '#/components/schemas/TemplateBody'
+          type: array
+        slug:
+          type: string
+        views:
+          items:
+            $ref: '#/components/schemas/RepositoryViewDefinition'
+          type: array
+      required:
+      - id
+      - name
+      - slug
+      - properties
+      type: object
     TextPreviewResponse:
       description: A capped plain-text rendering of a body.
       properties:
@@ -3788,6 +4085,174 @@ paths:
       summary: '`GET /v1beta/orgs/{org}/ingredient-catalogs/{catalog}/releases/{release_id}/ingredients/{ingredient_key}`'
       tags:
       - ingredient-catalogs
+  /v1beta/orgs/{org}/template-drafts:
+    post:
+      operationId: draft_repo_template
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateDraftRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateDraft'
+          description: The structure of the repositories, to review before publishing. Nothing is stored
+        '400':
+          description: The repositories cannot be made into a template
+        '401':
+          description: Sign in required
+        '403':
+          description: Editing rights on every repository required
+        '404':
+          description: Repository not found
+      tags: []
+  /v1beta/orgs/{org}/template-installs:
+    post:
+      operationId: install_repo_template
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstallTemplate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateInstallResponse'
+          description: Every repository of the template was created
+        '400':
+          description: Invalid names, slugs or template
+        '401':
+          description: Sign in required
+        '403':
+          description: Repository creation rights required
+        '404':
+          description: Template not found
+        '409':
+          description: The template changed, or the message lists the slugs that are taken
+      tags: []
+  /v1beta/orgs/{org}/templates:
+    post:
+      operationId: publish_repo_template
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateContent'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateCard'
+          description: Published for everyone
+        '400':
+          description: Invalid template
+        '401':
+          description: Sign in required
+        '403':
+          description: Organization editing rights required
+      tags: []
+  /v1beta/orgs/{org}/templates/{template_id}:
+    delete:
+      operationId: unpublish_repo_template
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: template_id
+        required: true
+        schema:
+          type: string
+      - description: Last seen revision
+        in: query
+        name: revision
+        required: true
+        schema:
+          format: int32
+          minimum: 0
+          type: integer
+      responses:
+        '204':
+          description: No longer published. Repositories made from it stay
+        '401':
+          description: Sign in required
+        '403':
+          description: Organization editing rights required
+        '409':
+          description: Template changed or no longer available
+      tags: []
+    put:
+      operationId: update_repo_template
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: template_id
+        required: true
+        schema:
+          type: string
+      - description: Last seen revision
+        in: query
+        name: revision
+        required: true
+        schema:
+          format: int32
+          minimum: 0
+          type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateContent'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateCard'
+          description: Replaced
+        '400':
+          description: Invalid template
+        '401':
+          description: Sign in required
+        '403':
+          description: Organization editing rights required
+        '409':
+          description: Template changed or no longer available
+      tags: []
   /v1beta/repos:
     get:
       operationId: search_repo
@@ -6056,3 +6521,74 @@ paths:
       summary: '`GET /v1beta/share/{token}`'
       tags:
       - share-links
+  /v1beta/templates:
+    get:
+      operationId: list_repo_templates
+      parameters:
+      - description: project, sales, meetings, knowledge, operations or other
+        in: query
+        name: category
+        required: false
+        schema:
+          type: string
+      - description: Text in the title, description or repository names
+        in: query
+        name: q
+        required: false
+        schema:
+          type: string
+      - description: Username of the publishing organization
+        in: query
+        name: org
+        required: false
+        schema:
+          type: string
+      - description: Language of the official templates, such as ja. English when there is none
+        in: query
+        name: lang
+        required: false
+        schema:
+          type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: 1 to 50
+        in: query
+        name: limit
+        required: false
+        schema:
+          format: int32
+          minimum: 0
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplatePage'
+          description: Published repository templates, newest first
+        '400':
+          description: Invalid filter
+      tags: []
+  /v1beta/templates/{template_id}:
+    get:
+      operationId: get_repo_template
+      parameters:
+      - in: path
+        name: template_id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateDetail'
+          description: A repository template with its content
+        '404':
+          description: Unknown or no longer available
+      tags: []

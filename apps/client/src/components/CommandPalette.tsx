@@ -7,6 +7,7 @@ import {
   GitBranch,
   Home,
   KanbanSquare,
+  LayoutTemplate,
   Network,
   Search,
   Table2,
@@ -98,6 +99,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         keywords: t('palette.nav.chat.keywords'),
         run: () => void navigate({ to: '/chat' }),
       }] : []),
+      {
+        id: 'nav-templates',
+        label: t('repoTemplates.title'),
+        detail: t('palette.nav.templates.detail'),
+        icon: LayoutTemplate,
+        keywords: t('palette.nav.templates.keywords'),
+        run: () => void navigate({ to: '/t', search: {} }),
+      },
       ...(offersSyncStatus() ? [{
         id: 'nav-sync',
         label: t('palette.nav.sync.label'),

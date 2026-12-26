@@ -4,6 +4,8 @@ pub mod ingredient_catalog;
 mod organization;
 pub mod policy;
 pub mod repo;
+// Not glob re-exported, for the same reason as `translation`.
+pub mod repo_template;
 pub mod repository_view;
 pub mod rich_text_template;
 mod role;

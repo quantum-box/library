@@ -1,0 +1,575 @@
+{
+  "id": "meetings-and-decisions-ja",
+  "language": "ja",
+  "revision": 1,
+  "updatedAt": "2026-12-27T00:00:00Z",
+  "title": "会議と決定事項",
+  "description": "議事録、決定事項、アクションをつなげて、決めたことを実行まで追います。",
+  "category": "meetings",
+  "manifest": {
+    "schemaVersion": 1,
+    "repos": [
+      {
+        "id": "db_1",
+        "name": "会議",
+        "slug": "meetings",
+        "description": "会議の議題と議事録です。",
+        "properties": [
+          {
+            "id": "prop_1_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_1_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_1_3",
+            "name": "date",
+            "displayName": "日時",
+            "type": "DATE",
+            "meta": {
+              "include_time": true,
+              "date_format": "locale",
+              "time_format": "twenty_four_hour"
+            }
+          },
+          {
+            "id": "prop_1_4",
+            "name": "kind",
+            "displayName": "種類",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_4_1",
+                  "key": "regular",
+                  "name": "定例"
+                },
+                {
+                  "id": "op_1_4_2",
+                  "key": "project",
+                  "name": "プロジェクト"
+                },
+                {
+                  "id": "op_1_4_3",
+                  "key": "one_on_one",
+                  "name": "1on1"
+                },
+                {
+                  "id": "op_1_4_4",
+                  "key": "external",
+                  "name": "社外"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_5",
+            "name": "facilitator",
+            "displayName": "進行役",
+            "type": "MEMBER",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "会議とアクション",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_1_1",
+                "prop_1_2"
+              ],
+              "widths": {},
+              "sort": {
+                "id": "property:prop_1_3",
+                "desc": true
+              },
+              "summary": {
+                "databaseId": "db_3",
+                "relationId": "prop_3_6",
+                "groupId": "prop_3_3",
+                "completeId": "op_3_3_3"
+              }
+            }
+          },
+          {
+            "name": "今週の会議",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_3",
+                  "op": "thisWeek"
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "議事録",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "目的",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "議題",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "bulletListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "話したこと",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "決まったこと",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "bulletListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "次にすること",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "checkListItem",
+                "props": {
+                  "checked": false
+                },
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "db_2",
+        "name": "決定事項",
+        "slug": "decisions",
+        "description": "何を、なぜ決めたのかを残します。",
+        "properties": [
+          {
+            "id": "prop_2_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_2_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_2_3",
+            "name": "status",
+            "displayName": "ステータス",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_2_3_1",
+                  "key": "proposed",
+                  "name": "提案中"
+                },
+                {
+                  "id": "op_2_3_2",
+                  "key": "decided",
+                  "name": "決定"
+                },
+                {
+                  "id": "op_2_3_3",
+                  "key": "superseded",
+                  "name": "置き換え済み"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_2_4",
+            "name": "meeting",
+            "displayName": "会議",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_2_5",
+            "name": "owner",
+            "displayName": "決定者",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_2_6",
+            "name": "decided_on",
+            "displayName": "決定日",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_2_7",
+            "name": "supersedes",
+            "displayName": "置き換える決定",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          }
+        ],
+        "views": [
+          {
+            "name": "すべての決定事項",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_2_1",
+                "prop_2_2"
+              ],
+              "widths": {},
+              "sort": {
+                "id": "property:prop_2_6",
+                "desc": true
+              }
+            }
+          },
+          {
+            "name": "検討中",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_2_3",
+                  "op": "is",
+                  "values": [
+                    "op_2_3_1"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "決定の記録",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "背景",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "決定",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "検討した他の案",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "bulletListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "影響",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "db_3",
+        "name": "アクション",
+        "slug": "action-items",
+        "description": "会議や決定から生まれた宿題です。",
+        "properties": [
+          {
+            "id": "prop_3_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_3_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_3_3",
+            "name": "status",
+            "displayName": "ステータス",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_3_3_1",
+                  "key": "todo",
+                  "name": "未着手"
+                },
+                {
+                  "id": "op_3_3_2",
+                  "key": "in_progress",
+                  "name": "進行中"
+                },
+                {
+                  "id": "op_3_3_3",
+                  "key": "done",
+                  "name": "完了"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_3_4",
+            "name": "assignee",
+            "displayName": "担当者",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_3_5",
+            "name": "due_date",
+            "displayName": "期限",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_3_6",
+            "name": "meeting",
+            "displayName": "会議",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_3_7",
+            "name": "decision",
+            "displayName": "決定事項",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          }
+        ],
+        "views": [
+          {
+            "name": "ボード",
+            "type": "board",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "board": {
+              "compact": false,
+              "groupPropertyId": "prop_3_3",
+              "showEmpty": true
+            }
+          },
+          {
+            "name": "自分のアクション",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_3_4",
+                  "op": "me"
+                },
+                {
+                  "propertyId": "prop_3_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_3_3_3"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "期限切れ",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_3_5",
+                  "op": "overdue"
+                },
+                {
+                  "propertyId": "prop_3_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_3_3_3"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": []
+      }
+    ]
+  }
+}
