@@ -121,7 +121,7 @@ function Column({ group, children, onAdd, positions, positionKey }: {
   const { isOver, setNodeRef } = useDroppable({ id: `column-${group.id}`, data: { optionId: group.id } })
   return (
     <section ref={setNodeRef} data-testid={`board-group-${group.id}`} aria-label={group.title}
-      className={`flex min-h-0 w-[80vw] min-w-[232px] max-w-[322px] shrink-0 flex-col rounded-lg sm:w-auto sm:flex-1 ${isOver ? 'bg-selected ring-2 ring-indigo-400/60' : ''}`}>
+      className={`flex min-h-0 w-[80vw] min-w-[232px] max-w-[322px] shrink-0 flex-col rounded-lg sm:w-auto sm:flex-1 ${isOver ? 'bg-selected ring-2 ring-primary/60' : ''}`}>
       <h3 className="mb-2 flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm font-medium"
         style={{ backgroundColor: tint(group.color, 9) }}>
         <Circle className="size-2.5 shrink-0" color={group.color} fill={group.color} aria-hidden />
@@ -240,7 +240,7 @@ export function RepositoryBoard({
               </Column>
             ))}
             <DragOverlay dropAnimation={null}>
-              {dragging && <div className="rounded-lg border border-indigo-400 bg-background p-3 text-sm font-medium shadow-md">{dragging.name}</div>}
+              {dragging && <div className="rounded-lg border border-primary bg-background p-3 text-sm font-medium shadow-md">{dragging.name}</div>}
             </DragOverlay>
           </DndContext>
         </div>}

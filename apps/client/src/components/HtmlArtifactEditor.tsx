@@ -259,7 +259,7 @@ function TabButton({
       onClick={onClick}
       className={
         active
-          ? 'rounded px-2 py-0.5 text-xs font-medium bg-selected text-primary'
+          ? 'rounded px-2 py-0.5 text-xs font-medium bg-selected text-primary dark:text-foreground'
           : 'rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted'
       }
     >
