@@ -402,6 +402,79 @@ spec:
           value: ap-northeast-1
         - name: VITE_COGNITO_HOSTED_UI_DOMAIN
           value: auth-pool.n1.tachy.one
+    - name: library-client-v2
+      repository:
+        url: https://github.com/quantum-box/library
+        owner: quantum-box
+        name: library
+        defaultBranch: main
+      rootDirectory: apps/client
+      watchPaths:
+        - apps/client/**
+        - tachyon.yaml
+      framework: worker
+      deploymentTarget: cloudflare_workers_v2
+      build:
+        runnerBackend: kubernetes_kata
+        installCommand: >-
+          npm ci --ignore-scripts && bash scripts/install-worker-toolchain.sh
+        # The Worker has to sit outside the asset directory. Pages' routing
+        # and redirect files are replaced by the assets settings below.
+        command: >-
+          npm run build:cloud && rm -rf dist-worker &&
+          mv dist/_worker.js dist-worker && rm dist/_routes.json dist/_redirects
+        nodeVersion: "24.22.1"
+      worker:
+        generateConfig: true
+        main: dist-worker/index.js
+        compatibilityDate: "2026-05-05"
+        compatibilityFlags:
+          - nodejs_compat
+          # The public docs pages fetch library-api on the same zone.
+          - global_fetch_strictly_public
+        assets:
+          directory: dist
+          binding: ASSETS
+          notFoundHandling: single-page-application
+          # Same split as the _routes.json the Pages build writes.
+          runWorkerFirst:
+            - "/*"
+            - "!/assets/*"
+            - "!/apple-touch-icon.png"
+            - "!/favicon-dark.png"
+            - "!/favicon-light.png"
+            - "!/favicon.ico"
+            - "!/favicon.svg"
+            - "!/icons.svg"
+      environments:
+        production:
+          envVars:
+            - name: VITE_LIBRARY_DATA_LIVE_URL
+              value: https://library-client-sync.quantum-box.workers.dev
+        preview:
+          build:
+            command: >-
+              npm run build:preview && rm -rf dist-worker &&
+              mv dist/_worker.js dist-worker && rm dist/_routes.json dist/_redirects
+      envVars:
+        - name: VITE_LIBRARY_DEPLOYMENT_MODE
+          value: cloud
+        - name: VITE_LIBRARY_SYNC_BACKEND
+          value: cloudflare-durable-object
+        - name: VITE_LIBRARY_SYNC_WS_URL
+          value: wss://library-client-sync.quantum-box.workers.dev/ws
+        - name: VITE_LIBRARY_CHAT_STREAM_MODE
+          value: mock
+        - name: VITE_LIBRARY_API_BASE_URL
+          value: https://library-api.txcloud.app
+        - name: VITE_LIBRARY_PLATFORM_ID
+          value: tn_01j91h09tpj5ehwbwfwfxpak2b
+        - name: VITE_COGNITO_CLIENT_ID
+          value: 5b0a8ncbi6v189p3un146fb6rf
+        - name: VITE_COGNITO_REGION
+          value: ap-northeast-1
+        - name: VITE_COGNITO_HOSTED_UI_DOMAIN
+          value: auth-pool.n1.tachy.one
     # 画面 (library-client) と対になる realtime Worker。`/ws` の records sync と
     # data editor の Photon Live room を持つ。
     #
