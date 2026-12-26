@@ -9,7 +9,7 @@ const connected: PhotonLiveState = {
 }
 
 function setup(first: Partial<LiveBodyView> = {}) {
-  let view: LiveBodyView = { mode: 'live', provider: connected, holding: false, joined: true, ...first }
+  let view: LiveBodyView = { mode: 'live', provider: connected, holding: false, unsaved: false, joined: true, ...first }
   let listener = () => {}
   const reports: EmbeddedLiveReport[] = []
   const show = (next: Partial<LiveBodyView>) => { view = { ...view, ...next }; listener() }

@@ -1177,7 +1177,7 @@ export function WorkflowView({
                 data-testid={`workflow-template-${template.id}`}
                 className={`rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
                   selectedTemplateId === template.id
-                    ? 'bg-accent text-white'
+                    ? 'bg-primary text-primary-foreground'
                     : 'bg-surface-hover text-muted hover:text-foreground'
                 }`}
                 onClick={() => {
@@ -1291,7 +1291,7 @@ export function WorkflowView({
             </div>
           </details>
           <button type="button" data-testid="workflow-maintenance-toggle" aria-pressed={maintenanceOpen}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 ${maintenanceOpen ? 'bg-accent text-white' : 'bg-surface-hover'}`}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 ${maintenanceOpen ? 'bg-primary text-primary-foreground' : 'bg-surface-hover'}`}
             onClick={() => setMaintenanceOpen((open) => !open)}>
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
             {t('workflow.maintenance.title', { count: issues.length })}
@@ -1337,7 +1337,7 @@ export function WorkflowView({
         {pendingReplaced && <div role="status" data-testid="workflow-replaced-prompt"
           className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
           <span className="min-w-0 flex-1">{t('workflow.maintenance.replacedPrompt', { title: pendingReplaced.title, status: replacedOptionName })}</span>
-          <button type="button" disabled={busy} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
+          <button type="button" disabled={busy} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-40"
             onClick={() => markReplaced(pendingReplaced.recordId)}>{t('workflow.maintenance.replacedConfirm', { status: replacedOptionName })}</button>
           <button type="button" className="rounded bg-surface-hover px-2 py-1" onClick={() => setPendingReplaced(null)}>{t('workflow.maintenance.replacedKeep')}</button>
         </div>}

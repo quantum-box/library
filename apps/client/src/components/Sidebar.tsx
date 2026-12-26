@@ -80,6 +80,7 @@ import type { Status } from '../data/mock'
 import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { navigateToData } from '../lib/ui/dataLocation'
 import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets'
+import { isMacPlatform } from '../lib/ui/platform'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
 import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
@@ -983,6 +984,21 @@ export function Sidebar() {
             </>
           )}
 
+          {expanded && (
+            <SidebarSection className="gap-0 [&:not(:first-child)]:mt-1.5">
+              <SidebarItem
+                data-testid="open-command-palette"
+                className={denseSidebarItemClass}
+                onClick={openCommandPalette}
+              >
+                <Search aria-hidden="true" />
+                <SidebarItemLabel>{t('palette.title')}</SidebarItemLabel>
+                {/* The palette deliberately has no Ctrl+K, so only a Mac has a key to show. */}
+                {isMacPlatform() && <Kbd>⌘ K</Kbd>}
+              </SidebarItem>
+            </SidebarSection>
+          )}
+
           {expanded && <WorkspaceModeSwitch current="cloud" className="mx-1.5 mt-1.5" />}
 
           <TenantWorkspaceSwitcher />
@@ -1075,7 +1091,7 @@ export function Sidebar() {
                   <Link data-testid="view-home" aria-label={t('sidebar.nav.home')} to="/home">
                     <Home aria-hidden="true" />
                     <SidebarItemLabel>{t('sidebar.nav.home')}</SidebarItemLabel>
-                    <Kbd>H</Kbd>
+                    <Kbd>G H</Kbd>
                   </Link>
                 </SidebarItem>
               </TooltipTrigger>

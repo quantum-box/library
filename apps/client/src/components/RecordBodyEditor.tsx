@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import {
   SuggestionMenuController,
@@ -37,12 +37,13 @@ import { useJupyterDocument } from '../lib/desktop/jupyter'
 import { PhotonLiveStatus } from './PhotonLiveStatus'
 import {
   LiveBodySession,
+  liveBodySaveState,
   createPhotonLiveProvider,
   defaultUser,
+  type LiveBodySaveState,
   type LiveBodyView,
   type PhotonLiveFormat,
   type PhotonLiveRecordTarget,
-  type PhotonLiveState,
 } from '../lib/photonLive'
 import * as Y from 'yjs'
 
@@ -171,6 +172,8 @@ export interface RecordBodyEditorProps {
   /** Unsent editor input and unacknowledged room writes both block restore. */
   onPendingChange?: (pending: boolean) => void
   onLivePendingChange?: (pending: boolean) => void
+  /** Whether Live has the body saved. The data screen app bar shows this. */
+  onLiveSaveStateChange?: (state: LiveBodySaveState) => void
 }
 
 export function RecordBodyEditor(props: RecordBodyEditorProps) {
@@ -239,7 +242,7 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   })
   const [view, setView] = useState<LiveBodyView>(() => session.getView())
   const onLiveOfflineChange = props.onLiveOfflineChange
-  const liveOffline = isLiveOffline(liveStatusState(view))
+  const liveOffline = isLiveOffline(view)
   const onLivePendingChange = props.onLivePendingChange
   const livePending = view.holding || view.mode === 'conflict' ||
     Boolean(view.provider?.hasUnackedChanges) ||
@@ -247,6 +250,18 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   useEffect(() => {
     onLivePendingChange?.(livePending)
   }, [livePending, onLivePendingChange])
+
+  const onLiveSaveStateChange = props.onLiveSaveStateChange
+  const liveSaveState = liveBodySaveState(view)
+  // Before paint: the editor reports its input as handed over in the same
+  // update, and a frame between the two would call the page saved.
+  useLayoutEffect(() => {
+    onLiveSaveStateChange?.(liveSaveState)
+  }, [liveSaveState, onLiveSaveStateChange])
+
+  useEffect(() => {
+    return () => onLiveSaveStateChange?.('idle')
+  }, [onLiveSaveStateChange])
 
   useEffect(() => {
     onLiveOfflineChange?.(liveOffline)
@@ -283,7 +298,7 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
 
   return (
     <>
-      <PhotonLiveStatus state={liveStatusState(view)} />
+      <PhotonLiveStatus mode={view.mode} />
       <BlockRecordBodyEditor
         {...props}
         collaboration={initialBinding}
@@ -305,53 +320,13 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
  * indicator while the handshake is still stalled. Only `connected` ends it.
  * A room that has never connected is not offline — the first join is not news.
  */
-function isLiveOffline(state: PhotonLiveState | null): boolean {
-  if (!state || state.status === 'connected') return false
-  if (state.status === 'disconnected') return true
-  if (!state.initialized) return false
-  return state.status === 'authorizing'
-    || state.status === 'connecting'
-    || state.status === 'initializing'
-}
-
-/**
- * What the status line should say for the session as a whole.
- *
- * Only the room carrying the body speaks for it. While a room is being
- * (re)opened the line reports the session itself: unsaved edits waiting for
- * a room, a conflict left to the person. A lost room is reported as
- * `disconnected` so the app bar can say so; the editor does not print it.
- */
-function liveStatusState(view: LiveBodyView): PhotonLiveState | null {
-  const idle: PhotonLiveState = {
-    status: 'connected',
-    saveStatus: 'idle',
-    error: null,
-    initialized: true,
-    version: 0,
-    recordVersion: '',
-    hasUnackedChanges: false,
-    canEdit: true,
-  }
-  switch (view.mode) {
-    case 'live': {
-      const state = view.provider
-      if (!state) return null
-      // A retryable failure is the room reconnecting, not the end of it.
-      if (state.status === 'failed' && (state.error === null || state.error.retryable)) {
-        return { ...state, status: 'disconnected' }
-      }
-      return state
-    }
-    case 'joining':
-      return view.holding ? { ...idle, saveStatus: 'saving' } : null
-    case 'rejoining':
-      return { ...idle, status: 'disconnected' }
-    case 'conflict':
-      return { ...idle, saveStatus: 'conflict' }
-    case 'unavailable':
-      return { ...idle, status: 'failed' }
-  }
+function isLiveOffline({ mode, provider }: LiveBodyView): boolean {
+  if (mode === 'rejoining') return true
+  if (mode !== 'live' || !provider || provider.status === 'connected') return false
+  if (provider.status === 'disconnected') return true
+  // A retryable failure is the room reconnecting, not the end of it.
+  if (provider.status === 'failed') return provider.error === null || provider.error.retryable
+  return provider.initialized
 }
 
 /**

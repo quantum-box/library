@@ -165,15 +165,17 @@ async function debounce() {
 }
 
 function renderLive(onCommit = vi.fn(() => Promise.resolve(true))) {
+  const onLiveSaveStateChange = vi.fn()
   const view = render(
     <RecordBodyEditor
       value="Original"
       format="markdown"
       onCommit={onCommit}
       liveTarget={liveTarget}
+      onLiveSaveStateChange={onLiveSaveStateChange}
     />,
   )
-  return { ...view, onCommit }
+  return { ...view, onCommit, onLiveSaveStateChange }
 }
 
 describe('RecordBodyEditor with Photon Live', () => {
@@ -215,14 +217,15 @@ describe('RecordBodyEditor with Photon Live', () => {
   })
 
   it('carries an edit typed before the room answered into the room instead of saving over it', async () => {
-    const { container, onCommit, getByTestId } = renderLive()
+    const { container, onCommit, queryByTestId, onLiveSaveStateChange } = renderLive()
     await act(async () => Promise.resolve())
 
     type('Typed while connecting')
     await debounce()
     // Held for the room, not saved over the canonical body under it.
     expect(onCommit).not.toHaveBeenCalled()
-    expect(getByTestId('data-editor-live-status').textContent).toBe('Saving')
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('saving')
+    expect(queryByTestId('data-editor-live-status')).toBeNull()
 
     act(() => mocks.rooms[0].ready())
     expect(mocks.bodies.get(mocks.rooms[0].fragment)).toBe('Typed while connecting')
@@ -250,7 +253,7 @@ describe('RecordBodyEditor with Photon Live', () => {
   })
 
   it('reports a conflict, keeps the draft, and saves the next edit normally', async () => {
-    const { container, onCommit, getByTestId } = renderLive()
+    const { container, onCommit, getByTestId, onLiveSaveStateChange } = renderLive()
     await act(async () => Promise.resolve())
     act(() => mocks.rooms[0].ready())
 
@@ -266,11 +269,31 @@ describe('RecordBodyEditor with Photon Live', () => {
       'Shared editing stopped after a conflicting change. Edits are saved normally',
     )
     expect(container.querySelector('.record-body-blocknote')?.getAttribute('data-live-collab')).toBe('off')
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('unsaved')
     expect(onCommit).not.toHaveBeenCalled()
 
     type('Draft in the room, kept')
     await debounce()
     expect(onCommit).toHaveBeenCalledWith('Draft in the room, kept', undefined)
+  })
+
+  it('reports the body saved only once the room has it in the Library', async () => {
+    const { queryByTestId, onLiveSaveStateChange, unmount } = renderLive()
+    await act(async () => Promise.resolve())
+    act(() => mocks.rooms[0].ready())
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('idle')
+
+    act(() => mocks.rooms[0].set({ saveStatus: 'saving', hasUnackedChanges: true }))
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('saving')
+    act(() => mocks.rooms[0].set({ saveStatus: 'saved', hasUnackedChanges: false }))
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('saved')
+    // The next keystroke reaches the room before any checkpoint is queued.
+    act(() => mocks.rooms[0].set({ hasUnackedChanges: true }))
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('saving')
+    expect(queryByTestId('data-editor-live-status')).toBeNull()
+
+    unmount()
+    expect(onLiveSaveStateChange).toHaveBeenLastCalledWith('idle')
   })
 
   it('says nothing while the room is healthy and idle', async () => {

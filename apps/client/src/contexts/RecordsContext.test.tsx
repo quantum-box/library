@@ -510,6 +510,29 @@ describe('RecordsProvider server-accepted projection', () => {
     expect(mocks.recordsArray.get(0).get('id')).toBe(serverDatabaseRecord.id)
   })
 
+  it('knows the status of a cached document only once someone sets it', async () => {
+    mocks.updateServerRecord.mockReturnValue(never())
+    // Cached before `statusKnown` existed.
+    seedYDatabaseRecord(serverDatabaseRecord)
+    let context: ReturnType<typeof useRecords> | null = null
+
+    render(
+      <RecordsProvider>
+        <ContextCapture onChange={(value) => { context = value }} />
+      </RecordsProvider>
+    )
+    await waitFor(() => expect(context).not.toBeNull())
+
+    act(() => context!.handleUpdateRecord(serverDatabaseRecord.id, 'title', 'Renamed'))
+    expect(mocks.recordsArray.get(0).get('statusKnown')).toBe('false')
+
+    act(() => context!.handleMoveRecord(serverDatabaseRecord.id, 'done'))
+    expect(mocks.recordsArray.get(0).get('statusKnown')).toBe('true')
+
+    act(() => context!.handleUpdateRecord(serverDatabaseRecord.id, 'title', 'Renamed again'))
+    expect(mocks.recordsArray.get(0).get('statusKnown')).toBe('true')
+  })
+
   it('ignores a full snapshot that started before a newer projection was accepted', async () => {
     const update = deferred<DatabaseRecord>()
     mocks.updateServerRecord.mockReturnValue(update.promise)

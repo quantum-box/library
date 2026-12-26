@@ -1,5 +1,5 @@
 import { configuredLibraryApiBaseUrl } from './libraryGraphql'
-import type { MessageKey } from '../i18n'
+import { t, type MessageKey } from '../i18n'
 
 const libraryGuideBaseUrl = 'https://planetlibrary.txcloud.app/public/library/userguide'
 
@@ -19,7 +19,7 @@ export function configuredDocsUrl(): string {
 }
 
 export interface ApiReferenceLink {
-  /** Product name of the destination; not translated. */
+  /** Name of the destination; third-party product names stay untranslated. */
   label: string
   href: string
   descriptionKey: MessageKey
@@ -31,7 +31,7 @@ export function apiReferenceLinks(): ApiReferenceLink[] {
   const docs = configuredDocsUrl()
   return [
     {
-      label: 'User guide',
+      label: t('sidebar.footer.userGuide'),
       href: `${docs}/api/getting-started`,
       descriptionKey: 'apiDocs.userGuide',
     },

@@ -98,6 +98,7 @@ function writeRecordToYMap(ymap: Y.Map<string>, record: DatabaseRecord) {
   setIfChanged(ymap, 'identifier', record.identifier)
   setIfChanged(ymap, 'title', record.title)
   setIfChanged(ymap, 'status', record.status)
+  setIfChanged(ymap, 'statusKnown', String(Boolean(record.statusKnown)))
   setIfChanged(ymap, 'priority', record.priority)
   setIfChanged(ymap, 'assignee', record.assignee ?? '')
   setIfChanged(ymap, 'labels', JSON.stringify(record.labels))
@@ -206,6 +207,7 @@ function readYDatabaseRecord(recordId: string): DatabaseRecord | null {
     identifier: ymap.get('identifier') ?? '',
     title: ymap.get('title') ?? '',
     status: (ymap.get('status') as Status | undefined) ?? 'backlog',
+    statusKnown: ymap.get('statusKnown') === 'true',
     priority: (ymap.get('priority') as Priority | undefined) ?? 'none',
     assignee: ymap.get('assignee') || null,
     labels: parseLabels(ymap.get('labels') ?? ''),
@@ -250,6 +252,7 @@ function createOptimisticDatabaseRecord(data: CreateRecordData): DatabaseRecord 
     identifier: `${appKitConfig.records.identifierPrefix}-NEW`,
     title: data.title,
     status: data.status ?? 'todo',
+    statusKnown: data.status !== undefined,
     priority: data.priority ?? 'none',
     assignee: data.assignee ?? null,
     labels: data.labels ?? [],
@@ -508,6 +511,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
       transactProjection(() => upsertYDatabaseRecord({
         ...currentRecord,
         ...update,
+        statusKnown: update.status !== undefined || currentRecord.statusKnown,
         assignee: update.assignee === undefined ? currentRecord.assignee : update.assignee,
         labels: update.labels ?? currentRecord.labels,
         updatedAt: new Date().toISOString(),

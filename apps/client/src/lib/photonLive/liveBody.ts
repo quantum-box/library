@@ -58,8 +58,27 @@ export interface LiveBodyView {
   provider: PhotonLiveState | null
   /** Edits typed while no room carried the body that are not saved yet. */
   holding: boolean
+  /** Edits are on screen that neither a room nor an ordinary save is taking. */
+  unsaved: boolean
   /** Whether any room has carried this body during this mount. */
   joined: boolean
+}
+
+export type LiveBodySaveState = 'idle' | 'saving' | 'saved' | 'unsaved'
+
+/**
+ * How far this body is from being in the Library, as far as Live knows.
+ *
+ * `idle` says nothing either way: nothing was typed, or the ordinary save has
+ * the body and reports on it itself. `saved` is only a checkpoint the Library
+ * took -- an edit that merely reached the room is still `saving`.
+ */
+export function liveBodySaveState(view: LiveBodyView): LiveBodySaveState {
+  if (view.holding) return 'saving'
+  if (view.unsaved) return 'unsaved'
+  if (view.mode !== 'live' || !view.provider) return 'idle'
+  if (view.provider.saveStatus === 'saving' || view.provider.hasUnackedChanges) return 'saving'
+  return view.provider.saveStatus === 'saved' ? 'saved' : 'idle'
 }
 
 export interface LiveBodyTiming {
@@ -193,6 +212,8 @@ export class LiveBodySession {
    * Until the next room decides, nothing on screen may be saved over it.
    */
   private canonicalConflict = false
+  /** Live was given up with such edits still on screen and sent nowhere. */
+  private abandonedDraft = false
   /**
    * The grace for held edits ran out without a room. Until one is joined,
    * later edits are saved through the ordinary body straight away.
@@ -297,6 +318,7 @@ export class LiveBodySession {
       mode: this.mode,
       provider: provider?.getState() ?? null,
       holding: this.held !== null,
+      unsaved: this.mode === 'conflict' || this.canonicalConflict || this.abandonedDraft,
       joined: this.joined,
     }
   }
@@ -584,6 +606,7 @@ export class LiveBodySession {
   }
 
   private commitRest(body: string, options?: { keepalive?: boolean }): void {
+    this.abandonedDraft = false
     if (body === this.durable && this.restInFlight === 0) return
     // Leaving can reach this twice for one body (the page's flush, then the
     // room's drain). One save of it in flight is enough -- unless the page is
@@ -721,6 +744,7 @@ export class LiveBodySession {
     this.dropCandidate()
     this.clearTimer('retryTimer')
     this.mode = 'unavailable'
+    this.abandonedDraft = this.canonicalConflict && this.held === null
     this.canonicalConflict = false
     this.releaseHold()
   }

@@ -1525,11 +1525,14 @@ export function libraryDataToRecord(
     return []
   }
 
+  const status = textValue('status', 'state')
+
   return {
     id: item.id,
     identifier: textValue('identifier', 'id', 'slug') ?? item.id,
     title: item.name,
-    status: normalizeStatus(textValue('status', 'state')),
+    status: normalizeStatus(status),
+    statusKnown: canonicalStatus(status) !== undefined,
     priority: normalizePriority(textValue('priority')),
     assignee: textValue('assignee', 'owner', '担当') ?? null,
     labels: listValue('labels', 'tags', 'tag'),
@@ -2891,6 +2894,7 @@ export function toRecord(serverRecord: ServerRecord): DatabaseRecord {
     identifier: serverRecord.identifier ?? serverRecord.id,
     title: serverRecord.title,
     status: normalizeStatus(serverRecord.status),
+    statusKnown: canonicalStatus(serverRecord.status) !== undefined,
     priority: normalizePriority(serverRecord.priority),
     assignee: serverRecord.assignee || null,
     labels: normalizeLabels(serverRecord.labels),
@@ -3581,6 +3585,7 @@ export async function createServerRecordWithDelivery(
       identifier: recordId,
       title: data.title,
       status: data.status ?? 'todo',
+      statusKnown: data.status !== undefined,
       priority: data.priority ?? 'none',
       assignee: data.assignee ?? null,
       labels: data.labels ?? [],
@@ -3611,6 +3616,7 @@ export async function createServerRecordWithDelivery(
     identifier: nextIdentifier(records),
     title: data.title,
     status: data.status ?? 'todo',
+    statusKnown: data.status !== undefined,
     priority: data.priority ?? 'none',
     assignee: data.assignee ?? null,
     labels: data.labels ?? [],
@@ -3678,6 +3684,7 @@ export async function updateServerRecord(
 
     const fields: Partial<DatabaseRecord> = {
       ...withoutUndefined(data),
+      ...(data.status === undefined ? {} : { statusKnown: true }),
       ...(data.assignee === undefined ? {} : { assignee: data.assignee }),
       ...(data.labels === undefined ? {} : { labels: data.labels }),
       updatedAt: new Date().toISOString(),
@@ -3697,6 +3704,7 @@ export async function updateServerRecord(
   const record: DatabaseRecord = {
     ...existing,
     ...withoutUndefined(data),
+    statusKnown: data.status !== undefined || existing.statusKnown,
     assignee: data.assignee === undefined ? existing.assignee : data.assignee,
     labels: data.labels ?? existing.labels,
     updatedAt: new Date().toISOString(),

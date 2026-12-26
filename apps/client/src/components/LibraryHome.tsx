@@ -23,6 +23,9 @@ import type { CreateRecordData } from '../contexts/RecordsContext'
 import { useCreateModal } from '../contexts/CreateModalContext'
 import { priorityConfig, statusConfig, type DatabaseRecord } from '../data/mock'
 import { navigateToData } from '../lib/ui/dataLocation'
+import { loadStoredAuthIdentity } from '../lib/auth'
+import { isMacPlatform } from '../lib/ui/platform'
+import { useSidebarPinned } from '../lib/ui/useSidebarPreferences'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { CreateRecordModal } from './CreateRecordModal'
 import { isPendingRecordId } from '../lib/pendingRecordId'
@@ -90,6 +93,7 @@ export function LibraryHome() {
   const navigate = useNavigate()
   const i18n = useI18n()
   const { t, tPlural } = i18n
+  const [sidebarPinned] = useSidebarPinned(loadStoredAuthIdentity()?.userId)
   const todayLabel = i18n.formatDate(new Date(), {
     weekday: 'long',
     month: 'long',
@@ -131,9 +135,12 @@ export function LibraryHome() {
   )
 
   const workingSet = useMemo(
-    () => recentRecords.filter((record) => !['done', 'cancelled'].includes(record.status)).slice(0, 5),
+    () => recentRecords.filter((record) => record.statusKnown && !['done', 'cancelled'].includes(record.status)).slice(0, 5),
     [recentRecords],
   )
+
+  // A workspace of documents alone has no work to call open or done.
+  const hasKnownStatus = visibleRecords.some((record) => record.statusKnown)
 
   const recordCountsByRepository = useMemo(() => {
     const counts = new Map<string, number>()
@@ -184,18 +191,21 @@ export function LibraryHome() {
           <span className="truncate text-muted-foreground">{t('home.title')}</span>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto hidden w-64 justify-start border border-border bg-surface text-muted-foreground shadow-none lg:inline-flex"
-          onClick={openCommandPalette}
-        >
-          <Search aria-hidden="true" />
-          <span>{t('palette.title')}</span>
-          <Kbd className="ml-auto">⌘ K</Kbd>
-        </Button>
+        {/* A pinned sidebar has its own search row; an unpinned one is out of sight. */}
+        {!sidebarPinned && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto w-64 justify-start border border-border bg-surface text-muted-foreground shadow-none"
+            onClick={openCommandPalette}
+          >
+            <Search aria-hidden="true" />
+            <span>{t('palette.title')}</span>
+            {isMacPlatform() && <Kbd className="ml-auto">⌘ K</Kbd>}
+          </Button>
+        )}
 
-        <Badge variant="outline" className="hidden sm:inline-flex">
+        <Badge variant="outline" className={`hidden sm:inline-flex ${sidebarPinned ? 'ml-auto' : ''}`}>
           {tPlural('home.organizationCount', organizations.length)}
         </Badge>
         <Button variant="primary" size="sm" onClick={openCreateData}>
@@ -249,10 +259,12 @@ export function LibraryHome() {
                     <span className="mt-3 line-clamp-2 text-sm font-semibold leading-5">{record.title}</span>
                     <div className="mt-auto flex w-full items-center gap-2 pt-3">
                       <span className="font-mono text-2xs text-subtle-foreground">{record.identifier}</span>
-                      <span className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
-                        <span className="text-xs" style={{ color: status.color }} aria-hidden="true">{status.icon}</span>
-                        {t(status.labelKey)}
-                      </span>
+                      {record.statusKnown && (
+                        <span className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
+                          <span className="text-xs" style={{ color: status.color }} aria-hidden="true">{status.icon}</span>
+                          {t(status.labelKey)}
+                        </span>
+                      )}
                     </div>
                   </button>
                 )
@@ -280,7 +292,11 @@ export function LibraryHome() {
                       onClick={() => openRecord(record)}
                     >
                       <span className="flex min-w-0 items-center gap-3">
-                        <span className="text-base" style={{ color: status.color }} aria-label={t(status.labelKey)}>{status.icon}</span>
+                        {record.statusKnown ? (
+                          <span className="text-base" style={{ color: status.color }} aria-label={t(status.labelKey)}>{status.icon}</span>
+                        ) : (
+                          <FileText className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                        )}
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-medium">{record.title}</span>
                           <span className="mt-0.5 block truncate font-mono text-2xs text-subtle-foreground">
@@ -289,8 +305,12 @@ export function LibraryHome() {
                         </span>
                       </span>
                       <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
-                        <span style={{ color: priority.color }} aria-hidden="true">{priority.icon}</span>
-                        {t(priority.labelKey)}
+                        {record.priority !== 'none' && (
+                          <>
+                            <span style={{ color: priority.color }} aria-hidden="true">{priority.icon}</span>
+                            {t(priority.labelKey)}
+                          </>
+                        )}
                       </span>
                       <span className="flex items-center justify-end gap-1 text-2xs text-subtle-foreground">
                         <Clock3 className="size-3" aria-hidden="true" />
@@ -320,7 +340,7 @@ export function LibraryHome() {
             </section>
 
             <aside className="space-y-4">
-              <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="working-set-heading">
+              {hasKnownStatus && <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="working-set-heading">
                 <div className="flex h-11 items-center gap-2 border-b border-border px-3.5">
                   <h2 id="working-set-heading" className="text-sm font-semibold">{t('home.workingSet')}</h2>
                   <span className="text-2xs text-subtle-foreground">{t('home.openWork')}</span>
@@ -341,7 +361,7 @@ export function LibraryHome() {
                 )) : (
                   <div className="px-4 py-5 text-xs text-muted-foreground">{t('home.workingSetEmpty')}</div>
                 )}
-              </section>
+              </section>}
 
               <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="repositories-heading">
                 <div className="flex h-11 items-center gap-2 border-b border-border px-3.5">

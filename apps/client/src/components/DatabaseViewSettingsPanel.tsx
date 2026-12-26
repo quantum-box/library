@@ -293,7 +293,7 @@ export function DatabaseViewSettingsPanel({
                 aria-pressed={view.filters.labels.includes(label)}
                 className={`rounded px-2 py-1 text-xs transition-colors ${
                   view.filters.labels.includes(label)
-                    ? 'bg-accent text-white'
+                    ? 'bg-primary text-primary-foreground'
                     : 'bg-surface-hover text-muted hover:text-foreground'
                 }`}
                 onClick={() =>
