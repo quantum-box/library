@@ -323,6 +323,15 @@ impl DataSearchQuery {
         self.bbox.is_some() || self.near.is_some()
     }
 
+    /// Whether identity, dates and publication alone decide the result, so
+    /// that it can be selected without reading any other value.
+    pub fn is_plain_listing(&self) -> bool {
+        self.text.is_none()
+            && self.filters.is_empty()
+            && !self.is_spatial()
+            && !matches!(self.sort, Some(SortOrder::Property { .. }))
+    }
+
     /// The order results come back in when the caller names none.
     pub fn effective_sort(&self) -> SortOrder {
         self.sort.clone().unwrap_or(if self.near.is_some() {
