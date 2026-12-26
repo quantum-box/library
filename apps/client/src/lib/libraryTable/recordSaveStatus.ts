@@ -7,6 +7,8 @@ export interface RecordSaveInput {
   saveState: 'idle' | 'saving' | 'saved' | 'failed'
   /** The editor holds body input it has not handed to any save yet. */
   bodyPending: boolean
+  /** The body holds changes waiting for the person to save them. */
+  bodyUnsaved?: boolean
   /** What Live says about the body; `idle` when Live does not carry it. */
   liveBody: LiveBodySaveState
   /** Live has lost its room. */
@@ -23,14 +25,14 @@ export interface RecordSaveInput {
  * to another field must not cover it.
  */
 export function recordSaveStatus({
-  saveState, bodyPending, liveBody, offline, clean,
+  saveState, bodyPending, bodyUnsaved = false, liveBody, offline, clean,
 }: RecordSaveInput): RecordSaveStatus | null {
   if (saveState === 'failed') return 'failed'
   // The offline message promises the edits will sync. A draft in conflict
   // may not, so it is not covered by that promise.
-  if (offline && liveBody !== 'unsaved') return 'offline'
+  if (offline && liveBody !== 'unsaved' && !bodyUnsaved) return 'offline'
   if (saveState === 'saving' || bodyPending || liveBody === 'saving') return 'saving'
-  if (liveBody === 'unsaved') return 'unsaved'
+  if (liveBody === 'unsaved' || bodyUnsaved) return 'unsaved'
   if (saveState === 'saved' || liveBody === 'saved' || clean) return 'saved'
   return null
 }

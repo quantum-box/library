@@ -1,7 +1,7 @@
 {
   "name": "@quantum-box/library-client",
   "private": true,
-  "version": "0.1.187",
+  "version": "0.1.190",
   "type": "module",
   "engines": {
     "node": "24.22.1"
@@ -109,6 +109,7 @@
     "lucide-react": "^0.525.0",
     "mammoth": "^1.12.0",
     "mermaid": "^12.3.0",
+    "parse5": "^8.0.0",
     "pdfjs-dist": "^5.6.205",
     "prosemirror-tables": "^1.8.5",
     "react": "^19.2.4",

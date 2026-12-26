@@ -117,7 +117,7 @@ function useMarkdownComponents(jupyterDocument?: object): Components {
         target="_blank"
         rel="noopener noreferrer"
         onClick={handleExternalLinkClick}
-        className="underline underline-offset-2 hover:opacity-80 transition-opacity text-accent"
+        className="underline underline-offset-2 hover:opacity-80 transition-opacity text-primary"
       >
         {children}
       </a>

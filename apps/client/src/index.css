@@ -47,9 +47,26 @@
   --nui-selected: 223 45% 21%;
 }
 
+/*
+  Japanese uses each device's own typeface: Hiragino on Apple, Yu Gothic UI on
+  Windows, which Segoe UI alone leaves to the browser. Only for Japanese,
+  because these would draw Chinese text with Japanese letterforms.
+*/
+:root:lang(ja) {
+  --nui-font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo,
+    'Noto Sans JP', sans-serif;
+}
+
 /* ─── Library Design Tokens ────────────────────────────────────── */
 
-:root {
+/*
+  Backgrounds and text are Native UI's neutral grays on every screen. These
+  older names stay for the components that read them, and only point at the
+  Native UI tokens, so both themes follow without a second set of values.
+*/
+:root,
+:root[data-theme] {
   /* Native controls -- checkboxes, selects, date pickers, scrollbars -- draw
      themselves from this. Without it a dark screen renders them on white. */
   color-scheme: light;
@@ -58,18 +75,21 @@
   --sidebar-width: 188px;
   --detail-width: 380px;
 
-  /* Light theme (default, matching Library web) */
-  --bg-primary: #ffffff;
-  --bg-sidebar: #f8fafc;
-  --bg-surface: #ffffff;
-  --bg-hover: #f1f5f9;
-  --border-color: #e2e8f0;
-  --text-primary: #0f172a;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
-  --accent: #0f172a;
-  --accent-hover: #1e293b;
-  --accent-foreground: #f8fafc;
+  --bg-primary: hsl(var(--nui-background));
+  --bg-sidebar: hsl(var(--nui-surface));
+  --bg-surface: hsl(var(--nui-popover));
+  --bg-hover: hsl(var(--nui-muted));
+  --bg-code: hsl(var(--nui-surface));
+  --border-color: hsl(var(--nui-border));
+  --text-primary: hsl(var(--nui-foreground));
+  --text-secondary: hsl(var(--nui-muted-foreground));
+  --text-muted: hsl(var(--nui-subtle-foreground));
+  --text-code: hsl(var(--nui-foreground));
+  --accent: hsl(var(--nui-foreground));
+  --accent-hover: hsl(var(--nui-foreground) / 0.85);
+  --accent-foreground: hsl(var(--nui-background));
+  --ring-color: hsl(var(--nui-foreground) / 0.3);
+
   --status-todo: #64748b;
   --status-progress: #ca8a04;
   --status-done: #16a34a;
@@ -78,11 +98,8 @@
   --priority-high: #ca8a04;
   --priority-medium: #2563eb;
   --priority-low: #64748b;
-  --bg-code: #f8fafc;
-  --text-code: #334155;
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
-  --ring-color: rgba(15, 23, 42, 0.3);
-  --overlay: rgba(15, 23, 42, 0.45);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.08);
+  --overlay: rgb(0 0 0 / 0.45);
 
   /* shadcn tokens used by portaled BlockNote UI */
   --color-background: var(--bg-primary);
@@ -91,8 +108,8 @@
   --color-card-foreground: var(--text-primary);
   --color-popover: var(--bg-surface);
   --color-popover-foreground: var(--text-primary);
-  --color-primary: var(--accent);
-  --color-primary-foreground: var(--accent-foreground);
+  --color-primary: hsl(var(--nui-primary));
+  --color-primary-foreground: hsl(var(--nui-primary-foreground));
   --color-secondary: var(--bg-hover);
   --color-secondary-foreground: var(--text-primary);
   --color-muted: var(--bg-hover);
@@ -100,79 +117,15 @@
   --color-accent: var(--bg-hover);
   --color-accent-foreground: var(--text-primary);
   --color-destructive: var(--status-cancelled);
-  --color-destructive-foreground: #f8fafc;
-  --color-border: var(--border-color);
-  --color-input: var(--border-color);
-  --color-ring: var(--ring-color);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
-}
-
-/* Light theme */
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg-primary: #ffffff;
-  --bg-sidebar: #f8fafc;
-  --bg-surface: #ffffff;
-  --bg-hover: #f1f5f9;
-  --border-color: #e2e8f0;
-  --text-primary: #0f172a;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
-  --accent: #0f172a;
-  --accent-hover: #1e293b;
-  --accent-foreground: #f8fafc;
-  --status-todo: #64748b;
-  --status-progress: #ca8a04;
-  --status-done: #16a34a;
-  --status-cancelled: #dc2626;
-  --priority-urgent: #dc2626;
-  --priority-high: #ca8a04;
-  --priority-medium: #2563eb;
-  --priority-low: #64748b;
-  --bg-code: #f8fafc;
-  --text-code: #334155;
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
-  --ring-color: rgba(15, 23, 42, 0.3);
-  --overlay: rgba(15, 23, 42, 0.45);
-
-  --color-background: var(--bg-primary);
-  --color-foreground: var(--text-primary);
-  --color-card: var(--bg-surface);
-  --color-card-foreground: var(--text-primary);
-  --color-popover: var(--bg-surface);
-  --color-popover-foreground: var(--text-primary);
-  --color-primary: var(--accent);
-  --color-primary-foreground: var(--accent-foreground);
-  --color-secondary: var(--bg-hover);
-  --color-secondary-foreground: var(--text-primary);
-  --color-muted: var(--bg-hover);
-  --color-muted-foreground: var(--text-secondary);
-  --color-accent: var(--bg-hover);
-  --color-accent-foreground: var(--text-primary);
-  --color-destructive: var(--status-cancelled);
-  --color-destructive-foreground: #f8fafc;
+  --color-destructive-foreground: #ffffff;
   --color-border: var(--border-color);
   --color-input: var(--border-color);
   --color-ring: var(--ring-color);
 }
 
-/* Dark theme */
+/* Only what the Native UI tokens do not carry changes by hand here. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg-primary: #020817;
-  --bg-sidebar: #0f172a;
-  --bg-surface: #020817;
-  --bg-hover: #1e293b;
-  --border-color: #1e293b;
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --accent: #f8fafc;
-  --accent-hover: #e2e8f0;
-  --accent-foreground: #0f172a;
   --status-todo: #94a3b8;
   --status-progress: #eab308;
   --status-done: #22c55e;
@@ -181,31 +134,8 @@
   --priority-high: #eab308;
   --priority-medium: #60a5fa;
   --priority-low: #94a3b8;
-  --bg-code: #0f172a;
-  --text-code: #cbd5e1;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --ring-color: rgba(248, 250, 252, 0.35);
-  --overlay: rgba(0, 0, 0, 0.7);
-
-  --color-background: var(--bg-primary);
-  --color-foreground: var(--text-primary);
-  --color-card: var(--bg-surface);
-  --color-card-foreground: var(--text-primary);
-  --color-popover: var(--bg-surface);
-  --color-popover-foreground: var(--text-primary);
-  --color-primary: var(--accent);
-  --color-primary-foreground: var(--accent-foreground);
-  --color-secondary: var(--bg-hover);
-  --color-secondary-foreground: var(--text-primary);
-  --color-muted: var(--bg-hover);
-  --color-muted-foreground: var(--text-secondary);
-  --color-accent: var(--bg-hover);
-  --color-accent-foreground: var(--text-primary);
-  --color-destructive: var(--status-cancelled);
-  --color-destructive-foreground: #f8fafc;
-  --color-border: var(--border-color);
-  --color-input: var(--border-color);
-  --color-ring: var(--ring-color);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.28);
+  --overlay: rgb(0 0 0 / 0.7);
 }
 
 /* ─── Tailwind Theme Mapping ───────────────────────────────────── */
@@ -571,8 +501,8 @@
   --color-card-foreground: var(--text-primary);
   --color-popover: var(--bg-surface);
   --color-popover-foreground: var(--text-primary);
-  --color-primary: var(--accent);
-  --color-primary-foreground: #ffffff;
+  --color-primary: hsl(var(--nui-primary));
+  --color-primary-foreground: hsl(var(--nui-primary-foreground));
   --color-secondary: var(--bg-hover);
   --color-secondary-foreground: var(--text-primary);
   --color-muted: var(--bg-hover);
@@ -584,10 +514,6 @@
   --color-border: var(--border-color);
   --color-input: var(--border-color);
   --color-ring: var(--ring-color);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
   --bn-colors-editor-text: var(--text-primary);
   --bn-colors-editor-background: transparent;
   --bn-colors-menu-text: var(--text-primary);
@@ -923,6 +849,7 @@
 
 .bn-toolbar,
 .bn-menu-dropdown,
+.bn-suggestion-menu,
 .bn-select,
 [data-slot="popover-content"],
 [data-slot="dropdown-menu-content"],

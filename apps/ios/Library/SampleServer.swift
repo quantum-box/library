@@ -30,6 +30,7 @@ final class SampleServer {
     init() {
         repos = [
             repo("tasks", "タスク", "進行中の作業", isPublic: false),
+            repo("issues", "大きなボード", "2,000 件のタスク", isPublic: false),
             repo("docs", "ドキュメント", "社内向けの手引き", isPublic: true),
             repo("notes", "議事録", "", isPublic: false),
             repo("pages", "ページ", "HTML を埋め込んだ本文", isPublic: false),
@@ -39,6 +40,17 @@ final class SampleServer {
             Record(id: "doc_\($0)", title: "手引き \($0)", values: ["content": "# 手引き \($0)\n\n本文です。"])
         }
         records["notes"] = []
+        records["issues"] = (1...2000).map { number -> Record in
+            let statuses = ["op_1", "op_2", "op_3", "op_4", "op_4", ""]
+            let due = Date().addingTimeInterval(Double(number % 40 - 20) * 86400)
+            var values: [String: Any] = ["status": statuses[number % 6], "priority": "pr_\(number % 3 + 1)"]
+            values["owner"] = number % 4 == 0 ? Self.me : ""
+            values["due"] = RecordProperty.text(due, includesTime: false)
+            values["parent"] = number > 1000 ? ["issue_0001"] : [String]()
+            return Record(
+                id: String(format: "issue_%04d", number), title: "課題 \(number)", values: values,
+                updated: Date().addingTimeInterval(-Double(number)))
+        }
         records["artifacts"] = [
             Record(id: "art_1", title: "売上ダッシュボード", values: ["content": Self.artifact, "state": "op_1", "extra": "<h1>別の HTML</h1>"]),
             Record(id: "art_2", title: "空の Artifact", values: [:]),
@@ -98,7 +110,7 @@ final class SampleServer {
                 ["id": "extra", "name": "extra", "display_name": "別の図", "property_type": "HTML"],
             ]
         }
-        guard repo == "tasks" else { return body }
+        guard ["tasks", "issues"].contains(repo) else { return body }
         return body + [
             ["id": "status", "name": "status", "display_name": "状態", "property_type": "SELECT", "meta": ["items": [
                 ["id": "op_1", "key": "todo", "name": "未着手"], ["id": "op_2", "key": "in_progress", "name": "進行中"],
@@ -126,18 +138,22 @@ final class SampleServer {
 
     /// The REST side: record values, properties, shared views and members.
     nonisolated var fetch: RecordReader.Fetch {
-        { [self] _, path, query, etag, _ in
+        { [self] _, path, query, etag, body in
             try await Task.sleep(for: .milliseconds(200))
-            return try await rest(path, query, etag)
+            return try await rest(path, query, etag, body)
         }
     }
 
-    private func rest(_ path: String, _ query: [URLQueryItem], _ etag: String?) throws -> RESTAnswer {
+    private func rest(_ path: String, _ query: [URLQueryItem], _ etag: String?, _ body: Data?) throws -> RESTAnswer {
         if offline { throw LibraryError("通信できませんでした: オフラインです", kind: .offline) }
         func answer(_ value: Any, etag: String? = nil) throws -> RESTAnswer {
             RESTAnswer(status: 200, data: try JSONSerialization.data(withJSONObject: value), etag: etag)
         }
         if path == "v1/graphql" {
+            let asked = try body.map { try JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            if let variables = asked?["variables"] as? [String: Any], variables["repo"] != nil {
+                return try answer(["data": ["repo": cards(variables)]])
+            }
             return try answer(["data": ["organization": ["users": Self.people.map { ["id": $0.0, "name": $0.1] }]]])
         }
         let parts = path.split(separator: "/").map(String.init)
@@ -196,6 +212,67 @@ final class SampleServer {
             ], etag: tag)
         default: return RESTAnswer(status: 404, data: Data())
         }
+    }
+
+    /// The listings a board asks for, matched the way the server does.
+    private func cards(_ asked: [String: Any]) -> [String: Any] {
+        let repo = asked["repo"] as? String ?? ""
+        let properties = properties(repo).map { property in
+            let options = (property["meta"] as? [String: Any])?["items"] as? [[String: Any]] ?? []
+            let type = (property["property_type"] as! String).lowercased().replacingOccurrences(of: "_", with: "")
+            return RecordProperty(
+                id: property["id"] as! String, name: property["display_name"] as! String, kind: .init(rawValue: type) ?? .unknown,
+                options: options.map { .init(id: $0["id"] as! String, name: $0["name"] as! String) })
+        }
+        let (schema, context) = (BoardSchema(properties), BoardContext(me: Self.me))
+        let all = (records[repo] ?? []).map { record in
+            (record, RecordRow(id: record.id, title: record.title, version: "\(record.version)", values: record.values.mapValues { value in
+                switch value {
+                case let text as String: text.isEmpty ? .empty : .text(text)
+                case let ids as [String]: ids.isEmpty ? .empty : .list(ids)
+                case let on as Bool: .flag(on)
+                default: .empty
+                }
+            }))
+        }
+        let known = Dictionary(all.map { ($0.1.id, $0.0) }) { $1 }
+        var found: [String: Any] = [:]
+        for index in 0... {
+            guard let view = asked["v\(index)"] as? [String: Any], let filters = asked["f\(index)"] as? [[String: String]],
+                  let size = asked["n\(index)"] as? Int, let page = asked["p\(index)"] as? Int else { break }
+            let rules = (view["conditions"] as? [[String: Any]] ?? []).map {
+                SharedView.Rule(propertyId: $0["propertyId"] as! String, op: $0["op"] as! String, values: $0["values"] as? [String])
+            }
+            let conditions = SharedView.Filters(conditions: rules, matchAny: view["matchAny"] as? Bool)
+            let words = (view["search"] as? String ?? "").split(separator: " ")
+            let members = Set(view["memberMatches"] as? [String] ?? [])
+            let rows = all.sorted { $0.0.updated > $1.0.updated }.map(\.1).filter { row in
+                conditions.matches(row, schema, context)
+                    && filters.allSatisfy { SharedView.Filters(options: [$0["propertyId"]!: $0["value"]!]).matches(row, schema, context) }
+                    && (words.allSatisfy { word in
+                        row.title.localizedStandardContains(word) || properties.contains { property in
+                            guard case .text(let id) = row.values[property.id] else { return false }
+                            return property.options.contains { $0.id == id && property.kind != .member && $0.name.localizedStandardContains(word) }
+                        }
+                    } || row.values.values.contains { if case .text(let id) = $0 { members.contains(id) } else { false } })
+            }
+            let (order, descending) = (view["orderBy"] as? String ?? "", view["descending"] as? Bool ?? false)
+            let sort: BoardSort = switch order {
+            case "updatedAt": .updated(descending: descending)
+            case "name": .title(descending: descending)
+            case "createdAt": .created(descending: descending)
+            default: .property(String(order.dropFirst("property:".count)), descending: descending)
+            }
+            found["l\(index)"] = [
+                "paginator": ["totalItems": rows.count],
+                "items": sort.sorted(rows, schema).dropFirst((page - 1) * size).prefix(size).map { row -> [String: Any] in
+                    ["id": row.id, "name": row.title, "recordVersion": row.version,
+                     "updatedAt": known[row.id]!.updated.formatted(.iso8601),
+                     "propertyData": known[row.id]!.values.map { ["propertyId": $0.key, "value": ["value": $0.value]] }]
+                },
+            ] as [String: Any]
+        }
+        return found
     }
 
     /// Moves a card and adds another, as someone else would.

@@ -15,7 +15,6 @@
     "build": "yarn workspace library-web build",
     "lint": "yarn workspace library-web lint",
     "test": "yarn workspace library-web test",
-    "test:e2e": "yarn workspace library-web test:e2e",
     "tsc": "yarn workspace library-web ts",
     "smoke:library-rest-e2e": "scripts/library-rest-e2e-smoke.sh",
     "check:rust-workspace-cycles": "node scripts/check-rust-workspace-cycles.mjs"

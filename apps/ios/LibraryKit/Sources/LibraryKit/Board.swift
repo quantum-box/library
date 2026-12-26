@@ -106,6 +106,8 @@ public struct BoardSchema: Sendable {
     /// Computed values change without the record changing, so nothing says when.
     public var hasComputedValues: Bool { properties.contains { [.formula, .rollup].contains($0.kind) } }
 
+    public var doneOptions: [String] { (status?.options ?? []).map(\.id).filter(done.contains) }
+
     /// Whether the record needs no more work.
     public func isDone(_ row: RecordRow) -> Bool {
         guard let status, case .text(let id) = row.values[status.id] else { return false }
@@ -342,7 +344,16 @@ public struct BoardColumn: Identifiable, Sendable {
     /// Nil for the records without a choice.
     public let option: RecordProperty.Option?
     public var rows: [RecordRow]
+    /// How many records it has, with those not read yet.
+    public var total: Int
+    public var hasMore = false
     public var id: String { option?.id ?? "" }
+
+    public init(option: RecordProperty.Option?, rows: [RecordRow]) {
+        self.option = option
+        self.rows = rows
+        total = rows.count
+    }
 
     public var name: String { option?.name ?? "未設定" }
 
@@ -428,13 +439,19 @@ public struct BoardSnapshot: Codable, Sendable {
     public var total: Int
     public var views: [SharedView]
     public var editable: Bool?
+    /// Which part of a large repository the rows are, or nil for all of it.
+    public var pages: BoardPages?
 
-    public init(properties: [RecordProperty], rows: [RecordRow], total: Int, views: [SharedView], editable: Bool? = nil) {
+    public init(
+        properties: [RecordProperty], rows: [RecordRow], total: Int, views: [SharedView], editable: Bool? = nil,
+        pages: BoardPages? = nil
+    ) {
         self.properties = properties
         self.rows = rows
         self.total = total
         self.views = views
         self.editable = editable
+        self.pages = pages
     }
 
     /// For `LocalStore.keep`. Large boards take a while, so not on the main thread.
