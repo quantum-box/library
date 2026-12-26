@@ -704,6 +704,31 @@ impl LibraryQuery {
             .collect())
     }
 
+    /// [LIBRARY-API] List the workloads that reach an organization
+    /// without an API key.
+    #[tracing::instrument(name = "workload_connections", skip(self, ctx))]
+    async fn workload_connections(
+        &self,
+        ctx: &Context<'_>,
+        org_username: String,
+    ) -> Result<Vec<super::model::WorkloadConnection>> {
+        let connections = ctx
+            .data::<Arc<LibraryApp>>()?
+            .workload_connections
+            .list(crate::usecase::WorkloadConnectionCaller {
+                executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+                multi_tenancy: ctx
+                    .data::<tachyon_sdk::auth::MultiTenancy>()?,
+                org_name: &org_username.parse()?,
+            })
+            .await
+            .map_err(|e| {
+                super::log_graphql_operation_error("library_query", &e);
+                e.extend()
+            })?;
+        Ok(connections.into_iter().map(Into::into).collect())
+    }
+
     /// [LIBRARY-API] Get GitHub connection status
     #[tracing::instrument(name = "github_connection", skip(self, ctx))]
     async fn github_connection(

@@ -1020,6 +1020,52 @@ pub struct ApiKeyResponse {
     pub api_key: PublicApiKey,
 }
 
+/// A workload that reaches the organization through workload identity
+/// federation. Nothing here is a secret.
+#[derive(SimpleObject, Debug, Clone)]
+pub struct WorkloadConnection {
+    /// Set as `TACHYON_WORKLOAD_IDENTITY_APP_ID` in the workload.
+    pub id: String,
+    /// Set as `TACHYON_TENANT_ID` in the workload.
+    pub tenant_id: String,
+    /// Set as `TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT` in the workload.
+    pub environment: String,
+    pub role: crate::domain::WorkloadConnectionRole,
+    /// `false` when a removal stopped the connection but did not finish.
+    pub enabled: bool,
+    pub issuer: Option<String>,
+    pub audience: Option<String>,
+    pub subject: Option<String>,
+    pub github_repository: Option<String>,
+    /// `null` when any branch may connect.
+    pub github_branch: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<crate::usecase::WorkloadConnection> for WorkloadConnection {
+    fn from(value: crate::usecase::WorkloadConnection) -> Self {
+        let trust = value.trust.as_ref();
+        Self {
+            tenant_id: value.tenant_id.to_string(),
+            environment: crate::domain::WORKLOAD_CONNECTION_ENVIRONMENT
+                .to_string(),
+            role: value.role,
+            enabled: value.enabled,
+            issuer: trust.map(|t| t.issuer.clone()),
+            audience: trust.map(|t| t.audience.clone()),
+            subject: trust.map(|t| t.subject_pattern.clone()),
+            github_repository: trust
+                .and_then(|t| t.github_repository())
+                .map(str::to_string),
+            github_branch: trust
+                .and_then(|t| t.github_branch())
+                .map(str::to_string),
+            created_at: value.created_at,
+            id: value.id,
+        }
+    }
+}
+
 // ==================== GitHub Sync Types ====================
 
 /// GitHub OAuth connection status

@@ -93,12 +93,12 @@ profile の保存先:
 
 ### CI でのキーレス接続
 
-Tachyon にバインディングと発行元を登録し、GitHub Actions のジョブで `id-token: write` を許可します。`LIBRARY_API_KEY` は未設定にします。
+Library の「API」タブにある「キー不要の接続（WIF）」で接続を追加し、表示された設定をワークフローに貼り付けます。Tachyon CLI からも登録できます。GitHub Actions のジョブでは `id-token: write` を許可します。`LIBRARY_API_KEY` は未設定にします。
 
 ```bash
 export TACHYON_TENANT_ID=tn_...
-export TACHYON_WORKLOAD_IDENTITY_APP_ID=app_...
-export TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT=ci
+export TACHYON_WORKLOAD_IDENTITY_APP_ID=library-wif-reader-...
+export TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT=library
 library --json repo list acme
 ```
 
