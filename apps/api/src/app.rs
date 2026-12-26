@@ -80,6 +80,7 @@ pub struct LibraryApp {
     pub create_api_key: Arc<dyn usecase::CreateApiKeyInputPort>,
     pub list_api_keys: Arc<dyn usecase::ListApiKeysInputPort>,
     pub revoke_api_key: Arc<dyn usecase::RevokeApiKeyInputPort>,
+    pub workload_connections: Arc<usecase::WorkloadConnections>,
     pub create_source: Arc<dyn usecase::CreateSourceInputPort>,
     pub update_source: Arc<dyn usecase::UpdateSourceInputPort>,
     pub delete_source: Arc<dyn usecase::DeleteSourceInputPort>,
@@ -621,6 +622,13 @@ impl LibraryApp {
             get_organization_by_username.clone(),
         ));
 
+        let workload_connections =
+            Arc::new(usecase::WorkloadConnections::new(
+                auth_app.clone(),
+                sdk.clone(),
+                get_organization_by_username.clone(),
+            ));
+
         let sign_in = Arc::new(usecase::SignIn::new(sdk.clone()));
 
         let invite_org_member =
@@ -794,6 +802,7 @@ impl LibraryApp {
             create_api_key,
             list_api_keys,
             revoke_api_key,
+            workload_connections,
             add_data,
             create_source,
             update_source,

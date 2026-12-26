@@ -142,6 +142,8 @@ enum IndexKind<'a> {
     Search,
     Listing,
     View,
+    /// `View` without the bodies.
+    Properties,
     Projection(&'a [PropertyId]),
 }
 
@@ -296,6 +298,14 @@ impl DataSearch {
         let index = match self.cache.get(&cache_key, &data_fingerprint) {
             Some(index) => index,
             None => {
+                // One request may hold a listing for each column of a board.
+                // Build what they share once, not once for each in memory.
+                let _building = self.cache.building(&cache_key).await;
+                if let Some(index) =
+                    self.cache.get(&cache_key, &data_fingerprint)
+                {
+                    return Ok((index, data_fingerprint));
+                }
                 let snapshot = self.database.data_snapshot();
                 let data = match kind {
                     IndexKind::Search => {
@@ -303,10 +313,14 @@ impl DataSearch {
                     }
                     IndexKind::Listing
                     | IndexKind::View
+                    | IndexKind::Properties
                     | IndexKind::Projection(_) => {
                         let columns = match kind {
                             IndexKind::View => {
                                 listing::view_columns(&properties, true)
+                            }
+                            IndexKind::Properties => {
+                                listing::view_columns(&properties, false)
                             }
                             IndexKind::Projection(ids) => {
                                 let mut fields = listing::view_columns(
@@ -324,7 +338,7 @@ impl DataSearch {
                     }
                 };
                 let index = Arc::new(match kind {
-                    IndexKind::View => {
+                    IndexKind::View | IndexKind::Properties => {
                         SearchIndex::build_index(data, properties, true)
                     }
                     _ => SearchIndex::build(data, properties),
@@ -491,7 +505,11 @@ impl DataSearchInputPort for DataSearch {
             .await?;
         let projection = view.projection(filters);
         let kind = if !view.search.is_empty() {
-            IndexKind::View
+            if view.search_properties_only {
+                IndexKind::Properties
+            } else {
+                IndexKind::View
+            }
         } else if !view.conditions.is_empty()
             || view.order_by.starts_with("property:")
         {

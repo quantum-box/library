@@ -35,6 +35,9 @@ pub struct DataListViewInput {
     pub match_any: bool,
     #[graphql(default)]
     pub search: String,
+    /// Search names and properties but not HTML, rich text or Markdown. Light enough for a large repository.
+    #[graphql(default)]
+    pub search_properties_only: bool,
     #[graphql(default)]
     pub order_by: String,
     #[graphql(default)]
@@ -65,6 +68,7 @@ impl From<DataListViewInput> for crate::usecase::data_search::ListView {
                 .collect(),
             match_any: v.match_any,
             search: v.search,
+            search_properties_only: v.search_properties_only,
             order_by: v.order_by,
             locale: v.locale,
             descending: v.descending,
@@ -143,6 +147,68 @@ pub struct RevokeApiKeyInput {
     pub organization_username: String,
     /// Identifier of the key to revoke, as returned by `apiKeys`.
     pub api_key_id: String,
+}
+
+/// Connect a workload (a CI job, a backend) without an API key, through
+/// workload identity federation.
+#[derive(InputObject, Debug, Clone)]
+pub struct CreateWorkloadConnectionInput {
+    /// Organization the workload reaches.
+    pub organization_username: String,
+    /// Access across every repository of the organization.
+    pub role: crate::domain::WorkloadConnectionRole,
+    pub trust: WorkloadTrustInput,
+}
+
+/// Which workload to let in.
+#[derive(OneofObject, Debug, Clone)]
+pub enum WorkloadTrustInput {
+    Github(GitHubWorkloadTrustInput),
+    Oidc(OidcWorkloadTrustInput),
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct GitHubWorkloadTrustInput {
+    /// GitHub repository in "owner/repo" format, spelled as on GitHub.
+    pub repository: String,
+    /// Only jobs running on this branch. Omit for any job of the
+    /// repository.
+    pub branch: Option<String>,
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct OidcWorkloadTrustInput {
+    /// Issuer URL, as in the token's `iss`.
+    pub issuer: String,
+    /// The token's `sub`. `*` matches any characters.
+    pub subject: String,
+    /// The token's `aud`. Defaults to `tachyon-api/workload-identity`.
+    pub audience: Option<String>,
+}
+
+impl TryFrom<WorkloadTrustInput> for crate::domain::WorkloadTrust {
+    type Error = errors::Error;
+
+    fn try_from(value: WorkloadTrustInput) -> errors::Result<Self> {
+        match value {
+            WorkloadTrustInput::Github(github) => {
+                Self::github(&github.repository, github.branch.as_deref())
+            }
+            WorkloadTrustInput::Oidc(oidc) => Self::oidc(
+                &oidc.issuer,
+                &oidc.subject,
+                oidc.audience.as_deref(),
+            ),
+        }
+    }
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct RemoveWorkloadConnectionInput {
+    /// Organization the connection belongs to.
+    pub organization_username: String,
+    /// Identifier returned by `workloadConnections`.
+    pub connection_id: String,
 }
 
 #[derive(InputObject, Debug, Clone)]

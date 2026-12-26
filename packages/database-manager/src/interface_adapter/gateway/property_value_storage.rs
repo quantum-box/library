@@ -299,11 +299,10 @@ pub async fn load_canonical_values_for_mode(
     load_canonical_values(db, tenant_id, database_id, data_ids).await
 }
 
-fn legacy_property_data(
-    data_row: &DataRow,
+fn legacy_property(
     field: &FieldRow,
     definition_mode: PropertyDefinitionStorageMode,
-) -> errors::Result<PropertyData> {
+) -> errors::Result<Property> {
     let legacy = field.legacy_definition()?;
     if definition_mode.reads_canonical_first() {
         if let Some(canonical) = field.canonical_definition()? {
@@ -318,14 +317,21 @@ fn legacy_property_data(
         }
     }
 
-    let property = legacy.to_property()?;
+    legacy.to_property()
+}
+
+fn legacy_property_data(
+    data_row: &DataRow,
+    field: &FieldRow,
+    property: &Property,
+) -> errors::Result<PropertyData> {
     let raw = data_row.get_field(field.field_num)?;
     let raw = project_property_value(
         &data_row.id,
         property.property_type(),
         raw.unwrap_or_default(),
     )?;
-    PropertyData::from_storage(&property, raw)
+    PropertyData::from_storage(property, raw)
 }
 
 fn canonical_property_data(
@@ -335,9 +341,80 @@ fn canonical_property_data(
     PropertyData::from_definition_envelope(definition, row.envelope()?)
 }
 
+/// A field whose stored definition has been decoded.
+struct ResolvedField<'a> {
+    field: &'a FieldRow,
+    definition: PropertyDefinition,
+    /// `None` when the legacy definition does not decode. The error is
+    /// raised again for each value that needs it.
+    legacy: Option<Property>,
+}
+
+fn resolve_fields(
+    fields: &[FieldRow],
+    definition_mode: PropertyDefinitionStorageMode,
+) -> errors::Result<Vec<ResolvedField<'_>>> {
+    fields
+        .iter()
+        .map(|field| {
+            Ok(ResolvedField {
+                field,
+                definition: field.definition(definition_mode)?,
+                legacy: legacy_property(field, definition_mode).ok(),
+            })
+        })
+        .collect()
+}
+
 pub fn hydrate_data_row(
     data_row: DataRow,
     fields: &[FieldRow],
+    canonical: &HashMap<(String, String), PropertyValueRow>,
+    mode: PropertyValueStorageMode,
+    definition_mode: PropertyDefinitionStorageMode,
+) -> errors::Result<Data> {
+    hydrate_resolved_row(
+        data_row,
+        &resolve_fields(fields, definition_mode)?,
+        canonical,
+        mode,
+        definition_mode,
+    )
+}
+
+/// Restore many rows of one Database.
+///
+/// Decoding a definition parses its stored config, option lists included,
+/// which costs more than decoding a value. It is done once per field here
+/// rather than once per value.
+pub fn hydrate_data_rows(
+    data_rows: Vec<DataRow>,
+    fields: &[FieldRow],
+    canonical: &HashMap<(String, String), PropertyValueRow>,
+    mode: PropertyValueStorageMode,
+    definition_mode: PropertyDefinitionStorageMode,
+) -> errors::Result<Vec<Data>> {
+    if data_rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let fields = resolve_fields(fields, definition_mode)?;
+    data_rows
+        .into_iter()
+        .map(|row| {
+            hydrate_resolved_row(
+                row,
+                &fields,
+                canonical,
+                mode,
+                definition_mode,
+            )
+        })
+        .collect()
+}
+
+fn hydrate_resolved_row(
+    data_row: DataRow,
+    fields: &[ResolvedField<'_>],
     canonical: &HashMap<(String, String), PropertyValueRow>,
     mode: PropertyValueStorageMode,
     definition_mode: PropertyDefinitionStorageMode,
@@ -348,18 +425,29 @@ pub fn hydrate_data_row(
     let record_version = RecordVersion::new(data_row.record_version)?;
     let mut property_data = Vec::with_capacity(fields.len());
 
-    for field in fields {
-        let definition = field.definition(definition_mode)?;
-        let legacy =
-            legacy_property_data(&data_row, field, definition_mode);
+    for resolved in fields {
+        let field = resolved.field;
+        let legacy = match &resolved.legacy {
+            Some(property) => {
+                legacy_property_data(&data_row, field, property)
+            }
+            None => legacy_property(field, definition_mode).and_then(
+                |property| {
+                    legacy_property_data(&data_row, field, &property)
+                },
+            ),
+        };
         if !mode.reads_or_shadows_canonical() {
             property_data.push(legacy?);
             continue;
         }
-        let canonical_row =
-            canonical.get(&(data_row.id.clone(), field.id.clone()));
+        let canonical_row = if canonical.is_empty() {
+            None
+        } else {
+            canonical.get(&(data_row.id.clone(), field.id.clone()))
+        };
         let canonical_value = canonical_row
-            .map(|row| canonical_property_data(&definition, row))
+            .map(|row| canonical_property_data(&resolved.definition, row))
             .transpose();
 
         let parity = match (&legacy, canonical_row, &canonical_value) {
@@ -519,6 +607,71 @@ mod tests {
                 value: value.to_string(),
             },
         )])
+    }
+
+    #[test]
+    fn many_rows_restore_the_same_records_as_one_at_a_time() {
+        let field = field(PropertyType::Integer);
+        let ids = [(); 3].map(|_| DataId::default().to_string());
+        let at = Utc::now();
+        let rows = || {
+            ["1", "", "3"]
+                .iter()
+                .zip(&ids)
+                .map(|(value, id)| DataRow {
+                    id: id.clone(),
+                    tenant_id: field.tenant_id.clone(),
+                    object_id: field.object_id.clone(),
+                    created_at: at,
+                    updated_at: at,
+                    ..row(value)
+                })
+                .collect::<Vec<_>>()
+        };
+        let modes = (
+            PropertyValueStorageMode::DualWriteLegacyRead,
+            PropertyDefinitionStorageMode::DualWriteLegacyRead,
+        );
+        let fields = std::slice::from_ref(&field);
+        let none = HashMap::new();
+        let together =
+            hydrate_data_rows(rows(), fields, &none, modes.0, modes.1)
+                .expect("rows");
+        let apart = rows()
+            .into_iter()
+            .map(|row| {
+                hydrate_data_row(row, fields, &none, modes.0, modes.1)
+            })
+            .collect::<errors::Result<Vec<_>>>()
+            .expect("rows");
+        assert_eq!(format!("{together:?}"), format!("{apart:?}"));
+
+        // A value that does not decode still fails the whole read.
+        assert!(hydrate_data_rows(
+            vec![row("1"), row("x")],
+            fields,
+            &none,
+            modes.0,
+            modes.1,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_broken_definition_fails_only_when_there_is_a_row_to_restore() {
+        let mut field = field(PropertyType::String);
+        field.datatype = "NOT_A_TYPE".to_string();
+        let read = |rows| {
+            hydrate_data_rows(
+                rows,
+                std::slice::from_ref(&field),
+                &HashMap::new(),
+                PropertyValueStorageMode::DualWriteLegacyRead,
+                PropertyDefinitionStorageMode::DualWriteLegacyRead,
+            )
+        };
+        assert!(read(vec![]).expect("no rows").is_empty());
+        assert!(read(vec![row("value")]).is_err());
     }
 
     #[test]

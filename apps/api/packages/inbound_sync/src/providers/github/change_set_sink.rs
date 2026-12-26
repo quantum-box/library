@@ -9,10 +9,12 @@ use integration_domain::{
     OAuthProvider,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use value_object::TenantId;
 
 use inbound_sync_domain::{ConnectionRepository, SyncStateRepository};
 
-use super::{GitHubChangeSetInput, GitHubChangeSetSink};
+use super::{GitHubChangeSetInput, GitHubChangeSetSink, GitHubClient};
 
 fn is_webhook_echo(
     link: Option<&ExternalObjectLink>,
@@ -20,6 +22,70 @@ fn is_webhook_echo(
 ) -> bool {
     link.and_then(ExternalObjectLink::last_accepted_external_revision)
         .is_some_and(|revision| revision == external_revision)
+}
+
+/// Whether the file, as it stood before this event, is no longer the content
+/// Library last accepted or delivered.
+///
+/// Revisions are commits, so they differ whenever anything else in the
+/// repository was committed in between. Only different content means a change
+/// to this file was missed.
+async fn missed_a_file_change(
+    github: &dyn GitHubClient,
+    tenant_id: &TenantId,
+    repository: &str,
+    path: &str,
+    link: &ExternalObjectLink,
+    base_revision: &str,
+) -> errors::Result<bool> {
+    let Some(accepted_revision) = link.last_accepted_external_revision()
+    else {
+        return Ok(false);
+    };
+    if accepted_revision == base_revision {
+        return Ok(false);
+    }
+    let Some(base) =
+        content_hash_at(github, tenant_id, repository, path, base_revision)
+            .await?
+    else {
+        return Ok(true);
+    };
+    let accepted = match link.base_content_hash() {
+        Some(hash) => Some(hash.to_owned()),
+        // Links migrated from the legacy sync state carry no hash.
+        None => {
+            content_hash_at(
+                github,
+                tenant_id,
+                repository,
+                path,
+                accepted_revision,
+            )
+            .await?
+        }
+    };
+    Ok(accepted.as_deref() != Some(base.as_str()))
+}
+
+/// `None` when the file does not exist at `revision`.
+async fn content_hash_at(
+    github: &dyn GitHubClient,
+    tenant_id: &TenantId,
+    repository: &str,
+    path: &str,
+    revision: &str,
+) -> errors::Result<Option<String>> {
+    match github
+        .get_file_content(tenant_id, repository, path, revision)
+        .await
+    {
+        Ok(content) => {
+            Ok(Some(format!("{:x}", Sha256::digest(content.as_bytes()))))
+        }
+        Err(errors::Error::NotFound { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn github_external_scope(
@@ -41,6 +107,7 @@ pub struct DefaultGitHubChangeSetSink {
     change_sets: Arc<dyn InboundChangeSetRepository>,
     connections: Arc<dyn ConnectionRepository>,
     sync_states: Arc<dyn SyncStateRepository>,
+    github: Arc<dyn GitHubClient>,
 }
 
 impl DefaultGitHubChangeSetSink {
@@ -50,6 +117,7 @@ impl DefaultGitHubChangeSetSink {
         change_sets: Arc<dyn InboundChangeSetRepository>,
         connections: Arc<dyn ConnectionRepository>,
         sync_states: Arc<dyn SyncStateRepository>,
+        github: Arc<dyn GitHubClient>,
     ) -> Self {
         Self {
             bindings,
@@ -57,6 +125,7 @@ impl DefaultGitHubChangeSetSink {
             change_sets,
             connections,
             sync_states,
+            github,
         }
     }
 }
@@ -205,12 +274,18 @@ impl GitHubChangeSetSink for DefaultGitHubChangeSetSink {
         if let (Some(link), Some(base_revision)) =
             (&link, input.base_external_revision)
         {
-            if link
-                .last_accepted_external_revision()
-                .is_some_and(|accepted| accepted != base_revision)
+            if missed_a_file_change(
+                self.github.as_ref(),
+                input.endpoint.tenant_id(),
+                input.repository,
+                lookup_path,
+                link,
+                base_revision,
+            )
+            .await?
             {
                 change_set.mark_conflict(
-                    "external base revision differs from the last accepted revision",
+                    "the file changed on GitHub after the last accepted revision",
                 )?;
             }
         }
@@ -221,27 +296,115 @@ impl GitHubChangeSetSink for DefaultGitHubChangeSetSink {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use integration_domain::{
         ExternalObjectLink, ExternalSyncBindingId, LibraryDataId,
     };
+    use sha2::{Digest, Sha256};
+    use value_object::TenantId;
 
-    use super::is_webhook_echo;
+    use super::super::{GitHubClient, PullRequestFile, RepositoryContent};
+    use super::{is_webhook_echo, missed_a_file_change};
 
-    #[test]
-    fn accepted_external_revision_identifies_webhook_echo() {
-        let link = ExternalObjectLink::new(
+    const PATH: &str = "external-sync/plt-4534.md";
+
+    fn link(
+        accepted_revision: &str,
+        base_content_hash: Option<String>,
+    ) -> ExternalObjectLink {
+        ExternalObjectLink::new(
             ExternalSyncBindingId::generate(),
             LibraryDataId::parse("data_01m2cwdray4z9e24srvmnwm9v1")
                 .expect("data id"),
-            "external-sync/plt-4534.md",
-            Some("outbound-commit".to_string()),
+            PATH,
+            Some(accepted_revision.to_string()),
             Some("2".to_string()),
-            None,
+            base_content_hash,
         )
-        .expect("link");
+        .expect("link")
+    }
+
+    #[test]
+    fn accepted_external_revision_identifies_webhook_echo() {
+        let link = link("outbound-commit", None);
 
         assert!(is_webhook_echo(Some(&link), "outbound-commit"));
         assert!(!is_webhook_echo(Some(&link), "next-provider-commit"));
         assert!(!is_webhook_echo(None, "outbound-commit"));
+    }
+
+    /// The file's content by commit; any other commit does not have it.
+    #[derive(Debug)]
+    struct FileHistory(HashMap<&'static str, &'static str>);
+
+    #[async_trait::async_trait]
+    impl GitHubClient for FileHistory {
+        async fn get_file_content(
+            &self,
+            _tenant_id: &TenantId,
+            _repo: &str,
+            path: &str,
+            revision: &str,
+        ) -> errors::Result<String> {
+            assert_eq!(path, PATH);
+            if revision == "unavailable" {
+                return Err(errors::Error::service_unavailable("GitHub"));
+            }
+            self.0
+                .get(revision)
+                .map(|content| content.to_string())
+                .ok_or_else(|| errors::Error::not_found("file"))
+        }
+        async fn get_pr_files(
+            &self,
+            _tenant_id: &TenantId,
+            _repo: &str,
+            _pr_number: u64,
+        ) -> errors::Result<Vec<PullRequestFile>> {
+            unreachable!()
+        }
+        async fn list_repository_contents(
+            &self,
+            _tenant_id: &TenantId,
+            _repo: &str,
+            _branch: &str,
+            _pattern: Option<&str>,
+        ) -> errors::Result<Vec<RepositoryContent>> {
+            unreachable!()
+        }
+    }
+
+    async fn missed(
+        link: &ExternalObjectLink,
+        base_revision: &str,
+    ) -> errors::Result<bool> {
+        let history = FileHistory(HashMap::from([
+            ("accepted", "v1"),
+            ("unrelated-commit", "v1"),
+            ("missed-edit", "v2"),
+        ]));
+        missed_a_file_change(
+            &history,
+            &TenantId::default(),
+            "owner/repo",
+            PATH,
+            link,
+            base_revision,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn only_a_missed_change_to_the_file_is_a_conflict() {
+        let hash = format!("{:x}", Sha256::digest("v1".as_bytes()));
+        for link in [link("accepted", Some(hash)), link("accepted", None)] {
+            assert!(!missed(&link, "accepted").await.unwrap());
+            assert!(!missed(&link, "unrelated-commit").await.unwrap());
+            assert!(missed(&link, "missed-edit").await.unwrap());
+            assert!(missed(&link, "file-absent").await.unwrap());
+            // Not a verdict: the durable job has to try again.
+            assert!(missed(&link, "unavailable").await.is_err());
+        }
     }
 }

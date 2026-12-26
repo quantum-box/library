@@ -1395,6 +1395,78 @@ impl LibraryMutation {
         Ok(true)
     }
 
+    /// [LIBRARY-API] Let a workload reach an organization's repositories
+    /// without an API key. Requires `library:ManageRepoPolicy`.
+    #[tracing::instrument(
+        name = "create_workload_connection",
+        skip(self, ctx)
+    )]
+    async fn create_workload_connection(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: input::CreateWorkloadConnectionInput,
+    ) -> Result<super::model::WorkloadConnection> {
+        let trust = input
+            .trust
+            .try_into()
+            .map_err(|e: errors::Error| e.extend())?;
+        let connection = ctx
+            .data::<Arc<LibraryApp>>()?
+            .workload_connections
+            .create(
+                usecase::WorkloadConnectionCaller {
+                    executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+                    multi_tenancy: ctx
+                        .data::<tachyon_sdk::auth::MultiTenancy>()?,
+                    org_name: &input.organization_username.parse()?,
+                },
+                input.role,
+                trust,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    "Failed to create workload connection: {:?}",
+                    e
+                );
+                e.extend()
+            })?;
+        Ok(connection.into())
+    }
+
+    /// [LIBRARY-API] Stop a workload connection and remove it. Requires
+    /// `library:ManageRepoPolicy`.
+    #[tracing::instrument(
+        name = "remove_workload_connection",
+        skip(self, ctx)
+    )]
+    async fn remove_workload_connection(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: input::RemoveWorkloadConnectionInput,
+    ) -> Result<bool> {
+        ctx.data::<Arc<LibraryApp>>()?
+            .workload_connections
+            .remove(
+                usecase::WorkloadConnectionCaller {
+                    executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+                    multi_tenancy: ctx
+                        .data::<tachyon_sdk::auth::MultiTenancy>()?,
+                    org_name: &input.organization_username.parse()?,
+                },
+                &input.connection_id,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    "Failed to remove workload connection: {:?}",
+                    e
+                );
+                e.extend()
+            })?;
+        Ok(true)
+    }
+
     /// TODO: add English documentation
     #[tracing::instrument(name = "create_source", skip(self, ctx))]
     async fn create_source(

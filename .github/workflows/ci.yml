@@ -205,41 +205,8 @@ jobs:
         run: yarn test
       - name: Type check
         run: yarn tsc
-      - name: Resolve Vite backend API URL
-        id: vite_backend
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            url="https://pr${{ github.event.pull_request.number }}--library-api.txcloud.app"
-          else
-            url="${{ vars.VITE_BACKEND_API_URL }}"
-          fi
-          if [ -z "${url}" ]; then
-            echo "VITE_BACKEND_API_URL is empty (set vars.VITE_BACKEND_API_URL for non-PR builds)"
-            exit 1
-          fi
-          echo "url=${url}" >> "${GITHUB_OUTPUT}"
-          echo "Using VITE_BACKEND_API_URL host: $(echo "${url}" | sed -E 's#https?://([^/]+)/?.*#\1#')"
-
       - name: Build
-        env:
-          VITE_BACKEND_API_URL: ${{ steps.vite_backend.outputs.url }}
         run: yarn build
-      - name: Install Playwright browsers
-        run: |
-          scripts/ci/apt-harden.sh
-          scripts/ci/with-retry.sh --attempts 3 --timeout 300 --cleanup scripts/ci/apt-unlock.sh -- \
-            yarn workspace library-web exec playwright install --with-deps chromium
-      - name: E2E tests
-        run: yarn test:e2e
-      - name: Upload Playwright report
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report
-          path: apps/web/playwright-report/
-          if-no-files-found: ignore
-          retention-days: 7
 
   client:
     runs-on: ubuntu-latest

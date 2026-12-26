@@ -76,7 +76,7 @@ function RepositoryState({
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-surface p-6">
-      <div className="w-full max-w-md rounded-xl border border-border bg-background px-6 py-8 text-center shadow-soft">
+      <div className="w-full max-w-md rounded-lg border border-border bg-background px-6 py-8 text-center shadow-soft">
         <span className="mx-auto flex size-10 items-center justify-center rounded-lg bg-surface text-muted-foreground ring-1 ring-inset ring-border">
           <Icon className="size-5" aria-hidden="true" />
         </span>

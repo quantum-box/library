@@ -75,6 +75,7 @@ mod view_data;
 mod view_data_list;
 mod view_organization;
 mod view_repo;
+mod workload_connections;
 
 use std::fmt::Debug;
 
@@ -185,6 +186,7 @@ pub use glossary::*;
 pub use published_languages::*;
 pub use translate_repo::*;
 pub use view_repo::*;
+pub use workload_connections::*;
 
 #[async_trait::async_trait]
 pub trait GetOrganizationByUsernameQuery: Debug + Send + Sync {

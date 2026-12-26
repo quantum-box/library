@@ -15,6 +15,14 @@ struct BoardSettings: Codable, Equatable {
             case .week: "今週まで"
             }
         }
+        /// The rules it stands for, of which one has to hold.
+        var rules: [String] {
+            switch self {
+            case .overdue: ["overdue"]
+            case .today: ["overdue", "today"]
+            case .week: ["overdue", "thisWeek"]
+            }
+        }
     }
 
     /// What was chosen here for one view, before what the view itself says.
@@ -110,7 +118,12 @@ final class BoardModel {
     private(set) var schema = BoardSchema([])
     /// What the server last said, the record changed last first.
     private(set) var rows: [RecordRow] = []
+    /// How many records the repository has.
     private(set) var total = 0
+    /// Which part of a large repository `rows` is. Nil when it is all of it.
+    private(set) var pages: BoardPages?
+    /// The columns whose next cards are on their way.
+    private(set) var extending: Set<String> = []
     /// The views the repository's editors share, of every type.
     private(set) var views: [SharedView] = []
     /// False until the server or the last visit told the views.
@@ -129,13 +142,26 @@ final class BoardModel {
             guard settings != oldValue else { return }
             settings.save("\(org)/\(repo)")
             created = []
+            changed = []
             // Another view may need the records of related repositories.
             if settings.view != oldValue.view, loaded { Task { await readViews(app.reader) } }
+            showChosen()
         }
     }
+    /// What is searched for.
+    private var query = ""
+    /// Waits for the typing to pause.
+    private var typing: Task<Void, Never>?
+    /// Whether cards for what was typed are still to come.
+    var searching: Bool { typing != nil || reading }
 
     /// Made here since the filters were set, so shown whatever they say.
     private var created: Set<String> = []
+    /// Moved or edited here since then, so kept on a board that shows only the
+    /// first cards.
+    private var changed: Set<String> = []
+    /// The names of parents that are not among the rows.
+    private var titles: [String: String] = [:]
     /// Changes not sent yet, by record and property, and what they replace.
     private var edits: [String: [String: (new: RecordProperty, old: RecordProperty.Value)]] = [:]
     private var sending: Set<String> = []
@@ -143,7 +169,9 @@ final class BoardModel {
     private var tag: String?
     /// Counts what this device wrote, so that an older read does not undo it.
     private var writes = 0
-    private var reading = false
+    private(set) var reading = false
+    /// Whether to read once more after this read, and all of it.
+    private var again: Bool?
     private var viewsRead = Date.distantPast
     private var schemaRead = Date.distantPast
     private var storing: Task<Void, Never>?
@@ -189,54 +217,197 @@ final class BoardModel {
         let saved = await Task.detached { answers.board(org: org, repo: repo) }.value
         guard let saved, !loaded else { return }
         (schema, rows, total, views) = (BoardSchema(saved.properties), saved.rows, saved.total, saved.views)
-        (editable, loaded, viewsKnown) = (saved.editable ?? false, true, true)
+        (editable, loaded, viewsKnown, pages) = (saved.editable ?? false, true, true, saved.pages)
     }
 
     private var interval: Duration {
         // The server cannot tell that computed values stayed the same, so
         // every look reads all of the repository. A large one takes a while.
         if schema.hasComputedValues { return .seconds(30) }
-        return max(AppModel.watchInterval, .seconds(total / RecordReader.pageSize))
+        guard pages == nil else { return AppModel.watchInterval }
+        return max(AppModel.watchInterval, .seconds(min(total, RecordReader.maximum) / RecordReader.pageSize))
     }
 
     func refresh(all: Bool = false) async {
-        guard !reading else { return }
+        guard !reading else {
+            again = all || again == true
+            return
+        }
         reading = true
         // On its own, so that leaving the screen does not break off a read.
         await Task {
             defer { reading = false }
-            await read(all: all)
+            again = all
+            while let all = again {
+                again = nil
+                await read(all: all)
+            }
         }.value
+    }
+
+    /// What to ask the server for, or nil to read every record: few enough to
+    /// read at once, or shown in a way the server's listings cannot express.
+    private var wanted: BoardQuery? {
+        guard total > RecordReader.pageSize else { return nil }
+        let layout = layout
+        guard layout == .records || layout == .board && group != nil else { return nil }
+        return BoardQuery(
+            filters: view?.definition.filters, group: layout == .board ? group : nil, sort: sort, schema: schema,
+            context: context, mine: settings.mine, due: settings.due?.rules ?? [], options: settings.options, search: query)
+    }
+
+    /// Whether what is shown was read for it, rather than for another view.
+    var settled: Bool {
+        let wanted = wanted
+        if let pages { return pages.query == wanted }
+        // Without listings the last records changed have to do.
+        return loaded && rows.count >= (wanted == nil ? min(total, RecordReader.maximum) : total)
+    }
+
+    private func showChosen() {
+        guard loaded, app.online, !settled else { return }
+        Task { await refresh() }
     }
 
     private func read(all: Bool) async {
         let reader = app.reader
-        let asking = all || tag == nil || editable
+        let first = !loaded
         do {
             // The tag says nothing about names, options or people.
             if all || schemaRead.timeIntervalSinceNow < -30 { try await readSchema(reader) }
-            // A card moved during the read would jump back, so read again.
-            for _ in 0..<3 {
-                let before = writes
-                let records = try await reader.records(
-                    org: org, repo: repo, etag: all ? nil : tag, editable: asking, computed: schema.hasComputedValues)
-                guard let records else { break }
+            // They decide what to read.
+            if !viewsKnown { await readViews(reader) }
+            let now = try await reader.state(org: org, repo: repo, since: all ? nil : tag)
+            if let now {
                 if tag != nil, !all { try await readSchema(reader) }
-                guard before == writes else { continue }
-                let changed = rows != records.rows || total != records.total || editable != records.editable || !loaded
-                tag = records.etag
-                if changed {
-                    (rows, total, editable, loaded) = (records.rows, records.total, records.editable, true)
-                    keep()
-                }
-                break
+                (total, editable) = (now.total, now.editable)
+            }
+            if now != nil || !settled || pages == nil && schema.hasComputedValues {
+                try await readRows(reader)
+                if let now { tag = now.tag }
             }
             error = nil
-            if all || viewsRead.timeIntervalSinceNow < -30 { await readViews(reader) }
+            if all || viewsRead.timeIntervalSinceNow < -30 {
+                await readViews(reader)
+            } else if first {
+                await readRelated(reader)
+            }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func readRows(_ reader: RecordReader) async throws {
+        // A card moved during the read would jump back, so read again.
+        for _ in 0..<3 {
+            let before = writes
+            if let query = wanted {
+                var pages = BoardPages(query: query)
+                if self.pages?.query == query { pages.limits = self.pages?.limits ?? [:] }
+                let cards = try await reader.cards(org: org, repo: repo, pages: pages, schema: schema)
+                let more = try await readOthers(reader, than: cards.values.flatMap(\.rows))
+                // Another view was chosen meanwhile: its own read follows.
+                guard query == wanted else { return }
+                guard before == writes else { continue }
+                show(cards, more, pages)
+            } else {
+                let records = try await reader.records(
+                    org: org, repo: repo, editable: editable, computed: schema.hasComputedValues)
+                guard let records, wanted == nil || records.total <= RecordReader.pageSize else { return }
+                guard before == writes else { continue }
+                pages = nil
+                if rows != records.rows || total != records.total || editable != records.editable || !loaded {
+                    (rows, total, editable, loaded) = (records.rows, records.total, records.editable, true)
+                }
+            }
+            keep()
+            return
+        }
+        // Someone keeps working here, so the next look tries again.
+        throw CancellationError()
+    }
+
+    /// The records the first cards leave out but the board needs: those
+    /// changed here, and the names of parents.
+    private func readOthers(_ reader: RecordReader, than rows: [RecordRow]) async throws -> [RecordRow] {
+        let known = Set(rows.map(\.id))
+        let mine = created.union(changed).union(edits.keys).union(drafts.keys).subtracting(known)
+        let parents = Set(schema.parent.map { parent in
+            rows.compactMap { row in if case .list(let ids) = row.values[parent.id] { ids.first } else { nil } }
+        } ?? []).subtracting(known).subtracting(titles.keys)
+        guard !mine.isEmpty || !parents.isEmpty else { return [] }
+        let found = try await reader.records(org: org, repo: repo, ids: Array(mine.union(parents)), editable: editable)
+        for row in found where parents.contains(row.id) { titles[row.id] = row.summary.displayTitle }
+        // Asked for once, even if it cannot be read.
+        for id in parents where titles[id] == nil { titles[id] = "" }
+        return found.filter { mine.contains($0.id) }
+    }
+
+    private func show(_ cards: [String: RecordReader.Cards], _ others: [RecordRow], _ read: BoardPages) {
+        var pages = read
+        var rows: [RecordRow] = []
+        for (column, cards) in cards {
+            pages.totals[column] = cards.total
+            for row in cards.rows where pages.places[row.id] == nil {
+                pages.places[row.id] = .init(column: column, version: row.version)
+                rows.append(row)
+            }
+        }
+        let (filters, context) = (view?.definition.filters, context)
+        for row in others where pages.places[row.id] == nil {
+            // The server counted it, as far as it belongs here.
+            if filters?.matches(row, schema, context) ?? true, passes(row, context), contains(row, query) {
+                pages.places[row.id] = .init(column: column(of: row), version: row.version)
+            }
+            rows.append(row)
+        }
+        // The rows come changed last first, whatever order was asked for.
+        if case .updated(descending: false) = pages.query.sort { rows.reverse() }
+        (self.rows, self.pages, loaded) = (rows, pages, true)
+    }
+
+    /// Reads the next cards of a column.
+    func showMore(_ column: String) async {
+        guard let shown = pages, shown.query == wanted, !extending.contains(column) else { return }
+        extending.insert(column)
+        defer { extending.remove(column) }
+        let limit = shown.limit(column) + BoardPages.step
+        do {
+            for _ in 0..<3 {
+                let before = writes
+                guard var pages, pages.query == shown.query else { return }
+                pages.limits[column] = limit
+                guard let cards = try await app.reader.cards(
+                    org: org, repo: repo, pages: pages, schema: schema, only: column)[column] else { return }
+                let more = try await readOthers(app.reader, than: rows + cards.rows)
+                guard before == writes else { continue }
+                guard self.pages?.query == shown.query else { return }
+                let replaced = Set(cards.rows.map(\.id)).union(
+                    pages.places.filter { $0.value.column == column }.keys)
+                var rest = rows.filter { !replaced.contains($0.id) || isMine($0.id) && !cards.rows.map(\.id).contains($0.id) }
+                for row in cards.rows { pages.places[row.id] = nil }
+                pages.places = pages.places.filter { place in rest.contains { $0.id == place.key } }
+                for row in cards.rows { pages.places[row.id] = .init(column: column, version: row.version) }
+                pages.totals[column] = cards.total
+                var added = cards.rows
+                if case .updated(descending: false) = pages.query.sort { added.reverse() }
+                rest.insert(contentsOf: more.filter { row in !rest.contains { $0.id == row.id } && !added.contains { $0.id == row.id } }, at: 0)
+                (rows, self.pages) = (added + rest, pages)
+                // A read under way has fewer cards.
+                writes += 1
+                keep()
+                return
+            }
+            notice = "ほかの変更と重なったため、続きを読み込めませんでした。もう一度お試しください。"
+        } catch is CancellationError {
+        } catch {
+            notice = "続きを読み込めませんでした。\(error.localizedDescription)"
+        }
+    }
+
+    private func isMine(_ id: String) -> Bool {
+        created.contains(id) || changed.contains(id) || edits[id] != nil || drafts[id] != nil
     }
 
     private func readSchema(_ reader: RecordReader) async throws {
@@ -265,6 +436,10 @@ final class BoardModel {
             views = found
             keep()
         }
+        await readRelated(reader)
+    }
+
+    private func readRelated(_ reader: RecordReader) async {
         guard loaded, let databases = view?.periodDatabases(schema), !databases.isEmpty,
               let repos = try? await app.client.repos(org: org) else { return }
         for database in databases {
@@ -277,8 +452,9 @@ final class BoardModel {
     }
 
     private func keep() {
-        guard loaded else { return }
-        let board = BoardSnapshot(properties: schema.properties, rows: rows, total: total, views: views, editable: editable)
+        // The next visit starts with the board, not with what was searched for.
+        guard loaded, pages?.query.searches != true else { return }
+        let board = BoardSnapshot(properties: schema.properties, rows: rows, total: total, views: views, editable: editable, pages: pages)
         storing?.cancel()
         storing = Task {
             let data = await Task.detached(priority: .utility) { board.encoded }.value
@@ -303,6 +479,7 @@ final class BoardModel {
     func remove(_ id: String) {
         writes += 1
         edits[id] = nil
+        pages?.remove(id)
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         rows.remove(at: index)
         total -= 1
@@ -332,10 +509,14 @@ final class BoardModel {
     var sort: BoardSort { settings.sort ?? view?.sort(schema) ?? .newest }
     var context: BoardContext { BoardContext(me: app.userID, related: related) }
 
+    /// The edits kept on the device until they can be sent, by record.
+    private var drafts: [String: Draft] {
+        Dictionary(app.unsent.filter { $0.org == org && $0.repo == repo }.map { ($0.record, $0) }) { first, _ in first }
+    }
+
     /// The records with the changes the server has not taken yet.
     private var current: [RecordRow] {
-        let drafts = Dictionary(
-            app.unsent.filter { $0.org == org && $0.repo == repo }.map { ($0.record, $0) }) { first, _ in first }
+        let drafts = drafts
         guard !drafts.isEmpty || !edits.isEmpty else { return rows }
         return rows.map { row in
             var row = row
@@ -350,16 +531,32 @@ final class BoardModel {
 
     func columns(matching query: String) -> [BoardColumn] {
         guard let group else { return [] }
-        return BoardColumn.columns(records(matching: query), by: group, showsEmpty: showsEmpty)
+        let columns = counted(BoardColumn.columns(records(matching: query), by: group, showsEmpty: true))
+        // One whose cards are all still to be read is not empty.
+        guard !showsEmpty, columns.contains(where: { $0.total > 0 }) else { return columns }
+        return columns.filter { $0.total > 0 }
     }
 
-    /// The view's records in its order.
-    func records(matching query: String) -> [RecordRow] {
+    /// The view's records in its order, as one column.
+    func list(matching query: String) -> BoardColumn {
+        counted([BoardColumn(option: nil, rows: records(matching: query))])[0]
+    }
+
+    private func counted(_ columns: [BoardColumn]) -> [BoardColumn] {
+        guard let pages, pages.query == wanted else { return columns }
+        return pages.counted(columns)
+    }
+
+    private func records(matching query: String) -> [RecordRow] {
         let context = context
         let filters = view?.definition.filters
+        let places = pages?.query == wanted ? pages?.places ?? [:] : [:]
+        let touched = places.isEmpty ? [] : Set(edits.keys).union(drafts.keys)
         let shown = current.filter { row in
-            created.contains(row.id)
-                || (filters?.matches(row, schema, context) ?? true) && passes(row, context) && (query.isEmpty || contains(row, query))
+            if created.contains(row.id) { return true }
+            // What the server listed matches, until it changes.
+            let listed = places[row.id]?.version == row.version && !touched.contains(row.id)
+            return listed || (filters?.matches(row, schema, context) ?? true) && passes(row, context) && contains(row, query)
         }
         return sort.sorted(shown, schema)
     }
@@ -412,7 +609,15 @@ final class BoardModel {
         return id
     }
 
-    func title(of id: String) -> String? { rows.first { $0.id == id }.map(\.summary.displayTitle) }
+    /// The column a record is in, `""` for the one without a choice.
+    private func column(of row: RecordRow) -> String {
+        guard layout == .board, let group, let id = option(of: row), group.options.contains(where: { $0.id == id }) else { return "" }
+        return id
+    }
+
+    func title(of id: String) -> String? {
+        rows.first { $0.id == id }.map(\.summary.displayTitle) ?? titles[id].flatMap { $0.isEmpty ? nil : $0 }
+    }
 
     func sync(_ row: RecordRow) -> Sync? {
         if edits[row.id] != nil { return .saving }
@@ -421,7 +626,18 @@ final class BoardModel {
     }
 
     /// Another search starts from what matches.
-    func queryChanged() { created = [] }
+    func search(_ query: String) {
+        guard query != self.query else { return }
+        self.query = query
+        created = []
+        typing?.cancel()
+        typing = Task {
+            try? await Task.sleep(for: .milliseconds(query.isEmpty ? 0 : 300))
+            guard !Task.isCancelled else { return }
+            typing = nil
+            showChosen()
+        }
+    }
 
     // MARK: Changing
 
@@ -448,6 +664,7 @@ final class BoardModel {
         guard let row = current.first(where: { $0.id == id }) else { return }
         let old = edits[id]?[property.id]?.old ?? row.values[property.id] ?? .empty
         edits[id, default: [:]][property.id] = (property, old)
+        changed.insert(id)
         guard !sending.contains(id) else { return }
         sending.insert(id)
         inBackground {

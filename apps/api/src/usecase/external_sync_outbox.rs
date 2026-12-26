@@ -92,15 +92,30 @@ fn decode_ascii_column(
     })
 }
 
-/// The Record event a request-path capture delivers under: the latest one
-/// at or below the version the caller holds, not an exact match.
+/// The Library revision a request-path capture delivers under: the Record
+/// event of exactly the version the caller holds, the same key the scanner
+/// uses for it.
 ///
-/// Legacy compatibility writes (upsert, inbound sync, Property deletes)
-/// advance `record_version` without writing an event, so a record read
-/// after one of them is ahead of its last event. Before those writes
-/// advanced the version, an exact match found this same event; `<=` keeps
-/// that outcome instead of failing every capture that follows a legacy
+/// Compatibility writes (upsert, link edits) advance `record_version` without
+/// writing an event. They get a revision of their own; borrowing the last
+/// event would find that event's delivery already done and never send the
 /// write.
+async fn capture_revision(
+    pool: &MySqlPool,
+    data: &Data,
+) -> errors::Result<String> {
+    let version = data.record_version().get();
+    Ok(find_capture_event_id(
+        pool,
+        data.tenant_id(),
+        data.database_id(),
+        data.id(),
+        version,
+    )
+    .await?
+    .unwrap_or_else(|| format!("{}@{version}", data.id())))
+}
+
 async fn find_capture_event_id(
     pool: &MySqlPool,
     tenant_id: &value_object::TenantId,
@@ -115,8 +130,7 @@ async fn find_capture_event_id(
         FROM domain_outbox_events
         WHERE tenant_id = ? AND database_id = ?
           AND aggregate_type = 'RECORD' AND aggregate_id = ?
-          AND aggregate_version <= ?
-        ORDER BY aggregate_version DESC
+          AND aggregate_version = ?
         LIMIT 1
         "#,
     )
@@ -129,6 +143,31 @@ async fn find_capture_event_id(
     event_row
         .map(|row| decode_ascii_column(row.0, "event_id"))
         .transpose()
+}
+
+async fn newer_version_was_delivered(
+    pool: &sqlx::MySqlPool,
+    tenant_id: &value_object::TenantId,
+    delivery_id: &OutboundDeliveryId,
+) -> errors::Result<bool> {
+    let newer: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT 1
+        FROM outbound_deliveries AS retried
+        JOIN outbound_deliveries AS newer
+          ON newer.binding_id = retried.binding_id
+         AND newer.data_id = retried.data_id
+         AND newer.created_at > retried.created_at
+        WHERE retried.id = ? AND retried.tenant_id = ?
+          AND newer.status = 'delivered'
+        LIMIT 1
+        "#,
+    )
+    .bind(delivery_id.as_str())
+    .bind(tenant_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+    Ok(newer.is_some())
 }
 
 async fn register_record_events(
@@ -418,25 +457,14 @@ impl ExternalSyncOutboxDispatch {
         data: &Data,
         properties: &[Property],
     ) -> errors::Result<()> {
-        let event_id = find_capture_event_id(
-            self.source_pool.as_ref(),
-            data.tenant_id(),
-            data.database_id(),
-            data.id(),
-            data.record_version().get(),
-        )
-        .await?
-        .ok_or_else(|| {
-            errors::Error::service_unavailable(
-                "Transactional record outbox event is not available yet",
-            )
-        })?;
+        let revision =
+            capture_revision(self.source_pool.as_ref(), data).await?;
         self.capture_and_deliver_event(
             executor,
             multi_tenancy,
             data,
             properties,
-            &event_id,
+            &revision,
             true,
         )
         .await
@@ -448,7 +476,7 @@ impl ExternalSyncOutboxDispatch {
         multi_tenancy: &dyn MultiTenancyAction,
         data: &Data,
         properties: &[Property],
-        event_id: &str,
+        library_revision: &str,
         deliver_now: bool,
     ) -> errors::Result<()> {
         let data_id = LibraryDataId::parse(data.id().to_string())?;
@@ -486,7 +514,7 @@ impl ExternalSyncOutboxDispatch {
                 binding.id().clone(),
                 data_id.clone(),
                 link.external_object_id(),
-                event_id,
+                library_revision,
                 link.last_accepted_external_revision().map(str::to_owned),
                 serde_json::json!({
                     "content": markdown,
@@ -689,10 +717,7 @@ impl ExternalSyncOutboxDispatch {
             })
             .await?;
         // A record that moved past this event is left to the newer write.
-        // Legacy compatibility writes also move it but emit no event, so an
-        // event the request path failed to capture is dropped here if one
-        // lands before the scan. Preview-only; routing legacy writers
-        // through the versioned boundary before cutover closes it.
+        // One that emitted no event was delivered by its own request.
         if data.record_version().get() != event.aggregate_version {
             return Ok(());
         }
@@ -1003,6 +1028,19 @@ impl ExternalSyncOutboxDispatch {
         tenant_id: &value_object::TenantId,
         delivery_id: &OutboundDeliveryId,
     ) -> errors::Result<OutboundDelivery> {
+        // A retry sends the content captured with the delivery. Once a later
+        // version reached the provider, that would put the old text back.
+        if newer_version_was_delivered(
+            self.library_pool.as_ref(),
+            tenant_id,
+            delivery_id,
+        )
+        .await?
+        {
+            return Err(errors::Error::conflict(
+                "a newer version of this record was already sent",
+            ));
+        }
         let claim_owner = scanner_lease_owner();
         let claimed = sqlx::query(
             r#"
@@ -1262,7 +1300,8 @@ mod scanner_database_tests {
 
     use super::{
         claim_record_events, complete_record_event, find_capture_event_id,
-        register_record_events, retry_record_event, OUTBOX_CONSUMER,
+        newer_version_was_delivered, register_record_events,
+        retry_record_event, OutboundDeliveryId, OUTBOX_CONSUMER,
         OUTBOX_MAX_ATTEMPTS,
     };
 
@@ -1477,6 +1516,86 @@ mod scanner_database_tests {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "requires MySQL configured by DEV_DATABASE_URL"]
+    async fn only_a_later_delivered_version_blocks_a_retry(
+    ) -> anyhow::Result<()> {
+        dotenvy::dotenv().ok();
+        let base_url =
+            std::env::var("DEV_DATABASE_URL").unwrap_or_else(|_| {
+                "mysql://root:@127.0.0.1:15000/library".to_string()
+            });
+        let options = MySqlConnectOptions::from_str(&base_url)?;
+        let admin =
+            MySqlPool::connect_with(options.clone().database("mysql"))
+                .await?;
+        let database = format!(
+            "retry_guard_{}",
+            chrono::Utc::now().timestamp_micros()
+        );
+        sqlx::query(&format!("CREATE DATABASE `{database}`"))
+            .execute(&admin)
+            .await?;
+        let pool =
+            MySqlPool::connect_with(options.database(&database)).await?;
+        sqlx::query(
+            r#"
+            CREATE TABLE outbound_deliveries (
+                id VARCHAR(64), tenant_id VARCHAR(29),
+                binding_id VARCHAR(29), data_id VARCHAR(29),
+                status VARCHAR(16), created_at TIMESTAMP(6)
+            )
+            "#,
+        )
+        .execute(&pool)
+        .await?;
+        let tenant_id = TenantId::default();
+        let first = OutboundDeliveryId::generate();
+        let second = OutboundDeliveryId::generate();
+        for (id, data_id, status, second_of_day) in [
+            (first.as_str(), "record", "retrying", 1),
+            (second.as_str(), "record", "failed", 2),
+            ("unrelated", "other", "delivered", 3),
+        ] {
+            sqlx::query(
+                r#"
+                INSERT INTO outbound_deliveries VALUES (
+                    ?, ?, 'binding', ?, ?,
+                    TIMESTAMPADD(SECOND, ?, '2026-12-26 00:00:00')
+                )
+                "#,
+            )
+            .bind(id)
+            .bind(tenant_id.to_string())
+            .bind(data_id)
+            .bind(status)
+            .bind(second_of_day)
+            .execute(&pool)
+            .await?;
+        }
+        assert!(
+            !newer_version_was_delivered(&pool, &tenant_id, &first).await?
+        );
+        sqlx::query(
+            "UPDATE outbound_deliveries SET status = 'delivered' WHERE id = ?",
+        )
+        .bind(second.as_str())
+        .execute(&pool)
+        .await?;
+        assert!(
+            newer_version_was_delivered(&pool, &tenant_id, &first).await?
+        );
+        assert!(
+            !newer_version_was_delivered(&pool, &tenant_id, &second)
+                .await?
+        );
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE `{database}`"))
+            .execute(&admin)
+            .await?;
+        Ok(())
+    }
+
     /// Legacy compatibility writes advance `record_version` without an
     /// event. A capture after one must still find the event the record
     /// last had, not fail because nothing sits at the exact version.
@@ -1573,18 +1692,12 @@ mod scanner_database_tests {
             }
         };
         // Each versioned write is found at its own version.
-        assert_eq!(
-            lookup(1, data_id.clone()).await?,
-            Some(first_event.clone())
-        );
-        assert_eq!(
-            lookup(3, data_id.clone()).await?,
-            Some(second_event.clone())
-        );
-        // A legacy write after either one moves the record past it without
-        // an event; the capture still resolves to that versioned write.
-        assert_eq!(lookup(2, data_id.clone()).await?, Some(first_event));
-        assert_eq!(lookup(5, data_id.clone()).await?, Some(second_event));
+        assert_eq!(lookup(1, data_id.clone()).await?, Some(first_event));
+        assert_eq!(lookup(3, data_id.clone()).await?, Some(second_event));
+        // A compatibility write moves the record past both without an event;
+        // it must not be taken for a write that was already delivered.
+        assert_eq!(lookup(2, data_id.clone()).await?, None);
+        assert_eq!(lookup(5, data_id.clone()).await?, None);
         // Another record's events are never borrowed.
         assert_eq!(lookup(5, DataId::default()).await?, None);
 

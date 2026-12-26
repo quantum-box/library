@@ -24,7 +24,7 @@ const env = {
   ASSETS: {
     fetch(assetRequest) {
       const path = new URL(assetRequest.url).pathname
-      const status = [...indexablePaths, '/app'].includes(path) ? 200 : 404
+      const status = indexablePaths.includes(path) ? 200 : 404
       return new Response(path, {
         status,
         headers: { 'X-Robots-Tag': 'noindex', 'Content-Type': 'text/html' },
@@ -99,11 +99,18 @@ describe('public landing SEO', () => {
     expect(response.headers.get('Location')).toBe(location)
   })
 
-  it.each(['/sign_in', '/v1beta/example/team/data/data_123'])('serves the non-indexable app shell at %s', async path => {
+  it.each([
+    ['/sign_in', '/'],
+    ['/auth/callback?code=secret', '/'],
+    ['/v1beta/organization/new', '/'],
+    ['/v1beta/example', '/'],
+    ['/v1beta/example/team/settings', '/example/team'],
+    ['/v1beta/example/team/data/new', '/example/team'],
+    ['/v1beta/example/team/data/data_123', '/example/team/data/data_123'],
+  ])('sends the retired app URL %s to the client', async (path, to) => {
     const response = await worker.fetch(request(path), env)
-    expect(response.status).toBe(200)
-    expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow')
-    expect(await response.text()).toBe('/app')
+    expect(response.status).toBe(302)
+    expect(response.headers.get('Location')).toBe(`https://planetlibrary.txcloud.app${to}`)
   })
 
   it.each(['/missing', '/app', '/app.html'])('returns a non-indexable 404 at %s', async path => {

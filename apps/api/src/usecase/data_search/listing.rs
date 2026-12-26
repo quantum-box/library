@@ -30,6 +30,9 @@ pub struct ListView {
     pub conditions: Vec<ViewCondition>,
     pub match_any: bool,
     pub search: String,
+    /// Leave record bodies out of the search. Reading every body of a large
+    /// repository exhausts the Lambda's memory.
+    pub search_properties_only: bool,
     pub order_by: String,
     pub locale: String,
     pub descending: bool,

@@ -2,7 +2,7 @@ use database_manager::{
     domain::{
         Data, Property, PropertyData, PropertyType, PropertyValue,
         PropertyValueCommand, RecordMutationDecision, RecordOperationId,
-        RecordVersion,
+        RecordRejectionCode, RecordVersion,
     },
     usecase::ArchivedRecord,
     usecase::{
@@ -104,6 +104,38 @@ pub(crate) fn restore_changes(
         });
     }
     Ok(changes)
+}
+
+/// Whether the versioned writer stored the edit. `Ok(false)` means it wrote
+/// nothing and the compatibility writer must store it instead.
+///
+/// The external sync engine turns the versioned writer on for every
+/// organization, so an edit that worked without the engine has to keep
+/// working with it: link and indexed-property edits, whose projections that
+/// writer does not maintain yet, and edits without a version precondition
+/// that lose a race.
+fn accepted_or_compatible(
+    decision: RecordMutationDecision,
+    has_precondition: bool,
+) -> errors::Result<bool> {
+    match decision {
+        RecordMutationDecision::Accepted { .. } => Ok(true),
+        RecordMutationDecision::Conflict { .. } if has_precondition => {
+            Err(errors::Error::conflict("data was modified concurrently"))
+        }
+        RecordMutationDecision::Conflict { .. }
+        | RecordMutationDecision::Rejected {
+            code:
+                RecordRejectionCode::RelationProjectionRequired
+                | RecordRejectionCode::IndexProjectionRequired,
+            ..
+        } => Ok(false),
+        RecordMutationDecision::Rejected { code, .. } => {
+            Err(errors::Error::business_logic(format!(
+                "record update was rejected: {code:?}"
+            )))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -315,8 +347,8 @@ impl UpdateDataInputPort for UpdateData {
             &property_data,
         )
         .await?;
-        let data = if self.versioned_record_mutation {
-            let expected_version = match expected_version {
+        let versioned = if self.versioned_record_mutation {
+            let current_version = match expected_version {
                 Some(version) => version,
                 None => *read_current().await?.record_version(),
             };
@@ -331,24 +363,16 @@ impl UpdateDataInputPort for UpdateData {
                     database_id: &database_id,
                     data_id: &data_id,
                     operation_id: &operation_id,
-                    expected_version,
+                    expected_version: current_version,
                     name: Some(&name),
-                    properties: property_data,
+                    properties: property_data.clone(),
                 })
                 .await?;
-            match decision {
-                RecordMutationDecision::Accepted { .. } => {}
-                RecordMutationDecision::Conflict { .. } => {
-                    return Err(errors::Error::conflict(
-                        "data was modified concurrently",
-                    ));
-                }
-                RecordMutationDecision::Rejected { code, .. } => {
-                    return Err(errors::Error::business_logic(format!(
-                        "record update was rejected: {code:?}"
-                    )));
-                }
-            }
+            accepted_or_compatible(decision, expected_version.is_some())?
+        } else {
+            false
+        };
+        let data = if versioned {
             read_current().await?
         } else {
             self.database
@@ -411,6 +435,37 @@ mod architecture_tests {
         assert!(app_source
             .contains("UpdateData::new_with_versioned_record_mutation"));
         assert!(app_source.contains("external_sync_engine_enabled"));
+    }
+}
+
+#[cfg(test)]
+mod versioned_fallback_tests {
+    use super::*;
+
+    fn rejected(code: RecordRejectionCode) -> RecordMutationDecision {
+        RecordMutationDecision::rejected(
+            &RecordOperationId::default(),
+            code,
+        )
+    }
+
+    #[test]
+    fn edits_the_versioned_writer_cannot_project_use_the_compatible_one() {
+        for code in [
+            RecordRejectionCode::RelationProjectionRequired,
+            RecordRejectionCode::IndexProjectionRequired,
+        ] {
+            assert!(!accepted_or_compatible(rejected(code), true).unwrap());
+        }
+    }
+
+    #[test]
+    fn other_rejections_still_fail_the_edit() {
+        assert!(accepted_or_compatible(
+            rejected(RecordRejectionCode::InvalidPropertyValue),
+            false
+        )
+        .is_err());
     }
 }
 

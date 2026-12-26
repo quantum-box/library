@@ -474,7 +474,7 @@ function KeyboardShortcutsPanel({
         aria-modal="true"
         aria-labelledby="keyboard-shortcuts-title"
         tabIndex={-1}
-        className="w-full max-w-sm rounded-lg border border-border bg-surface p-4 text-foreground shadow-soft"
+        className="w-full max-w-sm rounded-xl border border-border bg-surface p-4 text-foreground shadow-soft"
       >
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 id="keyboard-shortcuts-title" className="text-sm font-semibold">
@@ -862,7 +862,7 @@ function RouteState({
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-surface px-5 py-12">
-      <div className="w-full max-w-md rounded-xl border border-border bg-background p-6 text-center shadow-soft">
+      <div className="w-full max-w-md rounded-lg border border-border bg-background p-6 text-center shadow-soft">
         <span className="mx-auto flex size-10 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground">
           <AlertTriangle className="size-5" aria-hidden="true" />
         </span>

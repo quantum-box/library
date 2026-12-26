@@ -157,7 +157,7 @@ export function CreateRecordModal({
         aria-describedby={error ? 'create-record-modal-error' : undefined}
         aria-busy={busy}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-lg shadow-xl"
+        className="w-full max-w-lg rounded-xl shadow-xl"
         style={{
           background: 'var(--bg-surface)',
           border: '1px solid var(--border-color)',
