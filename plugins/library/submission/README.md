@@ -146,7 +146,7 @@ Initial public submission of Library for ChatGPT and Codex. The plugin connects 
 | Description | Library stores a team's documents and structured records. Connect it to Claude to find and read records, create and update them with typed properties, manage repositories, and share read-only links. Claude can only do what the signed-in user is allowed to do in Library. |
 | Server URL | https://library-api.txcloud.app/mcp |
 | Authentication | OAuth 2.0 Authorization Code + PKCE（Dynamic Client Registration） |
-| Documentation | https://library-user-guide.txcloud.app/claude |
+| Documentation | https://planetlibrary.txcloud.app/public/library/userguide/data_01m8y9k4nkcajx2vde6zr6vda4 |
 | Support | https://quantum-box.com/contact |
 | Privacy policy | https://quantum-box.com/privacy |
 | Terms of service | https://quantum-box.com/terms |

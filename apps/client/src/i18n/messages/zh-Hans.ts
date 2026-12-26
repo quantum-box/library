@@ -948,7 +948,6 @@ export const zhHans: LocaleMessages = {
   'apiUsage.fullListNote': '完整列表由 OpenAPI 生成，见 Swagger UI 与用户指南。',
   'apiUsage.documentation': '文档',
   'apiUsage.documentationSubtitle': '参考与指南',
-  'apiDocs.userGuide': '从签发密钥到第一个请求',
   'apiDocs.swagger': '所有端点与结构',
   'apiDocs.redoc': '以文档形式呈现的参考',
   'apiDocs.graphql': '构建并运行查询',

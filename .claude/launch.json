@@ -2,16 +2,6 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "user-guide",
-      "runtimeExecutable": "yarn",
-      "runtimeArgs": [
-        "workspace",
-        "library-user-guide",
-        "dev"
-      ],
-      "port": 5020
-    },
-    {
       "name": "web",
       "runtimeExecutable": "yarn",
       "runtimeArgs": [
