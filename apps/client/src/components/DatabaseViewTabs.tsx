@@ -279,7 +279,7 @@ export function DatabaseViewTabs({
               <span className="truncate">{name}</span>
               {view.shared ? <UsersRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 : selected && <LockKeyhole className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
-              {selected && dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-indigo-500" />}
+              {selected && dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />}
             </button>
           )
         })}

@@ -208,7 +208,7 @@ function VersionProposal({ item, org }: { item: RecordVersionHeader; org: string
   return (
     <Link to="/$organization/$repository/data"
       params={{ organization: org, repository: proposal.repo }} search={{ branch: proposal.branchId }}
-      className="mx-3 mb-2 flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded text-xs font-medium text-violet-700 hover:underline dark:text-violet-300">
+      className="mx-3 mb-2 flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded text-xs font-medium text-primary hover:underline">
       <GitMerge className="size-3.5 shrink-0" aria-hidden="true" />
       <span className="sr-only">{t('branch.proposal')} </span>
       <span className="truncate">{proposal.title}</span>

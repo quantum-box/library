@@ -202,7 +202,7 @@ function Directory(props: DirectoryProps) {
               <button ref={selected ? selectedRow : undefined} type="button" title={entry.path} aria-expanded={entry.directory ? open : undefined}
                 aria-current={selected ? 'page' : undefined} disabled={busy && !entry.directory}
                 onClick={() => entry.directory ? toggle(entry.path) : onOpen(entry.path, root)}
-                className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-60 aria-[current=page]:bg-selected aria-[current=page]:text-primary"
+                className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-60 aria-[current=page]:bg-selected aria-[current=page]:text-primary dark:aria-[current=page]:text-foreground"
                 style={{ paddingLeft: indent + (flat || entry.directory ? 0 : 18) }}>
                 {entry.directory ? (
                   <>
