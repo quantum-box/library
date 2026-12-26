@@ -147,11 +147,16 @@ test('publishes, updates and unpublishes a template', async ({ page }) => {
 
   await expect(dialog.getByRole('checkbox', { name: 'Include Weekly report' })).not.toBeChecked()
   await expect(dialog.getByText('Numbers for the Acme account')).toBeVisible()
+  // Closed columns still name what goes public.
+  await expect(dialog.getByRole('button', { name: /^Status .*Todo/ })).toBeVisible()
+  await expect(dialog.getByLabel('Option name: Todo')).toBeHidden()
+  await dialog.getByRole('button', { name: /^Assignee / }).click()
   const column = dialog.getByLabel('Column name: Assignee')
   await column.fill('')
   await expect(dialog.getByRole('alert')).toContainText('Names cannot be empty.')
   await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled()
   await column.fill('Owner')
+  await dialog.getByRole('button', { name: /^Status / }).click()
   await dialog.getByLabel('Option name: Todo').fill('To do')
   await dialog.getByRole('button', { name: 'Next' }).click()
 

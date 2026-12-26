@@ -60,6 +60,8 @@ async function press(name: string) {
   fireEvent.click(screen.getByRole('button', { name }))
 }
 const next = () => press('Next')
+/** Opens or closes a column of the review. */
+const toggle = (column: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${column} `) }))
 const stage = () => screen.getByLabelText('Column name: Stage')
 
 describe('PublishTemplateDialog', () => {
@@ -85,6 +87,8 @@ describe('PublishTemplateDialog', () => {
     await next()
     expect(await screen.findByRole('checkbox', { name: 'Include Call notes' })).not.toBeChecked()
     expect(screen.getByText('Ask about the budget')).toBeInTheDocument()
+    toggle('ID')
+    toggle('Stage')
     // The two system columns keep their keys.
     expect(screen.getByLabelText('Column key: ID')).toHaveAttribute('readonly')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Include Acme only' }))
@@ -101,6 +105,47 @@ describe('PublishTemplateDialog', () => {
     expect(repo.properties[1]).toMatchObject({ displayName: 'Phase', meta: { items: [{ key: 'closed', name: 'Won' }] } })
     expect(repo.views?.map((view) => view.name)).toEqual(['Board'])
     expect(repo.richTextTemplates).toEqual([])
+  })
+
+  it('shows every public name while the columns are closed', () => {
+    setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the published version instead' }))
+    const column = screen.getByRole('button', { name: /^Stage / })
+    expect(column).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Column name: Stage')).toBeNull()
+    expect(column).toHaveTextContent('Won')
+    // "stage" only repeats the name. A key that says something else is shown.
+    expect(column).not.toHaveTextContent('stage')
+    toggle('Stage')
+    expect(column).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.change(stage(), { target: { value: 'Phase' } })
+    fireEvent.change(screen.getByLabelText('Option key: Won'), { target: { value: 'acme-won' } })
+    toggle('Phase')
+    expect(screen.queryByLabelText('Column name: Stage')).toBeNull()
+    expect(column).toHaveTextContent('Phase')
+    expect(column).toHaveTextContent('stage')
+    expect(column).toHaveTextContent('acme-won')
+    toggle('Phase')
+    expect(stage()).toHaveValue('Phase')
+  })
+
+  it('keeps a column open while something in it blocks Next', async () => {
+    const [repo] = manifest.repos
+    const invalid = { ...repo.properties[1], meta: { items: [{ id: 'op_1_2_1', key: 'x', name: 'Won' }] } }
+    draft.mockResolvedValue({
+      manifest: { ...manifest, repos: [{ ...repo, properties: [repo.properties[0], invalid] }] }, warnings: [],
+    })
+    setup()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'deals' }))
+    await next()
+    const key = await screen.findByLabelText('Option key: Won')
+    expect(screen.queryByLabelText('Column name: ID')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Stage / })).toBeDisabled()
+    // Fixing it must not close the column under the cursor.
+    fireEvent.change(key, { target: { value: 'won' } })
+    expect(screen.getByLabelText('Option key: Won')).toBe(key)
+    toggle('Stage')
+    expect(screen.queryByLabelText('Option key: Won')).toBeNull()
   })
 
   it('drafts again with a repository a relation points at', async () => {
@@ -136,9 +181,12 @@ describe('PublishTemplateDialog', () => {
     setup()
     fireEvent.click(screen.getByRole('checkbox', { name: 'deals' }))
     await next()
-    fireEvent.change(await screen.findByLabelText('Column name: Stage'), { target: { value: 'Phase' } })
+    await screen.findByRole('group', { name: 'Deals' })
+    toggle('Stage')
+    fireEvent.change(stage(), { target: { value: 'Phase' } })
     await press('Back')
     await next()
+    toggle('Phase')
     expect(screen.getByLabelText('Column name: Phase')).toHaveValue('Phase')
     expect(draft).toHaveBeenCalledOnce()
 
@@ -150,22 +198,25 @@ describe('PublishTemplateDialog', () => {
     await press('Keep editing')
     await next()
     await press('Discard changes')
-    await waitFor(() => expect(stage()).toHaveValue('Stage'))
+    expect(await screen.findByRole('button', { name: /^Stage / })).toBeInTheDocument()
     expect(draft.mock.calls[1][1]).toEqual(['deals', 'people'])
   })
 
   it('keeps edits of the published version when it is opened again', async () => {
     setup()
     fireEvent.click(screen.getByRole('button', { name: 'Edit the published version instead' }))
+    toggle('Stage')
     fireEvent.change(stage(), { target: { value: 'Phase' } })
     await press('Back')
     fireEvent.click(screen.getByRole('button', { name: 'Edit the published version instead' }))
+    toggle('Phase')
     expect(screen.getByLabelText('Column name: Phase')).toHaveValue('Phase')
   })
 
   it('does not lose edits to Escape', async () => {
     const { onClose } = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Edit the published version instead' }))
+    toggle('Stage')
     fireEvent.change(stage(), { target: { value: 'Phase' } })
     fireEvent.keyDown(stage(), { key: 'Escape', isComposing: true })
     fireEvent.keyDown(stage(), { key: 'Escape', keyCode: 229 })
@@ -183,6 +234,8 @@ describe('PublishTemplateDialog', () => {
   it('closes at once when nothing was changed', () => {
     const { onClose } = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Edit the published version instead' }))
+    // Looking into a column is not an edit.
+    toggle('Stage')
     fireEvent.keyDown(stage(), { key: 'Escape' })
     expect(onClose).toHaveBeenCalledOnce()
   })

@@ -16,8 +16,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@tachyon-sdk/native-ui'
-import { AlertTriangle, Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, ChevronRight, Pencil, Plus } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { WorkspaceDatabase, WorkspaceOrganization } from '../contexts/DatabasesContext'
 import { useI18n, type MessageKey } from '../i18n'
 import { RecordApiError } from '../lib/recordsApi'
@@ -104,52 +104,153 @@ function reviewedManifest({ manifest, included }: Review): RepoTemplateManifest 
   }
 }
 
+function propertyIsComplete(property: RepoTemplateProperty): boolean {
+  return Boolean(property.displayName.trim() && property.name.trim()) &&
+    templateOptions(property).every((option) => option.name.trim() && isLibraryIdentifier(option.key))
+}
+
 function reviewIsComplete(manifest: RepoTemplateManifest): boolean {
   return manifest.repos.every((repo) =>
     repo.name.trim() && isLibraryIdentifier(repo.slug) &&
-    repo.properties.every((property) =>
-      property.displayName.trim() && property.name.trim() &&
-      templateOptions(property).every((option) => option.name.trim() && isLibraryIdentifier(option.key))) &&
+    repo.properties.every(propertyIsComplete) &&
     (repo.views ?? []).every((view) => view.name.trim()) &&
     (repo.richTextTemplates ?? []).every((template) => template.name.trim()),
   )
 }
 
-/** One name and, for things with an API key, that key next to it. */
-function NameFields({ label, name, onName, keyLabel, keyValue, onKey, keyIsIdentifier, badge }: {
+/** A name and, next to it, its API key. */
+function NameFields({ label, name, onName, keyLabel, keyValue, onKey, keyIsIdentifier }: {
   label: string
   name: string
   onName: (value: string) => void
-  keyLabel?: string
-  keyValue?: string
+  keyLabel: string
+  keyValue: string
+  /** Absent when the key is fixed. */
   onKey?: (value: string) => void
   keyIsIdentifier?: boolean
-  badge?: string
 }) {
-  const keyInvalid = keyValue !== undefined && Boolean(onKey) &&
-    (keyIsIdentifier ? !isLibraryIdentifier(keyValue) : !keyValue.trim())
+  const keyInvalid = Boolean(onKey) && (keyIsIdentifier ? !isLibraryIdentifier(keyValue) : !keyValue.trim())
   return (
-    <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem]">
+    <div className="grid grid-cols-2 items-center gap-2">
       <Input
-        className={keyValue === undefined ? 'col-span-2' : undefined}
         aria-label={label}
         value={name}
         onChange={(event) => onName(event.target.value)}
         aria-invalid={!name.trim() || undefined}
       />
-      {keyValue !== undefined ? (
-        <Input
-          className="font-mono"
-          aria-label={keyLabel}
-          value={keyValue}
-          onChange={(event) => onKey?.(event.target.value)}
-          readOnly={!onKey}
-          aria-invalid={keyInvalid || undefined}
-          autoCapitalize="none"
-          spellCheck={false}
+      <Input
+        className="font-mono"
+        aria-label={keyLabel}
+        value={keyValue}
+        onChange={(event) => onKey?.(event.target.value)}
+        readOnly={!onKey}
+        aria-invalid={keyInvalid || undefined}
+        autoCapitalize="none"
+        spellCheck={false}
+      />
+    </div>
+  )
+}
+
+/** An API key goes public too, so it is shown unless it only repeats the name. */
+function keyBesideName(name: string, key: string): string | null {
+  const plain = (value: string) => value.trim().toLowerCase().replace(/[\s_-]+/g, '_')
+  return plain(name) === plain(key) ? null : key
+}
+
+/**
+ * A column with its options. Closed, it still reads out everything that goes
+ * public; opened, the same names can be changed.
+ */
+function ColumnReview({ property, original, formula, onChange }: {
+  property: RepoTemplateProperty
+  /** The column as it was when the review opened; its names label the fields. */
+  original: RepoTemplateProperty
+  formula: string | null
+  onChange: (property: RepoTemplateProperty) => void
+}) {
+  const { t } = useI18n()
+  const fieldsId = useId()
+  const complete = propertyIsComplete(property)
+  const [opened, setOpened] = useState(!complete)
+  // A field that blocks Next is never hidden.
+  const open = opened || !complete
+  const field = (key: MessageKey, name: string) => t('repoTemplates.fieldFor', { field: t(key), name })
+  const originalOptions = templateOptions(original)
+  const options = templateOptions(property)
+  const key = keyBesideName(property.displayName, property.name)
+
+  return (
+    <div>
+      <button
+        type="button"
+        className="flex w-full items-start gap-2 rounded-md px-2 py-2 text-left outline-none enabled:hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 disabled:cursor-default"
+        aria-expanded={open}
+        aria-controls={open ? fieldsId : undefined}
+        disabled={!complete}
+        onClick={() => setOpened(!open)}
+      >
+        <ChevronRight
+          className={`mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+          aria-hidden="true"
         />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-baseline gap-x-2 text-sm">
+            <span className="min-w-0 break-words font-medium">{property.displayName}</span>{' '}
+            {key ? <><span className="min-w-0 break-all font-mono text-xs text-muted-foreground">{key}</span>{' '}</> : null}
+            <span className="text-2xs text-muted-foreground">{propertyTypeLabel(property.type)}</span>
+          </span>{' '}
+          {formula ? <span className="mt-1 block break-words font-mono text-xs text-muted-foreground">{formula}</span> : null}
+          {!open && options.length > 0 ? (
+            <span className="mt-1 flex flex-wrap gap-1">
+              {options.map((option) => {
+                const optionKey = keyBesideName(option.name, option.key)
+                return (
+                  <span key={option.id} className="max-w-full break-words rounded bg-muted px-1.5 py-0.5 text-2xs">
+                    {option.name}
+                    {optionKey ? <span className="break-all font-mono text-muted-foreground"> {optionKey}</span> : null}{' '}
+                  </span>
+                )
+              })}
+            </span>
+          ) : null}
+        </span>
+        {open ? null : <Pencil className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+      </button>
+      {open ? (
+        <div id={fieldsId} className="space-y-1.5 pb-3 pl-8 pr-2 pt-1">
+          <NameFields
+            label={field('repoTemplates.columnName', original.displayName)}
+            name={property.displayName}
+            onName={(displayName) => onChange({ ...property, displayName })}
+            keyLabel={field('repoTemplates.columnKey', original.displayName)}
+            keyValue={property.name}
+            onKey={isBuiltInColumn(original) ? undefined : (name) => onChange({ ...property, name })}
+          />
+          {options.length > 0 ? (
+            <div className="space-y-1.5 border-l-2 border-border pl-3">
+              {options.map((option, position) => {
+                const change = (next: Partial<typeof option>) => onChange(withTemplateOptions(
+                  property,
+                  options.map((current) => current.id === option.id ? { ...current, ...next } : current),
+                ))
+                return (
+                  <NameFields
+                    key={option.id}
+                    label={field('repoTemplates.optionName', originalOptions[position].name)}
+                    name={option.name}
+                    onName={(name) => change({ name })}
+                    keyLabel={field('repoTemplates.optionKey', originalOptions[position].name)}
+                    keyValue={option.key}
+                    onKey={(value) => change({ key: value.trim() })}
+                    keyIsIdentifier
+                  />
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
       ) : null}
-      {badge ? <span className="col-span-2 text-2xs text-muted-foreground sm:col-span-1">{badge}</span> : null}
     </div>
   )
 }
@@ -165,10 +266,6 @@ function RepositoryReview({ repo, included, onChange, onToggle }: {
   // screen reader's label does not change with every keystroke.
   const [original] = useState(repo)
   const field = (key: MessageKey, name: string) => t('repoTemplates.fieldFor', { field: t(key), name })
-  const changeProperty = (index: number, property: RepoTemplateProperty) => onChange({
-    ...repo,
-    properties: repo.properties.map((current, position) => position === index ? property : current),
-  })
 
   return (
     <fieldset className="space-y-3 rounded-lg border border-border px-3 pb-3 pt-2">
@@ -200,50 +297,20 @@ function RepositoryReview({ repo, included, onChange, onToggle }: {
 
       <div className="space-y-2">
         <h4 className="text-xs font-medium text-muted-foreground">{t('repoTemplates.columnsAndKeys')}</h4>
-        {repo.properties.map((property, index) => {
-          const source = original.properties[index]
-          const sourceOptions = templateOptions(source)
-          const options = templateOptions(property)
-          const formula = templateFormula(property, repo.properties)
-          return (
-            <div key={property.id} className="space-y-1.5">
-              <NameFields
-                label={field('repoTemplates.columnName', source.displayName)}
-                name={property.displayName}
-                onName={(displayName) => changeProperty(index, { ...property, displayName })}
-                keyLabel={field('repoTemplates.columnKey', source.displayName)}
-                keyValue={property.name}
-                onKey={isBuiltInColumn(source)
-                  ? undefined
-                  : (name) => changeProperty(index, { ...property, name })}
-                badge={propertyTypeLabel(property.type)}
-              />
-              {formula ? <p className="break-words pl-3 font-mono text-xs text-muted-foreground">{formula}</p> : null}
-              {options.length > 0 ? (
-                <div className="space-y-1.5 border-l-2 border-border pl-3">
-                  {options.map((option, position) => {
-                    const change = (next: Partial<typeof option>) => changeProperty(index, withTemplateOptions(
-                      property,
-                      options.map((current) => current.id === option.id ? { ...current, ...next } : current),
-                    ))
-                    return (
-                      <NameFields
-                        key={option.id}
-                        label={field('repoTemplates.optionName', sourceOptions[position].name)}
-                        name={option.name}
-                        onName={(name) => change({ name })}
-                        keyLabel={field('repoTemplates.optionKey', sourceOptions[position].name)}
-                        keyValue={option.key}
-                        onKey={(key) => change({ key: key.trim() })}
-                        keyIsIdentifier
-                      />
-                    )
-                  })}
-                </div>
-              ) : null}
-            </div>
-          )
-        })}
+        <div className="divide-y divide-border rounded-md border border-border">
+          {repo.properties.map((property, index) => (
+            <ColumnReview
+              key={property.id}
+              property={property}
+              original={original.properties[index]}
+              formula={templateFormula(property, repo.properties)}
+              onChange={(changed) => onChange({
+                ...repo,
+                properties: repo.properties.map((current, position) => position === index ? changed : current),
+              })}
+            />
+          ))}
+        </div>
       </div>
 
       {repo.views?.length ? (
