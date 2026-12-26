@@ -185,6 +185,15 @@ fn ordered_page(selection: &[&Data], rows: Vec<Data>) -> Option<Vec<Data>> {
         .collect()
 }
 
+/// One page of complete rows, and the index and fingerprint it was
+/// selected from.
+struct ListingPage<T> {
+    rows: Vec<Data>,
+    meta: T,
+    index: Arc<SearchIndex>,
+    fingerprint: String,
+}
+
 #[derive(Debug)]
 pub struct DataSearch {
     database: Arc<database_manager::App>,
@@ -402,15 +411,21 @@ impl DataSearch {
             &'a SearchIndex,
             &ComputedText,
         ) -> errors::Result<(Vec<&'a Data>, T)>,
-    ) -> errors::Result<(Vec<Data>, T, Arc<SearchIndex>)> {
+    ) -> errors::Result<ListingPage<T>> {
         for _ in 0..2 {
-            let (index, _) = self.load_index(tenant_id, repo, kind).await?;
+            let (index, fingerprint) =
+                self.load_index(tenant_id, repo, kind).await?;
             let computed = self
                 .computed_search_text(tenant_id, &index, compute)
                 .await?;
             let (selection, meta) = select(&index, &computed)?;
             let Some(first) = selection.first() else {
-                return Ok((vec![], meta, index));
+                return Ok(ListingPage {
+                    rows: vec![],
+                    meta,
+                    index,
+                    fingerprint,
+                });
             };
             let ids = selection
                 .iter()
@@ -421,8 +436,13 @@ impl DataSearch {
                 .data_snapshot()
                 .load_ids(tenant_id, first.database_id(), &ids)
                 .await?;
-            if let Some(page) = ordered_page(&selection, rows) {
-                return Ok((page, meta, index));
+            if let Some(rows) = ordered_page(&selection, rows) {
+                return Ok(ListingPage {
+                    rows,
+                    meta,
+                    index,
+                    fingerprint,
+                });
             }
         }
         Err(errors::Error::conflict(
@@ -482,7 +502,12 @@ impl DataSearchInputPort for DataSearch {
         let resolved = self
             .resolve_conditions(&tenant_id, &repo, input, view)
             .await?;
-        let (rows, paginator, index) = self
+        let ListingPage {
+            rows,
+            meta: paginator,
+            index,
+            ..
+        } = self
             .load_listing_page(
                 &tenant_id,
                 &repo,
@@ -547,25 +572,56 @@ impl DataSearchInputPort for DataSearch {
         } else {
             Visibility::PublishedOnly
         };
-        let (index, data_fingerprint) = self
-            .load_index(&tenant_id, &repo, IndexKind::Search)
-            .await?;
-
-        let matches = index.search(&input.query, visibility)?;
-        let total = u32::try_from(matches.len()).map_err(|_| {
-            errors::Error::internal_server_error(
-                "result count exceeds the supported pagination range",
-            )
-        })?;
-        let mut hits: Vec<DataSearchHit> = matches
-            .into_iter()
-            .skip(page.offset() as usize)
-            .take(page.items_per_page() as usize)
-            .map(|hit| DataSearchHit {
-                data: hit.data.clone(),
-                distance_meters: hit.distance_meters,
-            })
-            .collect();
+        let (mut hits, total, index, data_fingerprint) =
+            if input.query.is_plain_listing() {
+                // Walking a repository page by page must not hold every body in
+                // memory: a large one exhausts the Lambda before answering.
+                let found = self
+                    .load_listing_page(
+                        &tenant_id,
+                        &repo,
+                        IndexKind::Listing,
+                        None,
+                        |index, _| {
+                            let matches =
+                                index.search(&input.query, visibility)?;
+                            let total = result_count(matches.len())?;
+                            let rows = matches
+                                .into_iter()
+                                .skip(page.offset() as usize)
+                                .take(page.items_per_page() as usize)
+                                .map(|hit| hit.data)
+                                .collect();
+                            Ok((rows, total))
+                        },
+                    )
+                    .await?;
+                let hits = found
+                    .rows
+                    .into_iter()
+                    .map(|data| DataSearchHit {
+                        data,
+                        distance_meters: None,
+                    })
+                    .collect::<Vec<_>>();
+                (hits, found.meta, found.index, found.fingerprint)
+            } else {
+                let (index, fingerprint) = self
+                    .load_index(&tenant_id, &repo, IndexKind::Search)
+                    .await?;
+                let matches = index.search(&input.query, visibility)?;
+                let total = result_count(matches.len())?;
+                let hits = matches
+                    .into_iter()
+                    .skip(page.offset() as usize)
+                    .take(page.items_per_page() as usize)
+                    .map(|hit| DataSearchHit {
+                        data: hit.data.clone(),
+                        distance_meters: hit.distance_meters,
+                    })
+                    .collect::<Vec<_>>();
+                (hits, total, index, fingerprint)
+            };
 
         let has_computed = index.properties().iter().any(|p| {
             matches!(
@@ -643,7 +699,12 @@ impl DataSearchInputPort for DataSearch {
     ) -> errors::Result<(Vec<DataTreeRow>, OffsetPaginator)> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
         let (tenant_id, repo) = self.tree_repo(input).await?;
-        let (rows, (children, paginator), index) = self
+        let ListingPage {
+            rows,
+            meta: (children, paginator),
+            index,
+            ..
+        } = self
             .load_listing_page(
                 &tenant_id,
                 &repo,
@@ -674,6 +735,14 @@ impl DataSearchInputPort for DataSearch {
             .collect();
         Ok((items, paginator))
     }
+}
+
+fn result_count(count: usize) -> errors::Result<u32> {
+    u32::try_from(count).map_err(|_| {
+        errors::Error::internal_server_error(
+            "result count exceeds the supported pagination range",
+        )
+    })
 }
 
 fn properties_digest(properties: &[Property]) -> String {
