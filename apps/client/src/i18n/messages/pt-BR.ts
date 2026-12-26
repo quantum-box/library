@@ -1593,6 +1593,7 @@ export const ptBR: LocaleMessages = {
   'editor.design.refused': 'Não foi possível fazer esta alteração aqui. Textos e elementos criados por script só podem ser alterados na aba Código.',
   'editor.design.undo': 'Desfazer',
   'editor.design.redo': 'Refazer',
+  'editor.design.autosave': 'As alterações são salvas automaticamente',
   'editor.design.selectParent': 'Selecionar elemento pai',
   'editor.design.moveUp': 'Mover para antes',
   'editor.design.moveDown': 'Mover para depois',

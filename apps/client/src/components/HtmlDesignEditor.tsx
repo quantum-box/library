@@ -157,7 +157,7 @@ export default function HtmlDesignEditor({
   return (
     <div
       data-testid="html-design-editor"
-      className="flex h-full min-h-0 flex-col md:flex-row"
+      className="flex h-full min-h-0 flex-col"
       onKeyDown={(event) => {
         // Fields have their own undo; these are for focus left on the toolbar.
         if (event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey)) return
@@ -166,88 +166,111 @@ export default function HtmlDesignEditor({
         run(event.shiftKey ? 'redo' : 'undo')
       }}
     >
-      <iframe
-        key={frame.version}
-        ref={iframe}
-        data-testid="html-design-frame"
-        sandbox="allow-scripts"
-        srcDoc={frame.html}
-        title={t('editor.design.frameTitle')}
-        className="min-h-0 w-full flex-1 border-0 bg-white"
-      />
-      <aside
-        aria-label={t('editor.design.panel')}
-        className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border bg-surface p-3 text-xs md:max-h-none md:w-56 md:border-l md:border-t-0"
-      >
-        <div className="mb-3 flex flex-wrap gap-0.5">
-          <IconButton label={t('editor.design.undo')} disabled={!history.canUndo} onClick={() => run('undo')}><Undo2 /></IconButton>
-          <IconButton label={t('editor.design.redo')} disabled={!history.canRedo} onClick={() => run('redo')}><Redo2 /></IconButton>
-          {selection && !isBody ? (
-            <>
-              <IconButton label={t('editor.design.selectParent')} onClick={() => { post({ action: 'parent' }); focusCanvas() }}><CornerLeftUp /></IconButton>
-              <IconButton label={t('editor.design.moveUp')} onClick={() => run('up')}><ArrowUp /></IconButton>
-              <IconButton label={t('editor.design.moveDown')} onClick={() => run('down')}><ArrowDown /></IconButton>
-              <IconButton label={t('editor.design.duplicate')} onClick={() => run('duplicate')}><Copy /></IconButton>
-              <IconButton label={t('editor.design.delete')} onClick={() => run('remove')}><Trash2 /></IconButton>
-            </>
-          ) : null}
-        </div>
-        {refused ? (
-          <p role="alert" className="mb-3 text-destructive">{t('editor.design.refused')}</p>
-        ) : null}
-        {selection ? (
-          <div className="grid grid-cols-2 gap-2">
-            <div className="col-span-2 font-mono text-muted-foreground" data-testid="html-design-selected">
-              &lt;{selection.tag}&gt;
-            </div>
-            {!isBody ? (
+      <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1 text-xs">
+        <HistoryButton label={t('editor.design.undo')} disabled={!history.canUndo} onClick={() => run('undo')}><Undo2 /></HistoryButton>
+        <HistoryButton label={t('editor.design.redo')} disabled={!history.canRedo} onClick={() => run('redo')}><Redo2 /></HistoryButton>
+        <span className="ml-auto pl-2 text-right text-muted-foreground">{t('editor.design.autosave')}</span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <iframe
+          key={frame.version}
+          ref={iframe}
+          data-testid="html-design-frame"
+          sandbox="allow-scripts"
+          srcDoc={frame.html}
+          title={t('editor.design.frameTitle')}
+          className="min-h-0 w-full flex-1 border-0 bg-white"
+        />
+        <aside
+          aria-label={t('editor.design.panel')}
+          className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border bg-surface p-3 text-xs md:max-h-none md:w-56 md:border-l md:border-t-0"
+        >
+          <div className="mb-3 flex flex-wrap gap-0.5">
+            {selection && !isBody ? (
               <>
-                {selection.x !== null && selection.y !== null ? (
-                  <>
-                    <NumberField label="X" value={selection.x} onCommit={(x) => apply({ translate: `${x ?? 0}px ${selection.y}px` })} />
-                    <NumberField label="Y" value={selection.y} onCommit={(y) => apply({ translate: `${selection.x}px ${y ?? 0}px` })} />
-                  </>
-                ) : null}
-                <NumberField label={t('editor.design.width')} min={0} value={selection.width} onCommit={(width) => apply({ width })} />
-                <NumberField label={t('editor.design.height')} min={0} value={selection.height} onCommit={(height) => apply({ height })} />
+                <IconButton label={t('editor.design.selectParent')} onClick={() => { post({ action: 'parent' }); focusCanvas() }}><CornerLeftUp /></IconButton>
+                <IconButton label={t('editor.design.moveUp')} onClick={() => run('up')}><ArrowUp /></IconButton>
+                <IconButton label={t('editor.design.moveDown')} onClick={() => run('down')}><ArrowDown /></IconButton>
+                <IconButton label={t('editor.design.duplicate')} onClick={() => run('duplicate')}><Copy /></IconButton>
+                <IconButton label={t('editor.design.delete')} onClick={() => run('remove')}><Trash2 /></IconButton>
               </>
             ) : null}
-            <ColorField label={t('editor.design.textColor')} value={selection.color} onChange={(color) => apply({ color })} />
-            <ColorField label={t('editor.design.background')} value={selection.background} onChange={(color) => apply({ 'background-color': color })} />
-            <NumberField label={t('editor.design.fontSize')} min={1} value={selection.fontSize} onCommit={(size) => apply({ 'font-size': px(size) })} />
-            <SelectField
-              label={t('editor.design.fontWeight')}
-              value={selection.fontWeight}
-              options={['100', '200', '300', '400', '500', '600', '700', '800', '900'].map((weight) => [weight, weight])}
-              onChange={(weight) => apply({ 'font-weight': weight })}
-            />
-            <SelectField
-              label={t('editor.design.textAlign')}
-              value={{ start: 'left', end: 'right' }[selection.textAlign] ?? selection.textAlign}
-              options={[
-                ['left', t('editor.design.alignLeft')],
-                ['center', t('editor.design.alignCenter')],
-                ['right', t('editor.design.alignRight')],
-                ['justify', t('editor.design.alignJustify')],
-              ]}
-              onChange={(align) => apply({ 'text-align': align })}
-            />
-            <NumberField label={t('editor.design.padding')} min={0} value={selection.padding} onCommit={(size) => apply({ padding: px(size) })} />
-            <NumberField label={t('editor.design.radius')} min={0} value={selection.radius} onCommit={(size) => apply({ 'border-radius': px(size) })} />
           </div>
-        ) : (
-          <p className="leading-relaxed text-muted-foreground">{t('editor.design.hint')}</p>
-        )}
-      </aside>
+          {refused ? (
+            <p role="alert" className="mb-3 text-destructive">{t('editor.design.refused')}</p>
+          ) : null}
+          {selection ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="col-span-2 font-mono text-muted-foreground" data-testid="html-design-selected">
+                &lt;{selection.tag}&gt;
+              </div>
+              {!isBody ? (
+                <>
+                  {selection.x !== null && selection.y !== null ? (
+                    <>
+                      <NumberField label="X" value={selection.x} onCommit={(x) => apply({ translate: `${x ?? 0}px ${selection.y}px` })} />
+                      <NumberField label="Y" value={selection.y} onCommit={(y) => apply({ translate: `${selection.x}px ${y ?? 0}px` })} />
+                    </>
+                  ) : null}
+                  <NumberField label={t('editor.design.width')} min={0} value={selection.width} onCommit={(width) => apply({ width })} />
+                  <NumberField label={t('editor.design.height')} min={0} value={selection.height} onCommit={(height) => apply({ height })} />
+                </>
+              ) : null}
+              <ColorField label={t('editor.design.textColor')} value={selection.color} onChange={(color) => apply({ color })} />
+              <ColorField label={t('editor.design.background')} value={selection.background} onChange={(color) => apply({ 'background-color': color })} />
+              <NumberField label={t('editor.design.fontSize')} min={1} value={selection.fontSize} onCommit={(size) => apply({ 'font-size': px(size) })} />
+              <SelectField
+                label={t('editor.design.fontWeight')}
+                value={selection.fontWeight}
+                options={['100', '200', '300', '400', '500', '600', '700', '800', '900'].map((weight) => [weight, weight])}
+                onChange={(weight) => apply({ 'font-weight': weight })}
+              />
+              <SelectField
+                label={t('editor.design.textAlign')}
+                value={{ start: 'left', end: 'right' }[selection.textAlign] ?? selection.textAlign}
+                options={[
+                  ['left', t('editor.design.alignLeft')],
+                  ['center', t('editor.design.alignCenter')],
+                  ['right', t('editor.design.alignRight')],
+                  ['justify', t('editor.design.alignJustify')],
+                ]}
+                onChange={(align) => apply({ 'text-align': align })}
+              />
+              <NumberField label={t('editor.design.padding')} min={0} value={selection.padding} onCommit={(size) => apply({ padding: px(size) })} />
+              <NumberField label={t('editor.design.radius')} min={0} value={selection.radius} onCommit={(size) => apply({ 'border-radius': px(size) })} />
+            </div>
+          ) : (
+            <p className="leading-relaxed text-muted-foreground">{t('editor.design.hint')}</p>
+          )}
+        </aside>
+      </div>
     </div>
   )
 }
 
 const FIELD = 'h-7 w-full rounded border border-border bg-background px-1.5 text-xs text-foreground outline-none focus:border-primary'
 
-function IconButton({ label, disabled, onClick, children }: {
+function HistoryButton({ label, disabled, onClick, children }: {
   label: string
-  disabled?: boolean
+  disabled: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-foreground hover:bg-muted disabled:opacity-40 [&_svg]:size-3.5"
+    >
+      {children}
+      {label}
+    </button>
+  )
+}
+
+function IconButton({ label, onClick, children }: {
+  label: string
   onClick: () => void
   children: React.ReactNode
 }) {
@@ -256,9 +279,8 @@ function IconButton({ label, disabled, onClick, children }: {
       type="button"
       aria-label={label}
       title={label}
-      disabled={disabled}
       onClick={onClick}
-      className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 [&_svg]:size-3.5"
+      className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
     >
       {children}
     </button>

@@ -1593,6 +1593,7 @@ export const es: LocaleMessages = {
   'editor.design.refused': 'Este cambio no se pudo hacer aquí. El texto y los elementos creados por un script solo se pueden cambiar en la pestaña Código.',
   'editor.design.undo': 'Deshacer',
   'editor.design.redo': 'Rehacer',
+  'editor.design.autosave': 'Los cambios se guardan automáticamente',
   'editor.design.selectParent': 'Seleccionar el elemento padre',
   'editor.design.moveUp': 'Mover antes',
   'editor.design.moveDown': 'Mover después',

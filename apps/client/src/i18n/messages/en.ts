@@ -1691,6 +1691,7 @@ export const en = {
   'editor.design.refused': 'This change could not be made here. Text and elements created by a script can only be changed in the Code tab.',
   'editor.design.undo': 'Undo',
   'editor.design.redo': 'Redo',
+  'editor.design.autosave': 'Changes save automatically',
   'editor.design.selectParent': 'Select parent',
   'editor.design.moveUp': 'Move earlier',
   'editor.design.moveDown': 'Move later',

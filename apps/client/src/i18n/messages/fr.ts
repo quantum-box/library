@@ -1593,6 +1593,7 @@ export const fr: LocaleMessages = {
   'editor.design.refused': 'Cette modification n’a pas pu être faite ici. Les textes et éléments créés par un script se modifient uniquement dans l’onglet Code.',
   'editor.design.undo': 'Annuler',
   'editor.design.redo': 'Rétablir',
+  'editor.design.autosave': 'Modifications enregistrées automatiquement',
   'editor.design.selectParent': 'Sélectionner le parent',
   'editor.design.moveUp': 'Avancer',
   'editor.design.moveDown': 'Reculer',
