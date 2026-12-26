@@ -321,17 +321,6 @@ spec:
         command: yarn build
         outputDirectory: dist
         nodeVersion: "24.22.1"
-      envVars:
-        - name: VITE_BACKEND_API_URL
-          value: https://library-api.txcloud.app
-        - name: VITE_COGNITO_CLIENT_ID
-          value: 5b0a8ncbi6v189p3un146fb6rf
-        - name: VITE_COGNITO_REGION
-          value: ap-northeast-1
-        - name: VITE_PLATFORM_ID
-          value: tn_01j91h09tpj5ehwbwfwfxpak2b
-        - name: VITE_COGNITO_USER_POOL_ID
-          value: ap-northeast-1_8Ga4bK5M4
     # Workers for Platforms version of planet-library, run side by side until the
     # public host names move to it (docs/src/tasks/todo/cloud-apps-workers-v2-migration).
     - name: planet-library-v2
@@ -349,9 +338,9 @@ spec:
       build:
         runnerBackend: kubernetes_kata
         installCommand: yarn install --immutable
-        # The Worker is deployed from public/; its copy and the Pages routing
-        # file must not be published as static assets.
-        command: yarn build && rm dist/_worker.js dist/_routes.json
+        # The Worker is deployed from public/; its copy must not be published
+        # as a static asset.
+        command: yarn build && rm dist/_worker.js
         nodeVersion: "24.22.1"
       worker:
         generateConfig: true
@@ -361,26 +350,14 @@ spec:
           directory: dist
           binding: ASSETS
           notFoundHandling: 404-page
-          # Same paths as public/_routes.json sends to the Pages Worker.
+          # Built assets and icons skip the Worker.
           runWorkerFirst:
             - "/*"
             - "!/assets/*"
-            - "!/screenshots/*"
             - "!/favicon-dark.png"
             - "!/favicon-light.png"
             - "!/favicon.svg"
             - "!/apple-touch-icon.png"
-      envVars:
-        - name: VITE_BACKEND_API_URL
-          value: https://library-api.txcloud.app
-        - name: VITE_COGNITO_CLIENT_ID
-          value: 5b0a8ncbi6v189p3un146fb6rf
-        - name: VITE_COGNITO_REGION
-          value: ap-northeast-1
-        - name: VITE_PLATFORM_ID
-          value: tn_01j91h09tpj5ehwbwfwfxpak2b
-        - name: VITE_COGNITO_USER_POOL_ID
-          value: ap-northeast-1_8Ga4bK5M4
     - name: library-client
       repository:
         url: https://github.com/quantum-box/library
