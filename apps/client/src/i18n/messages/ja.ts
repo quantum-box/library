@@ -1600,7 +1600,6 @@ export const ja: LocaleMessages = {
   'editor.design.refused': 'ここでは変更できませんでした。スクリプトが作る文字や要素は、コードタブで変更してください。',
   'editor.design.undo': '元に戻す',
   'editor.design.redo': 'やり直す',
-  'editor.design.autosave': '変更は自動で保存されます',
   'editor.design.selectParent': '親要素を選ぶ',
   'editor.design.moveUp': '前へ移動',
   'editor.design.moveDown': '後ろへ移動',

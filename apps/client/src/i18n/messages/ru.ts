@@ -1614,7 +1614,6 @@ export const ru: LocaleMessages = {
   'editor.design.refused': 'Здесь это изменить не удалось. Текст и элементы, созданные скриптом, можно изменить только на вкладке «Код».',
   'editor.design.undo': 'Отменить',
   'editor.design.redo': 'Повторить',
-  'editor.design.autosave': 'Изменения сохраняются автоматически',
   'editor.design.selectParent': 'Выбрать родительский элемент',
   'editor.design.moveUp': 'Переместить раньше',
   'editor.design.moveDown': 'Переместить позже',

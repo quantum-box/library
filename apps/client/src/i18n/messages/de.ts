@@ -1593,7 +1593,6 @@ export const de: LocaleMessages = {
   'editor.design.refused': 'Diese Änderung war hier nicht möglich. Von Skripten erzeugte Texte und Elemente lassen sich nur im Tab „Code“ ändern.',
   'editor.design.undo': 'Rückgängig',
   'editor.design.redo': 'Wiederholen',
-  'editor.design.autosave': 'Änderungen werden automatisch gespeichert',
   'editor.design.selectParent': 'Übergeordnetes Element auswählen',
   'editor.design.moveUp': 'Nach vorne',
   'editor.design.moveDown': 'Nach hinten',

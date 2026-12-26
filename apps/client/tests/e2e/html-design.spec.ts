@@ -59,6 +59,8 @@ const savedHtml = async (page: Page): Promise<string> => {
     .propertyData.find((entry: { propertyId: string }) => entry.propertyId === 'prop-description').value.html
 }
 
+const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true }).click()
+
 test('edits an HTML artifact by hand and saves only what changed', async ({ page }) => {
   await openDesign(page)
   const frame = page.frameLocator('[data-testid="html-design-frame"]')
@@ -67,7 +69,8 @@ test('edits an HTML artifact by hand and saves only what changed', async ({ page
   // Retype one run of a heading that also holds a <b>.
   await frame.locator('#title').dblclick({ position: { x: 20, y: 20 } })
   await page.keyboard.type('Yearly <big> ')
-  await page.keyboard.press('Enter')
+  // Saving takes text that is still being typed.
+  await save(page)
   let expected = artifact.replace('Quarterly <b>', 'Yearly &lt;big&gt; <b>')
   await expect.poll(() => savedHtml(page)).toBe(expected)
 
@@ -79,6 +82,7 @@ test('edits an HTML artifact by hand and saves only what changed', async ({ page
   await page.mouse.move(box.x + 60, box.y + 30, { steps: 4 })
   await page.mouse.move(box.x + 70, box.y + 32)
   await page.mouse.up()
+  await page.keyboard.press('ControlOrMeta+s')
   expected = expected.replace('<h1 id="title">', '<h1 style="translate: 40px 12px" id="title">')
   await expect.poll(() => savedHtml(page)).toBe(expected)
   await expect(page.getByLabel('X', { exact: true })).toHaveValue('40')
@@ -86,11 +90,21 @@ test('edits an HTML artifact by hand and saves only what changed', async ({ page
   // Restyle it from the panel.
   await page.getByLabel('Font size').fill('40')
   await page.getByLabel('Font size').press('Enter')
+  await expect(frame.locator('#title')).toHaveCSS('font-size', '40px')
+  await page.keyboard.press('ControlOrMeta+s')
   expected = expected.replace('40px 12px"', '40px 12px; font-size: 40px"')
   await expect.poll(() => savedHtml(page)).toBe(expected)
   await expect(frame.locator('#title')).toHaveCSS('font-size', '40px')
 
   // Resize the card by its corner: 368px wide outside, 320px of CSS width.
+  // Dragging across the page selects elements, never text.
+  const second = (await frame.locator('#second').boundingBox())!
+  await page.mouse.move(second.x + 2, second.y + second.height + 2)
+  await page.mouse.down()
+  await page.mouse.move(second.x + 60, second.y + 5, { steps: 4 })
+  await page.mouse.up()
+  expect(await frame.locator('body').evaluate(() => String(window.getSelection()))).toBe('')
+
   await frame.locator('.card').click({ position: { x: 5, y: 5 } })
   await expect(selected).toHaveText('<div>')
   const card = (await frame.locator('.card').boundingBox())!
@@ -98,6 +112,7 @@ test('edits an HTML artifact by hand and saves only what changed', async ({ page
   await page.mouse.down()
   await page.mouse.move(card.x + card.width + 50, card.y + card.height / 2, { steps: 5 })
   await page.mouse.up()
+  await save(page)
   expected = expected.replace('<div class="card">', '<div style="width: 370px" class="card">')
   await expect.poll(() => savedHtml(page)).toBe(expected)
 
@@ -110,15 +125,19 @@ test('edits an HTML artifact by hand and saves only what changed', async ({ page
   await frame.locator('#second').click()
   await expect(selected).toHaveText('<p>')
   await page.keyboard.press('Delete')
+  await save(page)
   await expect.poll(() => savedHtml(page)).toBe(expected.replace('<p id="second">Second &amp; last</p>', ''))
   await page.getByRole('button', { name: 'Undo' }).click()
+  await save(page)
   await expect.poll(() => savedHtml(page)).toBe(expected)
   await frame.locator('#second').click()
   await page.getByRole('button', { name: 'Move earlier' }).click()
+  await save(page)
   await expect.poll(async () => (await savedHtml(page)).indexOf('id="second"'))
     .toBeLessThan(expected.indexOf('class="card"'))
   await expect(selected).toHaveText('<p>')
   await page.keyboard.press('ControlOrMeta+z')
+  await save(page)
   await expect.poll(() => savedHtml(page)).toBe(expected)
 
   await page.reload()
@@ -133,5 +152,40 @@ test('refuses to edit text a script wrote', async ({ page }) => {
   await page.keyboard.press('Enter')
   await expect(page.getByRole('alert').filter({ hasText: 'Code tab' })).toBeVisible()
   await expect(frame.locator('#made')).toHaveText('Made by script')
+  expect(await savedHtml(page)).toBe(artifact)
+})
+
+test('keeps design changes as a draft until they are saved or discarded', async ({ page }) => {
+  await openDesign(page)
+  const design = page.frameLocator('[data-testid="html-design-frame"]')
+  const discard = page.getByRole('button', { name: 'Discard', exact: true })
+  const status = page.getByTestId('data-editor-save-status')
+
+  await design.locator('#second').click()
+  await page.keyboard.press('Delete')
+  await expect(design.locator('#second')).toHaveCount(0)
+  await expect(status).toHaveAccessibleName('Unsaved')
+  // Longer than the Code tab waits before it saves by itself.
+  await page.waitForTimeout(1_000)
+  expect(await savedHtml(page)).toBe(artifact)
+
+  // Every tab shows the draft.
+  await page.getByTestId('html-artifact-tab-code').click()
+  await expect(page.getByTestId('html-artifact-code')).not.toHaveValue(/id="second"/)
+
+  // Leaving asks first.
+  await page.getByRole('link', { name: 'photon-core', exact: true }).first().click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Discard unsaved edits?')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL(new RegExp(route))
+
+  await page.getByTestId('html-artifact-tab-design').click()
+  await expect(design.locator('#second')).toHaveCount(0)
+  await discard.click()
+  await page.getByTestId('html-artifact-discard-confirm').click()
+  await expect(design.locator('#second')).toBeVisible()
+  await expect(discard).toHaveCount(0)
+  await expect(status).not.toHaveAccessibleName('Unsaved')
   expect(await savedHtml(page)).toBe(artifact)
 })

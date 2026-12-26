@@ -21,7 +21,7 @@ export type DesignSelection = {
   radius: number | null
 }
 
-export type DesignCommand = 'undo' | 'redo' | 'duplicate' | 'remove'
+export type DesignCommand = 'undo' | 'redo' | 'duplicate' | 'remove' | 'save'
 
 export type DesignMessage =
   | { kind: 'ready' }
@@ -37,7 +37,7 @@ const EDITABLE_STYLES = new Set([
 ])
 /** Enough for every value the editor produces, and no `url()` or second declaration. */
 const STYLE_VALUE = /^[\w\s#%.()+*/-]{1,200}$/
-const COMMANDS = new Set<unknown>(['undo', 'redo', 'duplicate', 'remove'])
+const COMMANDS = new Set<unknown>(['undo', 'redo', 'duplicate', 'remove', 'save'])
 
 function isStyleChanges(value: unknown): value is StyleChanges {
   return typeof value === 'object' && value !== null && Object.entries(value).every(

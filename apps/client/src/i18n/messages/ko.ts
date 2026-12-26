@@ -1593,7 +1593,6 @@ export const ko: LocaleMessages = {
   'editor.design.refused': '여기서는 변경할 수 없습니다. 스크립트가 만든 텍스트와 요소는 코드 탭에서만 변경할 수 있습니다.',
   'editor.design.undo': '실행 취소',
   'editor.design.redo': '다시 실행',
-  'editor.design.autosave': '변경 사항은 자동으로 저장됩니다',
   'editor.design.selectParent': '상위 요소 선택',
   'editor.design.moveUp': '앞으로 이동',
   'editor.design.moveDown': '뒤로 이동',

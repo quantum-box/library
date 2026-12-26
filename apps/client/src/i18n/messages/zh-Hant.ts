@@ -1593,7 +1593,6 @@ export const zhHant: LocaleMessages = {
   'editor.design.refused': '無法在此處進行這項變更。由指令碼產生的文字和元素只能在「程式碼」分頁中修改。',
   'editor.design.undo': '復原',
   'editor.design.redo': '重做',
-  'editor.design.autosave': '變更會自動儲存',
   'editor.design.selectParent': '選取父元素',
   'editor.design.moveUp': '前移',
   'editor.design.moveDown': '後移',

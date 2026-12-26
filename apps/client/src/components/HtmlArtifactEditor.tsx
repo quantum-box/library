@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Minimize2 } from 'lucide-react'
 import { HtmlPreviewFrame } from './HtmlPreviewFrame'
+import type { HtmlDesignEditorHandle } from './HtmlDesignEditor'
 import { useI18n } from '../i18n'
 
 // Brings an HTML parser with it, which reading an artifact never needs.
@@ -16,17 +17,24 @@ const HtmlDesignEditor = lazy(() => import('./HtmlDesignEditor'))
  * having: `tryParseHTMLToBlocks` drops `<style>`, `<script>` and any
  * structure BlockNote has no block for. Here the source string is the value
  * and nothing rewrites it.
+ *
+ * Typing in the Code tab saves by itself, like every other body. The Design tab
+ * is for trying things out, so its changes stay a draft until someone saves or
+ * discards them; the other tabs show that draft meanwhile.
  */
 export function HtmlArtifactEditor({
   value,
   onCommit,
   onPendingChange,
+  onUnsavedChange,
   editable = true,
   surface = 'panel',
 }: {
   value: string
   onCommit: (value: string) => void
   onPendingChange?: (pending: boolean) => void
+  /** Whether a design draft is waiting for someone to save or discard it. */
+  onUnsavedChange?: (unsaved: boolean) => void
   editable?: boolean
   /**
    * `fill` gives the artifact the whole region its page hands it, with no
@@ -43,6 +51,14 @@ export function HtmlArtifactEditor({
   const [tab, setTab] = useState<'preview' | 'design' | 'code'>(
     value.trim() === '' && editable ? 'code' : 'preview',
   )
+  const [draft, setDraft] = useState<string | null>(null)
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const [designVersion, setDesignVersion] = useState(0)
+  // What the frame reports arrives between renders, and a save can follow an
+  // edit before React has drawn it.
+  const draftRef = useRef<string | null>(null)
+  const sourceRef = useRef(value)
+  const designer = useRef<HtmlDesignEditorHandle | null>(null)
   const lastCommitted = useRef(value)
   const commitTimer = useRef<number | null>(null)
   const pendingValue = useRef<string | null>(null)
@@ -123,7 +139,63 @@ export function HtmlArtifactEditor({
     void request.call(frame.current).catch(() => setOverlay(true))
   }
 
+  const updateDraft = useCallback((next: string) => {
+    // Undoing all the way back leaves nothing to save.
+    draftRef.current = next === sourceRef.current ? null : next
+    setDraft(draftRef.current)
+    setConfirmingDiscard(false)
+  }, [])
+
+  const saveDraft = useCallback(() => {
+    const next = draftRef.current
+    if (next === null) return
+    draftRef.current = null
+    sourceRef.current = next
+    setDraft(null)
+    setConfirmingDiscard(false)
+    setSource(next)
+    pendingValue.current = next
+    commitPendingValue()
+  }, [commitPendingValue])
+
+  const requestSave = useCallback(() => {
+    if (designer.current) designer.current.requestSave()
+    else saveDraft()
+  }, [saveDraft])
+
+  const discardDraft = () => {
+    draftRef.current = null
+    setDraft(null)
+    setConfirmingDiscard(false)
+    setDesignVersion((version) => version + 1)
+  }
+
+  const unsaved = draft !== null
+  useEffect(() => {
+    if (!unsaved || !onUnsavedChange) return
+    onUnsavedChange(true)
+    return () => onUnsavedChange(false)
+  }, [onUnsavedChange, unsaved])
+
+  const savesByHand = editable && (tab === 'design' || unsaved)
+  useEffect(() => {
+    if (!savesByHand) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 's') return
+      event.preventDefault()
+      requestSave()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [requestSave, savesByHand])
+
   const handleChange = (next: string) => {
+    if (draftRef.current !== null) {
+      updateDraft(next)
+      return
+    }
+    sourceRef.current = next
     setSource(next)
     pendingValue.current = next
     onPendingChangeRef.current?.(true)
@@ -134,7 +206,7 @@ export function HtmlArtifactEditor({
   const fill = surface === 'fill'
   const expanded = fullscreen || overlay
   const frameHeight = surface === 'page' ? 'h-[560px]' : 'h-[320px]'
-  const shown = editable ? source : value
+  const shown = draft ?? (editable ? source : value)
 
   return (
     <div
@@ -177,7 +249,36 @@ export function HtmlArtifactEditor({
             {t('editor.codeTab')}
           </TabButton>
         ) : null}
-        <span className="ml-auto text-xs text-muted-foreground">HTML</span>
+        {savesByHand ? (
+          <div className="ml-auto flex items-center gap-1 text-xs">
+            {unsaved ? (
+              <>
+                <span role="status" className="hidden px-1 text-muted-foreground sm:inline">
+                  {t('viewTabs.unsavedChanges')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDiscard(true)}
+                  className="rounded px-2 py-0.5 text-foreground hover:bg-muted"
+                >
+                  {t('viewTabs.discard')}
+                </button>
+              </>
+            ) : null}
+            {/* Never disabled: text still being typed in the frame is not a draft yet. */}
+            <button
+              type="button"
+              onClick={requestSave}
+              className={`rounded px-2 py-0.5 font-medium ${
+                unsaved ? 'bg-primary text-primary-foreground hover:opacity-90' : 'text-muted-foreground hover:bg-muted'
+              }`}
+            >
+              {t('common.save')}
+            </button>
+          </div>
+        ) : (
+          <span className="ml-auto text-xs text-muted-foreground">HTML</span>
+        )}
         {/*
           Once the overlay is up it owns the screen, so the way back out has to
           outlive whatever put it there: switching to Code, or clearing the
@@ -204,6 +305,26 @@ export function HtmlArtifactEditor({
           </button>
         ) : null}
       </div>
+      {confirmingDiscard ? (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
+          <span className="mr-auto">{t('branch.discard')}</span>
+          <button
+            type="button"
+            onClick={() => setConfirmingDiscard(false)}
+            className="rounded px-2 py-0.5 hover:bg-muted"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            data-testid="html-artifact-discard-confirm"
+            onClick={discardDraft}
+            className="rounded px-2 py-0.5 font-medium text-destructive hover:bg-muted"
+          >
+            {t('viewTabs.discard')}
+          </button>
+        </div>
+      ) : null}
       {tab === 'preview' ? (
         <div
           ref={frame}
@@ -241,7 +362,13 @@ export function HtmlArtifactEditor({
       ) : tab === 'design' && editable ? (
         <div className={overlay || fill ? 'min-h-0 flex-1' : 'h-[560px] resize-y overflow-hidden'}>
           <Suspense fallback={null}>
-            <HtmlDesignEditor source={source} onChange={handleChange} />
+            <HtmlDesignEditor
+              key={designVersion}
+              ref={designer}
+              source={shown}
+              onChange={updateDraft}
+              onSave={saveDraft}
+            />
           </Suspense>
         </div>
       ) : (

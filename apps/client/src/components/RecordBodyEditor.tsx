@@ -172,6 +172,8 @@ export interface RecordBodyEditorProps {
   /** Unsent editor input and unacknowledged room writes both block restore. */
   onPendingChange?: (pending: boolean) => void
   onLivePendingChange?: (pending: boolean) => void
+  /** Whether the body holds changes that only the person can save or discard. */
+  onUnsavedChange?: (unsaved: boolean) => void
   /** Whether Live has the body saved. The data screen app bar shows this. */
   onLiveSaveStateChange?: (state: LiveBodySaveState) => void
 }
@@ -188,6 +190,7 @@ export function RecordBodyEditor(props: RecordBodyEditorProps) {
         value={props.value}
         onCommit={props.onCommit}
         onPendingChange={props.onPendingChange}
+        onUnsavedChange={props.onUnsavedChange}
         editable={props.editable}
         surface={props.surface}
       />

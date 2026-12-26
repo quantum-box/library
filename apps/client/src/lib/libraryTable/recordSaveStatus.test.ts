@@ -16,6 +16,8 @@ describe('recordSaveStatus', () => {
     ['a Live body not acknowledged, after a saved title', { liveBody: 'saving' }, 'saving'],
     ['a saved Live body, with a title on its way', { liveBody: 'saved', saveState: 'saving' }, 'saving'],
     ['a conflicting Live draft, after a saved title', { liveBody: 'unsaved' }, 'unsaved'],
+    ['a design draft nobody has saved', { bodyUnsaved: true }, 'unsaved'],
+    ['a design draft while Live is away', { bodyUnsaved: true, offline: true }, 'unsaved'],
     ['a new edit on a conflicting draft', { liveBody: 'unsaved', bodyPending: true }, 'saving'],
     ['a lost room', { offline: true, liveBody: 'saving' }, 'offline'],
     ['a conflicting draft while the room is lost', { offline: true, liveBody: 'unsaved' }, 'unsaved'],

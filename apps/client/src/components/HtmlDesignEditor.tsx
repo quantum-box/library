@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { ArrowDown, ArrowUp, Copy, CornerLeftUp, Redo2, Trash2, Undo2 } from 'lucide-react'
 import {
   DESIGN_CHANNEL, designDocument, parseDesignMessage,
@@ -17,6 +17,8 @@ const HISTORY_LIMIT = 100
 type AppliedStyles = Record<string, string | number | null>
 type Snapshot = { source: string; selected: number | null }
 
+export type HtmlDesignEditorHandle = { requestSave: () => void }
+
 /**
  * Hand-editing for an HTML artifact: select, drag, resize, retype and restyle
  * what the document shows. The frame keeps the preview's sandbox, and every edit
@@ -26,9 +28,14 @@ type Snapshot = { source: string; selected: number | null }
 export default function HtmlDesignEditor({
   source,
   onChange,
+  onSave,
+  ref,
 }: {
   source: string
   onChange: (source: string) => void
+  /** Called once everything typed so far has gone through `onChange`. */
+  onSave: () => void
+  ref?: Ref<HtmlDesignEditorHandle>
 }) {
   const { t } = useI18n()
   const [frame, setFrame] = useState(() => ({ version: 0, html: designDocument(source) }))
@@ -41,6 +48,7 @@ export default function HtmlDesignEditor({
   const future = useRef<Snapshot[]>([])
   const lastEdit = useRef({ key: '', at: 0 })
   const scroll = useRef({ x: 0, y: 0 })
+  const ready = useRef(false)
 
   const post = useCallback((message: Record<string, unknown>) => {
     // The sandboxed frame has an opaque origin, which only '*' can address.
@@ -56,6 +64,7 @@ export default function HtmlDesignEditor({
   }, [])
 
   const reload = useCallback(() => {
+    ready.current = false
     const html = designDocument(current.current.source)
     setFrame((previous) => ({ version: previous.version + 1, html }))
   }, [])
@@ -86,6 +95,10 @@ export default function HtmlDesignEditor({
 
   const run = useCallback((command: DesignCommand | 'up' | 'down') => {
     const { source: now, selected } = current.current
+    if (command === 'save') {
+      onSave()
+      return
+    }
     if (command === 'undo' || command === 'redo') {
       const [from, to] = command === 'undo' ? [past, future] : [future, past]
       const next = from.current.at(-1)
@@ -106,12 +119,13 @@ export default function HtmlDesignEditor({
       down: () => reorderNode(now, selected, 1),
     }[command]
     commit(edit(), '', false)
-  }, [commit, reload, show])
+  }, [commit, onSave, reload, show])
 
   const receive = useCallback((message: DesignMessage) => {
     const { source: now } = current.current
     switch (message.kind) {
       case 'ready':
+        ready.current = true
         post({ action: 'restore', id: current.current.selected, ...scroll.current })
         focusCanvas()
         break
@@ -148,6 +162,28 @@ export default function HtmlDesignEditor({
     return () => window.removeEventListener('message', onMessage)
   }, [receive])
 
+  // The frame handles its own keys. These are for focus left on a button, here
+  // or in the header above; a field anywhere on the page keeps its own undo.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+      event.preventDefault()
+      run(event.shiftKey ? 'redo' : 'undo')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [run])
+
+  // Text being typed lives in the frame, so the frame has to answer first. One
+  // that is still loading has none, and could not answer.
+  useImperativeHandle(ref, () => ({
+    requestSave: () => {
+      if (ready.current) post({ action: 'save' })
+      else onSave()
+    },
+  }), [onSave, post])
+
   const apply = (styles: AppliedStyles) => {
     if (selection) post({ action: 'apply', id: selection.id, styles })
   }
@@ -158,18 +194,10 @@ export default function HtmlDesignEditor({
     <div
       data-testid="html-design-editor"
       className="flex h-full min-h-0 flex-col"
-      onKeyDown={(event) => {
-        // Fields have their own undo; these are for focus left on the toolbar.
-        if (event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey)) return
-        if (event.key.toLowerCase() !== 'z') return
-        event.preventDefault()
-        run(event.shiftKey ? 'redo' : 'undo')
-      }}
     >
       <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1 text-xs">
         <HistoryButton label={t('editor.design.undo')} disabled={!history.canUndo} onClick={() => run('undo')}><Undo2 /></HistoryButton>
         <HistoryButton label={t('editor.design.redo')} disabled={!history.canRedo} onClick={() => run('redo')}><Redo2 /></HistoryButton>
-        <span className="ml-auto pl-2 text-right text-muted-foreground">{t('editor.design.autosave')}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <iframe

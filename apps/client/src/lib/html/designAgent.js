@@ -320,6 +320,11 @@
     if (editing) {
       // Enter that confirms an IME conversion is not the end of the edit.
       if (event.isComposing || event.keyCode === 229) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        save()
+        return
+      }
       if (event.key === 'Enter' || event.key === 'Escape') {
         event.preventDefault()
         finishEditing(event.key === 'Enter')
@@ -331,6 +336,7 @@
     if (event.metaKey || event.ctrlKey) {
       if (key === 'z') command = event.shiftKey ? 'redo' : 'undo'
       else if (key === 'y') command = 'redo'
+      else if (key === 's') command = 'save'
       else if (key === 'd' && selected) command = 'duplicate'
       if (!command) return
     } else if (event.key === 'Escape') {
@@ -354,6 +360,12 @@
     }
     event.preventDefault()
     send({ kind: 'command', command: command })
+  }
+
+  // Text still being typed goes out first, so the save that follows has it.
+  function save() {
+    finishEditing(true)
+    send({ kind: 'command', command: 'save' })
   }
 
   function selectParent() {
@@ -422,6 +434,8 @@
     if (message.action === 'restore') {
       window.scrollTo({ left: message.x, top: message.y, behavior: 'instant' })
       select(byId(message.id))
+    } else if (message.action === 'save') {
+      save()
     } else if (message.action === 'parent') {
       finishEditing(true)
       selectParent()
@@ -444,7 +458,7 @@
   window.addEventListener('pointercancel', cancelDrag, true)
   window.addEventListener('dblclick', onDoubleClick, true)
   window.addEventListener('keydown', onKeyDown, true)
-  ;['click', 'auxclick', 'submit', 'dragstart'].forEach(function (type) {
+  ;['click', 'auxclick', 'submit', 'dragstart', 'selectstart'].forEach(function (type) {
     window.addEventListener(type, swallow, true)
   })
   ;['mousedown', 'mouseup', 'keyup', 'keypress'].forEach(function (type) {

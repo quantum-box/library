@@ -1593,7 +1593,6 @@ export const zhHans: LocaleMessages = {
   'editor.design.refused': '无法在此处进行该更改。由脚本生成的文字和元素只能在“代码”标签页中修改。',
   'editor.design.undo': '撤销',
   'editor.design.redo': '重做',
-  'editor.design.autosave': '更改会自动保存',
   'editor.design.selectParent': '选择父元素',
   'editor.design.moveUp': '前移',
   'editor.design.moveDown': '后移',
