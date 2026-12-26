@@ -47,6 +47,17 @@
   --nui-selected: 223 45% 21%;
 }
 
+/*
+  Japanese uses each device's own typeface: Hiragino on Apple, Yu Gothic UI on
+  Windows, which Segoe UI alone leaves to the browser. Only for Japanese,
+  because these would draw Chinese text with Japanese letterforms.
+*/
+:root:lang(ja) {
+  --nui-font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo,
+    'Noto Sans JP', sans-serif;
+}
+
 /* ─── Library Design Tokens ────────────────────────────────────── */
 
 /*
@@ -110,10 +121,6 @@
   --color-border: var(--border-color);
   --color-input: var(--border-color);
   --color-ring: var(--ring-color);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
 }
 
 /* Only what the Native UI tokens do not carry changes by hand here. */
@@ -507,10 +514,6 @@
   --color-border: var(--border-color);
   --color-input: var(--border-color);
   --color-ring: var(--ring-color);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
   --bn-colors-editor-text: var(--text-primary);
   --bn-colors-editor-background: transparent;
   --bn-colors-menu-text: var(--text-primary);

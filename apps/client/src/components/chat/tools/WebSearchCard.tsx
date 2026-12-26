@@ -68,7 +68,7 @@ export const WebSearchCard = memo(function WebSearchCard({ toolCall }: WebSearch
   const response = toolCall.result?.data as WebSearchResponse | undefined
 
   return (
-    <div className="my-2 rounded-xl overflow-hidden border border-border bg-surface">
+    <div className="my-2 rounded-lg overflow-hidden border border-border bg-surface">
       {/* Header */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
         <div className="flex items-center gap-2 flex-1 min-w-0">

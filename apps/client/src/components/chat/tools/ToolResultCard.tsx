@@ -80,7 +80,7 @@ function ApiCallCard({ toolCall }: { toolCall: ToolCall }) {
   const response = toolCall.result?.data as ApiCallResponse | undefined
 
   return (
-    <div className="my-2 rounded-xl overflow-hidden border border-border bg-surface">
+    <div className="my-2 rounded-lg overflow-hidden border border-border bg-surface">
       <button
         onClick={() => !isLoading && setExpanded(!expanded)}
         className="w-full flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-surface-hover transition-colors"
@@ -136,7 +136,7 @@ function CodeExecCard({ toolCall }: { toolCall: ToolCall }) {
   const result = toolCall.result?.data as { code: string; output: string; exitCode: number } | undefined
 
   return (
-    <div className="my-2 rounded-xl overflow-hidden border border-border bg-surface">
+    <div className="my-2 rounded-lg overflow-hidden border border-border bg-surface">
       <button
         onClick={() => !isLoading && setExpanded(!expanded)}
         className="w-full flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-surface-hover transition-colors"
@@ -187,7 +187,7 @@ function RecordToolCard({ toolCall }: { toolCall: ToolCall }) {
   const actionLabel = toolCall.name
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-border bg-surface" data-testid="record-tool-result">
+    <div className="my-2 overflow-hidden rounded-lg border border-border bg-surface" data-testid="record-tool-result">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <span className="shrink-0 text-accent">{RecordIcon}</span>
         <span className="min-w-0 flex-1 text-left text-xs font-medium text-foreground">
@@ -282,7 +282,7 @@ export const ToolResultCard = memo(function ToolResultCard({ toolCall }: ToolRes
       return <RecordToolCard toolCall={toolCall} />
     default:
       return (
-        <div className="my-2 px-3 py-2 rounded-xl text-xs border border-border text-subtle">
+        <div className="my-2 px-3 py-2 rounded-lg text-xs border border-border text-subtle">
           {t('tool.unknown', { type: toolCall.type })}
         </div>
       )

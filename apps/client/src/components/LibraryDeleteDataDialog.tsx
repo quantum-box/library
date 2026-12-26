@@ -49,7 +49,7 @@ export function LibraryDeleteDataDialog({
           : 'library-delete-dialog-description'}
         aria-busy={busy}
         tabIndex={-1}
-        className="w-full max-w-md rounded-lg border border-border bg-surface p-4 shadow-soft"
+        className="w-full max-w-md rounded-xl border border-border bg-surface p-4 shadow-soft"
         onClick={(event) => event.stopPropagation()}
       >
         <h2
