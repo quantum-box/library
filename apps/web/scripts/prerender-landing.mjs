@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
@@ -27,7 +27,6 @@ try {
     throw new Error('The built landing template is missing its metadata or root placeholder')
   }
 
-  await rename(new URL('index.html', dist), new URL('app.html', dist))
   for (const lang of landingLanguages) {
     const directory = new URL(landingPages[lang].path.slice(1), dist)
     const { body, head } = renderLanding(lang)
