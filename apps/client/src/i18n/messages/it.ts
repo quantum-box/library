@@ -1336,7 +1336,7 @@ export const it: LocaleMessages = {
   'dataEditor.noProperties': 'Ancora nessuna proprietà.',
   'dataEditor.liveOffline': 'Offline — le tue modifiche verranno sincronizzate al ritorno della connessione',
   'dataEditor.liveOfflineShort': 'Offline',
-  'dataEditor.liveConflict': 'Modifica condivisa interrotta dopo una modifica in conflitto. Le modifiche vengono salvate normalmente',
+  'dataEditor.liveConflict': 'Modifica condivisa interrotta dopo una modifica in conflitto. Questo testo non è ancora salvato. Verrà salvato alla prossima modifica',
   'dataEditor.liveUnavailable': 'Modifica condivisa non disponibile. Le modifiche vengono salvate normalmente',
   'libraryTable.loadFailed': 'Impossibile caricare i dati del repository',
   'libraryTable.loading': 'Caricamento dei dati del repository…',

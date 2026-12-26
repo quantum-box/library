@@ -1418,7 +1418,7 @@ export const en = {
   'dataEditor.noProperties': 'No properties yet.',
   'dataEditor.liveOffline': 'Offline — your edits sync when the connection returns',
   'dataEditor.liveOfflineShort': 'Offline',
-  'dataEditor.liveConflict': 'Shared editing stopped after a conflicting change. Edits are saved normally',
+  'dataEditor.liveConflict': 'Shared editing stopped after a conflicting change. This text isn’t saved yet. It will be saved the next time you edit it',
   'dataEditor.liveUnavailable': 'Shared editing is unavailable. Edits are saved normally',
 
   // ----------------------------------------------------------- library table

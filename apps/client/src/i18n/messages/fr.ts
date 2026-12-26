@@ -1336,7 +1336,7 @@ export const fr: LocaleMessages = {
   'dataEditor.noProperties': 'Aucune propriété pour l’instant.',
   'dataEditor.liveOffline': 'Hors ligne — vos modifications seront synchronisées au retour de la connexion',
   'dataEditor.liveOfflineShort': 'Hors ligne',
-  'dataEditor.liveConflict': 'Édition partagée interrompue après une modification conflictuelle. Les modifications sont enregistrées normalement',
+  'dataEditor.liveConflict': 'Édition partagée interrompue après une modification conflictuelle. Ce texte n’est pas encore enregistré. Il le sera à votre prochaine modification',
   'dataEditor.liveUnavailable': 'Édition partagée indisponible. Les modifications sont enregistrées normalement',
   'libraryTable.loadFailed': 'Impossible de charger les données du dépôt',
   'libraryTable.loading': 'Chargement des données du dépôt…',
