@@ -278,3 +278,131 @@ private func row(_ id: String, _ values: [String: RecordProperty.Value] = [:]) -
         #expect(store.board(org: "o", repo: "other") == nil)
     }
 }
+
+@Suite struct BoardPagesTests {
+    let context = BoardContext(me: "u")
+
+    func query(
+        _ filters: SharedView.Filters? = nil, sort: BoardSort = .newest, group: RecordProperty? = status, mine: Bool = false,
+        due: [String] = [], options: [String: Set<String>] = [:]
+    ) -> BoardQuery? {
+        BoardQuery(
+            filters: filters, group: group, sort: sort, schema: schema, context: context, mine: mine, due: due, options: options)
+    }
+
+    /// Answers every listing with `total` records named after the page and column.
+    func server(total: Int, asked: @escaping @Sendable ([String: Any]) -> Void = { _ in }) -> RecordReader {
+        RecordReader { method, path, _, _, body in
+            #expect(method == "POST" && path == "v1/graphql")
+            let object = try #require(try JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any])
+            let variables = try #require(object["variables"] as? [String: Any])
+            asked(object)
+            var lists: [String: Any] = [:]
+            for index in 0... {
+                guard let size = variables["n\(index)"] as? Int, let page = variables["p\(index)"] as? Int else { break }
+                let filters = variables["f\(index)"] as? [[String: String]] ?? []
+                let start = (page - 1) * size
+                lists["l\(index)"] = [
+                    "paginator": ["totalItems": total],
+                    "items": (start..<max(start, min(start + size, total))).map { number -> [String: Any] in
+                        ["id": "\(filters.last?["value"] ?? "none")-\(number)", "name": "T", "recordVersion": "3", "updatedAt": "2026",
+                         "propertyData": [["propertyId": "s", "value": ["optionId": "1"]], ["propertyId": "c", "value": [String: Any]()]]]
+                    },
+                ] as [String: Any]
+            }
+            return RESTAnswer(status: 200, data: try JSONSerialization.data(withJSONObject: ["data": ["repo": lists]]))
+        }
+    }
+
+    @Test func eachColumnIsAskedForOnItsOwn() throws {
+        let query = try #require(query(mine: true, options: ["s": ["1", ""]]))
+        #expect(query.columns.map(\.id) == ["1", "2", "3", ""])
+        #expect(query.columns[0].parts[0].filters == [.init(propertyId: "o", value: "u"), .init(propertyId: "s", value: "1")])
+        // Without a value or with 未着手: neither of the others.
+        #expect(query.columns[0].parts[0].conditions == [.init(propertyId: "s", op: "isNot", values: ["2", "3"])])
+        #expect(query.columns[3].parts[0].conditions.last == .init(propertyId: "s", op: "isNot", values: ["1", "2", "3"]))
+        #expect(query.day == nil)
+    }
+
+    @Test func whatTheServerCannotExpressIsReadWhole() {
+        var named = SharedView.Filters()
+        named.status = "todo"
+        #expect(query(named) == nil)
+        let any = SharedView.Filters(
+            conditions: [.init(propertyId: "o", op: "me"), .init(propertyId: "d", op: "overdue")], matchAny: true)
+        // The column without a choice is one more rule, which has to hold.
+        #expect(query(any) == nil)
+        #expect(query(any, group: nil) != nil)
+        #expect(query(any, group: nil, due: ["overdue"]) == nil)
+        #expect(query(options: ["o": ["u", ""]]) == nil)
+        #expect(query(options: ["s": ["gone"]]) == nil)
+        #expect(BoardQuery(filters: nil, group: status, sort: .newest, schema: schema, context: BoardContext(me: nil), mine: true) == nil)
+        #expect(query(sort: .property("gone", descending: false))?.sort == .newest)
+    }
+
+    @Test func theFirstCardsAndTheCountAreRead() async throws {
+        var pages = BoardPages(query: try #require(query()))
+        pages.limits["2"] = 140
+        let cards = try await server(total: 500).cards(org: "o", repo: "r", pages: pages, schema: schema)
+        #expect(cards.mapValues(\.rows.count) == ["1": 20, "2": 140, "3": 20, "": 20])
+        #expect(cards["2"]?.total == 500)
+        let row = try #require(cards["1"]?.rows.first)
+        #expect(row.version == "3")
+        #expect(row.values == ["s": .text("1"), "c": .empty])
+        #expect(row.url?.hasSuffix("/o/r/data/1-0") == true)
+        let one = try await server(total: 5).cards(org: "o", repo: "r", pages: pages, schema: schema, only: "2")
+        #expect(one.mapValues(\.rows.count) == ["2": 5])
+    }
+
+    @Test func recordsOfTwoRulesCountOnce() async throws {
+        let query = try #require(query(due: ["overdue", "thisWeek"]))
+        #expect(query.columns[0].parts.map { $0.conditions.map(\.op) } == [["isNot", "overdue"], ["isNot", "thisWeek"]])
+        #expect(query.columns[0].overlap?.conditions.map(\.op) == ["isNot", "overdue", "thisWeek"])
+        #expect(query.day != nil)
+        // The fake answers all three the same, so everything is shared.
+        let cards = try await server(total: 7).cards(org: "o", repo: "r", pages: BoardPages(query: query), schema: schema)
+        #expect(cards["1"]?.rows.count == 7)
+        #expect(cards["1"]?.total == 7)
+    }
+
+    @Test func aRequestStaysWithinTheServersLimits() async throws {
+        let options = (0..<40).map { option("\($0)", "\($0)") }
+        let group = RecordProperty(id: "g", name: "列", kind: .select, options: options)
+        let query = try #require(BoardQuery(filters: nil, group: group, sort: .newest, schema: BoardSchema([group]), context: context))
+        let reader = server(total: 1) { asked in
+            let listings = (asked["variables"] as? [String: Any] ?? [:]).keys.filter { $0.hasPrefix("n") }.count
+            // 500 fields in all, and some 30 for each listing.
+            #expect(listings <= 12)
+        }
+        #expect(try await reader.cards(org: "o", repo: "r", pages: BoardPages(query: query), schema: schema).count == 41)
+    }
+
+    @Test func countsFollowWhatMovedSince() throws {
+        var pages = BoardPages(query: try #require(query()))
+        pages.totals = ["1": 50, "2": 1]
+        pages.places = ["a": .init(column: "1", version: "1"), "b": .init(column: "1", version: "1"), "c": .init(column: "2", version: "1")]
+        // `b` was moved here from the first column.
+        let rows = [row("a", ["s": .text("1")]), row("b", ["s": .text("2")]), row("c", ["s": .text("2")])]
+        var columns = pages.counted(BoardColumn.columns(rows, by: status, showsEmpty: true))
+        #expect(columns.map(\.total) == [49, 2, 0])
+        #expect(columns.map(\.hasMore) == [true, false, false])
+        pages.remove("a")
+        columns = pages.counted(BoardColumn.columns(Array(rows.dropFirst()), by: status, showsEmpty: true))
+        #expect(columns.map(\.total) == [48, 2, 0])
+    }
+
+    @Test func aRefusedListingIsAnError() async throws {
+        let reader = RecordReader { _, _, _, _, _ in RESTAnswer(status: 200, data: Data(#"{"data":null,"errors":[{"message":"no"}]}"#.utf8)) }
+        let pages = BoardPages(query: try #require(query()))
+        await #expect(throws: LibraryError.self) { try await reader.cards(org: "o", repo: "r", pages: pages, schema: schema) }
+    }
+
+    @Test func listedValuesAreRead() {
+        #expect(RecordReader.listedValue(["quantity": #"{"value":"1.2","unit":"kg"}"#]) == .quantity("1.2", unit: "kg"))
+        #expect(RecordReader.listedValue(["formula": #"{"status":"ready","value":"3"}"#]) == .text("3"))
+        #expect(RecordReader.listedValue(["dataIds": ["x"]]) == .list(["x"]))
+        #expect(RecordReader.listedValue(["boolean": true]) == .flag(true))
+        #expect(RecordReader.listedValue(["latitude": 1.5, "longitude": 2.5]) == .text("1.5, 2.5"))
+        #expect(RecordReader.listedValue([:]) == .empty)
+    }
+}

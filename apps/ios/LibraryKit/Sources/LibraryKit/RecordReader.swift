@@ -162,6 +162,18 @@ public struct RecordReader: Sendable {
         ], nil, nil)
     }
 
+    /// These records as they are now, without those that are gone.
+    public func records(org: String, repo: String, ids: [String], editable: Bool) async throws -> [RecordRow] {
+        var rows: [RecordRow] = []
+        for start in stride(from: 0, to: ids.count, by: Self.pageSize) {
+            rows += try Self.records(try await fetch("GET", Self.path(org, repo, "data-search"), [
+                .init(name: "ids", value: ids[start..<min(start + Self.pageSize, ids.count)].joined(separator: ",")),
+                .init(name: "page_size", value: "\(Self.pageSize)"),
+            ] + Self.unpublished(editable), nil, nil)).rows
+        }
+        return rows
+    }
+
     /// One record as it is now, or nil when it is gone.
     public func record(org: String, repo: String, id: String) async throws -> RecordRow? {
         try Self.records(try await fetch(
@@ -172,25 +184,41 @@ public struct RecordReader: Sendable {
     /// also names the record changed last: with computed values the server
     /// gives another tag each time, and only that record tells.
     public func tag(org: String, repo: String, since tag: String?) async throws -> String? {
-        let parts = tag?.split(separator: "\n", maxSplits: 1).map(String.init) ?? []
-        let (etag, state) = (parts.first, parts.count > 1 ? parts[1] : nil)
-        guard let now = try await look(org, repo, etag: etag) else { return tag }
-        if now.state == state {
-            // Nothing newer: a property changed, or the tag never stays.
-            guard let etag = now.etag, try await look(org, repo, etag: etag) == nil else { return tag }
-        }
-        return (now.etag ?? "") + "\n" + now.state
+        try await state(org: org, repo: repo, since: tag)?.tag ?? tag
     }
 
-    private func look(_ org: String, _ repo: String, etag: String?) async throws -> (etag: String?, state: String)? {
+    /// How a repository is now.
+    public struct State: Sendable {
+        public var tag: String
+        public var total: Int
+        /// Whether the reader may change its records.
+        public var editable: Bool
+    }
+
+    /// Nil when nothing changed since `tag`.
+    public func state(org: String, repo: String, since tag: String?) async throws -> State? {
+        let parts = tag?.split(separator: "\n", maxSplits: 1).map(String.init) ?? []
+        let (etag, state) = (parts.first, parts.count > 1 ? parts[1] : nil)
+        guard let now = try await look(org, repo, etag: etag) else { return nil }
+        if now.state == state {
+            // Nothing newer: a property changed, or the tag never stays.
+            guard let etag = now.etag, try await look(org, repo, etag: etag) == nil else { return nil }
+        }
+        return State(tag: (now.etag ?? "") + "\n" + now.state, total: now.total, editable: now.editable)
+    }
+
+    private func look(_ org: String, _ repo: String, etag: String?) async throws
+        -> (etag: String?, state: String, total: Int, editable: Bool)? {
         let query = [URLQueryItem(name: "sort", value: "updated"), URLQueryItem(name: "page_size", value: "1")]
         var answer = try await fetch("GET", Self.path(org, repo, "data-search"), query + Self.unpublished(true), etag, nil)
-        if answer.status == 403 {
+        let editable = answer.status != 403
+        if !editable {
             answer = try await fetch("GET", Self.path(org, repo, "data-search"), query, etag, nil)
         }
         if answer.status == 304 { return nil }
         let newest = try Self.records(answer)
-        return (answer.etag, "\(newest.total) \(newest.rows.first?.id ?? "") \(newest.rows.first?.version ?? "")")
+        let state = "\(newest.total) \(newest.rows.first?.id ?? "") \(newest.rows.first?.version ?? "")"
+        return (answer.etag, state, newest.total, editable)
     }
 
     public func properties(org: String, repo: String) async throws -> [RecordProperty] {
@@ -233,7 +261,7 @@ public struct RecordReader: Sendable {
         editable ? [.init(name: "include_unpublished", value: "true")] : []
     }
 
-    private static func check(_ answer: RESTAnswer) throws {
+    static func check(_ answer: RESTAnswer) throws {
         guard !(200..<300).contains(answer.status) else { return }
         throw LibraryError(HTTP.describe(status: answer.status, body: answer.data), kind: answer.status == 401 ? .signedOut : .other)
     }
