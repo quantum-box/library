@@ -37,7 +37,17 @@ struct BoardView: View {
                 if board.loaded, board.error != nil, model.online {
                     StaleBar(text: "最新の内容を読み込めませんでした") { await board.refresh(all: true) }
                 }
-                if board.total > RecordReader.maximum {
+                if board.loaded, !board.settled, board.reading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(query.isEmpty ? "カードを読み込んでいます" : "残りを読み込みながら検索しています")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(8)
+                    .background(.bar)
+                } else if board.pages == nil, board.total > RecordReader.maximum {
                     Text("更新が新しい \(RecordReader.maximum) 件から表示しています（全 \(board.total) 件）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -48,7 +58,7 @@ struct BoardView: View {
             }
         }
         .animation(.default, value: board.lastMove)
-        .onChange(of: query) { board.queryChanged() }
+        .onChange(of: query, initial: true) { board.search(query) }
         .sensoryFeedback(.impact(weight: .light), trigger: moved)
         // While hidden, offline or in the background there is nothing to follow.
         .task(id: model.active && model.online) {
@@ -89,26 +99,27 @@ struct BoardView: View {
             .scrollPosition(id: $focused, anchor: .center)
         }
         .overlay {
-            if columns.allSatisfy(\.rows.isEmpty), board.creating.isEmpty, !query.isEmpty || board.settings.filters || board.view != nil {
+            if board.settled, columns.allSatisfy({ $0.total == 0 }), board.creating.isEmpty, !query.isEmpty || board.settings.filters || board.view != nil {
                 nothing
             }
         }
     }
 
     private var records: some View {
-        let rows = board.records(matching: query)
+        let list = board.list(matching: query)
         return ScrollView {
             LazyVStack(spacing: 8) {
-                ForEach(rows) { row in
+                ForEach(list.rows) { row in
                     CardView(board: board, row: row, option: board.option(of: row), move: move, delete: delete)
                 }
+                if list.hasMore { MoreButton(board: board, column: list) }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
         .background(Color(.systemGroupedBackground))
         .refreshable { await board.refresh(all: true) }
-        .overlay { if rows.isEmpty { nothing } }
+        .overlay { if board.settled, list.total == 0 { nothing } }
     }
 
     private var nothing: some View {
@@ -304,8 +315,10 @@ private struct ColumnView: View {
                     ForEach(column.rows) { row in
                         CardView(board: board, row: row, option: column.option?.id, move: move, delete: delete)
                     }
-                    if column.rows.isEmpty, creating.isEmpty, composing != column.id {
-                        Text(targeted ? "ここに移動" : "カードはありません")
+                    if column.hasMore {
+                        MoreButton(board: board, column: column)
+                    } else if column.rows.isEmpty, creating.isEmpty, composing != column.id {
+                        Text(targeted ? "ここに移動" : board.settled ? "カードはありません" : board.reading ? "読み込み中" : "まだ読み込んでいません")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 72)
@@ -330,14 +343,16 @@ private struct ColumnView: View {
             if !Task.isCancelled { reveal() }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(column.name)、\(column.rows.count) 件")
+        .accessibilityLabel(board.settled ? "\(column.name)、\(column.total) 件" : column.name)
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 9, height: 9).accessibilityHidden(true)
             Text(column.name).font(.subheadline.bold()).lineLimit(1)
-            Text("\(column.rows.count)").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            if board.settled {
+                Text("\(column.total)").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            }
             Spacer()
             if board.editable {
                 Button("\(column.name)にカードを追加", systemImage: "plus") { composing = column.id }
@@ -389,6 +404,28 @@ private struct ColumnView: View {
             added = Date()
             withAnimation { board.create(name, in: column.option?.id) }
         }
+    }
+}
+
+/// Reads the next cards of a column.
+private struct MoreButton: View {
+    @Environment(AppModel.self) private var model
+    let board: BoardModel
+    let column: BoardColumn
+
+    var body: some View {
+        let loading = board.extending.contains(column.id)
+        Button { Task { await board.showMore(column.id) } } label: {
+            HStack(spacing: 8) {
+                if loading { ProgressView() }
+                Text(loading ? "読み込み中" : "もっと見る（残り \(column.total - column.rows.count) 件）")
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .disabled(loading || !model.online)
     }
 }
 
