@@ -2234,6 +2234,83 @@ mod tests {
     }
 
     #[test]
+    fn plain_listings_select_the_same_records_without_bodies() {
+        for with_publication in [false, true] {
+            let fixture = Fixture::new(with_publication);
+            let full = fixture.index();
+            let columns =
+                super::super::listing_columns(&fixture.properties);
+            let projected = SearchIndex::build(
+                full.records
+                    .iter()
+                    .map(|record| &record.data)
+                    .map(|row| {
+                        Data::restore(
+                            row.id(),
+                            row.tenant_id(),
+                            row.database_id(),
+                            row.name().as_str(),
+                            *row.record_version(),
+                            row.property_data()
+                                .iter()
+                                .filter(|p| {
+                                    columns.contains(p.property_id())
+                                })
+                                .cloned()
+                                .collect(),
+                            *row.created_at(),
+                            *row.updated_at(),
+                        )
+                        .unwrap()
+                    })
+                    .collect(),
+                fixture.properties.clone(),
+            );
+            let id = full.records[0].data.id().to_string();
+            for query in [
+                query(|_| {}),
+                query(|q| q.sort = Some(SortOrder::Updated)),
+                query(|q| q.sort = Some(SortOrder::Name)),
+                query(|q| q.ids = vec![id.clone()]),
+            ] {
+                assert!(query.is_plain_listing());
+                for visibility in
+                    [Visibility::All, Visibility::PublishedOnly]
+                {
+                    let ids = |index: &SearchIndex| {
+                        index
+                            .search(&query, visibility)
+                            .unwrap()
+                            .iter()
+                            .map(|hit| hit.data.id().to_string())
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(ids(&projected), ids(&full));
+                }
+            }
+        }
+        // These read values that the listing leaves out.
+        for query in [
+            query(|q| q.text = Some("dcm".into())),
+            query(|q| q.filters = vec![filter("category:cafe")]),
+            query(|q| {
+                q.near = Some(
+                    super::super::query::GeoPoint::new(43.0, 141.0)
+                        .unwrap(),
+                )
+            }),
+            query(|q| {
+                q.sort = Some(SortOrder::Property {
+                    key: "price".into(),
+                    descending: false,
+                })
+            }),
+        ] {
+            assert!(!query.is_plain_listing());
+        }
+    }
+
+    #[test]
     fn spatial_queries_need_a_location_property() {
         let fixture = Fixture::new(false);
         let index = SearchIndex::build(
