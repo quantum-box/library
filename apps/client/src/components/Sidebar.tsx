@@ -179,13 +179,13 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
         <DropdownMenuTrigger asChild>
           {mobile ? (
             <Button variant="ghost" size="icon" aria-label={t('account.openMenu')}>
-              <span className="flex size-6 items-center justify-center rounded-full bg-selected text-2xs font-medium text-primary">
+              <span className="flex size-6 items-center justify-center rounded-full bg-selected text-2xs font-medium text-primary dark:text-foreground">
                 {initials(accountName)}
               </span>
             </Button>
           ) : (
             <SidebarAccount className="h-8 px-1.5">
-              <SidebarAvatar>{initials(accountName)}</SidebarAvatar>
+              <SidebarAvatar className="dark:text-foreground">{initials(accountName)}</SidebarAvatar>
               <SidebarAccountInfo name={accountName} detail={accountDetail} />
               <ChevronsUpDown aria-hidden="true" />
             </SidebarAccount>
