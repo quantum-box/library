@@ -289,6 +289,22 @@ type CreateWebhookEndpointOutput {
 	secret: String!
 }
 
+"""
+Connect a workload (a CI job, a backend) without an API key, through
+workload identity federation.
+"""
+input CreateWorkloadConnectionInput {
+	"""
+	Organization the workload reaches.
+	"""
+	organizationUsername: String!
+	"""
+	Access across every repository of the organization.
+	"""
+	role: WorkloadConnectionRole!
+	trust: WorkloadTrustInput!
+}
+
 type Data {
 	id: String!
 	tenantId: String!
@@ -678,6 +694,18 @@ type GitHubRepository {
 	Default branch name
 	"""
 	defaultBranch: String
+}
+
+input GitHubWorkloadTrustInput {
+	"""
+	GitHub repository in "owner/repo" format, spelled as on GitHub.
+	"""
+	repository: String!
+	"""
+	Only jobs running on this branch. Omit for any job of the
+	repository.
+	"""
+	branch: String
 }
 
 type GlobalIdMapping {
@@ -1607,6 +1635,16 @@ type Mutation {
 	"""
 	revokeApiKey(input: RevokeApiKeyInput!): Boolean!
 	"""
+	[LIBRARY-API] Let a workload reach an organization's repositories
+	without an API key. Requires `library:ManageRepoPolicy`.
+	"""
+	createWorkloadConnection(input: CreateWorkloadConnectionInput!): WorkloadConnection!
+	"""
+	[LIBRARY-API] Stop a workload connection and remove it. Requires
+	`library:ManageRepoPolicy`.
+	"""
+	removeWorkloadConnection(input: RemoveWorkloadConnectionInput!): Boolean!
+	"""
 	TODO: add English documentation
 	"""
 	createSource(input: CreateSourceInput!): Source!
@@ -1836,6 +1874,21 @@ type OauthInitOutput {
 	State parameter for CSRF protection
 	"""
 	state: String!
+}
+
+input OidcWorkloadTrustInput {
+	"""
+	Issuer URL, as in the token's `iss`.
+	"""
+	issuer: String!
+	"""
+	The token's `sub`. `*` matches any characters.
+	"""
+	subject: String!
+	"""
+	The token's `aud`. Defaults to `tachyon-api/workload-identity`.
+	"""
+	audience: String
 }
 
 type Operator {
@@ -2145,6 +2198,11 @@ type Query {
 	"""
 	apiKeys(orgUsername: String!): [PublicApiKey!]!
 	"""
+	[LIBRARY-API] List the workloads that reach an organization
+	without an API key.
+	"""
+	workloadConnections(orgUsername: String!): [WorkloadConnection!]!
+	"""
 	[LIBRARY-API] Get GitHub connection status
 	"""
 	githubConnection: GitHubConnection!
@@ -2286,6 +2344,17 @@ input RemoveRepoMemberInput {
 	User ID to remove
 	"""
 	userId: String!
+}
+
+input RemoveWorkloadConnectionInput {
+	"""
+	Organization the connection belongs to.
+	"""
+	organizationUsername: String!
+	"""
+	Identifier returned by `workloadConnections`.
+	"""
+	connectionId: String!
 }
 
 type Repo {
@@ -2783,6 +2852,62 @@ type User {
 	unless the user is the caller.
 	"""
 	organizations: [Operator!]!
+}
+
+"""
+A workload that reaches the organization through workload identity
+federation. Nothing here is a secret.
+"""
+type WorkloadConnection {
+	"""
+	Set as `TACHYON_WORKLOAD_IDENTITY_APP_ID` in the workload.
+	"""
+	id: String!
+	"""
+	Set as `TACHYON_TENANT_ID` in the workload.
+	"""
+	tenantId: String!
+	"""
+	Set as `TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT` in the workload.
+	"""
+	environment: String!
+	role: WorkloadConnectionRole!
+	"""
+	`false` when a removal stopped the connection but did not finish.
+	"""
+	enabled: Boolean!
+	issuer: String
+	audience: String
+	subject: String
+	githubRepository: String
+	"""
+	`null` when any branch may connect.
+	"""
+	githubBranch: String
+	createdAt: DateTime!
+}
+
+"""
+Repository access of a connection, across the organization. Managing
+repositories and their members stays with people and owner keys.
+"""
+enum WorkloadConnectionRole {
+	"""
+	Read private repositories.
+	"""
+	READER
+	"""
+	Read private repositories and write their data.
+	"""
+	WRITER
+}
+
+"""
+Which workload to let in.
+"""
+input WorkloadTrustInput @oneOf {
+	github: GitHubWorkloadTrustInput
+	oidc: OidcWorkloadTrustInput
 }
 
 """

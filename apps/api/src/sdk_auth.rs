@@ -34,6 +34,7 @@ pub(crate) use mcp_exchange::chosen_companies;
 use mcp_exchange::PolicyAsker;
 pub use service::ServiceEndpoint;
 mod workload;
+mod workload_registry;
 pub use github_oauth::github_oauth_broker_enabled;
 pub(crate) use github_oauth::github_token_tenant;
 pub(crate) use tachyon_sdk::workload_identity::looks_like_workload_token as is_workload_token;
