@@ -1,0 +1,477 @@
+{
+  "id": "crm-en",
+  "language": "en",
+  "revision": 1,
+  "updatedAt": "2026-12-27T00:00:00Z",
+  "title": "CRM",
+  "description": "Link companies, contacts and deals, from the first inquiry to the signed contract.",
+  "category": "sales",
+  "manifest": {
+    "schemaVersion": 1,
+    "repos": [
+      {
+        "id": "db_1",
+        "name": "Companies",
+        "slug": "companies",
+        "description": "Customers and prospects.",
+        "properties": [
+          {
+            "id": "prop_1_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_1_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_1_3",
+            "name": "status",
+            "displayName": "Relationship",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_3_1",
+                  "key": "prospect",
+                  "name": "Prospect"
+                },
+                {
+                  "id": "op_1_3_2",
+                  "key": "customer",
+                  "name": "Customer"
+                },
+                {
+                  "id": "op_1_3_3",
+                  "key": "partner",
+                  "name": "Partner"
+                },
+                {
+                  "id": "op_1_3_4",
+                  "key": "former",
+                  "name": "Former customer"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_4",
+            "name": "industry",
+            "displayName": "Industry",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_1_5",
+            "name": "website",
+            "displayName": "Website",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_1_6",
+            "name": "owner",
+            "displayName": "Owner",
+            "type": "MEMBER",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Companies and deals",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_1_1",
+                "prop_1_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_3",
+                "relationId": "prop_3_4",
+                "groupId": "prop_3_3",
+                "completeId": "op_3_3_5"
+              }
+            }
+          },
+          {
+            "name": "Customers",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_3",
+                  "op": "is",
+                  "values": [
+                    "op_1_3_2"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_2",
+        "name": "Contacts",
+        "slug": "contacts",
+        "description": "The people at each company and how to reach them.",
+        "properties": [
+          {
+            "id": "prop_2_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_2_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_2_3",
+            "name": "company",
+            "displayName": "Company",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_2_4",
+            "name": "job_title",
+            "displayName": "Job title",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_2_5",
+            "name": "email",
+            "displayName": "Email",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_2_6",
+            "name": "phone",
+            "displayName": "Phone",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_2_7",
+            "name": "last_contacted",
+            "displayName": "Last contacted",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Contacts",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_2_1",
+                "prop_2_2"
+              ],
+              "widths": {}
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_3",
+        "name": "Deals",
+        "slug": "deals",
+        "description": "Move each deal through its stages.",
+        "properties": [
+          {
+            "id": "prop_3_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_3_2",
+            "name": "content",
+            "displayName": "Content",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_3_3",
+            "name": "status",
+            "displayName": "Stage",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_3_3_1",
+                  "key": "lead",
+                  "name": "Lead"
+                },
+                {
+                  "id": "op_3_3_2",
+                  "key": "qualified",
+                  "name": "Qualified"
+                },
+                {
+                  "id": "op_3_3_3",
+                  "key": "proposal",
+                  "name": "Proposal"
+                },
+                {
+                  "id": "op_3_3_4",
+                  "key": "negotiation",
+                  "name": "Negotiation"
+                },
+                {
+                  "id": "op_3_3_5",
+                  "key": "won",
+                  "name": "Won"
+                },
+                {
+                  "id": "op_3_3_6",
+                  "key": "lost",
+                  "name": "Lost"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_3_4",
+            "name": "company",
+            "displayName": "Company",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_3_5",
+            "name": "contact",
+            "displayName": "Contact",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          },
+          {
+            "id": "prop_3_6",
+            "name": "amount",
+            "displayName": "Amount",
+            "type": "DECIMAL",
+            "meta": {
+              "precision": 18,
+              "scale": 2
+            }
+          },
+          {
+            "id": "prop_3_7",
+            "name": "close_date",
+            "displayName": "Expected close",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_3_8",
+            "name": "owner",
+            "displayName": "Owner",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_3_9",
+            "name": "next_step",
+            "displayName": "Next step",
+            "type": "STRING",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "Board",
+            "type": "board",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "board": {
+              "compact": false,
+              "groupPropertyId": "prop_3_3",
+              "showEmpty": true
+            }
+          },
+          {
+            "name": "My deals",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_3_8",
+                  "op": "me"
+                },
+                {
+                  "propertyId": "prop_3_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_3_3_5",
+                    "op_3_3_6"
+                  ]
+                }
+              ]
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_3_1",
+                "prop_3_2",
+                "prop_3_8",
+                "prop_3_5"
+              ],
+              "widths": {},
+              "sort": {
+                "id": "property:prop_3_7",
+                "desc": false
+              }
+            }
+          },
+          {
+            "name": "All deals",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_3_1",
+                "prop_3_2"
+              ],
+              "widths": {}
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "Deal notes",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "What they need",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decision makers and process",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Proposal",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Next steps",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "checkListItem",
+                "props": {
+                  "checked": false
+                },
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
