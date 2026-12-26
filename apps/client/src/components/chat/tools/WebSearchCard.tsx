@@ -28,7 +28,7 @@ function SearchResultItem({ result }: { result: WebSearchResult }) {
           {domain}
         </span>
       </div>
-      <div className="text-sm font-medium mb-0.5 line-clamp-1 hover:underline text-accent">
+      <div className="text-sm font-medium mb-0.5 line-clamp-1 hover:underline text-primary">
         {result.title}
       </div>
       <p className="text-xs line-clamp-2 leading-relaxed text-muted">
