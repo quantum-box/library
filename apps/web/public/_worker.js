@@ -9,7 +9,9 @@ const indexablePaths = new Set([
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
 ])
-const standaloneAppRoutes = new Set([
+// The product lives in the Library client; this site is only the landing page.
+const appOrigin = 'https://planetlibrary.txcloud.app'
+const retiredAppRoutes = new Set([
   '/sign_in',
   '/sign_up',
   '/sign_out',
@@ -19,6 +21,17 @@ const standaloneAppRoutes = new Set([
   '/account/security',
   '/auth/callback',
 ])
+
+// Sends bookmarks of the retired web app to the same place in the client.
+function clientUrl(route, search) {
+  if (retiredAppRoutes.has(route)) return `${appOrigin}/`
+  const match = route.match(/^\/v1beta(?:\/(.*))?$/)
+  if (!match) return null
+  const [org, repo, page, dataId] = (match[1] ?? '').split('/')
+  if (!org || !repo || org === 'organization') return `${appOrigin}/`
+  const record = page === 'data' && dataId && dataId !== 'new' ? `/data/${dataId}` : ''
+  return `${appOrigin}/${org}/${repo}${record}${search}`
+}
 const legalPages = new Set(['/terms', '/privacy', '/security'])
 
 function withRobots(response, value) {
@@ -56,15 +69,10 @@ export default {
       return Response.redirect(`https://quantum-box.com${route}`, 308)
     }
 
-    const isAppRoute = standaloneAppRoutes.has(route) || /^\/v1beta(?:\/|$)/.test(path)
-    if (isAppRoute) {
-      const asset = new Request(new URL('/app', url), request)
-      return withRobots(await env.ASSETS.fetch(asset), 'noindex, nofollow')
-    }
-
-    if (route === '/app' || route === '/app.html') {
-      const missing = await env.ASSETS.fetch(new Request(new URL('/404', url), request))
-      return withRobots(new Response(missing.body, { status: 404, headers: missing.headers }), 'noindex, nofollow')
+    const target = clientUrl(route, url.search)
+    if (target) {
+      // Sign-in callbacks carry codes in the query; only record links keep it.
+      return Response.redirect(target, 302)
     }
 
     const response = await env.ASSETS.fetch(request)

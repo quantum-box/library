@@ -37,10 +37,10 @@ struct BoardView: View {
                 if board.loaded, board.error != nil, model.online {
                     StaleBar(text: "最新の内容を読み込めませんでした") { await board.refresh(all: true) }
                 }
-                if board.loaded, !board.settled, board.reading {
+                if board.loaded, !board.settled, board.searching, model.online {
                     HStack(spacing: 8) {
                         ProgressView()
-                        Text(query.isEmpty ? "カードを読み込んでいます" : "残りを読み込みながら検索しています")
+                        Text(query.isEmpty ? "カードを読み込んでいます" : "検索しています")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -318,7 +318,7 @@ private struct ColumnView: View {
                     if column.hasMore {
                         MoreButton(board: board, column: column)
                     } else if column.rows.isEmpty, creating.isEmpty, composing != column.id {
-                        Text(targeted ? "ここに移動" : board.settled ? "カードはありません" : board.reading ? "読み込み中" : "まだ読み込んでいません")
+                        Text(targeted ? "ここに移動" : board.settled ? "カードはありません" : board.searching ? "読み込み中" : "まだ読み込んでいません")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 72)

@@ -354,6 +354,10 @@ input DataListViewInput {
 	conditions: [DataListConditionInput!]! = []
 	matchAny: Boolean! = false
 	search: String! = ""
+	"""
+	Search names and properties but not HTML, rich text or Markdown. Light enough for a large repository.
+	"""
+	searchPropertiesOnly: Boolean! = false
 	orderBy: String! = ""
 	locale: String! = ""
 	descending: Boolean! = false

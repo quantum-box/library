@@ -1,13 +1,12 @@
 {
-  "extends": ["../../biome.json"],
+  "extends": [
+    "../../biome.json"
+  ],
   "linter": {
     "rules": {
       "a11y": {
         "useSemanticElements": "warn"
       }
-    },
-    "ignore": [
-      "./src/routeTree.gen.ts"
-    ]
+    }
   }
 }
