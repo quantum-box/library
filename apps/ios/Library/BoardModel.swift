@@ -148,9 +148,12 @@ final class BoardModel {
             showChosen()
         }
     }
-    /// What is searched for. The server's search reads every body, so this
-    /// looks through the records here, and needs all of them.
+    /// What is searched for.
     private var query = ""
+    /// Waits for the typing to pause.
+    private var typing: Task<Void, Never>?
+    /// Whether cards for what was typed are still to come.
+    var searching: Bool { typing != nil || reading }
 
     /// Made here since the filters were set, so shown whatever they say.
     private var created: Set<String> = []
@@ -245,19 +248,21 @@ final class BoardModel {
     /// What to ask the server for, or nil to read every record: few enough to
     /// read at once, or shown in a way the server's listings cannot express.
     private var wanted: BoardQuery? {
-        guard total > RecordReader.pageSize, query.isEmpty else { return nil }
+        guard total > RecordReader.pageSize else { return nil }
         let layout = layout
         guard layout == .records || layout == .board && group != nil else { return nil }
         return BoardQuery(
             filters: view?.definition.filters, group: layout == .board ? group : nil, sort: sort, schema: schema,
-            context: context, mine: settings.mine, due: settings.due?.rules ?? [], options: settings.options)
+            context: context, mine: settings.mine, due: settings.due?.rules ?? [], options: settings.options, search: query)
     }
 
-    /// Whether every record is here.
-    private var complete: Bool { pages == nil && loaded && rows.count >= min(total, RecordReader.maximum) }
-
     /// Whether what is shown was read for it, rather than for another view.
-    var settled: Bool { complete || pages != nil && pages?.query == wanted }
+    var settled: Bool {
+        let wanted = wanted
+        if let pages { return pages.query == wanted }
+        // Without listings the last records changed have to do.
+        return loaded && rows.count >= (wanted == nil ? min(total, RecordReader.maximum) : total)
+    }
 
     private func showChosen() {
         guard loaded, app.online, !settled else { return }
@@ -352,7 +357,7 @@ final class BoardModel {
         let (filters, context) = (view?.definition.filters, context)
         for row in others where pages.places[row.id] == nil {
             // The server counted it, as far as it belongs here.
-            if filters?.matches(row, schema, context) ?? true, passes(row, context) {
+            if filters?.matches(row, schema, context) ?? true, passes(row, context), contains(row, query) {
                 pages.places[row.id] = .init(column: column(of: row), version: row.version)
             }
             rows.append(row)
@@ -447,7 +452,8 @@ final class BoardModel {
     }
 
     private func keep() {
-        guard loaded else { return }
+        // The next visit starts with the board, not with what was searched for.
+        guard loaded, pages?.query.searches != true else { return }
         let board = BoardSnapshot(properties: schema.properties, rows: rows, total: total, views: views, editable: editable, pages: pages)
         storing?.cancel()
         storing = Task {
@@ -550,8 +556,7 @@ final class BoardModel {
             if created.contains(row.id) { return true }
             // What the server listed matches, until it changes.
             let listed = places[row.id]?.version == row.version && !touched.contains(row.id)
-            return (listed || (filters?.matches(row, schema, context) ?? true) && passes(row, context))
-                && (query.isEmpty || contains(row, query))
+            return listed || (filters?.matches(row, schema, context) ?? true) && passes(row, context) && contains(row, query)
         }
         return sort.sorted(shown, schema)
     }
@@ -625,7 +630,13 @@ final class BoardModel {
         guard query != self.query else { return }
         self.query = query
         created = []
-        showChosen()
+        typing?.cancel()
+        typing = Task {
+            try? await Task.sleep(for: .milliseconds(query.isEmpty ? 0 : 300))
+            guard !Task.isCancelled else { return }
+            typing = nil
+            showChosen()
+        }
     }
 
     // MARK: Changing

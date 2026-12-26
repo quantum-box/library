@@ -284,10 +284,10 @@ private func row(_ id: String, _ values: [String: RecordProperty.Value] = [:]) -
 
     func query(
         _ filters: SharedView.Filters? = nil, sort: BoardSort = .newest, group: RecordProperty? = status, mine: Bool = false,
-        due: [String] = [], options: [String: Set<String>] = [:]
+        due: [String] = [], options: [String: Set<String>] = [:], search: String = ""
     ) -> BoardQuery? {
         BoardQuery(
-            filters: filters, group: group, sort: sort, schema: schema, context: context, mine: mine, due: due, options: options)
+            filters: filters, group: group, sort: sort, schema: schema, context: context, mine: mine, due: due, options: options, search: search)
     }
 
     /// Answers every listing with `total` records named after the page and column.
@@ -352,6 +352,30 @@ private func row(_ id: String, _ values: [String: RecordProperty.Value] = [:]) -
         #expect(row.url?.hasSuffix("/o/r/data/1-0") == true)
         let one = try await server(total: 5).cards(org: "o", repo: "r", pages: pages, schema: schema, only: "2")
         #expect(one.mapValues(\.rows.count) == ["2": 5])
+    }
+
+    @Test func aSearchLeavesBodiesOut() async throws {
+        let owner = RecordProperty(id: "o", name: "担当", kind: .member, options: [option("u", "山田"), option("v", "佐藤")])
+        let found = try #require(BoardQuery(
+            filters: nil, group: status, sort: .newest, schema: BoardSchema([status, owner]), context: context, search: " 山田 "))
+        let reader = server(total: 1) { asked in
+            let view = (asked["variables"] as? [String: Any])?["v0"] as? [String: Any]
+            #expect(view?["search"] as? String == "山田")
+            #expect(view?["searchPropertiesOnly"] as? Bool == true)
+            #expect(view?["memberMatches"] as? [String] == ["u"])
+        }
+        _ = try await reader.cards(org: "o", repo: "r", pages: BoardPages(query: found), schema: schema)
+        #expect(found.searches)
+        // Spaces alone look for nothing.
+        #expect(query(search: "  ") == query())
+        #expect(query(search: String(repeating: "あ", count: 700)) == nil)
+    }
+
+    @Test func aBoardKeptBeforeSearchesIsStillRead() throws {
+        let pages = BoardPages(query: try #require(query()))
+        let data = try JSONEncoder().encode(pages)
+        #expect(!String(decoding: data, as: UTF8.self).contains("search"))
+        #expect(try JSONDecoder().decode(BoardPages.self, from: data) == pages)
     }
 
     @Test func recordsOfTwoRulesCountOnce() async throws {

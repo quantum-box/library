@@ -1774,6 +1774,80 @@ mod tests {
     }
 
     #[test]
+    fn a_search_of_properties_leaves_the_bodies_out() {
+        let mut f = Fixture::new(false);
+        for (i, (name, typ)) in [
+            ("md", PropertyType::Markdown),
+            ("due", PropertyType::Date(Default::default())),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            f.properties.push(Property::new(
+                &PropertyId::default(),
+                &f.tenant,
+                &f.database,
+                name,
+                &typ,
+                false,
+                32 + i as u32,
+            ));
+        }
+        let columns =
+            super::super::listing::view_columns(&f.properties, false);
+        let mut record = f.record(
+            "Older card",
+            0,
+            &[
+                ("md", "bodyword".into()),
+                ("due", "2026-12-26".into()),
+                ("category", f.mall.to_string()),
+            ],
+        );
+        // As the snapshot loads them.
+        record = Data::restore(
+            record.id(),
+            record.tenant_id(),
+            record.database_id(),
+            record.name().as_str(),
+            *record.record_version(),
+            record
+                .property_data()
+                .iter()
+                .filter(|d| columns.contains(d.property_id()))
+                .cloned()
+                .collect(),
+            *record.created_at(),
+            *record.updated_at(),
+        )
+        .unwrap();
+        let index =
+            SearchIndex::build_index(vec![record], f.properties, true);
+        for (word, expected) in [
+            ("ＯＬＤＥＲ", 1),
+            ("2026-12", 1),
+            ("mall", 1),
+            ("bodyword", 0),
+        ] {
+            let view = ListView {
+                search: word.into(),
+                search_properties_only: true,
+                ..Default::default()
+            };
+            let (_, pager) = index
+                .view_page(
+                    &[],
+                    OffsetPage::new(1, 20).unwrap(),
+                    &view,
+                    &vec![],
+                    &ComputedText::new(),
+                )
+                .unwrap();
+            assert_eq!(pager.total_items, expected, "{word}");
+        }
+    }
+
+    #[test]
     fn listings_skip_bodies_and_non_parent_relations() {
         let mut fixture = Fixture::new(false);
         for (i, (key, typ)) in [

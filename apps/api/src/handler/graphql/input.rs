@@ -35,6 +35,9 @@ pub struct DataListViewInput {
     pub match_any: bool,
     #[graphql(default)]
     pub search: String,
+    /// Search names and properties but not HTML, rich text or Markdown. Light enough for a large repository.
+    #[graphql(default)]
+    pub search_properties_only: bool,
     #[graphql(default)]
     pub order_by: String,
     #[graphql(default)]
@@ -65,6 +68,7 @@ impl From<DataListViewInput> for crate::usecase::data_search::ListView {
                 .collect(),
             match_any: v.match_any,
             search: v.search,
+            search_properties_only: v.search_properties_only,
             order_by: v.order_by,
             locale: v.locale,
             descending: v.descending,
