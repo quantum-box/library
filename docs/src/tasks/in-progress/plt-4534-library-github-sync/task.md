@@ -217,7 +217,15 @@ Preview surface で別 gate として記録する。
    #524 以降、Preview の service account には `auth:AttachUserPolicy` と GitHub token の読み取り権限がなく、
    サインインが `Upstream authorization rejected` で止まる。Preview の client は本番 API に接続し、
    Preview API には `LIBRARY_API_BASE_URL` と `EXTERNAL_SYNC_DISPATCHER_URL` もない。
-2. Tachyon の GitHub OAuth broker に本番 client の origin を登録し、GitHub App の webhook 権限を確認する。
+2. tachyon-apps の `packages/iac/host-config/production.yaml` で、Library の `oauth_broker.consumers` を直して配備する。
+   2026-12-26 時点の登録は PR #400 の Preview 用のままで、本番では接続も token の読み取りも 403 になる。
+   - `return_origins`: `https://planetlibrary.txcloud.app`
+   - `webhook_origins`: `https://library-api.txcloud.app`
+   - `token_reader_ids`: `sa_01ma8zzajzdrfjayfxyz2fhbyk`。#524 で API の実行主体が替わったが、
+     登録は旧 `sa_01kr0ggcbt50j4bjryhgs9ewqs` のまま。
+   2026-12-26 に [tachyon-apps #16367](https://github.com/quantum-box/tachyon-apps/pull/16367) でこの値に直してマージした。
+   3 はこの変更が本番の Tachyon に配備されてから行う。
+   GitHub App `tachyon-cloud` の Repository Webhooks 権限は 2026-10-15 に承認済みと記録されている。
 3. `tachyon.yaml` の `library-api` の production で有効になる環境変数に
    `LIBRARY_ENABLE_EXPERIMENTAL_INTEGRATIONS`、`LIBRARY_EXTERNAL_SYNC_ENGINE_ENABLED`、
    `LIBRARY_GITHUB_OAUTH_BROKER_ENABLED` を `true` で、
