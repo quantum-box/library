@@ -606,8 +606,10 @@ spec:
               value: "https://app.txlibrary.com,https://planetlibrary.txcloud.app,https://library-client.txcloud.app,tauri://localhost,http://tauri.localhost,library-ios://localhost"
             - name: PHOTON_LIVE_API_BASE_URL
               value: "https://library-api.txcloud.app"
+            # Live edits commit through the API without an immediate GitHub
+            # push, so this scan is what delivers them.
             - name: EXTERNAL_SYNC_SCANNER_ENABLED
-              value: "false"
+              value: "true"
             # The old shared records room was purged on 2026-10-17
             # (apps/client/workers/docs/legacy-records-room-removal.md).
             # Plain sentinel removes the maintenance secret binding: a token

@@ -1,17 +1,21 @@
 # Library logo assets
 
-The production source files in this directory are deterministic SVG redraws of
-the selected two-node Earth knowledge-network concept. The hookless mark was
-confirmed as the final direction. Flat colors and a consistent negative-space
-channel keep it crisp at different sizes.
+A solid planet crossed by an orbit that joins two nodes. The orbit is cut out of
+the planet with a real transparent gap, so the mark works on any background.
+
+Do not edit these files by hand. The geometry lives in
+`apps/client/scripts/build-brand-assets.py`, which rewrites everything here plus
+the app icons, favicons, landing page logos and plugin icons:
+
+```bash
+uv run --with pillow apps/client/scripts/build-brand-assets.py
+```
 
 ## Variants
 
 - `master.svg`: canonical two-color mark.
 - `primary-white.svg`: canonical mark on an explicit white canvas.
-- `streamlined.svg`: lighter-weight alternate.
-- `ring-forward.svg`: stronger outer ring and lighter orbit.
-- `app-icon.svg`: heavier small-size treatment.
+- `app-icon.svg`: heavier orbit and wider gap for small sizes.
 - `app-icon-dark.svg`: `app-icon.svg` on a transparent canvas for dark backgrounds.
 - `monochrome.svg`: one-color print and embossing source.
 - `monochrome-black.svg`: black reproduction on white.
@@ -29,4 +33,4 @@ channel keep it crisp at different sizes.
 - Reverse blue: `#4d7cff`
 - White: `#ffffff`
 
-Raster exports from the deterministic SVG sources are kept under `png/`.
+Raster exports are kept under `png/`.

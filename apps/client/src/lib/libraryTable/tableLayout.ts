@@ -1,4 +1,5 @@
 import { appKitConfig, namespacedKey } from '../../app/kitConfig'
+import { isOwnerField } from '../databaseViews/presentation'
 import type { LibraryProperty } from '../recordsApi'
 import { getBodyProperty } from './bodyProperty'
 
@@ -53,6 +54,22 @@ export function defaultListLayout(properties: LibraryProperty[]): LibraryTableLa
   ].slice(0, 5))
   const hidden = properties.filter((p) => p !== body && !visible.has(p)).map((p) => p.id)
   return { ...emptyTableLayout, hidden }
+}
+
+/**
+ * What a board's cards show. Until the reader picks, that is the parent and
+ * the owner. Picking records the order of every property, which is how a
+ * choice is told apart from the table defaults that earlier versions stored
+ * in `hidden` when only a sort was set. Properties added after the choice
+ * stay off the cards.
+ */
+export function boardLayout(properties: LibraryProperty[], layout: LibraryTableLayout, showOwner = true): LibraryTableLayout {
+  const owner = showOwner ? properties.find(isOwnerField) : undefined
+  const picked = new Set(layout.order)
+  const hidden = properties
+    .filter((p) => layout.order.length ? !picked.has(p.id) || layout.hidden.includes(p.id) : p !== owner && p.typ !== 'Parent')
+    .map((p) => p.id)
+  return { ...layout, hidden }
 }
 
 export const NAME_COLUMN_ID = 'name'

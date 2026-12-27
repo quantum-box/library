@@ -135,7 +135,7 @@ import { SummaryCell, SummarySettings } from './libraryTable/RelationSummary'
 import { useRelationSummary } from './libraryTable/useRelationSummary'
 import { RepositoryFilters } from './libraryTable/RepositoryFilters'
 import { QuickRow } from './libraryTable/QuickRow'
-import { RepositoryBoard } from './libraryTable/RepositoryBoard'
+import { BoardSettings, RepositoryBoard } from './libraryTable/RepositoryBoard'
 import { TimelineView } from './TimelineView'
 import { LibraryTableColumnHeader } from './libraryTable/LibraryTableColumnHeader'
 import { AddPropertyMenu } from './libraryTable/AddPropertyMenu'
@@ -1200,6 +1200,11 @@ function RepositoryTable({
     [layout, displayProperties]
   )
 
+  // Rows can be sorted by a property that is not shown. The table still
+  // needs its column, kept out of sight.
+  const sortedProperty = arrangedProperties.find((p) =>
+    layout.sort?.id === `property:${p.id}` && layout.hidden.includes(p.id))
+
   // An unlabeled second date in a list is easy to mistake for a property's
   // value. Keep it for documents and let an explicit choice take priority.
   const showUpdatedAt = layout.showUpdatedAt ?? (!isList || !shownProperties.some((p) => p.typ === 'Date'))
@@ -1556,7 +1561,7 @@ function RepositoryTable({
         enableSorting: false,
         cell: ({ row }) => renderSummary(row.original),
       })] : []),
-      ...shownProperties.map((property) => {
+      ...(sortedProperty ? [...shownProperties, sortedProperty] : shownProperties).map((property) => {
         // A single-choice field has an order defined by the repository.
         // Sorting by its translated labels would lose that order.
         const options = property.typ === 'Select' && property.meta?.options?.length
@@ -1625,6 +1630,7 @@ function RepositoryTable({
       treeEnabled,
       rowWritesLocked,
       shownProperties,
+      sortedProperty,
       t,
     ]
   )
@@ -1674,7 +1680,9 @@ function RepositoryTable({
     columns,
     getRowId: (item) => item.id,
     getSubRows: (item) => item.children,
-    state: { sorting, globalFilter, expanded: true, columnPinning: { left: leftColumns }, columnVisibility: { updatedAt: showUpdatedAt } },
+    state: { sorting, globalFilter, expanded: true, columnPinning: { left: leftColumns }, columnVisibility: {
+      updatedAt: showUpdatedAt, ...(sortedProperty && { [`property:${sortedProperty.id}`]: false }),
+    } },
     autoResetPageIndex: false,
     manualFiltering: Boolean(request?.view?.search && pageScope.resolved && !typing),
     manualSorting: Boolean(request?.view?.orderBy && pageScope.resolved),
@@ -1892,7 +1900,7 @@ function RepositoryTable({
             <BranchDialog target={repoTarget} onClose={() => setBranchesOpen(false)} onMerged={() => void reload()} />
           )}
           {tabular && arrangedProperties.some(canBulkEdit) && bulk.toggle}
-          {view && onChangeView && <RepositoryFilters view={view} relationLoader={relationLoader} properties={arrangedProperties} sortable={shownProperties.filter(supportsListing)}
+          {view && onChangeView && <RepositoryFilters view={view} relationLoader={relationLoader} properties={arrangedProperties} sortable={arrangedProperties.filter(supportsListing)}
             summarySettings={tabular && <SummarySettings target={repoTarget} value={layout.summary}
               change={(next) => updateLayout({ ...layout, summary: next })} />}
             sort={layout.sort} onChange={onChangeView} onSort={(sort) => updateLayout({ ...layout, sort })} />}
@@ -1903,15 +1911,22 @@ function RepositoryTable({
               <ListTree aria-hidden />
             </Button>
           )}
-          {tabular && (
+          {view && onChangeView && mode === 'board' && (
+            <BoardSettings properties={displayProperties} settings={view.board} onChange={(board) => onChangeView({ ...view, board })} />
+          )}
+          {(tabular || mode === 'board') && (
             <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
-              list={isList} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
+              list={mode !== 'table'} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
               pinnedColumns={pinnedColumns} onTogglePin={mode === 'table' && !isMobileViewport ? toggleColumnPin : undefined}
               showUpdatedAt={showUpdatedAt} onToggleUpdatedAt={() => updateLayout({ ...layout, showUpdatedAt: !showUpdatedAt })}
               onReorder={(id, overId) => updateLayout(reorderProperties(properties, layout, id, overId))}
-              onToggle={(propertyId) => updateLayout(togglePropertyHidden(layout, propertyId))}
+              onToggle={(propertyId) => updateLayout({
+                ...togglePropertyHidden(layout, propertyId),
+                // A recorded order marks the cards' properties as chosen.
+                ...(mode === 'board' && { order: arrangedProperties.map((p) => p.id) }),
+              })}
               onReset={() => {
-                if (!isList && !isMobileViewport) resetColumnPins()
+                if (mode === 'table' && !isMobileViewport) resetColumnPins()
                 updateLayout(isList
                   ? { ...defaultListLayout(properties), sort: layout.sort }
                   : resetTableLayout(layout))
@@ -2082,8 +2097,8 @@ function RepositoryTable({
       {!loading && !listingFailed && view && mode === 'board' && (
         <div className="min-h-0 flex-1">
           <RepositoryBoard key={view.id} items={visibleItems} properties={displayProperties} settings={view.board}
-            positions={boards} viewKey={positionKey} allItems={items} repoName={repoLabel || repo} saving={savingIds} visibleProperties={view.visibleProperties}
-            onSettingsChange={(board) => onChangeView?.({ ...view, board })}
+            positions={boards} viewKey={positionKey} allItems={items} repoName={repoLabel || repo} saving={savingIds}
+            cardProperties={shownProperties} showUpdatedAt={showUpdatedAt}
             onSelect={onSelectData} onMove={rowWritesLocked ? undefined : move}
             onAdd={rowWritesLocked || creatingRow ? undefined : handleCreateRow}
             isPending={(item) => isPendingLibraryDataId(item.id)} />
