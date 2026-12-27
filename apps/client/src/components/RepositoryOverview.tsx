@@ -2,26 +2,18 @@ import { Link } from '@tanstack/react-router'
 import { Badge, Button } from '@tachyon-sdk/native-ui'
 import {
   Activity,
-  ArrowRight,
-  BookOpen,
   Boxes,
-  CalendarRange,
   ChevronRight,
   CircleDot,
-  Columns3,
   Database,
   FileText,
   FolderGit2,
-  GitBranch,
-  LayoutList,
   RefreshCw,
-  Workflow,
 } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useWorkspaceDatabases, type WorkspaceDatabase } from '../contexts/DatabasesContext'
 import { useDatabaseRecords } from '../contexts/RecordsContext'
 import { priorityConfig, statusConfig, type DatabaseRecord, type Status } from '../data/mock'
-import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { DataLink } from './DataLink'
 import { RepositoryHeader } from './RepositoryHeader'
@@ -56,10 +48,6 @@ function recordBelongsToRepository(record: DatabaseRecord, database: WorkspaceDa
   }
 
   return record.project === database.label
-}
-
-function databaseViewParam(type: DatabaseViewType) {
-  return type === 'table' ? undefined : type
 }
 
 function RepositoryState({
@@ -146,6 +134,7 @@ export function RepositoryOverview({
     - (statusCounts.get('done') ?? 0)
     - (statusCounts.get('cancelled') ?? 0)
   const labels = [...new Set(repositoryRecords.flatMap((record) => record.labels))].slice(0, 8)
+  const hasSummary = knownStatusCount > 0 || labels.length > 0
 
   // A repository that never resolved has no section strip worth showing — its
   // tabs would all be dead links — so only that case takes over the screen.
@@ -212,62 +201,23 @@ export function RepositoryOverview({
                       {tPlural('table.rowCount', repositoryRecords.length)}
                     </Badge>
                   </div>
-                  <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-                    {database.description || t('repository.defaultDescription')}
-                  </p>
+                  {database.description ? (
+                    <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+                      {database.description}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </section>
 
-            <div className="grid items-start xl:grid-cols-[minmax(0,1fr)_280px]">
+            <div className={`grid items-start ${hasSummary ? 'xl:grid-cols-[minmax(0,1fr)_280px]' : ''}`}>
               <div className="min-w-0">
-                <section className="border-b border-border bg-background" aria-labelledby="repository-overview-heading">
-                  <div className="flex h-10 items-center gap-2 bg-surface/60 px-4 md:px-5">
-                    <BookOpen className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <h2 id="repository-overview-heading" className="text-sm font-semibold">
-                      {t('repository.overviewHeading')}
-                    </h2>
-                    <span className="ml-auto font-mono text-2xs text-subtle-foreground">{organization}/{repository}</span>
-                  </div>
-                  <div className="px-4 py-4 md:px-5">
-                    <h3 className="text-base font-semibold">{t('repository.workspace')}</h3>
-                    <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-                      {t('repository.workspaceHint')}
-                    </p>
-                    <div className="mt-4 grid border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-border">
-                      {([
-                        ['table', 'repository.card.table', 'repository.card.tableDetail', LayoutList],
-                        ['board', 'viewTabs.board', 'repository.card.boardDetail', Columns3],
-                        ['timeline', 'viewTabs.timeline', 'palette.nav.timeline.detail', CalendarRange],
-                        ['workflow', 'viewTabs.workflow', 'repository.card.workflowDetail', Workflow],
-                      ] as const).map(([type, labelKey, detailKey, Icon]) => (
-                        <DataLink
-                          key={type}
-                          databaseId={databaseId}
-                          view={databaseViewParam(type)}
-                          className="group min-h-20 border-t border-border bg-background px-3 py-3 no-underline transition-colors duration-fast first:border-t-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 sm:border-t-0"
-                        >
-                          <span className="flex items-center gap-2 text-sm font-medium">
-                            <Icon className="size-4 text-primary" aria-hidden="true" />
-                            {t(labelKey)}
-                            <ArrowRight className="ml-auto size-3.5 text-subtle-foreground opacity-0 transition-opacity duration-fast group-hover:opacity-100" aria-hidden="true" />
-                          </span>
-                          <span className="mt-1.5 block text-xs leading-5 text-muted-foreground">
-                            {t(detailKey)}
-                          </span>
-                        </DataLink>
-                      ))}
-                    </div>
-                  </div>
-                </section>
-
                 <section id="activity" className="border-b border-border bg-background" aria-labelledby="recent-data-heading">
                   <div className="flex h-10 items-center gap-2 bg-surface/60 px-4 md:px-5">
                     <Activity className="size-4 text-muted-foreground" aria-hidden="true" />
                     <h2 id="recent-data-heading" className="text-sm font-semibold">
                       {t('repository.recentlyUpdated')}
                     </h2>
-                    <Badge variant="neutral">{recentRecords.length}</Badge>
                     <Button className="ml-auto" variant="ghost" size="sm" asChild>
                       <DataLink databaseId={databaseId}>
                         {t('common.viewAll')}
@@ -326,27 +276,19 @@ export function RepositoryOverview({
                 </section>
               </div>
 
-              <aside className="border-t border-border bg-surface/40 xl:border-l xl:border-t-0">
-                <section className="border-b border-border" aria-labelledby="repository-data-heading">
+              {hasSummary && <aside className="border-t border-border bg-surface/40 xl:border-l xl:border-t-0">
+                {knownStatusCount > 0 && <section className="border-b border-border" aria-labelledby="repository-status-heading">
                   <div className="flex h-10 items-center gap-2 border-b border-border px-3.5">
                     <Boxes className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <h2 id="repository-data-heading" className="text-sm font-semibold">
-                      {t('repository.dataHeading')}
+                    <h2 id="repository-status-heading" className="text-sm font-semibold">
+                      {t('table.column.status')}
                     </h2>
                   </div>
-                  <div className={`grid ${knownStatusCount > 0 ? 'grid-cols-2 border-b border-border' : ''}`}>
-                    <div className="p-3.5">
-                      <span className="block text-xl font-semibold tabular-nums">{repositoryRecords.length}</span>
-                      <span className="mt-0.5 block text-2xs text-muted-foreground">{t('repository.total')}</span>
-                    </div>
-                    {knownStatusCount > 0 && (
-                      <div className="border-l border-border p-3.5">
-                        <span className="block text-xl font-semibold tabular-nums">{openCount}</span>
-                        <span className="mt-0.5 block text-2xs text-muted-foreground">{t('repository.open')}</span>
-                      </div>
-                    )}
+                  <div className="border-b border-border p-3.5">
+                    <span className="block text-xl font-semibold tabular-nums">{openCount}</span>
+                    <span className="mt-0.5 block text-2xs text-muted-foreground">{t('repository.open')}</span>
                   </div>
-                  {knownStatusCount > 0 && <div className="space-y-2.5 p-3.5">
+                  <div className="space-y-2.5 p-3.5">
                     {visibleStatuses.map((status) => {
                       const config = statusConfig[status]
                       const count = statusCounts.get(status) ?? 0
@@ -364,39 +306,8 @@ export function RepositoryOverview({
                         </div>
                       )
                     })}
-                  </div>}
-                </section>
-
-                <section className="border-b border-border" aria-labelledby="repository-about-heading">
-                  <div className="flex h-10 items-center gap-2 border-b border-border px-3.5">
-                    <GitBranch className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <h2 id="repository-about-heading" className="text-sm font-semibold">
-                      {t('palette.repository.detail')}
-                    </h2>
                   </div>
-                  <dl className="space-y-3 p-3.5 text-xs">
-                    <div>
-                      <dt className="text-2xs uppercase tracking-wide text-subtle-foreground">
-                        {t('createRepo.organizationLabel')}
-                      </dt>
-                      <dd className="mt-1 font-medium">{organization}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-2xs uppercase tracking-wide text-subtle-foreground">
-                        {t('repository.key')}
-                      </dt>
-                      <dd className="mt-1 truncate font-mono text-2xs">{database.id}</dd>
-                    </div>
-                    {database.operatorId ? (
-                      <div>
-                        <dt className="text-2xs uppercase tracking-wide text-subtle-foreground">
-                          {t('repository.operator')}
-                        </dt>
-                        <dd className="mt-1 truncate font-mono text-2xs">{database.operatorId}</dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                </section>
+                </section>}
 
                 {labels.length > 0 && <section className="border-b border-border" aria-labelledby="repository-labels-heading">
                   <div className="flex h-10 items-center gap-2 border-b border-border px-3.5">
@@ -411,7 +322,7 @@ export function RepositoryOverview({
                     ))}
                   </div>
                 </section>}
-              </aside>
+              </aside>}
             </div>
           </div>
         </div>

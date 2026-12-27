@@ -356,7 +356,7 @@ test.describe('Library shell', () => {
     await page.goto('/adopted/handbook')
     const overview = page.getByTestId('repository-page')
     await expect(overview.getByRole('link', { name: /Imported organization guide/ })).toBeVisible()
-    await expect(overview.getByText('Total', { exact: true })).toBeVisible()
+    await expect(overview.getByRole('complementary')).toHaveCount(0)
     await expect(overview.getByText('Open', { exact: true })).toHaveCount(0)
     await expect(overview.getByText('Backlog', { exact: true })).toHaveCount(0)
     await expect(overview.getByText('None', { exact: true })).toHaveCount(0)
