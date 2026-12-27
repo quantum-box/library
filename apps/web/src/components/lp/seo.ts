@@ -1,4 +1,4 @@
-export const landingOrigin = 'https://planet-library.txcloud.app'
+export const landingOrigin = 'https://txlibrary.com'
 export const landingLanguages = ['ja', 'en'] as const
 export type LpLanguage = (typeof landingLanguages)[number]
 

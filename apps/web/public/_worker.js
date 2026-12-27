@@ -1,4 +1,6 @@
-const publicHost = 'planet-library.txcloud.app'
+const publicHost = 'txlibrary.com'
+// The public host before txlibrary.com; kept links move to the new one.
+const formerHost = 'planet-library.txcloud.app'
 const indexablePaths = new Set([
   '/',
   '/en/',
@@ -73,6 +75,10 @@ export default {
     if (target) {
       // Sign-in callbacks carry codes in the query; only record links keep it.
       return Response.redirect(target, 302)
+    }
+
+    if (host === formerHost) {
+      return Response.redirect(`https://${publicHost}${path}${url.search}`, 301)
     }
 
     const response = await env.ASSETS.fetch(request)

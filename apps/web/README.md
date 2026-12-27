@@ -1,6 +1,6 @@
 # Library Web
 
-The landing page of Planet Library (`planet-library.txcloud.app`). The product
+The landing page of Planet Library (`txlibrary.com`). The product
 itself is the Library client (`apps/client`).
 
 ## Development
