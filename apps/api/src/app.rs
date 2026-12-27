@@ -327,6 +327,9 @@ impl LibraryApp {
             webhook_endpoint_repo,
             sync_state_repo,
         );
+        let branch_outbox = external_outbox
+            .clone()
+            .filter(|_| external_sync_engine_enabled);
         if let Some(external_outbox) = external_outbox {
             github_writeback =
                 github_writeback.with_external_outbox(external_outbox);
@@ -396,14 +399,13 @@ impl LibraryApp {
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             database_app.clone(),
-            external_sync_engine_enabled,
+            branch_outbox,
         ));
         let view_data = usecase::ViewData::new(
             auth_app.clone(),
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             database_app.clone(),
-            external_sync_engine_enabled,
         );
         let update_data_inner = if external_sync_engine_enabled {
             usecase::UpdateData::new_with_versioned_record_mutation(

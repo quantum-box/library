@@ -16,7 +16,6 @@ pub struct ViewData {
         Arc<dyn crate::usecase::GetOrganizationByUsernameQuery>,
     get_repo_by_username: Arc<dyn crate::usecase::GetRepoByUsernameQuery>,
     database: Arc<database_manager::App>,
-    versioned_record_mutation: bool,
 }
 
 impl ViewData {
@@ -29,14 +28,12 @@ impl ViewData {
             dyn crate::usecase::GetRepoByUsernameQuery,
         >,
         database: Arc<database_manager::App>,
-        versioned_record_mutation: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             auth,
             get_org_by_username,
             get_repo_by_username,
             database,
-            versioned_record_mutation,
         })
     }
 
@@ -242,7 +239,6 @@ impl ViewDataInputPort for ViewData {
             input,
             scope,
             version,
-            self.versioned_record_mutation,
         )
         .await
     }

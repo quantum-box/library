@@ -634,9 +634,10 @@ async fn branch_checks_the_final_parent_graph_and_rolls_back_real_cycles(
         usecase::branches::*,
     };
 
-    for mode in [
-        PropertyValueStorageMode::DualWriteLegacyRead,
-        PropertyValueStorageMode::DualWriteCanonicalRead,
+    for (mode, versioned) in [
+        (PropertyValueStorageMode::DualWriteLegacyRead, false),
+        (PropertyValueStorageMode::DualWriteCanonicalRead, false),
+        (PropertyValueStorageMode::DualWriteCanonicalRead, true),
     ] {
         let f = Fixture::new(mode).await?;
         let db = f.database("branch-tree").await?;
@@ -755,10 +756,7 @@ async fn branch_checks_the_final_parent_graph_and_rolls_back_real_cycles(
                     id,
                     revision + 3,
                     &author,
-                    BranchAction::Merge {
-                        writes,
-                        versioned: false,
-                    },
+                    BranchAction::Merge { writes, versioned },
                 )
                 .await;
             if index == 0 {

@@ -157,8 +157,22 @@ impl DataRepositoryImpl {
                 }
                 Some(current) if !changed => current,
                 Some(current) if versioned => {
-                    self.merge_versioned_patch(tx, actor, write, current)
+                    match self
+                        .merge_versioned_patch(tx, actor, write, current)
                         .await?
+                    {
+                        Some(version) => version,
+                        None => {
+                            self.patch_before_parent_validation(
+                                tx,
+                                &write.record,
+                                &write.changes,
+                                Some(current),
+                                fields,
+                            )
+                            .await?
+                        }
+                    }
                 }
                 Some(current) => {
                     self.patch_before_parent_validation(
@@ -259,13 +273,16 @@ impl DataRepositoryImpl {
         Ok(())
     }
 
+    /// `None` means the versioned writer stored nothing because it does not
+    /// maintain a link or index projection yet. The compatibility writer
+    /// stores that record instead, as it does for an ordinary edit.
     async fn merge_versioned_patch(
         &self,
         tx: &mut Transaction<'_, MySql>,
         actor: &RecordActor,
         write: &BranchWrite,
         current: RecordVersion,
-    ) -> Result<RecordVersion> {
+    ) -> Result<Option<RecordVersion>> {
         let properties = write
             .changes
             .iter()
@@ -306,8 +323,14 @@ impl DataRepositoryImpl {
             .await?
         {
             RecordMutationDecision::Accepted { record_version, .. } => {
-                Ok(record_version)
+                Ok(Some(record_version))
             }
+            RecordMutationDecision::Rejected {
+                code:
+                    RecordRejectionCode::RelationProjectionRequired
+                    | RecordRejectionCode::IndexProjectionRequired,
+                ..
+            } => Ok(None),
             _ => Err(Error::conflict("versioned record merge rejected")),
         }
     }
