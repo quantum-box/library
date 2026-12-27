@@ -762,6 +762,110 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// People are told that a deletion is permanent, so nothing may stay behind
+/// where only the operator can see it.
+#[tokio::test]
+async fn deleting_a_repo_deletes_its_records() -> anyhow::Result<()> {
+    let (server, shutdown, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = ga_server::create_organization(&client, &server).await?;
+    let repos = format!("{server}/v1beta/repos/{org}");
+    for repo in ["target", "source"] {
+        post_json(
+            &client,
+            &repos,
+            json!({"name":repo,"username":repo,"is_public":false}),
+            StatusCode::OK,
+        )
+        .await?;
+    }
+    let created = mcp_call(
+        &client,
+        &server,
+        "create_data",
+        json!({"org":org,"repo":"target","name":"Secret","property_data":[]}),
+    )
+    .await?;
+    let data_id = string_field(&created["data"], "id")?;
+
+    let dsn = std::env::var("DEV_DATABASE_URL")?;
+    let pool = sqlx::MySqlPool::connect(&format!(
+        "{dsn}/tachyon_apps_database_manager"
+    ))
+    .await?;
+    let (tenant, database): (String, String) = sqlx::query_as(
+        "SELECT tenant_id, object_id FROM data WHERE id = ?",
+    )
+    .bind(&data_id)
+    .fetch_one(&pool)
+    .await?;
+    // Count what is left of the database in every table that holds it.
+    let left = || async {
+        let mut left = Vec::new();
+        for (table, column) in [
+            ("objects", "id"),
+            ("fields", "object_id"),
+            ("data", "object_id"),
+            ("property_values", "database_id"),
+            ("record_versions", "database_id"),
+            ("record_projections", "database_id"),
+        ] {
+            let rows: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM {table} WHERE tenant_id = ? AND {column} = ?"
+            ))
+            .bind(&tenant)
+            .bind(&database)
+            .fetch_one(&pool)
+            .await?;
+            if rows > 0 {
+                left.push(table);
+            }
+        }
+        anyhow::Ok(left)
+    };
+    assert!(left().await?.contains(&"data"));
+
+    // A link from another repository is not cut silently.
+    let link = post_json(
+        &client,
+        &format!("{repos}/source/properties"),
+        json!({"name":"link","property_type":"relation","database_id":database}),
+        StatusCode::OK,
+    )
+    .await?;
+    let refused = mcp_call(
+        &client,
+        &server,
+        "delete_repo",
+        json!({"org":org,"repo":"target"}),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("linked with another"), "{refused}");
+    assert!(left().await?.contains(&"data"));
+
+    mcp_call(
+        &client,
+        &server,
+        "delete_property",
+        json!({"org":org,"repo":"source","property_id":link["id"]}),
+    )
+    .await?;
+    mcp_call(
+        &client,
+        &server,
+        "delete_repo",
+        json!({"org":org,"repo":"target"}),
+    )
+    .await?;
+    assert_eq!(left().await?, Vec::<&str>::new());
+    get_json(&client, &format!("{repos}/target"), StatusCode::NOT_FOUND)
+        .await?;
+    shutdown.send(()).ok();
+    Ok(())
+}
+
 /// The policy alone decides who may edit. The token of an MCP connection
 /// names no organization, and every write path has to accept it as it
 /// accepts a member's, with whatever settings the server runs.
