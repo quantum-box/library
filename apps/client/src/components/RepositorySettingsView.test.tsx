@@ -150,6 +150,11 @@ describe('RepositorySettingsView', () => {
     deleteRepository.mockResolvedValue(undefined)
   })
 
+  it('names the operator that owns the repository', async () => {
+    renderView()
+    expect(await screen.findByTestId('repository-operator')).toHaveTextContent('Operator operator-1')
+  })
+
   it('shows an explicit loading state before rendering repository metadata and schema', async () => {
     let resolveSettings: ((value: typeof settings) => void) | undefined
     apiMocks.fetchRepositorySettings.mockImplementation(() => new Promise((resolve) => {
