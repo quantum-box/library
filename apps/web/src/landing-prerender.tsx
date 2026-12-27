@@ -8,6 +8,7 @@ import {
 } from './components/lp/seo'
 import {
 	LIBRARY_APP_URL,
+	LIBRARY_GUIDE_SITEMAP_URL,
 	LIBRARY_MCP_GUIDE_URL,
 	LIBRARY_USER_GUIDE_URL,
 } from './components/lp/links'
@@ -113,7 +114,24 @@ export function renderLanding(lang: LpLanguage) {
 	}
 }
 
+// The one sitemap to submit. The user guide lives on the client host and keeps
+// its own list, so pages added there show up without rebuilding this site.
+// Listed by page file: a sitemap index cannot point at another index.
 export function renderSitemap() {
+	const sitemaps = [
+		`${landingOrigin}/sitemap-pages.xml`,
+		`${LIBRARY_GUIDE_SITEMAP_URL}?page=1`,
+	]
+	return [
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+		...sitemaps.map(url => `  <sitemap><loc>${url}</loc></sitemap>`),
+		'</sitemapindex>',
+		'',
+	].join('\n')
+}
+
+export function renderPageSitemap() {
 	const alternates = [
 		...landingLanguages.map(
 			language =>
