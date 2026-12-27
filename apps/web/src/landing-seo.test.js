@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import worker from '../public/_worker.js'
-import { renderLanding, renderLlmsTxt, renderSitemap } from './landing-prerender'
+import { renderLanding, renderLlmsTxt, renderPageSitemap, renderSitemap } from './landing-prerender'
 
 const publicOrigin = 'https://txlibrary.com'
 const pagesOrigin = 'https://deployment.planet-library.pages.dev'
@@ -13,6 +13,7 @@ const indexablePaths = [
   '/',
   '/en/',
   '/sitemap.xml',
+  '/sitemap-pages.xml',
   '/llms.txt',
   '/favicon.ico',
   '/brand/planet-library-logo-512.png',
@@ -46,7 +47,7 @@ describe('public landing SEO', () => {
     expect(head).toContain(`hreflang="ja" href="${publicOrigin}/"`)
     expect(head).toContain(`hreflang="en" href="${publicOrigin}/en/"`)
     expect(head).toContain(`/brand/planet-library-share-${lang}.png`)
-    expect(renderSitemap()).toContain(`<loc>${publicOrigin + path}</loc>`)
+    expect(renderPageSitemap()).toContain(`<loc>${publicOrigin + path}</loc>`)
   })
 
   it('describes the product as a SoftwareApplication in JSON-LD', () => {
@@ -61,10 +62,18 @@ describe('public landing SEO', () => {
   })
 
   it('lists hreflang alternates for every page in the sitemap', () => {
-    const sitemap = renderSitemap()
+    const sitemap = renderPageSitemap()
     expect(sitemap).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"')
     expect(sitemap.match(/hreflang="en"/g)).toHaveLength(2)
     expect(sitemap.match(/hreflang="x-default"/g)).toHaveLength(2)
+  })
+
+  it('submits the landing pages and the user guide from one sitemap index', () => {
+    const locations = [...renderSitemap().matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1])
+    expect(locations).toEqual([
+      `${publicOrigin}/sitemap-pages.xml`,
+      'https://app.txlibrary.com/public/library/userguide/sitemap.xml?page=1',
+    ])
   })
 
   it('summarizes both pages and the guides in llms.txt', () => {

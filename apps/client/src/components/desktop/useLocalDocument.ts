@@ -3,6 +3,7 @@ import type { MessageKey } from '../../i18n'
 import { jupyterDocument, useJupyterDocument, useJupyterPreview } from '../../lib/desktop/jupyter'
 import type { NotebookCell } from '../../lib/notebook'
 import { cellEdit, emptyOutput, hasCellChanges, initialCells, persisted, type CellEditor, type DraftCell } from '../notebook/draft'
+import { hasShortcutModifier } from '../../lib/ui/platform'
 import {
   finishDocumentClose, localWorkspaceError, markDocumentDirty, onDocumentClose, saveLocalMarkdown, saveLocalNotebook,
   type NotebookEdit, type OpenNote,
@@ -140,7 +141,7 @@ export function useLocalDocument(busy: boolean, previewing: boolean) {
   }, [handle, dirty])
 
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+    if (event.isComposing || !hasShortcutModifier(event) || event.altKey || event.shiftKey) return
     if (event.key.toLowerCase() === 's') {
       event.preventDefault()
       if (!pending && !previewing && !window.document.querySelector('[role="dialog"]')) void save()

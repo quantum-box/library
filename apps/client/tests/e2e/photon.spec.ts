@@ -306,6 +306,33 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('keyboard-shortcuts-panel')).toHaveCount(0)
   })
 
+  test('leaves the Mac text editing keys alone', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
+    })
+    await page.goto('/quantum-box/photon-core/data')
+    const filter = page.getByTestId('library-table-global-filter')
+    await expect(filter).toBeVisible()
+
+    // Ctrl moves the caret on a Mac; only ⌘ reaches the app's own shortcuts.
+    await page.keyboard.press('Control+f')
+    await page.keyboard.press('Control+b')
+    await expect(filter).not.toBeFocused()
+    await expect(page).toHaveURL(/\/data$/)
+    await page.keyboard.press('Meta+f')
+    await expect(filter).toBeFocused()
+
+    // Bold and find in a record must not leave it for the data list.
+    await page.goto('/quantum-box/photon-core/data/seed-data-201')
+    const record = page.url()
+    const body = page.locator('.record-body-blocknote [contenteditable="true"]').first()
+    await body.click()
+    for (const key of ['Meta+b', 'Meta+f', 'Control+f', 'Control+b']) await page.keyboard.press(key)
+    await page.waitForTimeout(500)
+    expect(page.url()).toBe(record)
+    await expect(body).toBeFocused()
+  })
+
   test('keeps workspace search in sight whether or not the sidebar is pinned', async ({ page }) => {
     await page.goto('/home')
     const search = page.getByRole('dialog').getByRole('combobox', { name: 'Search Library' })
@@ -657,7 +684,7 @@ test.describe('Library shell', () => {
 
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Repository settings' })).toBeVisible()
-    await expect(page.getByTestId('repository-property-list')).toContainText('Status')
+    await expect(page.getByTestId('repository-property-list')).toHaveCount(0)
 
     const save = page.getByRole('button', { name: 'Save changes' })
     const saved = page.getByText('Repository settings saved.', { exact: true })
@@ -688,8 +715,8 @@ test.describe('Library shell', () => {
   })
 
   test('creates a Relation Property, links records, reloads them, and clears them', async ({ page }) => {
-    await page.goto('/quantum-box/photon-core/settings')
-    await expect(page.getByTestId('repository-settings-page')).toBeVisible()
+    await page.goto('/quantum-box/photon-core/properties')
+    await expect(page.getByTestId('repository-properties-page')).toBeVisible()
 
     await page.getByRole('button', { name: 'Add Property' }).click()
     const propertyDialog = page.getByRole('dialog')
@@ -845,6 +872,12 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('repository-properties-page')).toBeVisible()
     await expect(page.getByTestId('repository-property-list')).toContainText('Status')
 
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
+    await expect(page.getByTestId('repository-settings-page')).toBeVisible()
+
+    // Settings no longer edits Properties; its count leads back to the tab.
+    await page.getByTestId('repository-settings-body').getByRole('link', { name: /Propert(y|ies)$/ }).click()
+    await expect(page).toHaveURL(/\/quantum-box\/photon-core\/properties$/)
     await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
 
