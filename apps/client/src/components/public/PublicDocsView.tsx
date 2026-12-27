@@ -43,6 +43,7 @@ import {
 import './public-docs.css'
 import { PublicSeo } from './PublicSeo'
 import { PublicDocsNavigation } from './PublicDocsNavigation'
+import { hasShortcutModifier } from '../../lib/ui/platform'
 import {
   publicBodyText,
   publicDescription,
@@ -185,7 +186,7 @@ function DocsReader({
   }, [load])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
+      if (hasShortcutModifier(event) && event.key === 'k') {
         event.preventDefault()
         setMenuOpen(true)
         requestAnimationFrame(() => searchRef.current?.focus())

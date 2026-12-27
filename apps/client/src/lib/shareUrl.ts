@@ -1,4 +1,5 @@
 import { appKitConfig } from '../app/kitConfig'
+import { hasShortcutModifier } from './ui/platform'
 
 /**
  * Turns the address the shell happens to be running on into one that can be
@@ -34,7 +35,7 @@ export function shareableUrl(href: string, clientOrigin = appKitConfig.app.publi
 export function isCopyUrlShortcut(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>) {
   return (
     event.key.toLowerCase() === 'l' &&
-    (event.metaKey || event.ctrlKey) &&
+    hasShortcutModifier(event) &&
     !event.altKey &&
     !event.shiftKey
   )
