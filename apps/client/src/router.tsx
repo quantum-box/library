@@ -113,7 +113,7 @@ import {
   focusRecordSearchInputWhenReady,
 } from './lib/ui/focusRecordSearch'
 import { offersChat, offersSyncStatus } from './lib/ui/navigationAvailability'
-import { isMacPlatform } from './lib/ui/platform'
+import { hasShortcutModifier, isMacPlatform } from './lib/ui/platform'
 import { useI18n, t as translate, type MessageKey } from './i18n'
 
 // ── Search params ──────────────────────────────────────────────
@@ -401,10 +401,12 @@ function KeyboardShortcutsPanel({
   open,
   onClose,
   hasDatabase,
+  onDataList,
 }: {
   open: boolean
   onClose: () => void
   hasDatabase: boolean
+  onDataList: boolean
 }) {
   const { t } = useI18n()
   const desktop = useDesktopShell()
@@ -418,8 +420,12 @@ function KeyboardShortcutsPanel({
   const dataViewShortcuts = hasDatabase
     ? [
         { keys: renderShortcutKeys(['/']), label: t('shortcuts.focusSearch') },
-        { keys: renderShortcutKeys([modifier, 'F']), label: t('shortcuts.focusSearch') },
-        { keys: renderShortcutKeys([modifier, 'B']), label: t('shortcuts.toggleTableBoard') },
+        ...(onDataList
+          ? [
+              { keys: renderShortcutKeys([modifier, 'F']), label: t('shortcuts.focusSearch') },
+              { keys: renderShortcutKeys([modifier, 'B']), label: t('shortcuts.toggleTableBoard') },
+            ]
+          : []),
         { keys: renderShortcutSequence(['G', 'T']), label: t(shortcutViewLabelKey('table')) },
         { keys: renderShortcutSequence(['G', 'B']), label: t(shortcutViewLabelKey('board')) },
         { keys: renderShortcutSequence(['G', 'W']), label: t(shortcutViewLabelKey('workflow')) },
@@ -578,9 +584,6 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      // Search and view shortcuts accept either primary modifier.
-      const usesShortcutModifier = event.metaKey || event.ctrlKey
-
       if (!isEditableShortcutTarget(event.target) && (event.key === '?' || (event.key === '/' && event.shiftKey))) {
         event.preventDefault()
         setShortcutsOpen((open) => !open)
@@ -620,16 +623,21 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
         }
       }
 
-      if (!usesShortcutModifier || event.altKey) return
+      if (!hasShortcutModifier(event) || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
 
       if (key === 'k') {
-        if (!event.metaKey || event.ctrlKey || event.shiftKey) return
+        if (!event.metaKey) return
         event.preventDefault()
         setShortcutsOpen(false)
         setCommandPaletteOpen(true)
         return
       }
+
+      // Find and bold keep their usual meaning in an editor and on every page
+      // but the data list, which these would otherwise navigate away to.
+      if (event.defaultPrevented || !isDataListPath(location.pathname) ||
+        (event.target instanceof HTMLElement && event.target.isContentEditable)) return
 
       if (key === 'f') {
         event.preventDefault()
@@ -670,6 +678,7 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
     commandPaletteOpen,
     closeCommandPalette: () => setCommandPaletteOpen(false),
     hasDatabase,
+    onDataList: isDataListPath(location.pathname),
   }
 }
 
@@ -713,6 +722,7 @@ function AuthenticatedWorkspaceRoot() {
     commandPaletteOpen,
     closeCommandPalette,
     hasDatabase,
+    onDataList,
   } = useGlobalKeyboardShortcuts(setCreateModalOpen)
   // The address bar is the workspace's own state: an organization in the URL
   // is the organization the shell is scoped to.
@@ -742,6 +752,7 @@ function AuthenticatedWorkspaceRoot() {
                 open={shortcutsOpen}
                 onClose={closeShortcuts}
                 hasDatabase={hasDatabase}
+                onDataList={onDataList}
               />
               <CommandPalette open={commandPaletteOpen} onClose={closeCommandPalette} />
             </CreateModalContext.Provider>

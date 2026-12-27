@@ -3,6 +3,7 @@ import { Maximize2, Minimize2 } from 'lucide-react'
 import { HtmlPreviewFrame } from './HtmlPreviewFrame'
 import type { HtmlDesignEditorHandle } from './HtmlDesignEditor'
 import { useI18n } from '../i18n'
+import { hasShortcutModifier } from '../lib/ui/platform'
 
 // Brings an HTML parser with it, which reading an artifact never needs.
 const HtmlDesignEditor = lazy(() => import('./HtmlDesignEditor'))
@@ -181,7 +182,7 @@ export function HtmlArtifactEditor({
   useEffect(() => {
     if (!savesByHand) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.isComposing || !hasShortcutModifier(event) || event.altKey || event.shiftKey) return
       if (event.key.toLowerCase() !== 's') return
       event.preventDefault()
       requestSave()
