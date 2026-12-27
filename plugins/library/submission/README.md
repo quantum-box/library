@@ -1,6 +1,6 @@
 # Library plugin OpenAI submission dossier
 
-OpenAI Platform の plugin submission portal へ `With MCP` で入力する内容の正本。認証情報とドメイン検証トークンは記載しない。
+OpenAI Platform の plugin submission portal へ `With MCP` で入力する内容の正本。認証情報とドメイン検証トークンは記載しない。Muse（Meta）に出すツールの説明書は [muse-tools.md](muse-tools.md)。
 
 ## Info
 
@@ -40,7 +40,7 @@ portalが発行したドメイン検証トークンを `OPENAI_APPS_CHALLENGE_TO
 - `destructiveHint` は新規作成で `false`。rename、upsert、update、delete、revoke は既存状態を上書きまたは無効化するため `true`。`edit_record_branch` は下書きの除外や編集、`review_record_branch` はマージや取り下げを含むため `true`。
 - `openWorldHint`: `get_me`、`list_orgs`、認証済みorganization内だけの`search_repos`はbounded account/workspaceなので `false`。それ以外は公開repository/Data/Sourceを読み書きできるか、公開設定・共有リンクを通じて外部閲覧へ影響できるため `true`。
 
-書き込み可能な接続向けの全38ツールは、成功時の JSON 形式を `outputSchema` で示し、同じ値を `structuredContent` と後方互換用のテキストで返す。デプロイ後の Scan Tools でスキーマの認識を再確認する。
+書き込み可能な接続向けの全39ツールは、成功時の JSON 形式を `outputSchema` で示し、同じ値を `structuredContent` と後方互換用のテキストで返す。デプロイ後の Scan Tools でスキーマの認識を再確認する。
 
 ## Starter prompts
 
@@ -121,7 +121,7 @@ Initial public submission of Library for ChatGPT and Codex. The plugin connects 
 - [ ] annotation修正とchallenge endpointを本番デプロイ済み
 - [ ] portal tokenを設定しdomain verification成功
 - [x] OAuth authorizationとScan Toolsで本番の32 toolを取得（本番annotationは修正版デプロイ後に再scanする）
-- [ ] 修正版デプロイ後の38ツール、skills、`outputSchema`、annotations を目視確認
+- [ ] 修正版デプロイ後の39ツール、skills、`outputSchema`、annotations を目視確認
 - [ ] release notesとpolicy attestationsを確認してSubmit for Review
 
 ### OpenAI Platform draft
