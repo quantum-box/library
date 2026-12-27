@@ -3,6 +3,7 @@ import type { LibraryDataItem as Item, LibraryProperty } from '../recordsApi'
 import { getLibraryDataPropertyValue } from './libraryPropertyFormat'
 import { mergeLibraryDataProperty } from './libraryPropertyInput'
 import type { RowEdits } from './rowEdits'
+import { hasShortcutModifier } from '../ui/platform'
 
 type Change = { propertyId: string; key: 'date' | 'optionId'; before: string; after: string }
 type Move = { id: string; scope: string; changes: Change[] }
@@ -61,7 +62,7 @@ export function useRepositoryMove(
 
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!undo || event.defaultPrevented || event.isComposing || event.repeat ||
-        !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'z') return
+        !hasShortcutModifier(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'z') return
     const target = event.target
     if (!(target instanceof HTMLElement)) return
     // A card moved to another column loses focus. Limit the shortcut to that

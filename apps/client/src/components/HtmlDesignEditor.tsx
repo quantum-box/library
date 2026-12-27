@@ -8,6 +8,7 @@ import {
   duplicateNode, removeNode, reorderNode, setStyles, setText, type HtmlEditResult,
 } from '../lib/html/htmlSourceEdit'
 import { useI18n } from '../i18n'
+import { hasShortcutModifier } from '../lib/ui/platform'
 
 /** Dragging a color or holding an arrow key is one step to undo, not fifty. */
 const COALESCE_MS = 800
@@ -166,7 +167,7 @@ export default function HtmlDesignEditor({
   // or in the header above; a field anywhere on the page keeps its own undo.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
+      if (event.defaultPrevented || !hasShortcutModifier(event) || event.key.toLowerCase() !== 'z') return
       if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
       event.preventDefault()
       run(event.shiftKey ? 'redo' : 'undo')
