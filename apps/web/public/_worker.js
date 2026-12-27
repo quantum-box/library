@@ -49,6 +49,11 @@ export default {
     const isPublicHost = host === publicHost
     const path = url.pathname
 
+    // The proxy in front serves plain http too; search engines see one scheme.
+    if (isPublicHost && request.headers.get('X-Forwarded-Proto') === 'http') {
+      return Response.redirect(`https://${publicHost}${path}${url.search}`, 301)
+    }
+
     if (path === '/robots.txt' && !isPublicHost) {
       return new Response('User-agent: *\nAllow: /\n', {
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' },

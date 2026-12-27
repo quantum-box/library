@@ -80,6 +80,14 @@ describe('public landing SEO', () => {
     expect(response.headers.get('X-Robots-Tag')).toBe('index, follow, max-image-preview:large')
   })
 
+  it('redirects plain http on the public host to https', async () => {
+    const insecure = request('/en/?utm_source=x')
+    insecure.headers.set('X-Forwarded-Proto', 'http')
+    const response = await worker.fetch(insecure, env)
+    expect(response.status).toBe(301)
+    expect(response.headers.get('Location')).toBe(`${publicOrigin}/en/?utm_source=x`)
+  })
+
   it('keeps previews out of search and omits sitemap discovery on their robots.txt', async () => {
     const preview = 'pr123--planet-library.txcloud.app'
     const response = await worker.fetch(request('/', preview), env)
