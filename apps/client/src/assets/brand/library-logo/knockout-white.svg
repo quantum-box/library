@@ -1,11 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
-  <title id="title">Library white knockout logo</title>
+  <title id="title">Library white logo</title>
   <rect width="1024" height="1024" fill="#07172f"/>
-  <circle cx="512" cy="512" r="300" fill="none" stroke="#fff" stroke-width="96"/>
-  <path d="M235 700C430 690 700 610 835 335" fill="none" stroke="#07172f" stroke-linecap="round" stroke-width="126"/>
-  <path d="M235 700C430 690 700 610 835 335" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="86"/>
-  <circle cx="235" cy="700" r="94" fill="#07172f"/>
-  <circle cx="235" cy="700" r="78" fill="#fff"/>
-  <circle cx="835" cy="335" r="94" fill="#07172f"/>
-  <circle cx="835" cy="335" r="78" fill="#fff"/>
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <rect width="1024" height="1024" fill="#fff"/>
+    <path d="M217.6 682.0A600 600 0 0 0 806.4 342.0" fill="none" stroke="#000" stroke-width="128"/>
+    <circle cx="217.6" cy="682.0" r="118" fill="#000"/>
+    <circle cx="806.4" cy="342.0" r="118" fill="#000"/>
+  </mask>
+  <circle cx="512" cy="512" r="340" fill="#ffffff" mask="url(#gap)"/>
+  <path d="M217.6 682.0A600 600 0 0 0 806.4 342.0" fill="none" stroke="#ffffff" stroke-width="60"/>
+  <circle cx="217.6" cy="682.0" r="84" fill="#ffffff"/>
+  <circle cx="806.4" cy="342.0" r="84" fill="#ffffff"/>
 </svg>
