@@ -227,10 +227,9 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
   }
 
   return <div className="flex h-full min-h-0 flex-col">
-    <div className="flex items-center justify-end px-3 py-1"><button type="button" disabled={loading} className="text-xs text-muted" onClick={() => setReload((value) => value + 1)}>{t('common.refresh')}</button></div>
     {creationError && <div role="alert" className="px-3 py-2 text-xs text-red-500">{t('workflow.createdUnlinked')}</div>}
-    {(error || loading || table?.hasMore) && <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted" role="status">
-      {error ? t('workflow.loadFailed') : loading ? t('common.loading') : t('workflow.partialData')}
+    {(error || !table || table.hasMore) && <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted" role="status">
+      {t(error ? 'workflow.loadFailed' : table ? 'workflow.partialData' : 'common.loading')}
       {error && <button type="button" onClick={() => setReload((value) => value + 1)}>{t('workflow.retry')}</button>}
       {table?.hasMore && !error && <button type="button" disabled={loading} onClick={() => void loadMore()}>{t('workflow.loadMore')}</button>}
     </div>}
@@ -240,6 +239,7 @@ export function RepositoryWorkflowView({ databaseId, target, onOpenRecord, onRec
       repositoryId={databaseIdForRelations} onOpenRecord={onOpenRecord}
       onChangeRelation={changeRelation} onCreateRecord={createRecord}
       onChangeOption={changeOption} itemsComplete={!table.hasMore}
+      onRefresh={() => setReload((value) => value + 1)} refreshing={loading}
     /></div>}
   </div>
 }
