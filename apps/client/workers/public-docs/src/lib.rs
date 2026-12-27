@@ -634,9 +634,11 @@ pub async fn fetch(
         );
     }
     // Only the reader moves: a signed-in session on the former origin stays.
-    if origin == FORMER_PUBLIC_ORIGIN && url.path().starts_with("/public/") {
+    if origin == FORMER_PUBLIC_ORIGIN && url.path().starts_with("/public/")
+    {
         let headers = Headers::new();
-        let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
+        let query =
+            url.query().map(|q| format!("?{q}")).unwrap_or_default();
         headers.set(
             "location",
             &format!("{PUBLIC_ORIGIN}{}{query}", url.path()),
