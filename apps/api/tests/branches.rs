@@ -8,6 +8,7 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 
 const OK: StatusCode = StatusCode::OK;
+const BAD_REQUEST: StatusCode = StatusCode::BAD_REQUEST;
 const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 
@@ -496,6 +497,12 @@ async fn missing_draft_links_block_review_and_a_clear_only_takes_effect_at_merge
         .clone();
     let set = json!({"operation":"edit","expectedRevision":"2", "dataId":data,
         "values":[{"propertyId":link["id"],"value":{"database_id":db,"data_ids":[reserved]}}]});
+    if sync_engine_enabled() {
+        request_text(&client, &edits, Method::POST, Some(set), BAD_REQUEST)
+            .await?;
+        let _ = shutdown.send(());
+        return Ok(());
+    }
     post_json(&client, &edits, set, OK).await?;
     let broken = post_json(&client, &edits,
         json!({"operation":"remove","expectedRevision":"3","dataId":reserved}), OK).await?;

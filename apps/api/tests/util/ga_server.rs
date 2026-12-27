@@ -15,6 +15,7 @@ use axum::{
 use inbound_sync::interface_adapter::InMemoryOAuthTokenRepository;
 use library_api::handler::types::{CreateRepoRequest, RepoResponse};
 use reqwest::{Client, Method, StatusCode};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::{net::TcpListener, sync::oneshot};
 use value_object::{DatabaseUrl, TenantId};
@@ -25,6 +26,9 @@ pub const REVIEWER_ID: &str = "us_01hs2yepy5hw4rz8pdq2wywnwv";
 const BASE_AUTH_TOKEN: &str = "base-service-token";
 pub const DENIED_TOKEN: &str = "mcp-denied-token";
 pub const OUTSIDER_TOKEN: &str = "mcp-outsider-token";
+/// May edit, but its token names only Library's own tenant, as the token of
+/// an MCP connection does (tachyon ADR-0104).
+pub const CONNECTOR_TOKEN: &str = "mcp-connector-token";
 pub const USER_ID: &str = "us_01hs2yepy5hw4rz8pdq2wywnwt";
 pub const LIBRARY_TENANT_ID: &str = "tn_01j702qf86pc2j35s0kv0gv3gy";
 pub const WORKLOAD_ID: &str = "sa_01hs2yepy5hw4rz8pdq2wywnwt";
@@ -86,6 +90,76 @@ pub fn library_dsn() -> anyhow::Result<DatabaseUrl> {
         .parse()?)
 }
 
+/// Set `LIBRARY_TEST_SETTINGS=production` to run a suite with the feature
+/// switches and storage modes production runs with. They are read from
+/// `tachyon.yaml`, so a switch turned on there is covered by the next CI run.
+fn apply_production_settings() -> anyhow::Result<()> {
+    if std::env::var("LIBRARY_TEST_SETTINGS").as_deref() != Ok("production")
+    {
+        return Ok(());
+    }
+    let mut api = None;
+    for document in serde_yaml::Deserializer::from_str(include_str!(
+        "../../../../tachyon.yaml"
+    )) {
+        let manifest = Value::deserialize(document)?;
+        let apps = manifest["spec"]["apps"].as_array();
+        if let Some(app) = apps.and_then(|apps| {
+            apps.iter().find(|app| app["name"] == "library-api")
+        }) {
+            api = Some(app.clone());
+        }
+    }
+    let app =
+        api.ok_or_else(|| anyhow::anyhow!("library-api is not declared"))?;
+    let mut names = Vec::new();
+    for list in [
+        &app["envVars"],
+        &app["environments"]["production"]["envVars"],
+    ] {
+        for variable in list.as_array().into_iter().flatten() {
+            let (Some(name), Some(value)) =
+                (variable["name"].as_str(), variable["value"].as_str())
+            else {
+                continue;
+            };
+            let switch = name.starts_with("LIBRARY_")
+                && ["true", "false"].contains(&value);
+            if switch || name.ends_with("_STORAGE_MODE") {
+                std::env::set_var(name, value);
+                names.push(name);
+            }
+        }
+    }
+    // A renamed key must not quietly bring the default settings back.
+    for name in [
+        "LIBRARY_EXTERNAL_SYNC_ENGINE_ENABLED",
+        "PROPERTY_VALUE_STORAGE_MODE",
+    ] {
+        anyhow::ensure!(names.contains(&name), "{name} is not declared");
+    }
+    Ok(())
+}
+
+/// Link edits are not offered in drafts and restores while the external sync
+/// engine is on, because its writer does not maintain their projection yet.
+pub fn sync_engine_enabled() -> bool {
+    std::env::var("LIBRARY_EXTERNAL_SYNC_ENGINE_ENABLED").as_deref()
+        == Ok("true")
+}
+
+fn storage_mode<T>(name: &str) -> anyhow::Result<T>
+where
+    T: Default + std::str::FromStr<Err = errors::Error>,
+{
+    match std::env::var(name) {
+        Ok(value) => {
+            value.parse().map_err(|error| anyhow::anyhow!("{error}"))
+        }
+        Err(_) => Ok(T::default()),
+    }
+}
+
 pub async fn setup_test_server(
 ) -> anyhow::Result<(String, oneshot::Sender<()>, FakeAuthState)> {
     std::env::set_var("ENVIRONMENT", "test");
@@ -97,6 +171,7 @@ pub async fn setup_test_server(
     std::env::set_var("AWS_EC2_METADATA_DISABLED", "true");
     std::env::set_var("ROOT_ID", LIBRARY_TENANT_ID);
     std::env::set_var("LIBRARY_TENANT_ID", LIBRARY_TENANT_ID);
+    apply_production_settings()?;
     let dsn = library_dsn()?;
 
     let (fake_auth_url, fake_auth_state) = spawn_fake_auth_server().await?;
@@ -107,8 +182,10 @@ pub async fn setup_test_server(
         BASE_AUTH_TOKEN,
     ));
     let database_app = Arc::new(
-        database_manager::factory_client(
+        database_manager::factory_client_with_storage_modes(
             dsn.use_database("tachyon_apps_database_manager"),
+            storage_mode("PROPERTY_VALUE_STORAGE_MODE")?,
+            storage_mode("PROPERTY_DEFINITION_STORAGE_MODE")?,
         )
         .await?,
     );
@@ -316,8 +393,14 @@ async fn fake_verify(
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
     let token = body["token"].as_str().unwrap_or_default();
-    if ![TOKEN, REVIEWER_TOKEN, DENIED_TOKEN, OUTSIDER_TOKEN]
-        .contains(&token)
+    if ![
+        TOKEN,
+        REVIEWER_TOKEN,
+        DENIED_TOKEN,
+        OUTSIDER_TOKEN,
+        CONNECTOR_TOKEN,
+    ]
+    .contains(&token)
     {
         return (
             StatusCode::UNAUTHORIZED,
@@ -325,7 +408,7 @@ async fn fake_verify(
         );
     }
     let mut tenants = vec![LIBRARY_TENANT_ID.to_string()];
-    if token != OUTSIDER_TOKEN {
+    if ![OUTSIDER_TOKEN, CONNECTOR_TOKEN].contains(&token) {
         tenants.extend(state.operators.lock().unwrap().values().cloned());
     }
     (

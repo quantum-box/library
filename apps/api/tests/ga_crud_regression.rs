@@ -6,7 +6,8 @@ pub mod ga_server;
 use ga_server::{
     create_test_client, delete, get_json, post_json, put_json,
     request_text, setup_test_server, string_field, unique_suffix,
-    DENIED_TOKEN, LIBRARY_TENANT_ID, OUTSIDER_TOKEN, TOKEN, USER_ID,
+    CONNECTOR_TOKEN, DENIED_TOKEN, LIBRARY_TENANT_ID, OUTSIDER_TOKEN,
+    TOKEN, USER_ID,
 };
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
@@ -761,6 +762,103 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The policy alone decides who may edit. The token of an MCP connection
+/// names no organization, and every write path has to accept it as it
+/// accepts a member's, with whatever settings the server runs.
+#[tokio::test]
+async fn an_editor_without_a_membership_list_can_edit() -> anyhow::Result<()>
+{
+    let (server, shutdown, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = ga_server::create_organization(&client, &server).await?;
+    let repo = "connector-edits";
+    post_json(
+        &client,
+        &format!("{server}/v1beta/repos/{org}"),
+        json!({"name":"Connector edits","username":repo,"is_public":false}),
+        StatusCode::OK,
+    )
+    .await?;
+    let created = mcp_call(
+        &client,
+        &server,
+        "create_data",
+        json!({"org":org,"repo":repo,"name":"created","property_data":[]}),
+    )
+    .await?;
+    let data_id = created["data"]["id"].as_str().unwrap();
+    let record =
+        format!("{server}/v1beta/repos/{org}/{repo}/data/{data_id}");
+
+    for (token, allowed) in
+        [(CONNECTOR_TOKEN, true), (OUTSIDER_TOKEN, false)]
+    {
+        let mcp: Value = mcp_rpc(
+            &client,
+            &server,
+            Some(token),
+            "tools/call",
+            json!({"name":"update_data","arguments":{
+                "org":org,"repo":repo,"data_id":data_id,
+                "name":format!("mcp {token}"),"property_data":[]
+            }}),
+        )
+        .await?
+        .json()
+        .await?;
+        let refused =
+            mcp["error"].is_object() || mcp["result"]["isError"] == true;
+        assert_eq!(refused, !allowed, "MCP as {token}: {mcp}");
+
+        let rest = client
+            .put(&record)
+            .bearer_auth(token)
+            .json(&json!({
+                "name":format!("rest {token}"),"property_data":[]
+            }))
+            .send()
+            .await?;
+        let status = rest.status();
+        let body = rest.text().await?;
+        assert_eq!(
+            status.is_success(),
+            allowed,
+            "REST as {token}: {status} {body}"
+        );
+
+        let graphql: Value = client
+            .post(format!("{server}/v1/graphql"))
+            .bearer_auth(token)
+            .header("x-platform-id", LIBRARY_TENANT_ID)
+            // The apps name Library's own tenant unless told otherwise.
+            .header("x-operator-id", LIBRARY_TENANT_ID)
+            .json(&json!({
+                "query": "mutation Edit($input: UpdateDataInputData!) { updateData(input: $input) { name } }",
+                "variables": {"input": {
+                    "actor": USER_ID, "orgUsername": org,
+                    "repoUsername": repo, "dataId": data_id,
+                    "dataName": format!("graphql {token}"),
+                    "propertyData": []
+                }}
+            }))
+            .send()
+            .await?
+            .json()
+            .await?;
+        assert_eq!(
+            graphql.get("errors").is_none(),
+            allowed,
+            "GraphQL as {token}: {graphql}"
+        );
+    }
+
+    // The last allowed edit stands: no refused one was stored.
+    let stored = get_json(&client, &record, StatusCode::OK).await?;
+    assert_eq!(stored["name"], format!("graphql {CONNECTOR_TOKEN}"));
+    shutdown.send(()).ok();
+    Ok(())
+}
+
 async fn mcp_rpc(
     client: &Client,
     server: &str,
@@ -1139,13 +1237,22 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
     assert_eq!(outgoing["items"][0]["dataId"], data_id);
     assert_eq!(outgoing["items"][0]["incoming"], false);
     delete(&client, &record_url, StatusCode::CONFLICT).await?;
-    post_json(
-        &client,
-        &format!("{source_url}/versions/1/restore"),
-        json!({"expectedRecordVersion":"2"}),
-        StatusCode::OK,
-    )
-    .await?;
+    let unlink = format!("{source_url}/versions/1/restore");
+    let current = json!({"expectedRecordVersion":"2"});
+    if ga_server::sync_engine_enabled() {
+        request_text(
+            &client,
+            &unlink,
+            Method::POST,
+            Some(current),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        put_json(&client, &source_url, json!({"name":"source", "expected_record_version":"2",
+            "property_data":[{"property_id":related["id"], "value":{"relation":[]}}]}), StatusCode::OK).await?;
+    } else {
+        post_json(&client, &unlink, current, StatusCode::OK).await?;
+    }
     let cleared = get_json(
         &client,
         &format!("{record_url}/relations"),
@@ -1159,7 +1266,7 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
         before["relationNames"][database_id][data_id.as_str()],
         data["name"]
     );
-    assert_eq!(before["compatible"], true);
+    assert_eq!(before["compatible"], !ga_server::sync_engine_enabled());
 
     delete(
         &client,
