@@ -957,6 +957,16 @@ const indexRoute = createRoute({
   },
 })
 
+// `/sign_in` is the v1 sign-in URL. AuthGate shows the form on any path, so
+// without this route a visitor lands on "page not found" once signed in.
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'sign_in',
+  beforeLoad: () => {
+    throw redirect({ to: '/home', replace: true })
+  },
+})
+
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'home',
@@ -2362,6 +2372,7 @@ function SharedDataPage() {
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  signInRoute,
   homeRoute,
   organizationRoute,
   repositoryRoute,
