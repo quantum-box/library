@@ -86,7 +86,7 @@ impl DeleteRepoInputPort for DeleteRepo {
                     executor: input.executor,
                     multi_tenancy: &scope,
                     tenant_id: &tenant_id,
-                    database_id: &database_id.to_string(),
+                    database_id: database_id.as_ref(),
                 })
                 .await;
             match deleted {
