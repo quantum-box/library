@@ -773,3 +773,25 @@ are the test merges.
 Not covered: the GitHub consent screen, delivery from GitHub to a public API
 URL, the real Tachyon brokers and policies, the scheduled outbox scanner, retry
 exhaustion, and the settings screen.
+
+## Production round trip (2026-12-27)
+
+Run in the production client against a private test repository in Library and
+the branch `e2e/production-round-trip-20261227` of `quantum-box/library-sample`,
+with one fictional document. The Tachyon side needed
+[tachyon-apps #16398](https://github.com/quantum-box/tachyon-apps/pull/16398).
+
+| Scenario | Result |
+|---|---|
+| Connect GitHub and save the binding | Hook created on GitHub; its ping returned 200. An earlier grant was reused, so the consent screen did not appear |
+| Commit on GitHub | Push delivered with 200; one pending ChangeSet; the record appeared after acceptance |
+| Edit a property in Library | Committed to GitHub within seconds |
+| Webhook for that commit | No new ChangeSet |
+| Edit only the body in Library | **Not delivered** for over a minute; it reached GitHub with the later property edit |
+
+The body edit is saved through `live/checkpoint`, which writes the record event
+but does not push. Only the scheduled scan delivers it, and the scan was still
+disabled in production.
+
+Not covered in production: the scheduled scan, conflicts, renames, deletions,
+and retry after a provider failure.

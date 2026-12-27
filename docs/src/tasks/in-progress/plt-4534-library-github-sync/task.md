@@ -242,6 +242,8 @@ Preview surface で別 gate として記録する。
    `LIBRARY_GITHUB_OAUTH_BROKER_ENABLED` を `true` で、
    `LIBRARY_EXTERNAL_SYNC_OUTBOX_SCAN_AFTER` を有効化時刻で追加する。
 4. API の配備後に、sync Worker の `EXTERNAL_SYNC_SCANNER_ENABLED` を `true` にする。
+   画面での本文の編集は `live/checkpoint` で保存され、保存と同時には GitHub へ送られない。
+   この scanner が無効な間は、別の経路の保存があるまで届かない（2026-12-27 に本番で確認）。
 5. 本番の専用 repository で保存、受理、再読み込みを確認し、readiness 文書を更新する。
 
 ## 完了条件
