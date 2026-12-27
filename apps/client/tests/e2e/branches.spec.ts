@@ -64,6 +64,18 @@ async function routeBranch(page: Page, first: BranchDetail, ...responses: (Branc
   return { dialog, button, posts }
 }
 
+test('opens branches from the data options menu and returns focus to it', async ({ page }) => {
+  const { dialog } = await routeBranch(page, initial)
+  await page.goto(data)
+  const options = page.getByTestId('data-options')
+  await options.click()
+  await page.getByRole('menuitem', { name: 'Branches', exact: true }).click()
+  await expect(dialog.getByLabel('Branch name')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(options).toBeFocused()
+})
+
 test('a draft keeps main untouched and preserves proposal text while adding a second repository', async ({ page, request }) => {
   const added: BranchRecord = {
     ...record, repo: 'people', repoId: 'repo-people', repoName: 'People', databaseId: 'db_people',

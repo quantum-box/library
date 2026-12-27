@@ -63,10 +63,10 @@ async function seedCreatedFixtureProperties(
 
 /**
  * Board, workflow and timeline views are opt-in, so a test that wants one adds
- * it the way a user would — from the view options menu.
+ * it the way a user would — from the new view menu.
  */
 async function addDatabaseView(page: Page, type: 'board' | 'workflow' | 'timeline') {
-  await page.getByTestId('view-options').click()
+  await page.getByTestId('add-view').click()
   await page.getByTestId(`new-${type}-view`).click()
 }
 
@@ -485,7 +485,7 @@ test.describe('Library shell', () => {
     const canvasDatabase = e2eRepositoryId
 
     await page.goto(`/databases/workflow?database=${encodeURIComponent(canvasDatabase)}`)
-    await page.getByTestId('view-options').click()
+    await page.getByTestId('add-view').click()
     await page.getByTestId('new-workflow-view').click()
     const defaultWorkflowView = `${canvasDatabase}:workflow`
     await expect.poll(() => new URL(page.url()).searchParams.get('view')).not.toBe(defaultWorkflowView)
@@ -901,7 +901,7 @@ test.describe('Library shell', () => {
   test('creates, renames, duplicates, and deletes named database views', async ({ page }) => {
     await page.goto('/quantum-box/photon-core/data')
 
-    await page.getByTestId('view-options').click()
+    await page.getByTestId('add-view').click()
     await page.getByTestId('new-board-view').click()
     await expect(page).toHaveURL(/view=/)
     await expect(page.getByRole('button', { name: /New Board/ })).toBeVisible()
