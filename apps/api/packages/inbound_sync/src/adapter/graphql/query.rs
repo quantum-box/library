@@ -202,6 +202,9 @@ impl LibrarySyncQuery {
         Ok(changes.into_iter().map(Into::into).collect())
     }
 
+    /// Deliveries of Library revisions, newest first. An undelivered one that
+    /// is out of date and can no longer be sent has the status `superseded`.
+    /// Filtering by status leaves those out.
     async fn outbound_deliveries(
         &self,
         ctx: &Context<'_>,
@@ -229,7 +232,28 @@ impl LibrarySyncQuery {
                 limit,
             )
             .await?;
-        Ok(deliveries.into_iter().map(Into::into).collect())
+        let ids: Vec<_> = deliveries
+            .iter()
+            .map(|delivery| delivery.id().clone())
+            .collect();
+        let superseded = state
+            .outbound_deliveries
+            .find_superseded(&tenant_id, &ids)
+            .await?;
+        Ok(deliveries
+            .into_iter()
+            .filter_map(|delivery| {
+                let is_superseded = superseded.contains(delivery.id());
+                if is_superseded && status.is_some() {
+                    return None;
+                }
+                let mut output = GqlOutboundDelivery::from(delivery);
+                if is_superseded {
+                    output.status = "superseded".into();
+                }
+                Some(output)
+            })
+            .collect())
     }
 
     /// Get a webhook endpoint by ID.

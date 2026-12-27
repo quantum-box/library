@@ -1504,6 +1504,7 @@ export const ja: LocaleMessages = {
   'externalSync.noOutboundAttention': '対応が必要な送信はありません。',
   'externalSync.reject': '却下',
   'externalSync.accept': '承認',
+  'externalSync.acceptReplacesEdit': 'GitHub に届いていない Library の編集があります。承認すると、GitHub の内容に置き換わります。',
   'externalSync.conflict': '競合',
   'externalSync.attempts': '{count} 回試行',
   'externalSync.loadFailed': '外部同期を読み込めませんでした',

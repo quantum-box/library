@@ -1583,6 +1583,7 @@ export const en = {
   'externalSync.noOutboundAttention': 'No outbound deliveries need attention.',
   'externalSync.reject': 'Reject',
   'externalSync.accept': 'Accept',
+  'externalSync.acceptReplacesEdit': 'This record has a Library edit that has not reached GitHub. Accepting replaces it with the GitHub version.',
   'externalSync.conflict': 'Conflict',
   'externalSync.attempts': '{count} attempts',
   'externalSync.loadFailed': 'Could not load external sync',

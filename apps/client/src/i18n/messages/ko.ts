@@ -1497,6 +1497,7 @@ export const ko: LocaleMessages = {
   'externalSync.noOutboundAttention': '확인이 필요한 아웃바운드 전송이 없습니다.',
   'externalSync.reject': '거부',
   'externalSync.accept': '수락',
+  'externalSync.acceptReplacesEdit': 'GitHub에 전달되지 않은 Library 편집 내용이 있습니다. 승인하면 GitHub 버전으로 대체됩니다.',
   'externalSync.conflict': '충돌',
   'externalSync.attempts': '{count}회 시도',
   'externalSync.loadFailed': '외부 동기화를 불러오지 못했습니다',

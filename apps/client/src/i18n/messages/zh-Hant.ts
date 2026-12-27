@@ -1497,6 +1497,7 @@ export const zhHant: LocaleMessages = {
   'externalSync.noOutboundAttention': '沒有需要處理的傳出交付。',
   'externalSync.reject': '拒絕',
   'externalSync.accept': '接受',
+  'externalSync.acceptReplacesEdit': '有一處 Library 編輯尚未同步到 GitHub。接受後，它將被 GitHub 的版本取代。',
   'externalSync.conflict': '衝突',
   'externalSync.attempts': '{count} 次嘗試',
   'externalSync.loadFailed': '無法載入外部同步',

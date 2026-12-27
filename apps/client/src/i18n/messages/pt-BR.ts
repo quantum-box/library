@@ -1497,6 +1497,7 @@ export const ptBR: LocaleMessages = {
   'externalSync.noOutboundAttention': 'Nenhuma entrega de saída requer atenção.',
   'externalSync.reject': 'Rejeitar',
   'externalSync.accept': 'Aceitar',
+  'externalSync.acceptReplacesEdit': 'Há uma edição do Library que não chegou ao GitHub. Ao aceitar, ela será substituída pela versão do GitHub.',
   'externalSync.conflict': 'Conflito',
   'externalSync.attempts': '{count} tentativas',
   'externalSync.loadFailed': 'Não foi possível carregar a sincronização externa',

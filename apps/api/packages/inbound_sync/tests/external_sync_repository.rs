@@ -12,8 +12,8 @@ use integration_domain::{
     ExternalSyncBinding, ExternalSyncBindingId,
     ExternalSyncBindingRepository, ExternalSyncBindingStatus,
     ExternalSyncPolicy, InboundChangeSet, InboundChangeSetRepository,
-    LibraryDataId, LibraryRepoId, OAuthProvider, OutboundDelivery,
-    OutboundDeliveryRepository, OutboundDeliveryStatus,
+    InboundChangeSetStatus, LibraryDataId, LibraryRepoId, OAuthProvider,
+    OutboundDelivery, OutboundDeliveryRepository, OutboundDeliveryStatus,
 };
 use serde_json::json;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
@@ -268,6 +268,8 @@ async fn repositories_round_trip_and_enforce_tenant_scope(
             .expect("delivery should round-trip");
         assert_eq!(restored_delivery.status(), OutboundDeliveryStatus::Conflict);
         assert_eq!(restored_delivery.attempt_count(), 1);
+        verify_superseded_deliveries(&lifecycle, &tenant_id, binding.id())
+            .await?;
 
         let event_id = inbound_sync::WebhookEventId::from(
             "wev_01j91h09tpj5ehwbwfwfxpak2b".to_owned(),
@@ -362,5 +364,122 @@ async fn verify_webhook_secret_rotation(
     .fetch_one(pool)
     .await?;
     assert_eq!(row, ("new-test-key".into(), "preserved".into()));
+    Ok(())
+}
+
+/// Ages are seconds after an arbitrary start.
+async fn verify_superseded_deliveries(
+    lifecycle: &SqlxExternalSyncLifecycleRepository,
+    tenant_id: &value_object::TenantId,
+    binding_id: &ExternalSyncBindingId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let at = |seconds: i64| {
+        Utc.timestamp_opt(1_798_000_000 + seconds, 0).unwrap()
+    };
+    let delivery = |record: &str, revision: &str, status, seconds| {
+        let created = OutboundDelivery::create(
+            tenant_id.clone(),
+            binding_id.clone(),
+            LibraryDataId::parse(record)?,
+            format!("docs/{record}.md"),
+            format!("{record}-{revision}"),
+            None,
+            json!({"content": revision}),
+        )?;
+        OutboundDelivery::new(
+            created.id().clone(),
+            tenant_id.clone(),
+            binding_id.clone(),
+            created.data_id().clone(),
+            created.external_object_id(),
+            created.library_revision(),
+            None,
+            created.payload().clone(),
+            created.idempotency_key(),
+            status,
+            1,
+            at(seconds),
+            None,
+            None,
+            None,
+            at(seconds),
+            at(seconds),
+        )
+    };
+    let change = |record: &str, status, decided| {
+        let created = InboundChangeSet::create(
+            tenant_id.clone(),
+            binding_id.clone(),
+            Some(LibraryDataId::parse(record)?),
+            format!("docs/{record}.md"),
+            format!("{record}-remote"),
+            None,
+            ExternalChangeType::Upsert,
+            json!({"content": "remote"}),
+        )?;
+        InboundChangeSet::new(
+            created.id().clone(),
+            tenant_id.clone(),
+            binding_id.clone(),
+            created.data_id().cloned(),
+            created.external_object_id(),
+            created.external_revision(),
+            None,
+            created.change_type(),
+            created.payload().clone(),
+            created.idempotency_key(),
+            status,
+            None,
+            at(0),
+            decided,
+        )
+    };
+    use InboundChangeSetStatus::{Accepted, Pending, Rejected};
+    use OutboundDeliveryStatus::{Conflict, Delivered, Failed, Retrying};
+
+    for saved in [
+        change("data_accepted", Accepted, Some(at(10)))?,
+        change("data_rejected", Rejected, Some(at(10)))?,
+        change("data_pending", Pending, None)?,
+    ] {
+        InboundChangeSetRepository::save(lifecycle, &saved).await?;
+    }
+    let accepted_conflict = delivery("data_accepted", "1", Conflict, 1)?;
+    let accepted_retrying = delivery("data_accepted", "2", Retrying, 2)?;
+    let replaced = delivery("data_newer", "1", Failed, 1)?;
+    let deliveries = [
+        accepted_conflict.clone(),
+        accepted_retrying.clone(),
+        delivery("data_accepted", "3", Delivered, 3)?,
+        delivery("data_accepted", "4", Conflict, 20)?,
+        delivery("data_rejected", "1", Conflict, 1)?,
+        delivery("data_pending", "1", Conflict, 1)?,
+        replaced.clone(),
+        delivery("data_newer", "2", Delivered, 2)?,
+        delivery("data_newer", "3", Failed, 3)?,
+    ];
+    for saved in &deliveries {
+        OutboundDeliveryRepository::save(lifecycle, saved).await?;
+    }
+    let ids: Vec<_> =
+        deliveries.iter().map(|item| item.id().clone()).collect();
+
+    let mut superseded = lifecycle.find_superseded(tenant_id, &ids).await?;
+    superseded.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    let mut expected = vec![
+        accepted_conflict.id().clone(),
+        accepted_retrying.id().clone(),
+        replaced.id().clone(),
+    ];
+    expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    assert_eq!(superseded, expected);
+
+    let other_tenant: value_object::TenantId =
+        "tn_01j91h09tpj5ehwbwfwfxpak2c".parse().unwrap();
+    assert!(lifecycle
+        .find_superseded(&other_tenant, &ids)
+        .await?
+        .is_empty());
+    assert!(lifecycle.find_superseded(tenant_id, &[]).await?.is_empty());
     Ok(())
 }

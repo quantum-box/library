@@ -378,6 +378,56 @@ impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
             .map_err(persistence_error)?;
         rows.into_iter().map(TryInto::try_into).collect()
     }
+
+    async fn find_superseded(
+        &self,
+        tenant_id: &TenantId,
+        ids: &[OutboundDeliveryId],
+    ) -> errors::Result<Vec<OutboundDeliveryId>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        // UNION removes a delivery that both rules match.
+        let query = format!(
+            r#"
+            SELECT old.id
+            FROM outbound_deliveries AS old
+            JOIN outbound_deliveries AS newer
+              ON newer.binding_id = old.binding_id
+             AND newer.data_id = old.data_id
+             AND newer.created_at > old.created_at
+            WHERE old.tenant_id = ? AND old.id IN ({placeholders})
+              AND old.status <> 'delivered'
+              AND newer.status = 'delivered'
+            UNION
+            SELECT old.id
+            FROM outbound_deliveries AS old
+            JOIN inbound_change_sets AS accepted
+              ON accepted.tenant_id = old.tenant_id
+             AND accepted.binding_id = old.binding_id
+             AND accepted.data_id = old.data_id
+             AND accepted.decided_at > old.created_at
+            WHERE old.tenant_id = ? AND old.id IN ({placeholders})
+              AND old.status <> 'delivered'
+              AND accepted.status = 'accepted'
+            "#
+        );
+        let mut statement = sqlx::query_scalar::<_, String>(&query);
+        for _ in 0..2 {
+            statement = statement.bind(tenant_id.to_string());
+            for id in ids {
+                statement = statement.bind(id.as_str());
+            }
+        }
+        statement
+            .fetch_all(self.pool.as_ref())
+            .await
+            .map_err(persistence_error)?
+            .into_iter()
+            .map(OutboundDeliveryId::parse)
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone)]
