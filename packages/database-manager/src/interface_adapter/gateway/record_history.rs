@@ -386,18 +386,13 @@ impl DataRepositoryImpl {
                     );
                 }
             }
-            let records = rows
-                .into_iter()
-                .map(|row| {
-                    hydrate_data_row(
-                        row,
-                        &fields,
-                        &canonical,
-                        self.property_value_mode,
-                        self.property_definition_mode,
-                    )
-                })
-                .collect::<errors::Result<Vec<_>>>()?;
+            let records = hydrate_data_rows(
+                rows,
+                &fields,
+                &canonical,
+                self.property_value_mode,
+                self.property_definition_mode,
+            )?;
             self.archive_batch(tx, &records, &fields).await?;
         }
         Ok(())

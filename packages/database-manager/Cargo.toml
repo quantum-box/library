@@ -43,6 +43,7 @@ tonic = { version = "0.8.3", optional = true, features = [
 async-graphql = { workspace = true, optional = true }
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 mockall.workspace = true
 rstest = { workspace = true }
 dotenvy = { workspace = true }

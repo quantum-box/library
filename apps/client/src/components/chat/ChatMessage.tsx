@@ -108,7 +108,7 @@ export const ChatMessage = memo(function ChatMessage({
       <div
         aria-hidden="true"
         className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-xs font-semibold md:h-7 md:w-7 ${
-          isUser ? 'bg-surface-hover text-muted' : 'bg-accent text-white'
+          isUser ? 'bg-surface-hover text-muted' : 'bg-primary text-primary-foreground'
         }`}
       >
         {isUser ? t('chat.userInitial') : t('chat.assistantInitial')}

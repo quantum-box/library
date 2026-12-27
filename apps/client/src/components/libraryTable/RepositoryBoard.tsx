@@ -5,13 +5,15 @@ import {
 } from '@dnd-kit/core'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
+  Popover, PopoverContent, PopoverTrigger,
 } from '@tachyon-sdk/native-ui'
-import { Check, Circle, Columns3, FileText, Folder, MoreHorizontal, Plus, RefreshCw } from 'lucide-react'
+import { Check, Circle, FileText, Folder, MoreHorizontal, Plus, RefreshCw, SquareKanban } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import type { LibraryDataItem, LibraryProperty, LibrarySelectOption } from '../../lib/recordsApi'
-import type { DatabaseViewBoardSettings, RecordPropertyKey } from '../../lib/databaseViews/types'
+import type { DatabaseViewBoardSettings } from '../../lib/databaseViews/types'
 import { displayValue, isStatusField, isOwnerField, optionTone, tint } from '../../lib/databaseViews/presentation'
 import { getLibraryDataPropertyValue } from '../../lib/libraryTable/libraryPropertyFormat'
+import { LibraryPropertyCell } from '../../lib/libraryTable/libraryPropertyCells'
 import { mergeLibraryDataProperty } from '../../lib/libraryTable/libraryPropertyInput'
 import { selectLibraryDataParent } from '../../lib/libraryTable/childData'
 
@@ -28,24 +30,36 @@ interface BoardProps {
   allItems: Item[]
   repoName: string
   saving: ReadonlySet<string>
-  visibleProperties: RecordPropertyKey[]
+  /** The properties on each card, in order. */
+  cardProperties: LibraryProperty[]
+  showUpdatedAt: boolean
   positions: Map<string, number>
   viewKey: string
   properties: LibraryProperty[]
   settings: DatabaseViewBoardSettings
-  onSettingsChange: (settings: DatabaseViewBoardSettings) => void
   onSelect: (item: Item) => void
   onMove?: (item: Item, next: Item) => void
   onAdd?: (data: Item['propertyData']) => void
   isPending: (item: Item) => boolean
 }
 
-function Card({ item, compact, groups, parent, owner, canMove, busy, saving, onSelect, onChange }: {
+/** Without a chosen property, a board groups by status, then by the first single choice. */
+function boardFields(properties: LibraryProperty[], settings: DatabaseViewBoardSettings) {
+  const options = properties.filter((p) => p.typ === 'Select' && p.meta?.options?.length)
+  const field = settings.groupPropertyId
+    ? options.find((p) => p.id === settings.groupPropertyId)
+    : options.find(isStatusField) ?? options[0]
+  return { options, field, showEmpty: settings.showEmpty ?? (field?.meta?.options?.length ?? 0) <= 5 }
+}
+
+function Card({ item, compact, groups, parent, owner, fields, showUpdatedAt, canMove, busy, saving, onSelect, onChange }: {
   item: Item
   compact: boolean
   groups: Group[]
   parent?: string
   owner?: string
+  fields: LibraryProperty[]
+  showUpdatedAt: boolean
   canMove: boolean
   busy: boolean
   saving: boolean
@@ -53,6 +67,11 @@ function Card({ item, compact, groups, parent, owner, canMove, busy, saving, onS
   onChange: (id: string) => void
 }) {
   const { t, formatDate } = useI18n()
+  const updatedAt = showUpdatedAt && item.updatedAt
+  const values = compact ? [] : fields.flatMap((property) => {
+    const text = displayValue(item, property)?.trim()
+    return text ? [{ property, text }] : []
+  })
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: item.id, disabled: !canMove })
   return (
     <div ref={setNodeRef} className={`group/card relative mb-2 rounded-lg border border-border bg-background shadow-sm transition-colors hover:border-border-strong focus-within:border-ring ${isDragging ? 'opacity-30' : ''}`}
@@ -70,14 +89,27 @@ function Card({ item, compact, groups, parent, owner, canMove, busy, saving, onS
             <Folder className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{parent}</span>
           </span>
         )}
-        {!compact && (owner || item.updatedAt) && (
+        {values.length > 0 && (
+          <span className="mt-2.5 block space-y-1.5">
+            {values.map(({ property, text }) => (
+              <span key={property.id} data-testid={`board-card-property-${property.id}`} className="flex min-w-0 items-center justify-between gap-3 text-xs">
+                <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{property.displayName || property.name}</span>
+                <span className="min-w-0 truncate text-right">
+                  {['Member', 'Select', 'MultiSelect'].includes(property.typ)
+                    ? <LibraryPropertyCell property={property} item={item} compact /> : text}
+                </span>
+              </span>
+            ))}
+          </span>
+        )}
+        {!compact && (owner || updatedAt) && (
           <span className="mt-4 flex items-center gap-2 text-xs">
             {owner && <>
               <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-2xs">{Array.from(owner)[0]}</span>
               <span className="truncate">{owner}</span>
             </>}
-            {item.updatedAt && <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-              {formatDate(item.updatedAt, { month: 'short', day: 'numeric' })}
+            {updatedAt && <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+              {formatDate(updatedAt, { month: 'short', day: 'numeric' })}
             </span>}
           </span>
         )}
@@ -121,7 +153,7 @@ function Column({ group, children, onAdd, positions, positionKey }: {
   const { isOver, setNodeRef } = useDroppable({ id: `column-${group.id}`, data: { optionId: group.id } })
   return (
     <section ref={setNodeRef} data-testid={`board-group-${group.id}`} aria-label={group.title}
-      className={`flex min-h-0 w-[80vw] min-w-[232px] max-w-[322px] shrink-0 flex-col rounded-lg sm:w-auto sm:flex-1 ${isOver ? 'bg-selected ring-2 ring-indigo-400/60' : ''}`}>
+      className={`flex min-h-0 w-[80vw] min-w-[232px] max-w-[322px] shrink-0 flex-col rounded-lg sm:w-auto sm:flex-1 ${isOver ? 'bg-selected ring-2 ring-primary/60' : ''}`}>
       <h3 className="mb-2 flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm font-medium"
         style={{ backgroundColor: tint(group.color, 9) }}>
         <Circle className="size-2.5 shrink-0" color={group.color} fill={group.color} aria-hidden />
@@ -135,17 +167,55 @@ function Column({ group, children, onAdd, positions, positionKey }: {
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-0.5"
         onScroll={(event) => positions.set(positionKey, event.currentTarget.scrollTop)}>
         {children}
-        {onAdd && <button type="button" onClick={onAdd} className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted">
-          <Plus className="size-4" aria-hidden />{t('data.new')}
-        </button>}
       </div>
     </section>
   )
 }
 
+/** Grouping and card density, opened from the toolbar. */
+export function BoardSettings({ properties, settings, onChange }: {
+  properties: LibraryProperty[]
+  settings: DatabaseViewBoardSettings
+  onChange: (settings: DatabaseViewBoardSettings) => void
+}) {
+  const { t } = useI18n()
+  const { options, field, showEmpty } = boardFields(properties, settings)
+  if (!options.length) return null
+  const label = t('kanban.groupBy')
+  const toggle = (name: string, on: boolean, change: () => void) => (
+    <button type="button" aria-pressed={on} onClick={change}
+      className="flex min-h-8 w-full items-center justify-between gap-2 rounded px-2 text-left hover:bg-muted">
+      {name}{on && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+    </button>
+  )
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" data-testid="board-settings" aria-label={label} title={label}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+          <SquareKanban className="size-4" aria-hidden />
+          <span className="hidden whitespace-nowrap @min-[1100px]:inline">{label}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label={label} className="w-64 space-y-1 p-2 text-xs">
+        <label className="grid gap-1.5 px-2 py-1 text-muted-foreground">
+          {label}
+          <select value={field?.id ?? ''} className="h-8 w-full rounded border border-border bg-background px-2 text-foreground"
+            onChange={(event) => onChange({ ...settings, groupPropertyId: event.currentTarget.value })}>
+            {!field && <option disabled value="">{t('common.select')}</option>}
+            {options.map((p) => <option key={p.id} value={p.id}>{p.displayName || p.name}</option>)}
+          </select>
+        </label>
+        {field && toggle(t('kanban.emptyGroups'), showEmpty, () => onChange({ ...settings, showEmpty: !showEmpty }))}
+        {field && toggle(t('viewSettings.compactCards'), settings.compact, () => onChange({ ...settings, compact: !settings.compact }))}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function RepositoryBoard({
-  items, allItems, repoName, saving, visibleProperties, positions, viewKey,
-  properties, settings, onSettingsChange, onSelect, onMove, onAdd, isPending,
+  items, allItems, repoName, saving, cardProperties, showUpdatedAt, positions, viewKey,
+  properties, settings, onSelect, onMove, onAdd, isPending,
 }: BoardProps) {
   const { t } = useI18n()
   const board = useRef<HTMLDivElement>(null)
@@ -154,14 +224,11 @@ export function RepositoryBoard({
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 240, tolerance: 8 } }),
   )
-  const options = properties.filter((p) => p.typ === 'Select' && p.meta?.options?.length)
-  const field = settings.groupPropertyId
-    ? options.find((p) => p.id === settings.groupPropertyId)
-    : options.find(isStatusField) ?? options[0]
-  const owner = visibleProperties.includes('assignee') ? properties.find(isOwnerField) : undefined
-  const hasParentField = properties.some((property) => property.typ === 'Parent')
+  const { options, field, showEmpty } = boardFields(properties, settings)
+  const owner = cardProperties.find(isOwnerField)
+  const parentFields = cardProperties.filter((property) => property.typ === 'Parent')
+  const fields = cardProperties.filter((property) => property !== owner && property.typ !== 'Parent')
   const titles = useMemo(() => new Map(allItems.map((item) => [item.id, item.name])), [allItems])
-  const showEmpty = settings.showEmpty ?? (field?.meta?.options?.length ?? 0) <= 5
   const axis = JSON.stringify([viewKey, field?.id])
   useLayoutEffect(() => {
     if (board.current) board.current.scrollLeft = positions.get(axis) ?? 0
@@ -194,26 +261,6 @@ export function RepositoryBoard({
   const visible = groups.filter((g) => g.items.length || g.id && (showEmpty || !items.length))
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="repository-board">
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-3 text-xs text-muted-foreground md:px-5">
-        {options.length > 0 && <label className="flex items-center gap-1.5">
-          <Columns3 className="size-3.5" aria-hidden />{t('kanban.groupBy')}
-          <select aria-label={t('kanban.groupBy')} value={field?.id ?? ''}
-            className="h-7 max-w-36 rounded border border-border bg-background px-2 text-foreground"
-            onChange={(event) => onSettingsChange({ ...settings, groupPropertyId: event.currentTarget.value })}>
-            {!field && <option disabled value="">{t('common.select')}</option>}
-            {options.map((p) => <option key={p.id} value={p.id}>{p.displayName || p.name}</option>)}
-          </select>
-        </label>}
-        {field && <>
-          <button type="button" className="rounded px-2 py-1.5 hover:bg-muted aria-pressed:bg-selected aria-pressed:text-foreground"
-            aria-pressed={showEmpty} onClick={() => onSettingsChange({ ...settings, showEmpty: !showEmpty })}>{t('kanban.emptyGroups')}</button>
-          <button type="button" className="rounded px-2 py-1.5 hover:bg-muted aria-pressed:bg-selected aria-pressed:text-foreground"
-            aria-pressed={settings.compact} onClick={() => onSettingsChange({ ...settings, compact: !settings.compact })}>
-            {t('viewSettings.compactCards')}
-          </button>
-          {onMove && <span className="ml-auto">{t('kanban.dragHint', { count: items.length })}</span>}
-        </>}
-      </div>
       {!field ? <p className="p-8 text-sm text-muted-foreground">{t(options.length ? 'kanban.groupBy' : 'kanban.noField')}</p> :
         <div ref={board} onScroll={(event) => positions.set(axis, event.currentTarget.scrollLeft)}
           className="flex min-h-0 flex-1 gap-3 overflow-x-auto overscroll-x-contain p-4 md:px-5">
@@ -230,17 +277,17 @@ export function RepositoryBoard({
               <Column key={group.id} group={group} positions={positions} positionKey={JSON.stringify([axis, group.id])}
                 onAdd={onAdd ? () => onAdd(group.id ? [{ propertyId: field.id, value: { optionId: group.id } }] : []) : undefined}>
                 {group.items.map((item) => {
-                  const parent = selectLibraryDataParent(item, properties)
+                  const parent = selectLibraryDataParent(item, parentFields)
                   return <Card key={item.id} item={item} compact={settings.compact} groups={groups}
-                    parent={parent ? titles.get(parent.id) : hasParentField ? repoName : undefined}
-                    owner={displayValue(item, owner)} saving={saving.has(item.id)}
+                    parent={parent ? titles.get(parent.id) : parentFields.length ? repoName : undefined}
+                    owner={displayValue(item, owner)} fields={fields} showUpdatedAt={showUpdatedAt} saving={saving.has(item.id)}
                     busy={isPending(item)} canMove={Boolean(onMove) && !isPending(item)}
                     onSelect={() => onSelect(item)} onChange={(id) => move(item, id)} />
                 })}
               </Column>
             ))}
             <DragOverlay dropAnimation={null}>
-              {dragging && <div className="rounded-lg border border-indigo-400 bg-background p-3 text-sm font-medium shadow-md">{dragging.name}</div>}
+              {dragging && <div className="rounded-lg border border-primary bg-background p-3 text-sm font-medium shadow-md">{dragging.name}</div>}
             </DragOverlay>
           </DndContext>
         </div>}

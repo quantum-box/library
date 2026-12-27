@@ -147,7 +147,7 @@ function graphqlErrorKind(error: LibraryGraphqlError): ApiKeysErrorKind {
  * Unlike repository settings, every field here is the whole answer: a
  * partial result is not useful, so any error fails the call.
  */
-async function requestApiKeysGraphQL<TData>(
+export async function requestApiKeysGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
   target: ApiKeyTarget,

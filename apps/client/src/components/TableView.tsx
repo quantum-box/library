@@ -329,7 +329,7 @@ function AssigneeDropdownCell({
       >
         {value ? (
           <>
-            <span className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 bg-accent text-white">
+            <span className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 bg-primary text-primary-foreground">
               {value[0]}
             </span>
             <span className="text-xs truncate">{value}</span>
@@ -361,7 +361,7 @@ function AssigneeDropdownCell({
               setOpen(false)
             }}
           >
-            <span className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 bg-accent text-white">
+            <span className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 bg-primary text-primary-foreground">
               {name[0]}
             </span>
             <span>{name}</span>
@@ -444,7 +444,7 @@ function MobileRecordCard({
         <div className="flex min-w-0 items-center gap-2">
           {isVisible('assignee') && record.assignee && (
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-xs text-white">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-xs text-primary-foreground">
                 {record.assignee[0]}
               </span>
               <span className="truncate">{record.assignee}</span>

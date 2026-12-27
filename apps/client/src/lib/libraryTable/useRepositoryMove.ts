@@ -3,6 +3,7 @@ import type { LibraryDataItem as Item, LibraryProperty } from '../recordsApi'
 import { getLibraryDataPropertyValue } from './libraryPropertyFormat'
 import { mergeLibraryDataProperty } from './libraryPropertyInput'
 import type { RowEdits } from './rowEdits'
+import { hasShortcutModifier } from '../ui/platform'
 
 type Change = { propertyId: string; key: 'date' | 'optionId'; before: string; after: string }
 type Move = { id: string; scope: string; changes: Change[] }
@@ -37,6 +38,7 @@ export function reverseMove(move: Move, current: Item, properties: LibraryProper
 export function useRepositoryMove(
   scope: string, items: Item[], properties: LibraryProperty[], pending: ReturnType<RowEdits['snapshot']>,
   commit: (previous: Item, next: Item) => void,
+  suspended = false,
 ) {
   const [last, setLast] = useState<Move | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -50,7 +52,7 @@ export function useRepositoryMove(
   // A second change to the same field, a conflict or switching views
   // retires the action. Never replay a stale inverse on a later revision.
   if (last && !restored) setLast(null)
-  const undo = restored && current ? {
+  const undo = !suspended && restored && current ? {
     name: current.name,
     run: () => {
       setLast(null)
@@ -60,7 +62,7 @@ export function useRepositoryMove(
 
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!undo || event.defaultPrevented || event.isComposing || event.repeat ||
-        !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'z') return
+        !hasShortcutModifier(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'z') return
     const target = event.target
     if (!(target instanceof HTMLElement)) return
     // A card moved to another column loses focus. Limit the shortcut to that

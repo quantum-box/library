@@ -30,6 +30,10 @@ const mocks = vi.hoisted(() => {
       return this.items[index]
     }
 
+    toArray() {
+      return [...this.items]
+    }
+
     push(values: Array<{ get: (key: string) => string | undefined; set: (key: string, value: string) => unknown }>) {
       this.items.push(...values)
     }
@@ -506,6 +510,29 @@ describe('RecordsProvider server-accepted projection', () => {
     expect(mocks.recordsArray.get(0).get('id')).toBe(serverDatabaseRecord.id)
   })
 
+  it('knows the status of a cached document only once someone sets it', async () => {
+    mocks.updateServerRecord.mockReturnValue(never())
+    // Cached before `statusKnown` existed.
+    seedYDatabaseRecord(serverDatabaseRecord)
+    let context: ReturnType<typeof useRecords> | null = null
+
+    render(
+      <RecordsProvider>
+        <ContextCapture onChange={(value) => { context = value }} />
+      </RecordsProvider>
+    )
+    await waitFor(() => expect(context).not.toBeNull())
+
+    act(() => context!.handleUpdateRecord(serverDatabaseRecord.id, 'title', 'Renamed'))
+    expect(mocks.recordsArray.get(0).get('statusKnown')).toBe('false')
+
+    act(() => context!.handleMoveRecord(serverDatabaseRecord.id, 'done'))
+    expect(mocks.recordsArray.get(0).get('statusKnown')).toBe('true')
+
+    act(() => context!.handleUpdateRecord(serverDatabaseRecord.id, 'title', 'Renamed again'))
+    expect(mocks.recordsArray.get(0).get('statusKnown')).toBe('true')
+  })
+
   it('ignores a full snapshot that started before a newer projection was accepted', async () => {
     const update = deferred<DatabaseRecord>()
     mocks.updateServerRecord.mockReturnValue(update.promise)
@@ -835,5 +862,29 @@ describe('RecordsProvider server-accepted projection', () => {
 
     await waitFor(() => expect(captured.current?.hydrationLoading).toBe(false))
     expect(captured.current?.hydrationError).toBe('tenant records unavailable')
+  })
+
+  it('reconciles a large listing without looking records up one at a time', async () => {
+    const listing = Array.from({ length: 200 }, (_, index) => ({
+      ...serverDatabaseRecord,
+      id: `record-${index}`,
+    }))
+    for (const { id } of [...listing, listing[0]]) {
+      const held = new mocks.MockYMap()
+      held.set('id', id)
+      mocks.recordsArray.push([held])
+    }
+    mocks.fetchServerRecords.mockReset().mockResolvedValue(listing)
+    const get = vi.spyOn(mocks.recordsArray, 'get')
+
+    render(
+      <RecordsProvider>
+        <div />
+      </RecordsProvider>
+    )
+
+    await waitFor(() => expect(mocks.recordsArray.length).toBe(listing.length))
+    expect(get).not.toHaveBeenCalled()
+    get.mockRestore()
   })
 })

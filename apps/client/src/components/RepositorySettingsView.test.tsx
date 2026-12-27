@@ -8,10 +8,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 const apiMocks = vi.hoisted(() => ({
-  createRepositoryProperty: vi.fn(),
-  deleteRepositoryProperty: vi.fn(),
   fetchRepositorySettings: vi.fn(),
-  updateRepositoryProperty: vi.fn(),
   updateRepositorySettings: vi.fn(),
 }))
 
@@ -40,7 +37,6 @@ vi.mock('../lib/recordsApi', async (importOriginal) => ({
 
 import { RepositorySettingsApiError } from '../lib/repositorySettingsApi'
 import { RepositorySettingsView } from './RepositorySettingsView'
-import { availablePropertyTypeChoices } from '../lib/repositoryPropertyTypes'
 
 const settings = {
   repository: {
@@ -111,21 +107,6 @@ describe('RepositorySettingsView', () => {
       ...settings.repository,
       ...update,
     }))
-    apiMocks.createRepositoryProperty.mockResolvedValue({
-      id: 'property-status',
-      name: 'status',
-      displayName: 'Status',
-      typ: 'STRING',
-      meta: null,
-    })
-    apiMocks.updateRepositoryProperty.mockResolvedValue({
-      id: 'property-summary',
-      name: 'Summary',
-      displayName: 'Abstract',
-      typ: 'STRING',
-      meta: null,
-    })
-    apiMocks.deleteRepositoryProperty.mockResolvedValue(undefined)
     externalSyncMocks.fetchExternalSyncOverview.mockResolvedValue({
       bindings: [],
       changes: [],
@@ -150,7 +131,12 @@ describe('RepositorySettingsView', () => {
     deleteRepository.mockResolvedValue(undefined)
   })
 
-  it('shows an explicit loading state before rendering repository metadata and schema', async () => {
+  it('names the operator that owns the repository', async () => {
+    renderView()
+    expect(await screen.findByTestId('repository-operator')).toHaveTextContent('Operator operator-1')
+  })
+
+  it('shows an explicit loading state before rendering repository metadata', async () => {
     let resolveSettings: ((value: typeof settings) => void) | undefined
     apiMocks.fetchRepositorySettings.mockImplementation(() => new Promise((resolve) => {
       resolveSettings = resolve
@@ -167,13 +153,15 @@ describe('RepositorySettingsView', () => {
     resolveSettings?.(settings)
     expect(await screen.findByTestId('repository-settings-body')).toBeInTheDocument()
     expect(screen.getByText('Knowledge workspace')).toBeInTheDocument()
-    expect(screen.getByTestId('repository-property-list')).toHaveTextContent('Summary')
-    expect(screen.getByTestId('repository-property-list')).toHaveTextContent('ext_github')
-    // HTML graduated from Beta: an Html Property edits and deletes like any
-    // other now that the artifact preview exists.
-    expect(screen.queryByText('Beta · read-only')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit Legacy body' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Delete Legacy body' })).toBeEnabled()
+  })
+
+  it('points to the Properties tab instead of editing Properties', async () => {
+    renderView()
+    await screen.findByTestId('repository-settings-body')
+
+    expect(screen.getByRole('link', { name: '3 Properties' })).toBeInTheDocument()
+    expect(screen.queryByTestId('repository-property-list')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add Property' })).not.toBeInTheDocument()
   })
 
   it('reviews inbound changes and exposes outbound delivery recovery', async () => {
@@ -299,265 +287,6 @@ describe('RepositorySettingsView', () => {
       .toMatchObject({ publicDocsNavigationPropertyId: null }))
   })
 
-  it('searches the schema ledger and distinguishes no matches from an empty repository', async () => {
-    renderView()
-    await screen.findByTestId('repository-settings-body')
-
-    fireEvent.change(screen.getByLabelText('Search Properties'), {
-      target: { value: 'not-a-property' },
-    })
-    expect(screen.getByTestId('repository-property-search-empty')).toHaveTextContent(
-      'No matching Properties',
-    )
-    expect(screen.queryByText('No Property definitions')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
-    expect(screen.getByTestId('repository-property-list')).toHaveTextContent('Summary')
-  })
-
-  it('preserves Select option IDs while renaming labels and adding options', async () => {
-    apiMocks.fetchRepositorySettings.mockResolvedValueOnce({
-      ...settings,
-      properties: [
-        ...settings.properties,
-        {
-          id: 'property-status',
-          name: 'Status',
-          typ: 'SELECT' as const,
-          meta: {
-            options: [{ id: 'option-todo', key: 'todo', name: 'Todo' }],
-          },
-        },
-        {
-          id: 'property-labels',
-          name: 'Labels',
-          typ: 'MULTI_SELECT' as const,
-          meta: {
-            options: [{ id: 'option-bug', key: 'bug', name: 'Bug' }],
-          },
-        },
-      ],
-    })
-    apiMocks.updateRepositoryProperty.mockResolvedValueOnce({
-      id: 'property-status',
-      name: 'Status',
-      displayName: 'Status',
-      typ: 'SELECT',
-      meta: {
-        options: [
-          { id: 'option-todo', key: 'todo', name: 'To do' },
-          { id: 'option-done', key: 'done', name: 'Done' },
-        ],
-      },
-    })
-    renderView()
-
-    await screen.findByTestId('repository-settings-body')
-
-    const edit = screen.getByRole('button', { name: 'Edit Status' })
-    const editMultiSelect = screen.getByRole('button', { name: 'Edit Labels' })
-    expect(edit).toBeEnabled()
-    expect(editMultiSelect).toBeEnabled()
-
-    fireEvent.click(edit)
-    const dialog = screen.getByRole('dialog')
-    fireEvent.change(within(dialog).getByLabelText('Label of option 1'), {
-      target: { value: 'To do' },
-    })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add option' }))
-    // The identifier follows the label until someone types one, so the new
-    // option only needs its label.
-    fireEvent.change(within(dialog).getByLabelText('Label of option 2'), {
-      target: { value: 'Done' },
-    })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Property' }))
-    await waitFor(() => expect(apiMocks.updateRepositoryProperty).toHaveBeenCalledWith(
-      expect.objectContaining({ orgUsername: 'quantum-box', repoUsername: 'library' }),
-      'property-status',
-      {
-        name: 'Status',
-        displayName: 'Status',
-        type: 'SELECT',
-        options: [
-          { id: 'option-todo', identifier: 'todo', label: 'To do' },
-          { identifier: 'done', label: 'Done' },
-        ],
-      },
-    ))
-  })
-
-  it('locks the identifier and the remove button of an existing Select option', async () => {
-    apiMocks.fetchRepositorySettings.mockResolvedValueOnce({
-      ...settings,
-      properties: [
-        ...settings.properties,
-        {
-          id: 'property-status',
-          name: 'Status',
-          typ: 'SELECT' as const,
-          meta: {
-            options: [{ id: 'option-todo', key: 'todo', name: 'Todo' }],
-          },
-        },
-      ],
-    })
-    renderView()
-
-    await screen.findByTestId('repository-settings-body')
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Status' }))
-    const dialog = screen.getByRole('dialog')
-
-    // Records already reference the identifier, so the editor makes the
-    // unsafe edits unreachable instead of rejecting them on save.
-    expect(within(dialog).getByLabelText('Identifier of option 1')).toBeDisabled()
-    expect(within(dialog).getByRole('button', { name: 'Remove option 1' })).toBeDisabled()
-    expect(within(dialog).getByLabelText('Label of option 1')).toBeEnabled()
-    expect(apiMocks.updateRepositoryProperty).not.toHaveBeenCalled()
-  })
-
-  it('offers Rich text but not Markdown when creating a Property', () => {
-    // Markdown loses a blank line on every save, so a new Property should
-    // not be able to choose it.
-    const values = availablePropertyTypeChoices(undefined).map((choice) => choice.value)
-
-    expect(values).toContain('RICH_TEXT')
-    expect(values).not.toContain('MARKDOWN')
-  })
-
-  it('offers Boolean when creating a Property', () => {
-    expect(availablePropertyTypeChoices(undefined).map((choice) => choice.value)).toContain(
-      'BOOLEAN',
-    )
-  })
-
-  it('creates a Relation by choosing a repository instead of entering a database id', async () => {
-    apiMocks.createRepositoryProperty.mockResolvedValueOnce({
-      id: 'property-related',
-      name: 'related_people',
-      displayName: 'Related people',
-      typ: 'RELATION',
-      meta: { databaseId: 'db_people' },
-    })
-    renderView()
-    await screen.findByTestId('repository-settings-body')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add Property' }))
-    const dialog = screen.getByRole('dialog')
-    fireEvent.change(within(dialog).getByLabelText('Property key'), {
-      target: { value: 'related_people' },
-    })
-    fireEvent.change(within(dialog).getByLabelText('Display name'), {
-      target: { value: 'Related people' },
-    })
-    fireEvent.click(within(dialog).getByRole('combobox', { name: 'Type' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Relation' }))
-
-    await waitFor(() => expect(recordsMocks.fetchLibraryRepositories).toHaveBeenCalled())
-    fireEvent.click(within(dialog).getByRole('combobox', { name: 'Related repository' }))
-    expect(screen.queryByRole('option', { name: /other-tenant \/ Private people/ }))
-      .not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('option', { name: /quantum-box \/ People/ }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Property' }))
-
-    await waitFor(() => expect(apiMocks.createRepositoryProperty).toHaveBeenCalledWith(
-      expect.objectContaining({ orgUsername: 'quantum-box', repoUsername: 'library' }),
-      {
-        name: 'related_people',
-        displayName: 'Related people',
-        type: 'RELATION',
-        relationDatabaseId: 'db_people',
-      },
-    ))
-  })
-
-  it('keeps Markdown selectable on a Property that already uses it', () => {
-    // Hiding it outright would strand existing Markdown Properties: the
-    // type dropdown is the only way to move one to Rich text.
-    const values = availablePropertyTypeChoices('MARKDOWN').map((choice) => choice.value)
-
-    expect(values).toContain('MARKDOWN')
-    expect(values).toContain('RICH_TEXT')
-  })
-
-  it('flags a legacy Markdown Property for migration in the list', async () => {
-    apiMocks.fetchRepositorySettings.mockResolvedValueOnce({
-      ...settings,
-      properties: [
-        { id: 'property-body', name: 'content', typ: 'MARKDOWN' as const, meta: null },
-      ],
-    })
-    renderView()
-    await screen.findByTestId('repository-settings-body')
-
-    expect(screen.getByText('Legacy · switch to Rich text')).toBeInTheDocument()
-  })
-
-  it('lets an artifact repository delete its seeded content Property', async () => {
-    // `create_repo` seeds `content`, and an Html artifact repository has to
-    // drop it — the reader picks Rich text over Html for the body.
-    apiMocks.fetchRepositorySettings.mockResolvedValueOnce({
-      ...settings,
-      properties: [
-        { id: 'property-id', name: 'id', typ: 'ID' as const, meta: null },
-        { id: 'property-content', name: 'content', typ: 'RICH_TEXT' as const, meta: null },
-      ],
-    })
-    renderView()
-    await screen.findByTestId('repository-settings-body')
-
-    expect(screen.getByRole('button', { name: 'Delete content' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Delete id' })).toBeDisabled()
-  })
-
-  it('invites creation when the repository has no Property definitions', async () => {
-    apiMocks.fetchRepositorySettings.mockResolvedValueOnce({ ...settings, properties: [] })
-    renderView()
-
-    expect(await screen.findByText('No Property definitions')).toBeInTheDocument()
-    expect(screen.getByText('Add the first field before creating structured data.')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Search Properties')).not.toBeInTheDocument()
-  })
-
-  it('adds, renames, and confirms deletion of Property definitions', async () => {
-    renderView()
-    await screen.findByTestId('repository-settings-body')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add Property' }))
-    let dialog = screen.getByRole('dialog')
-    fireEvent.change(within(dialog).getByLabelText('Property key'), { target: { value: 'status' } })
-    fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: 'Status' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Property' }))
-
-    await waitFor(() => expect(apiMocks.createRepositoryProperty).toHaveBeenCalledWith(
-      expect.objectContaining({ orgUsername: 'quantum-box', repoUsername: 'library' }),
-      { name: 'status', displayName: 'Status', type: 'STRING' },
-    ))
-    expect(await screen.findByText('Property added.')).toBeInTheDocument()
-    expect(screen.getByTestId('repository-property-list')).toHaveTextContent('Status')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Summary' }))
-    dialog = screen.getByRole('dialog')
-    fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: 'Abstract' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Property' }))
-    await waitFor(() => expect(apiMocks.updateRepositoryProperty).toHaveBeenCalledWith(
-      expect.objectContaining({ orgUsername: 'quantum-box', repoUsername: 'library' }),
-      'property-summary',
-      { name: 'Summary', displayName: 'Abstract', type: 'STRING' },
-    ))
-    expect(screen.getByTestId('repository-property-list')).toHaveTextContent('Abstract')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Abstract' }))
-    dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText(/cannot be undone/i)).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Property' }))
-
-    await waitFor(() => expect(apiMocks.deleteRepositoryProperty).toHaveBeenCalledWith(
-      expect.objectContaining({ orgUsername: 'quantum-box', repoUsername: 'library' }),
-      'property-summary',
-    ))
-    expect(screen.getByTestId('repository-property-list')).not.toHaveTextContent('Abstract')
-  }, 30_000)
-
   it('switches write controls to read-only after a permission failure', async () => {
     apiMocks.updateRepositorySettings.mockRejectedValueOnce(new RepositorySettingsApiError(
       'You do not have permission to manage this repository.',
@@ -575,7 +304,6 @@ describe('RepositorySettingsView', () => {
     expect(await screen.findByTestId('repository-settings-permission-error')).toHaveTextContent(
       'Changes are read-only',
     )
-    expect(screen.getByRole('button', { name: 'Add Property' })).toBeDisabled()
     expect(screen.getByLabelText('Description')).toBeDisabled()
   })
 

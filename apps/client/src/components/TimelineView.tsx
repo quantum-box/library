@@ -245,9 +245,9 @@ export function TimelineView({
                   }),
                 })
                 return (
-                  <div key={bucket.start} className={`flex shrink-0 items-center justify-center gap-1 border-r border-border/60 text-xs tabular-nums ${containsToday ? 'font-semibold text-indigo-600 dark:text-indigo-300' : 'text-muted-foreground'}`}
+                  <div key={bucket.start} className={`flex shrink-0 items-center justify-center gap-1 border-r border-border/60 text-xs tabular-nums ${containsToday ? 'font-semibold text-primary' : 'text-muted-foreground'}`}
                     style={{ width: bucket.days * layout.pxPerDay }} title={dateLabel(locale, bucket.start)}>
-                    <span className={containsToday && daily ? 'inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-indigo-600 px-1 text-white' : ''}>{label}</span>
+                    <span className={containsToday && daily ? 'inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1 text-primary-foreground' : ''}>{label}</span>
                     {daily && !first && <span className="text-2xs">{formatDateTime(locale, date, { weekday: 'narrow', timeZone: 'UTC' })}</span>}
                   </div>
                 )
@@ -260,7 +260,7 @@ export function TimelineView({
               ))}
             </div>
             {todayLeft !== null && (
-              <div data-testid="timeline-today" aria-hidden className="pointer-events-none absolute bottom-0 w-px bg-indigo-500/80"
+              <div data-testid="timeline-today" aria-hidden className="pointer-events-none absolute bottom-0 w-px bg-primary"
                 style={{ left: labelWidth + todayLeft + dayWidth / 2, top: HEADER_HEIGHT }} />
             )}
             {layout.rows.map((row) => {

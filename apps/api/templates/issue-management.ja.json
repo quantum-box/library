@@ -1,0 +1,695 @@
+{
+  "id": "issue-management-ja",
+  "language": "ja",
+  "revision": 1,
+  "updatedAt": "2026-12-27T00:00:00Z",
+  "title": "課題管理",
+  "description": "課題、プロジェクト、サイクル、イニシアチブをつなげて、チームの開発や業務を進めます。",
+  "category": "project",
+  "manifest": {
+    "schemaVersion": 1,
+    "repos": [
+      {
+        "id": "db_1",
+        "name": "課題",
+        "slug": "issues",
+        "description": "やること、不具合、要望を1件ずつ管理します。",
+        "properties": [
+          {
+            "id": "prop_1_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_1_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_1_3",
+            "name": "status",
+            "displayName": "ステータス",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_3_1",
+                  "key": "backlog",
+                  "name": "バックログ"
+                },
+                {
+                  "id": "op_1_3_2",
+                  "key": "todo",
+                  "name": "未着手"
+                },
+                {
+                  "id": "op_1_3_3",
+                  "key": "in_progress",
+                  "name": "進行中"
+                },
+                {
+                  "id": "op_1_3_4",
+                  "key": "in_review",
+                  "name": "レビュー中"
+                },
+                {
+                  "id": "op_1_3_5",
+                  "key": "done",
+                  "name": "完了"
+                },
+                {
+                  "id": "op_1_3_6",
+                  "key": "cancelled",
+                  "name": "中止"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_4",
+            "name": "priority",
+            "displayName": "優先度",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_4_1",
+                  "key": "urgent",
+                  "name": "緊急"
+                },
+                {
+                  "id": "op_1_4_2",
+                  "key": "high",
+                  "name": "高"
+                },
+                {
+                  "id": "op_1_4_3",
+                  "key": "medium",
+                  "name": "中"
+                },
+                {
+                  "id": "op_1_4_4",
+                  "key": "low",
+                  "name": "低"
+                },
+                {
+                  "id": "op_1_4_5",
+                  "key": "none",
+                  "name": "なし"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_5",
+            "name": "assignee",
+            "displayName": "担当者",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_1_6",
+            "name": "project",
+            "displayName": "プロジェクト",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          },
+          {
+            "id": "prop_1_7",
+            "name": "cycle",
+            "displayName": "サイクル",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_3"
+            }
+          },
+          {
+            "id": "prop_1_8",
+            "name": "parent",
+            "displayName": "親課題",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1",
+              "parent": true
+            }
+          },
+          {
+            "id": "prop_1_9",
+            "name": "labels",
+            "displayName": "ラベル",
+            "type": "MULTI_SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_9_1",
+                  "key": "bug",
+                  "name": "不具合"
+                },
+                {
+                  "id": "op_1_9_2",
+                  "key": "feature",
+                  "name": "新機能"
+                },
+                {
+                  "id": "op_1_9_3",
+                  "key": "improvement",
+                  "name": "改善"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_10",
+            "name": "due_date",
+            "displayName": "期限",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_1_11",
+            "name": "estimate",
+            "displayName": "見積もり",
+            "type": "INTEGER",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "ボード",
+            "type": "board",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "board": {
+              "compact": false,
+              "groupPropertyId": "prop_1_3",
+              "showEmpty": true
+            }
+          },
+          {
+            "name": "今のサイクル",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_7",
+                  "op": "currentPeriod",
+                  "startId": "prop_3_3",
+                  "endId": "prop_3_4"
+                }
+              ]
+            }
+          },
+          {
+            "name": "自分の課題",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_5",
+                  "op": "me"
+                },
+                {
+                  "propertyId": "prop_1_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_1_3_5",
+                    "op_1_3_6"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "すべての課題",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_1_1",
+                "prop_1_2",
+                "prop_1_8"
+              ],
+              "widths": {},
+              "hierarchy": true
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "不具合の報告",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "起きていること",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "再現手順",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "numberedListItem",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "期待する動作",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "環境",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "機能の要望",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "困っていること",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "提案",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "完了の条件",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "checkListItem",
+                "props": {
+                  "checked": false
+                },
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "db_2",
+        "name": "プロジェクト",
+        "slug": "projects",
+        "description": "課題を成果ごとにまとめます。",
+        "properties": [
+          {
+            "id": "prop_2_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_2_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_2_3",
+            "name": "status",
+            "displayName": "ステータス",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_2_3_1",
+                  "key": "planned",
+                  "name": "計画中"
+                },
+                {
+                  "id": "op_2_3_2",
+                  "key": "active",
+                  "name": "進行中"
+                },
+                {
+                  "id": "op_2_3_3",
+                  "key": "paused",
+                  "name": "一時停止"
+                },
+                {
+                  "id": "op_2_3_4",
+                  "key": "completed",
+                  "name": "完了"
+                },
+                {
+                  "id": "op_2_3_5",
+                  "key": "cancelled",
+                  "name": "中止"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_2_4",
+            "name": "lead",
+            "displayName": "リーダー",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_2_5",
+            "name": "initiative",
+            "displayName": "イニシアチブ",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_4"
+            }
+          },
+          {
+            "id": "prop_2_6",
+            "name": "start_date",
+            "displayName": "開始日",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_2_7",
+            "name": "target_date",
+            "displayName": "目標日",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "進捗",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_2_1",
+                "prop_2_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_1",
+                "relationId": "prop_1_6",
+                "groupId": "prop_1_3",
+                "completeId": "op_1_3_5"
+              }
+            }
+          },
+          {
+            "name": "タイムライン",
+            "type": "timeline",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "timeline": {
+              "startField": "createdAt",
+              "scale": "month",
+              "startPropertyId": "prop_2_6",
+              "endPropertyId": "prop_2_7"
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_3",
+        "name": "サイクル",
+        "slug": "cycles",
+        "description": "1〜2週間ごとの作業期間です。開始日と終了日を入れると、課題の「今のサイクル」に反映されます。",
+        "properties": [
+          {
+            "id": "prop_3_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_3_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_3_3",
+            "name": "start_date",
+            "displayName": "開始日",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_3_4",
+            "name": "end_date",
+            "displayName": "終了日",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "進捗",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_3_1",
+                "prop_3_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_1",
+                "relationId": "prop_1_7",
+                "groupId": "prop_1_3",
+                "completeId": "op_1_3_5"
+              }
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_4",
+        "name": "イニシアチブ",
+        "slug": "initiatives",
+        "description": "複数のプロジェクトをまたぐ大きな目標です。",
+        "properties": [
+          {
+            "id": "prop_4_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_4_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_4_3",
+            "name": "status",
+            "displayName": "ステータス",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_4_3_1",
+                  "key": "planned",
+                  "name": "計画中"
+                },
+                {
+                  "id": "op_4_3_2",
+                  "key": "active",
+                  "name": "進行中"
+                },
+                {
+                  "id": "op_4_3_3",
+                  "key": "paused",
+                  "name": "一時停止"
+                },
+                {
+                  "id": "op_4_3_4",
+                  "key": "completed",
+                  "name": "完了"
+                },
+                {
+                  "id": "op_4_3_5",
+                  "key": "cancelled",
+                  "name": "中止"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_4_4",
+            "name": "owner",
+            "displayName": "責任者",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_4_5",
+            "name": "target_date",
+            "displayName": "目標日",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "進捗",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_4_1",
+                "prop_4_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_2",
+                "relationId": "prop_2_5",
+                "groupId": "prop_2_3",
+                "completeId": "op_2_3_4"
+              }
+            }
+          }
+        ],
+        "richTextTemplates": []
+      }
+    ]
+  }
+}

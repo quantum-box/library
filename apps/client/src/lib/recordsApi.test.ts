@@ -79,6 +79,7 @@ describe('recordsApi', () => {
       title: 'Persist record writes',
       description: 'Route frontend writes through the server.',
       status: 'in_progress',
+      statusKnown: true,
       priority: 'high',
       assignee: null,
       labels: ['Feature', 'sync'],
@@ -160,6 +161,7 @@ describe('recordsApi', () => {
       identifier: 'data-1',
       title: 'GraphQL integration',
       status: 'in_progress',
+      statusKnown: true,
       priority: 'high',
       assignee: 'Library Team',
       labels: ['API', 'Sync'],
@@ -168,6 +170,19 @@ describe('recordsApi', () => {
       updatedAt: '2026-05-21T02:00:00.000Z',
       description: 'Repo data from Library API.',
     })
+  })
+
+  it('marks a status it was not given or does not recognize as unknown', () => {
+    const properties: LibraryProperty[] = [{ id: 'prop-status', name: 'Status', typ: 'String' }]
+    const document = (value?: string) => libraryDataToRecord({
+      id: 'adr-1',
+      name: 'Decision',
+      propertyData: value ? [{ propertyId: 'prop-status', value: { string: value } }] : [],
+    }, properties, 'ADR')
+
+    expect(document()).toMatchObject({ status: 'backlog', statusKnown: false })
+    expect(document('Accepted')).toMatchObject({ status: 'backlog', statusKnown: false })
+    expect(document('Backlog')).toMatchObject({ status: 'backlog', statusKnown: true })
   })
 
   it('fetches Library repo table data through GraphQL data-list + properties', async () => {
@@ -668,6 +683,57 @@ describe('recordsApi', () => {
     } finally {
       vi.mocked(photonEngine.ingestClientEngineRecords).mockReset().mockResolvedValue(undefined)
       warn.mockRestore()
+    }
+  })
+
+  it('fetches only the records a later start is behind on', async () => {
+    vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
+    vi.stubEnv('VITE_LIBRARY_REPO', 'delta')
+    vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
+    const item = (id: string, name: string, updatedAt: string) =>
+      ({ id, name, createdAt: updatedAt, updatedAt, propertyData: [] })
+    const local = [
+      { id: 'kept', title: 'Kept', updatedAt: '2026-05-01T00:00:00+00:00' },
+      { id: 'edited', title: 'Before', updatedAt: '2026-05-01T00:00:00+00:00' },
+      { id: 'deleted', title: 'Deleted', updatedAt: '2026-05-01T00:00:00+00:00' },
+    ]
+    const repo = { id: 'repo-delta', name: 'Docs', properties: [] }
+    const request = vi.fn(async (_url: string, init?: RequestInit) => {
+      const query = String(init?.body ?? '')
+      const data = query.includes('LibraryClientRecordStamps')
+        ? { r0: { ...repo, recordStamps: [
+            { id: 'kept', updatedAt: '2026-05-01T00:00:00+00:00' },
+            { id: 'edited', updatedAt: '2026-05-02T00:00:00+00:00' },
+          ] } }
+        : query.includes('LibraryClientChangedData')
+          ? { d0: item('edited', 'After', '2026-05-02T00:00:00+00:00') }
+          : query.includes('LibraryClientRepoData')
+            ? { repo: { ...repo, dataList: {
+                items: local.map((record) => item(record.id, record.title, record.updatedAt)),
+              } } }
+            : { organization: { id: 'operator-1', repos: [{ id: 'repo-delta', username: 'delta', name: 'delta' }] } }
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', request)
+    await fetchServerRecords()
+    vi.mocked(photonEngine.listClientEngineRecords).mockResolvedValue(
+      local.map((value) => ({ recordId: value.id, value })) as never
+    )
+    request.mockClear()
+
+    try {
+      await expect(fetchServerRecords()).resolves.toMatchObject([
+        { id: 'kept', title: 'Kept' },
+        { id: 'edited', title: 'After' },
+      ])
+      expect(request.mock.calls.some(([, init]) =>
+        String(init?.body).includes('LibraryClientRepoData'))).toBe(false)
+    } finally {
+      vi.mocked(photonEngine.listClientEngineRecords).mockReset().mockResolvedValue([])
+      localStorage.clear()
     }
   })
 
@@ -1590,7 +1656,7 @@ describe('the destination of a write', () => {
     expect(photonEngine.patchAndPushClientEngineRecord).toHaveBeenCalledWith(
       'data:repo-2',
       'data-9',
-      expect.objectContaining({ status: 'done' })
+      expect.objectContaining({ status: 'done', statusKnown: true })
     )
   })
 

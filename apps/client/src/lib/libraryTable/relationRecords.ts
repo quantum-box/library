@@ -3,6 +3,8 @@ import {
   fetchLibraryDataDetail,
   fetchLibraryRepositories,
   fetchLibraryRepoTableData,
+  fetchLibraryRepoProperties,
+  type LibraryProperty,
   type LibraryRepository,
 } from '../recordsApi'
 import { t } from '../../i18n'
@@ -21,6 +23,7 @@ export interface RelationRecordPage {
 }
 
 export interface LibraryRelationRecordLoader {
+  loadProperties?: (databaseId: string) => Promise<LibraryProperty[]>
   loadPage: (databaseId: string, page?: number) => Promise<RelationRecordPage>
   loadSelected: (databaseId: string, dataIds: readonly string[]) => Promise<RelationRecordOption[]>
 }
@@ -116,6 +119,10 @@ export function createLibraryRelationRecordLoader(): LibraryRelationRecordLoader
   }
 
   return {
+    async loadProperties(databaseId) {
+      return fetchLibraryRepoProperties(await target(databaseId))
+    },
+
     async loadPage(databaseId, page = 1) {
       const resolved = await target(databaseId)
       const result = await fetchLibraryRepoTableData(resolved, page)

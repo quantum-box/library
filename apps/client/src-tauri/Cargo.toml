@@ -6,7 +6,7 @@ authors = ["Quantum Box"]
 license = "MIT"
 repository = "https://github.com/quantum-box/library"
 edition = "2021"
-rust-version = "1.88.0"
+rust-version = "1.90"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -15,15 +15,16 @@ name = "library_client_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "~2.6.3", features = [] }
+tauri-build = { version = "~2.7.6", features = [] }
 
 [dependencies]
 serde_json = { version = "1.0", features = ["raw_value"] }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "~2.11.5", features = ["unstable"] }
+tauri = { version = "~2.12.7", features = ["unstable"] }
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-deep-link = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -45,6 +46,10 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
 libc = "0.2"
 
+# A deep link starts a second process there; this hands it to the running one.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
@@ -53,3 +58,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3", features = ["std", "UIResponder", "UIScrollView", "UIView"] }
+
+# macOS 27 refuses to load a proc-macro this toolchain has stripped ("mis-aligned
+# LINKEDIT string pool"), and the iOS build runs on macOS 27. Only the crates
+# that run at build time are affected, so the shipped binary does not change.
+[profile.release.build-override]
+strip = false

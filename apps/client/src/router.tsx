@@ -12,10 +12,11 @@ import {
   useRouterState,
 } from '@tanstack/react-router'
 import { Badge, Button } from '@tachyon-sdk/native-ui'
-import { AlertTriangle, ChevronRight, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { createContext, useContext, useMemo, useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { AuthGate } from './components/AuthGate'
+import { StartFromTemplateLink } from './components/StartFromTemplateLink'
 import { PublicShell } from './components/public/PublicShell'
 import { PublicDocsView } from './components/public/PublicDocsView'
 import { SharedDataView } from './components/public/SharedDataView'
@@ -27,7 +28,7 @@ import { KanbanView } from './components/KanbanView'
 import { WorkflowView } from './components/WorkflowView'
 import { TimelineView } from './components/TimelineView'
 import { DatabaseViewTabs } from './components/DatabaseViewTabs'
-import { RepositoryTabs } from './components/RepositoryTabs'
+import { RepositoryHeader } from './components/RepositoryHeader'
 import {
   DeleteDatabaseViewDialog,
   RenameDatabaseViewDialog,
@@ -94,6 +95,8 @@ import {
 } from './lib/ui/dataLocation'
 import { organizationUsernameFromLocation } from './lib/ui/organizationLocation'
 import { RepositoriesPage } from './components/RepositoriesPage'
+import { TemplateDetailPage } from './components/TemplateDetailPage'
+import { TemplatesPage } from './components/TemplatesPage'
 import {
   clearDatabaseViewDraft,
   loadDatabaseViewDraft,
@@ -109,6 +112,8 @@ import {
   focusRecordSearchInput,
   focusRecordSearchInputWhenReady,
 } from './lib/ui/focusRecordSearch'
+import { offersChat, offersSyncStatus } from './lib/ui/navigationAvailability'
+import { hasShortcutModifier, isMacPlatform } from './lib/ui/platform'
 import { useI18n, t as translate, type MessageKey } from './i18n'
 
 // ── Search params ──────────────────────────────────────────────
@@ -127,9 +132,6 @@ function parseRecordStatus(value: unknown): Status | undefined {
     : undefined
 }
 
-const isMacPlatform = () =>
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform)
-
 function isEditableShortcutTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
@@ -139,9 +141,11 @@ function isEditableShortcutTarget(target: EventTarget | null) {
 }
 
 function shortcutViewLabelKey(
-  view: DatabaseViewType | 'chat' | 'sync'
+  view: ShortcutAction
 ): MessageKey {
   switch (view) {
+    case 'home':
+      return 'sidebar.nav.home'
     case 'table':
       return 'viewTabs.table'
     case 'list':
@@ -159,9 +163,10 @@ function shortcutViewLabelKey(
   }
 }
 
-type ShortcutAction = DatabaseViewType | 'chat' | 'sync'
+type ShortcutAction = DatabaseViewType | 'home' | 'chat' | 'sync'
 
 const goShortcutActions: Record<string, ShortcutAction> = {
+  h: 'home',
   t: 'table',
   b: 'board',
   w: 'workflow',
@@ -189,7 +194,7 @@ function renderShortcutSequence(keys: string[]) {
     <KbdGroup>
       {keys.map((key, index) => (
         <span key={`${key}-${index}`} className="inline-flex items-center gap-1">
-          {index > 0 && <span className="text-[10px] text-subtle">then</span>}
+          {index > 0 && <span className="text-[10px] text-subtle">{translate('shortcuts.then')}</span>}
           <Kbd>{key}</Kbd>
         </span>
       ))}
@@ -268,89 +273,73 @@ function DatabaseHeader({
 }) {
   const { t } = useI18n()
 
-  return (
+  const actions = (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
-        <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <div className="flex min-w-0 shrink-0 items-center gap-1 text-sm max-md:max-w-[45%]">
-          {organization && repository ? (
-            <>
-              <Link
-                to="/organizations/$organization"
-                params={{ organization }}
-                className="hidden max-w-28 truncate text-muted-foreground no-underline md:block hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {organization}
-              </Link>
-              <ChevronRight className="hidden size-3.5 shrink-0 text-subtle-foreground md:block" aria-hidden="true" />
-              <Link
-                to="/$organization/$repository"
-                params={{ organization, repository }}
-                className="max-w-36 truncate text-muted-foreground no-underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {repository}
-              </Link>
-              <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
-            </>
-          ) : (
-            <h1 className="truncate font-semibold">{title}</h1>
-          )}
-        </div>
-        {organization && repository ? (
-          <>
-            <span data-testid="selected-database-pill" className="sr-only">{t('databaseHeader.repositoryData')}</span>
-            <RepositoryTabs organization={organization} repository={repository} active="data" inline />
-          </>
-        ) : (
-          <Badge data-testid="selected-database-pill" variant="outline" className="hidden sm:inline-flex">{databaseLabel}</Badge>
-        )}
-        {status && (
-          <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
-            {t(statusConfig[status].labelKey)}
-            {onClearStatus && (
-              <button
-                type="button"
-                onClick={onClearStatus}
-                className="rounded-sm text-subtle-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                aria-label={t('databaseHeader.clearStatusFilter')}
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            )}
-          </Badge>
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {onToggleFilters && (
-            <Button
-              data-testid="toggle-database-filters"
-              variant="ghost"
-              size="sm"
-              className="inline-flex"
-              onClick={onToggleFilters}
+      {status && (
+        <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
+          {t(statusConfig[status].labelKey)}
+          {onClearStatus && (
+            <button
+              type="button"
+              onClick={onClearStatus}
+              className="rounded-sm text-subtle-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              aria-label={t('databaseHeader.clearStatusFilter')}
             >
-              <Filter aria-hidden="true" />
-              <span className="hidden sm:inline">
-                {filtersOpen ? t('databaseHeader.hideFilters') : t('databaseHeader.filter')}
-              </span>
-            </Button>
+              <X className="size-3" aria-hidden="true" />
+            </button>
           )}
-          {onCreate && (
-            <Button
-              data-testid="open-create-record"
-              variant="primary"
-              size="sm"
-              onClick={onCreate}
-            >
-              <Plus aria-hidden="true" />
-              <span>{t('data.new')}</span>
-              <span className="hidden md:inline-flex">
-                <Kbd className="border-white/25 bg-white/15 text-white shadow-none">C</Kbd>
-              </span>
-            </Button>
-          )}
-        </div>
-      </header>
+        </Badge>
+      )}
+      {onToggleFilters && (
+        <Button
+          data-testid="toggle-database-filters"
+          variant="ghost"
+          size="sm"
+          className="inline-flex"
+          onClick={onToggleFilters}
+        >
+          <Filter aria-hidden="true" />
+          <span className="hidden sm:inline">
+            {filtersOpen ? t('databaseHeader.hideFilters') : t('databaseHeader.filter')}
+          </span>
+        </Button>
+      )}
+      {onCreate && (
+        <Button
+          data-testid="open-create-record"
+          variant="primary"
+          size="sm"
+          onClick={onCreate}
+        >
+          <Plus aria-hidden="true" />
+          <span>{t('data.new')}</span>
+          <span className="hidden md:inline-flex">
+            <Kbd className="border-white/25 bg-white/15 text-white shadow-none">C</Kbd>
+          </span>
+        </Button>
+      )}
     </>
+  )
+
+  if (organization && repository) {
+    return (
+      <>
+        <h1 className="sr-only">{t('repository.tab.data')}</h1>
+        <span data-testid="selected-database-pill" className="sr-only">{t('databaseHeader.repositoryData')}</span>
+        <RepositoryHeader organization={organization} repository={repository} active="data">
+          {actions}
+        </RepositoryHeader>
+      </>
+    )
+  }
+
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
+      <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
+      <h1 className="truncate text-sm font-semibold">{title}</h1>
+      <Badge data-testid="selected-database-pill" variant="outline" className="hidden sm:inline-flex">{databaseLabel}</Badge>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>
+    </header>
   )
 }
 
@@ -374,10 +363,13 @@ function SignedInLibraryDashboard({
         <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
           {t('dashboard.noRepositoryDataHint')}
         </p>
-        <Button className="mt-5" variant="primary" onClick={() => openCreateRepository()}>
-          <Plus aria-hidden="true" />
-          {t('sidebar.repositories.create')}
-        </Button>
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <Button variant="primary" onClick={() => openCreateRepository()}>
+            <Plus aria-hidden="true" />
+            {t('sidebar.repositories.create')}
+          </Button>
+          <StartFromTemplateLink />
+        </div>
         <div className="mt-5 flex items-center justify-center gap-3 font-mono text-2xs text-subtle-foreground">
           <span>{tPlural('home.organizationCount', organizationCount)}</span>
           <span aria-hidden="true">·</span>
@@ -409,10 +401,12 @@ function KeyboardShortcutsPanel({
   open,
   onClose,
   hasDatabase,
+  onDataList,
 }: {
   open: boolean
   onClose: () => void
   hasDatabase: boolean
+  onDataList: boolean
 }) {
   const { t } = useI18n()
   const desktop = useDesktopShell()
@@ -426,8 +420,12 @@ function KeyboardShortcutsPanel({
   const dataViewShortcuts = hasDatabase
     ? [
         { keys: renderShortcutKeys(['/']), label: t('shortcuts.focusSearch') },
-        { keys: renderShortcutKeys([modifier, 'F']), label: t('shortcuts.focusSearch') },
-        { keys: renderShortcutKeys([modifier, 'B']), label: t('shortcuts.toggleTableBoard') },
+        ...(onDataList
+          ? [
+              { keys: renderShortcutKeys([modifier, 'F']), label: t('shortcuts.focusSearch') },
+              { keys: renderShortcutKeys([modifier, 'B']), label: t('shortcuts.toggleTableBoard') },
+            ]
+          : []),
         { keys: renderShortcutSequence(['G', 'T']), label: t(shortcutViewLabelKey('table')) },
         { keys: renderShortcutSequence(['G', 'B']), label: t(shortcutViewLabelKey('board')) },
         { keys: renderShortcutSequence(['G', 'W']), label: t(shortcutViewLabelKey('workflow')) },
@@ -442,8 +440,13 @@ function KeyboardShortcutsPanel({
     ...(desktop
       ? [{ keys: renderShortcutKeys([modifier, 'L']), label: t('shortcuts.copyPageUrl') }]
       : []),
-    { keys: renderShortcutSequence(['G', 'C']), label: t(shortcutViewLabelKey('chat')) },
-    { keys: renderShortcutSequence(['G', 'S']), label: t(shortcutViewLabelKey('sync')) },
+    { keys: renderShortcutSequence(['G', 'H']), label: t(shortcutViewLabelKey('home')) },
+    ...(offersChat()
+      ? [{ keys: renderShortcutSequence(['G', 'C']), label: t(shortcutViewLabelKey('chat')) }]
+      : []),
+    ...(offersSyncStatus()
+      ? [{ keys: renderShortcutSequence(['G', 'S']), label: t(shortcutViewLabelKey('sync')) }]
+      : []),
     { keys: renderShortcutKeys(['?']), label: t('shortcuts.showShortcuts') },
   ]
 
@@ -461,7 +464,7 @@ function KeyboardShortcutsPanel({
         aria-modal="true"
         aria-labelledby="keyboard-shortcuts-title"
         tabIndex={-1}
-        className="w-full max-w-sm rounded-lg border border-border bg-surface p-4 text-foreground shadow-soft"
+        className="w-full max-w-sm rounded-xl border border-border bg-surface p-4 text-foreground shadow-soft"
       >
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 id="keyboard-shortcuts-title" className="text-sm font-semibold">
@@ -519,10 +522,12 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
 
   const runShortcutAction = useCallback(
     (target: ShortcutAction) => {
-      if (target === 'chat') {
-        void navigate({ to: '/chat' })
+      if (target === 'home') {
+        void navigate({ to: '/home' })
+      } else if (target === 'chat') {
+        if (offersChat()) void navigate({ to: '/chat' })
       } else if (target === 'sync') {
-        void navigate({ to: '/sync' })
+        if (offersSyncStatus()) void navigate({ to: '/sync' })
       } else {
         void navigateToDatabaseView(target)
       }
@@ -579,9 +584,6 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      // Search and view shortcuts accept either primary modifier.
-      const usesShortcutModifier = event.metaKey || event.ctrlKey
-
       if (!isEditableShortcutTarget(event.target) && (event.key === '?' || (event.key === '/' && event.shiftKey))) {
         event.preventDefault()
         setShortcutsOpen((open) => !open)
@@ -621,16 +623,21 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
         }
       }
 
-      if (!usesShortcutModifier || event.altKey) return
+      if (!hasShortcutModifier(event) || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
 
       if (key === 'k') {
-        if (!event.metaKey || event.ctrlKey || event.shiftKey) return
+        if (!event.metaKey) return
         event.preventDefault()
         setShortcutsOpen(false)
         setCommandPaletteOpen(true)
         return
       }
+
+      // Find and bold keep their usual meaning in an editor and on every page
+      // but the data list, which these would otherwise navigate away to.
+      if (event.defaultPrevented || !isDataListPath(location.pathname) ||
+        (event.target instanceof HTMLElement && event.target.isContentEditable)) return
 
       if (key === 'f') {
         event.preventDefault()
@@ -671,6 +678,7 @@ function useGlobalKeyboardShortcuts(setCreateModalOpen: (open: boolean) => void)
     commandPaletteOpen,
     closeCommandPalette: () => setCommandPaletteOpen(false),
     hasDatabase,
+    onDataList: isDataListPath(location.pathname),
   }
 }
 
@@ -714,6 +722,7 @@ function AuthenticatedWorkspaceRoot() {
     commandPaletteOpen,
     closeCommandPalette,
     hasDatabase,
+    onDataList,
   } = useGlobalKeyboardShortcuts(setCreateModalOpen)
   // The address bar is the workspace's own state: an organization in the URL
   // is the organization the shell is scoped to.
@@ -743,6 +752,7 @@ function AuthenticatedWorkspaceRoot() {
                 open={shortcutsOpen}
                 onClose={closeShortcuts}
                 hasDatabase={hasDatabase}
+                onDataList={onDataList}
               />
               <CommandPalette open={commandPaletteOpen} onClose={closeCommandPalette} />
             </CreateModalContext.Provider>
@@ -847,7 +857,7 @@ function RouteState({
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-surface px-5 py-12">
-      <div className="w-full max-w-md rounded-xl border border-border bg-background p-6 text-center shadow-soft">
+      <div className="w-full max-w-md rounded-lg border border-border bg-background p-6 text-center shadow-soft">
         <span className="mx-auto flex size-10 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground">
           <AlertTriangle className="size-5" aria-hidden="true" />
         </span>
@@ -880,6 +890,7 @@ function RouteState({
 const rootRoute = createRootRoute({
   component: function RootLayout() {
     const pathname = useRouterState({ select: (state) => state.location.pathname })
+    const href = useRouterState({ select: (state) => state.location.href })
     const publicRoute = useRouterState({
       select: (state) => isPublicRoutePathname(state.location.pathname),
     })
@@ -906,7 +917,7 @@ const rootRoute = createRootRoute({
     // both the public shell and the sign-in gate. It renders nothing elsewhere.
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <WindowTabStrip pathname={pathname} />
+        <WindowTabStrip pathname={pathname} href={href} />
         <CopyLinkToast status={copyLinkStatus} />
         <div className="min-h-0 flex-1">
           {publicRoute ? (
@@ -957,6 +968,16 @@ const indexRoute = createRoute({
   },
 })
 
+// `/sign_in` is the v1 sign-in URL. AuthGate shows the form on any path, so
+// without this route a visitor lands on "page not found" once signed in.
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'sign_in',
+  beforeLoad: () => {
+    throw redirect({ to: '/home', replace: true })
+  },
+})
+
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'home',
@@ -972,6 +993,11 @@ const organizationRoute = createRoute({
 function OrganizationPage() {
   const { organization } = organizationRoute.useParams()
   return <OrganizationOverview organization={organization} />
+}
+
+/** Backed by a Git server or a dataset, so it has no Library data or properties. */
+function isExternalRepository(workspace: WorkspaceDatabase | undefined) {
+  return workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM'
 }
 
 const repositoryRoute = createRoute({
@@ -1030,7 +1056,7 @@ function RepositorySettingsPage() {
       organization={organization}
       repository={repository}
       operatorId={workspace?.operatorId}
-      externalRepository={workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' || workspace?.backendKind === 'DATA_PLATFORM'}
+      externalRepository={isExternalRepository(workspace)}
       onDeleteRepository={async () => {
         await deleteRepository(organization, repository, workspace?.operatorId)
         await navigate({ to: '/repositories', replace: true })
@@ -1074,16 +1100,17 @@ function RepositoryApiKeysPage() {
   // Keys are verified against the organization that issued them, which
   // /v1/graphql cannot read off the path, so the operator travels as a
   // header. Resolved the same way repository settings resolves it.
-  const operatorId = databases.find(
+  const workspace = databases.find(
     (database) =>
       database.orgUsername === organization && database.repoUsername === repository,
-  )?.operatorId
+  )
 
   return (
     <ApiKeysView
       organization={organization}
       repository={repository}
-      operatorId={operatorId}
+      operatorId={workspace?.operatorId}
+      externalRepository={isExternalRepository(workspace)}
     />
   )
 }
@@ -2147,6 +2174,34 @@ const repositoriesRoute = createRoute({
   component: RepositoriesPage,
 })
 
+// ── Repository Template Routes (/t, /t/$templateId) ───────────
+
+// `/t` hides no organization: a username is at least three characters.
+const repoTemplatesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 't',
+  validateSearch: (search: Record<string, unknown>): { org?: string } => ({
+    org: typeof search.org === 'string' && search.org ? search.org : undefined,
+  }),
+  component: RepoTemplatesPage,
+})
+
+function RepoTemplatesPage() {
+  const { org } = repoTemplatesRoute.useSearch()
+  return <TemplatesPage org={org} />
+}
+
+const repoTemplateRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 't/$templateId',
+  component: RepoTemplatePage,
+})
+
+function RepoTemplatePage() {
+  const { templateId } = repoTemplateRoute.useParams()
+  return <TemplateDetailPage key={templateId} templateId={templateId} />
+}
+
 // ── Board Route (/databases/board) ────────────────────────────
 
 const kanbanRoute = createRoute({
@@ -2214,6 +2269,7 @@ const chatRoute = createRoute({
 })
 
 function ChatPage() {
+  const { t } = useI18n()
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col p-1 md:p-2">
       {/* Header */}
@@ -2222,7 +2278,7 @@ function ChatPage() {
         style={{ borderColor: 'var(--border-color)' }}
       >
         <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold">Chat</h1>
+          <h1 className="text-sm font-semibold">{t('shortcuts.chat')}</h1>
         </div>
       </div>
 
@@ -2327,6 +2383,7 @@ function SharedDataPage() {
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  signInRoute,
   homeRoute,
   organizationRoute,
   repositoryRoute,
@@ -2338,6 +2395,8 @@ const routeTree = rootRoute.addChildren([
   legacyRepositorySettingsRoute,
   repoDataRoute.addChildren([repoDataIndexRoute, repoDataRecordRoute]),
   repositoriesRoute,
+  repoTemplatesRoute,
+  repoTemplateRoute,
   databasesRoute.addChildren([recordsIndexRoute, recordDetailRoute]),
   kanbanRoute,
   workflowRoute,

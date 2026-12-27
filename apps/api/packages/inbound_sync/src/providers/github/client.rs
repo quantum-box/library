@@ -69,6 +69,50 @@ fn pr_files_url(
     Ok(url)
 }
 
+fn compare_url(
+    repo: &str,
+    base: &str,
+    head: &str,
+) -> errors::Result<reqwest::Url> {
+    api_url::ref_segments(base)?;
+    api_url::ref_segments(head)?;
+    let range = format!("{base}...{head}");
+    api_url::full_name_url(repo, &["compare", &range])
+}
+
+/// Reads the renames out of a compare response. GitHub lists at most 300
+/// files; a rename past that is reviewed as a removal and an addition.
+async fn parse_renamed_files(
+    response: reqwest::Response,
+) -> errors::Result<Vec<(String, String)>> {
+    #[derive(Deserialize)]
+    struct Comparison {
+        #[serde(default)]
+        files: Vec<GitHubPullRequestFile>,
+    }
+    // The commit before a force push may already be gone.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if !response.status().is_success() {
+        return Err(errors::Error::service_unavailable(format!(
+            "GitHub compare returned HTTP {}",
+            response.status()
+        )));
+    }
+    let comparison: Comparison = response.json().await.map_err(|e| {
+        errors::Error::internal_server_error(format!(
+            "Failed to parse compare response: {e}"
+        ))
+    })?;
+    Ok(comparison
+        .files
+        .into_iter()
+        .filter(|file| file.status == "renamed")
+        .filter_map(|file| Some((file.previous_filename?, file.filename)))
+        .collect())
+}
+
 fn tree_url(repo: &str, branch: &str) -> errors::Result<reqwest::Url> {
     let mut tail = vec!["git", "trees"];
     tail.extend(api_url::ref_segments(branch)?);
@@ -430,6 +474,17 @@ impl GitHubClient for GitHubApiClient {
             .collect())
     }
 
+    async fn get_renamed_files(
+        &self,
+        _tenant_id: &TenantId,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> errors::Result<Vec<(String, String)>> {
+        let url = compare_url(repo, base, head)?;
+        parse_renamed_files(self.get_with_retry(url.as_str()).await?).await
+    }
+
     async fn list_repository_contents(
         &self,
         tenant_id: &TenantId,
@@ -726,6 +781,26 @@ impl GitHubClient for OAuthGitHubClient {
                 previous_filename: f.previous_filename,
             })
             .collect())
+    }
+
+    async fn get_renamed_files(
+        &self,
+        tenant_id: &TenantId,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> errors::Result<Vec<(String, String)>> {
+        let url = compare_url(repo, base, head)?;
+        let access_token = self.get_access_token(tenant_id).await?;
+        parse_renamed_files(
+            GitHubApiClient::get_with_retry_token(
+                &self.client,
+                url.as_str(),
+                &access_token,
+            )
+            .await?,
+        )
+        .await
     }
 
     async fn list_repository_contents(

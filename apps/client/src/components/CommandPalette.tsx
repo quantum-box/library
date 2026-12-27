@@ -7,6 +7,7 @@ import {
   GitBranch,
   Home,
   KanbanSquare,
+  LayoutTemplate,
   Network,
   Search,
   Table2,
@@ -18,6 +19,7 @@ import { useWorkspaceDatabases } from '../contexts/DatabasesContext'
 import { useDatabaseRecords } from '../contexts/RecordsContext'
 import type { DatabaseRecord } from '../data/mock'
 import { databaseIdFromLocation, navigateToData } from '../lib/ui/dataLocation'
+import { offersChat, offersSyncStatus } from '../lib/ui/navigationAvailability'
 import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { useI18n } from '../i18n'
 import { useDialogFocus } from './useDialogFocus'
@@ -89,22 +91,30 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         keywords: t('palette.nav.home.keywords'),
         run: () => void navigate({ to: '/home' }),
       },
-      {
+      ...(offersChat() ? [{
         id: 'nav-chat',
         label: t('palette.nav.chat.label'),
         detail: t('palette.nav.chat.detail'),
         icon: Bot,
         keywords: t('palette.nav.chat.keywords'),
         run: () => void navigate({ to: '/chat' }),
-      },
+      }] : []),
       {
+        id: 'nav-templates',
+        label: t('repoTemplates.title'),
+        detail: t('palette.nav.templates.detail'),
+        icon: LayoutTemplate,
+        keywords: t('palette.nav.templates.keywords'),
+        run: () => void navigate({ to: '/t', search: {} }),
+      },
+      ...(offersSyncStatus() ? [{
         id: 'nav-sync',
         label: t('palette.nav.sync.label'),
         detail: t('palette.nav.sync.detail'),
         icon: Cloud,
         keywords: t('palette.nav.sync.keywords'),
         run: () => void navigate({ to: '/sync' }),
-      },
+      }] : []),
     ]
     const databaseViewItems: PaletteItem[] = scopedDatabaseId
       ? [
@@ -244,6 +254,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               setActiveIndex(0)
             }}
             onKeyDown={(event) => {
+              // WebKit ends the composition before this keydown, so only keyCode 229 marks it as the IME's.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 setActiveIndex((index) => (index + 1) % Math.max(results.length, 1))

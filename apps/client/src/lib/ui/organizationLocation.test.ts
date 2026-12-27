@@ -31,6 +31,7 @@ describe('organizationUsernameFromPathname', () => {
     expect(organizationUsernameFromPathname('/sync')).toBeNull()
     expect(organizationUsernameFromPathname('/public/acme/handbook')).toBeNull()
     expect(organizationUsernameFromPathname('/s/token')).toBeNull()
+    expect(organizationUsernameFromPathname('/t/tpl_1')).toBeNull()
   })
 
   it('returns null for a lone segment, which matches no repository route', () => {

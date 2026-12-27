@@ -176,6 +176,76 @@ Preview surface で別 gate として記録する。
 - API 1.11.8 / desktop 0.1.55。実 GitHub 往復と本番 engine / scanner の有効化は
   引き続き未完了。詳細は [verification report](verification-report.md) に記録する。
 
+### 2026-12-26 本番化前の点検と修正
+
+有効化すると通常の利用で壊れる不具合を、コードの点検で見つけて直した。
+
+- **送信の競合判定**: ブランチ先頭のコミットを、最後に受理したコミットと比べていた。
+  同じ GitHub repository に無関係なコミットが1件入るだけで、以後の送信がすべて競合になる。
+  ファイルの blob SHA を比べるように変更した。
+- **受信の競合判定**: push 前のコミットを、最後に受理したコミットと比べていた。
+  コミットが違う場合だけファイルの中身を比べ、中身が違うときに競合とする。
+- **upsert の未送信**: upsert は Record event を書かないため、直前の event の配信済み記録に
+  一致して送信されなかった。event のない版には `<data_id>@<version>` を revision として使う。
+- **全組織のリンク編集**: engine を有効にすると更新経路が全組織で versioned writer に替わり、
+  リンク列と index 対象列の編集が拒否される。この2つの拒否と、版の指定がない編集の競合は、
+  従来の writer で保存する。
+- **リネーム**: hook は push だけを受け取り、push はリネームを削除と追加の2件で通知する。
+  両方を受理すると Record が二重になり、次の編集で古いパスのファイルが復活した。
+  削除と追加を含む push では GitHub の compare API でリネームの組を確かめ、1件の rename として review に出す。
+- **古い送信の再試行**: 失敗した送信を後から手動で再試行すると、送信済みの新しい本文を古い本文で上書きした。
+  同じ Record のより新しい版を送信済みなら、再試行を 409 で断る。
+
+検証: `library-api` lib 691件、`inbound_sync` 156件、`integration_domain` 15件、
+`outbound_sync` 7件、MySQL 8.0 での scanner / capture / 再試行 3件、clippy、fmt が成功。
+実 GitHub との往復は `verification-report.md` の 2026-12-26 の節に記録した。
+
+- **更新が 404 になる（2026-12-27、本番で発生）**: versioned writer は、scope と caller の
+  所属一覧が組織と一致することも求める。所属一覧を持たない MCP の接続や、`x-operator-id` が
+  Library の tenant のリクエストは、policy が許可しても `resource not found` になっていた。
+  `library:UpdateRepo` の許可後に、組織の scope と `AuthorizedEditor` を渡すようにした。
+  CI は同期を有効にした構成を通していなかったので、結合テストを `tachyon.yaml` の本番の設定でも実行する
+  （`LIBRARY_TEST_SETTINGS=production`）。
+- **下書きと復元でのリンク編集（2026-12-27）**: 同期を有効にすると、下書き（branch）での既存レコードの
+  Relation の編集と、Relation が変わる版の復元を断っていた。通常の編集と同じく、versioned writer が
+  リンク列と index 対象列を断ったときは従来の writer で保存する。この保存は Record event を書かず
+  scanner に拾われないため、マージの直後に送信する。event がある版はこれまでどおり scanner が送る。
+
+#### 残っている制約
+
+- Library で新しく作ったレコードは、GitHub にファイルを作らない。送信されるのは、
+  GitHub から受理したレコードと、旧 `ext_github` で同期を有効にしたレコードだけである。
+- event を書かない保存の直後に API process が停止すると、その送信は scanner で回収されない。
+- 競合した送信は、GitHub 側の変更を受理した後に手動で再試行すると、競合時点の Library の本文を送る。
+  Library は受理した GitHub の本文のままなので、次に保存するまで両者の内容が食い違う。
+- GitHub での削除を受理しても Record と link は残る。その Record を Library で編集すると、
+  GitHub に同じファイルを作り直す。
+- リネームは compare API が返す先頭 300 ファイルの範囲で判定する。範囲外は削除と追加の2件になる。
+
+#### 有効化の手順
+
+1. GitHub の許可画面と、GitHub から API への実際の webhook 配信を確認する。Preview ではできない。
+   #524 以降、Preview の service account には `auth:AttachUserPolicy` と GitHub token の読み取り権限がなく、
+   サインインが `Upstream authorization rejected` で止まる。Preview の client は本番 API に接続し、
+   Preview API には `LIBRARY_API_BASE_URL` と `EXTERNAL_SYNC_DISPATCHER_URL` もない。
+2. tachyon-apps の `packages/iac/host-config/production.yaml` で、Library の `oauth_broker.consumers` を直して配備する。
+   2026-12-26 時点の登録は PR #400 の Preview 用のままで、本番では接続も token の読み取りも 403 になる。
+   - `return_origins`: `https://planetlibrary.txcloud.app`
+   - `webhook_origins`: `https://library-api.txcloud.app`
+   - `token_reader_ids`: `sa_01ma8zzajzdrfjayfxyz2fhbyk`。#524 で API の実行主体が替わったが、
+     登録は旧 `sa_01kr0ggcbt50j4bjryhgs9ewqs` のまま。
+   2026-12-26 に [tachyon-apps #16367](https://github.com/quantum-box/tachyon-apps/pull/16367) でこの値に直してマージした。
+   3 はこの変更が本番の Tachyon に配備されてから行う。
+   GitHub App `tachyon-cloud` の Repository Webhooks 権限は 2026-10-15 に承認済みと記録されている。
+3. `tachyon.yaml` の `library-api` の production で有効になる環境変数に
+   `LIBRARY_ENABLE_EXPERIMENTAL_INTEGRATIONS`、`LIBRARY_EXTERNAL_SYNC_ENGINE_ENABLED`、
+   `LIBRARY_GITHUB_OAUTH_BROKER_ENABLED` を `true` で、
+   `LIBRARY_EXTERNAL_SYNC_OUTBOX_SCAN_AFTER` を有効化時刻で追加する。
+4. API の配備後に、sync Worker の `EXTERNAL_SYNC_SCANNER_ENABLED` を `true` にする。
+   画面での本文の編集は `live/checkpoint` で保存され、保存と同時には GitHub へ送られない。
+   この scanner が無効な間は、別の経路の保存があるまで届かない（2026-12-27 に本番で確認）。
+5. 本番の専用 repository で保存、受理、再読み込みを確認し、readiness 文書を更新する。
+
 ## 完了条件
 
 - GA / experimental 表示が実際の runtime 保証と一致する。

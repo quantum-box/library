@@ -20,7 +20,7 @@ import {
   loadChatHistory,
   saveChatHistory,
 } from '../../lib/chat/chatHistory'
-import libraryMarkUrl from '../../assets/brand/library-logo/app-icon.svg'
+import { LibraryMark } from '../LibraryMark'
 import { useI18n, t as translate } from '../../i18n'
 
 const CHAT_SURFACE_ID = 'general'
@@ -610,11 +610,7 @@ export function ChatView() {
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center px-2">
             <div className="text-center">
-              <img
-                src={libraryMarkUrl}
-                alt=""
-                className="mx-auto mb-3 size-14 rounded-2xl shadow-soft"
-              />
+              <LibraryMark className="mx-auto mb-3 size-14 rounded-2xl shadow-soft" />
               <h2 className="text-lg font-semibold mb-1 text-foreground">
                 {appKitConfig.chat.productName}
               </h2>
@@ -731,7 +727,7 @@ export function ChatView() {
           </div>
         )}
 
-        <div className="flex items-end gap-2 rounded-xl border border-border bg-surface px-2 py-2 md:px-4 md:py-3">
+        <div className="flex items-end gap-2 rounded-lg border border-border bg-surface px-2 py-2 md:px-4 md:py-3">
           {/* File upload button */}
           <button
             type="button"
@@ -782,8 +778,8 @@ export function ChatView() {
               data-testid="chat-send"
               onClick={handleSend}
               disabled={!input.trim() && pendingFiles.length === 0}
-              className={`flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 text-white ${
-                (input.trim() || pendingFiles.length > 0) ? 'bg-accent' : 'bg-surface-hover'
+              className={`flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:cursor-default ${
+                (input.trim() || pendingFiles.length > 0) ? 'bg-primary text-primary-foreground' : 'bg-surface-hover text-muted-foreground'
               }`}
               aria-label={t('chat.sendMessage')}
             >

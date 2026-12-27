@@ -16,7 +16,7 @@ function fieldWidth(property: LibraryProperty) {
 }
 
 export function RepositoryContents({
-  rows, body, properties, open, branches, saving, renderBranch, renderProperty, renderSideButton,
+  rows, body, properties, open, branches, saving, renderBranch, renderProperty, renderSideButton, renderSummary, renderCheckbox,
   onSelect, onAdd, isBusy, scrollRef, searching, selectedId, quickRow, showUpdatedAt,
 }: {
   rows: Row<LibraryTableRow>[]
@@ -24,6 +24,8 @@ export function RepositoryContents({
   properties: LibraryProperty[]
   renderProperty: (item: LibraryTableRow, property: LibraryProperty) => ReactNode
   renderSideButton: (item: LibraryTableRow) => ReactNode
+  renderSummary?: (item: LibraryTableRow) => ReactNode
+  renderCheckbox?: (item: LibraryTableRow) => ReactNode
   selectedId?: string
   showUpdatedAt: boolean
   quickRow?: ReactNode
@@ -88,6 +90,7 @@ export function RepositoryContents({
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-0.5">
                 <div className={`flex min-w-0 flex-1 items-center gap-1 @max-[680px]/contents:basis-full
                   ${identifier ? 'basis-72' : 'basis-56'} ${onAdd && fields.length ? '@max-[680px]/contents:pr-9' : ''}`}>
+                  {renderCheckbox?.(item)}
                   {hasBranches && renderBranch(item, true)}
                   <button type="button" disabled={busy} onClick={() => onSelect(item)}
                     className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded py-1 text-left focus-visible:ring-2 focus-visible:ring-ring">
@@ -105,6 +108,7 @@ export function RepositoryContents({
                     </span>
                     {writing && <RefreshCw className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />}
                   </button>
+                  {renderSummary?.(item)}
                   {renderSideButton(item)}
                   {identifier && (
                     <dl className={`ml-2 mr-2 min-w-0 max-w-20 shrink-0 @min-[680px]/contents:mr-0 ${fieldWidth(identifier)}`}>

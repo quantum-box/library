@@ -15,7 +15,7 @@ const build = spawnSync('node', ['scripts/build-workers.mjs', 'public-docs'], {
 })
 assert.equal(build.status, 0)
 const scriptPath = join(outDir, '_worker.js', 'index.js')
-const origin = 'https://planetlibrary.txcloud.app'
+const origin = 'https://app.txlibrary.com'
 const base = '/v1beta/repos/acme/guide'
 const route = '/public/acme/guide'
 const profile = {
@@ -140,7 +140,7 @@ test('initial HTML includes metadata and body without JS; incoming credentials n
   assert.match(html, /name="description" content="A useful public document\."/)
   assert.match(
     html,
-    /rel="canonical" href="https:\/\/planetlibrary.txcloud.app\/public\/acme\/guide\/intro"/,
+    /rel="canonical" href="https:\/\/app.txlibrary.com\/public\/acme\/guide\/intro"/,
   )
   assert.match(html, /property="og:type" content="article"/)
   assert.match(html, /name="twitter:card" content="summary_large_image"/)
@@ -270,6 +270,12 @@ test('share links reach the worker and are unindexed without an API call', async
   assert.doesNotMatch(await response.text(), /shr_token/)
 })
 
+test('template pages are not read as repositories', async (t) => {
+  const { fetch, calls } = await scenario(t)
+  assert.equal((await fetch('/t/issue-management-en')).status, 200)
+  assert.equal(calls.length, 0)
+})
+
 test('robots permits only public production routes and blocks previews', async (t) => {
   const { fetch, mf, calls } = await scenario(t)
   assert.match(await (await fetch('/robots.txt')).text(), /Allow: \/public\//)
@@ -327,7 +333,7 @@ for (const path of ['/acme/guide', '/acme/guide/', '/repositories/acme/guide', '
     const html = await response.text()
     assert.match(html, /property="og:title" content="Sample Guide"/)
     assert.match(html, /property="og:description" content="A guide for readers"/)
-    assert.match(html, /property="og:url" content="https:\/\/planetlibrary.txcloud.app\/public\/acme\/guide"/)
+    assert.match(html, /property="og:url" content="https:\/\/app.txlibrary.com\/public\/acme\/guide"/)
     assert.match(html, /<div id="root"><\/div>/)
     assert.doesNotMatch(html, /data-app-default/)
     assert.equal(calls.length, 1)
@@ -363,16 +369,26 @@ for (const repository of [
   })
 }
 
+test('reader URLs on the former public host move to app.txlibrary.com', async (t) => {
+  const { mf } = await scenario(t, ready)
+  const response = await mf.dispatchFetch(`https://05fbcba3.library-client.pages.dev${route}/intro?ref=x`, {
+    headers: { 'X-Forwarded-Host': 'planetlibrary.txcloud.app' },
+    redirect: 'manual',
+  })
+  assert.equal(response.status, 301)
+  assert.equal(response.headers.get('location'), `https://app.txlibrary.com${route}/intro?ref=x`)
+})
+
 test('behind txcloud-proxy the public host, not the pages.dev deployment, is advertised', async (t) => {
   const { mf } = await scenario(t, ready)
   const response = await mf.dispatchFetch(`https://05fbcba3.library-client.pages.dev${route}/intro`, {
-    headers: { 'X-Forwarded-Host': 'planetlibrary.txcloud.app' },
+    headers: { 'X-Forwarded-Host': 'app.txlibrary.com' },
   })
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('x-robots-tag'), null)
   const html = await response.text()
   assert.doesNotMatch(html, /pages\.dev/)
-  assert.match(html, /property="og:url" content="https:\/\/planetlibrary.txcloud.app\/public\/acme\/guide\/intro"/)
+  assert.match(html, /property="og:url" content="https:\/\/app.txlibrary.com\/public\/acme\/guide\/intro"/)
   assert.match(html, /property="og:image" content="https:\/\/api.example.test\/docs\/acme\/guide\/intro\/og.png\?v=/)
   assert.match(html, /name="robots" content="index, follow"/)
 })

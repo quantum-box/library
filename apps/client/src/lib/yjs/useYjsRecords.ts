@@ -30,6 +30,7 @@ function ymapToRecord(ymap: Y.Map<string>): DatabaseRecord {
     identifier: (ymap.get('identifier') as string) ?? '',
     title: (ymap.get('title') as string) ?? '',
     status: (ymap.get('status') as Status) ?? 'backlog',
+    statusKnown: ymap.get('statusKnown') === 'true',
     priority: (ymap.get('priority') as Priority) ?? 'none',
     assignee: (ymap.get('assignee') as string) || null,
     labels,

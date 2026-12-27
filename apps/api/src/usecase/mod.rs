@@ -2,6 +2,7 @@ mod add_data;
 mod add_property;
 mod analyze_frontmatter;
 mod api_key_issuer;
+mod authorized_editor;
 mod boundary;
 pub mod branches;
 mod bulk_sync_ext_github;
@@ -37,6 +38,7 @@ mod github_writeback;
 mod glossary;
 mod import_markdown_from_github;
 mod ingredient_catalog;
+pub mod install_repo_template;
 mod invite_org_member;
 mod invite_repo_member;
 pub mod library_client_url;
@@ -49,7 +51,9 @@ mod private_repo_access;
 pub(crate) mod property_value_adapter;
 mod published_languages;
 pub mod record_context;
+mod record_link_details;
 mod remove_repo_member;
+pub mod repo_templates;
 pub mod repository_views;
 mod revoke_api_key;
 mod rich_text_templates;
@@ -72,6 +76,7 @@ mod view_data;
 mod view_data_list;
 mod view_organization;
 mod view_repo;
+mod workload_connections;
 
 use std::fmt::Debug;
 
@@ -85,6 +90,7 @@ pub use library_org::{LibraryOrg, OrgScopes};
 pub use add_data::*;
 pub use add_property::*;
 pub use analyze_frontmatter::*;
+pub(crate) use authorized_editor::AuthorizedEditor;
 pub use boundary::*;
 pub use bulk_sync_ext_github::*;
 pub use change_org_member_role::*;
@@ -182,6 +188,7 @@ pub use glossary::*;
 pub use published_languages::*;
 pub use translate_repo::*;
 pub use view_repo::*;
+pub use workload_connections::*;
 
 #[async_trait::async_trait]
 pub trait GetOrganizationByUsernameQuery: Debug + Send + Sync {

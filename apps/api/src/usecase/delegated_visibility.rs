@@ -6,6 +6,7 @@
 //! tachyon, through delegated evaluation, whether the caller may read it;
 //! these listings ask the same question, so a list shows exactly what a read
 //! would allow.
+use futures_util::{StreamExt, TryStreamExt};
 use tachyon_sdk::auth::{
     AuthApp, CheckPolicyForResourceInput, CheckPolicyInput, ExecutorAction,
     MultiTenancyAction,
@@ -14,6 +15,9 @@ use value_object::TenantId;
 
 use super::{LibraryOrg, OrgScopes};
 use crate::domain::{Organization, OrganizationRepository, Repo};
+
+/// How many organizations one listing asks tachyon about at a time.
+const CONCURRENT_ORGANIZATIONS: usize = 8;
 
 /// A refusal leaves the item out, and so does a caller tachyon does not
 /// know in that tenant (delegated evaluation answers 404 rather than reveal
@@ -152,17 +156,22 @@ pub async fn organizations_reached(
     executor: &dyn ExecutorAction,
     tenants: impl IntoIterator<Item = TenantId>,
 ) -> errors::Result<Vec<Organization>> {
-    let mut reached = Vec::new();
-    for tenant in tenants {
-        let Some(org) = organizations.get_by_id(&tenant).await? else {
-            continue;
-        };
-        let scope: LibraryOrg = org_scopes.scope_for(&org).await;
-        if reads_every_private_repo(auth, executor, &scope).await? {
-            reached.push(org);
-        }
-    }
-    Ok(reached)
+    // Each company costs a round trip or two to tachyon. The order given
+    // is kept, and the first failure ends the listing.
+    futures_util::stream::iter(tenants)
+        .map(|tenant| async move {
+            let Some(org) = organizations.get_by_id(&tenant).await? else {
+                return Ok(None);
+            };
+            let scope: LibraryOrg = org_scopes.scope_for(&org).await;
+            let reads =
+                reads_every_private_repo(auth, executor, &scope).await?;
+            Ok(reads.then_some(org))
+        })
+        .buffered(CONCURRENT_ORGANIZATIONS)
+        .try_filter_map(|org| async move { Ok(org) })
+        .try_collect()
+        .await
 }
 
 #[cfg(test)]

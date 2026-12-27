@@ -17,6 +17,14 @@ pub trait ViewDataListInputPort: Debug + Send + Sync {
         &self,
         input: &ViewDataListInputData,
     ) -> errors::Result<(Vec<Data>, Vec<Property>, OffsetPaginator)>;
+
+    /// Every record the caller can list, without property values, so a
+    /// client can fetch only the records its copy is behind on. Paging
+    /// fields of `input` are ignored.
+    async fn record_stamps(
+        &self,
+        input: &ViewDataListInputData,
+    ) -> errors::Result<Vec<Data>>;
 }
 
 #[derive(Debug, Clone)]
@@ -59,13 +67,15 @@ impl ViewDataList {
     }
 }
 
-#[async_trait::async_trait]
-impl ViewDataListInputPort for ViewDataList {
-    #[tracing::instrument(name = "ViewDataList::execute", skip_all)]
-    async fn execute(
+impl ViewDataList {
+    /// Resolve the repository and check that the caller may list it.
+    async fn authorize(
         &self,
-        input: &ViewDataListInputData,
-    ) -> errors::Result<(Vec<Data>, Vec<Property>, OffsetPaginator)> {
+        input: &ViewDataListInputData<'_>,
+    ) -> errors::Result<(
+        crate::domain::Organization,
+        database_manager::domain::DatabaseId,
+    )> {
         let org = self
             .get_org_by_username
             .execute(&input.org_username.parse()?)
@@ -102,6 +112,18 @@ impl ViewDataListInputPort for ViewDataList {
         }
 
         let database_id = repo.first_database_id()?.clone();
+        Ok((org, database_id))
+    }
+}
+
+#[async_trait::async_trait]
+impl ViewDataListInputPort for ViewDataList {
+    #[tracing::instrument(name = "ViewDataList::execute", skip_all)]
+    async fn execute(
+        &self,
+        input: &ViewDataListInputData,
+    ) -> errors::Result<(Vec<Data>, Vec<Property>, OffsetPaginator)> {
+        let (org, database_id) = self.authorize(input).await?;
         let find_all_properties = self.database.find_all_properties();
         let search_data = self.database.search_data();
         let search_input = database_manager::SearchDataInputData {
@@ -140,6 +162,27 @@ impl ViewDataListInputPort for ViewDataList {
         )
         .await?;
         Ok((data_list, properties, paginator))
+    }
+
+    #[tracing::instrument(name = "ViewDataList::record_stamps", skip_all)]
+    async fn record_stamps(
+        &self,
+        input: &ViewDataListInputData,
+    ) -> errors::Result<Vec<Data>> {
+        let (org, database_id) = self.authorize(input).await?;
+        let mut records = self
+            .database
+            .data_snapshot()
+            .load_columns(org.id(), &database_id, &[])
+            .await?;
+        // The snapshot is unordered; match the listing (newest first).
+        records.sort_by_cached_key(|record| {
+            std::cmp::Reverse((
+                *record.created_at(),
+                record.id().to_string(),
+            ))
+        });
+        Ok(records)
     }
 }
 

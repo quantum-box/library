@@ -1,5 +1,6 @@
 //! GitHub event processor implementation.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -160,8 +161,16 @@ impl GitHubEventProcessor {
             "Processing changed files"
         );
 
+        let renamed_from = self
+            .renames_in_push(push, endpoint, repo, &files_to_process)
+            .await?;
+
         // Process each file
         for file in files_to_process {
+            if renamed_from.values().any(|old| *old == file.path) {
+                // Reviewed together with the path it moved to.
+                continue;
+            }
             match file.change_type {
                 ChangeType::Added | ChangeType::Modified => {
                     match self
@@ -170,6 +179,9 @@ impl GitHubEventProcessor {
                             repo,
                             branch,
                             &file.path,
+                            renamed_from
+                                .get(&file.path)
+                                .map(String::as_str),
                             &push.before,
                             &push.after,
                         )
@@ -235,18 +247,63 @@ impl GitHubEventProcessor {
         Ok(stats)
     }
 
+    /// New path to old path for every file this push renamed.
+    ///
+    /// A push lists a rename as one removed and one added file. Reviewed
+    /// separately, accepting them creates a second record and leaves the
+    /// first one linked to a path that no longer exists.
+    async fn renames_in_push(
+        &self,
+        push: &PushEvent,
+        endpoint: &WebhookEndpoint,
+        repo: &str,
+        files: &[super::payload::ChangedFile],
+    ) -> errors::Result<HashMap<String, String>> {
+        let has = |path: &str, change: ChangeType| {
+            files
+                .iter()
+                .any(|file| file.path == path && file.change_type == change)
+        };
+        let any = |change: ChangeType| {
+            files.iter().any(|file| file.change_type == change)
+        };
+        if self.change_set_sink.is_none()
+            || !any(ChangeType::Added)
+            || !any(ChangeType::Removed)
+        {
+            return Ok(HashMap::new());
+        }
+        Ok(self
+            .github_client
+            .get_renamed_files(
+                endpoint.tenant_id(),
+                repo,
+                &push.before,
+                &push.after,
+            )
+            .await?
+            .into_iter()
+            .filter(|(old, new)| {
+                has(old, ChangeType::Removed) && has(new, ChangeType::Added)
+            })
+            .map(|(old, new)| (new, old))
+            .collect())
+    }
+
     /// Process an added or modified file.
     ///
     /// Returns `None` when the file is skipped because its commit SHA
     /// matches the recorded sync state (an echo of our own outbound
     /// push, or a webhook redelivery), `Some(true)` when new data was
     /// created, and `Some(false)` when existing data was updated.
+    #[allow(clippy::too_many_arguments)]
     async fn process_added_or_modified(
         &self,
         endpoint: &WebhookEndpoint,
         repo: &str,
         branch: &str,
         path: &str,
+        previous_path: Option<&str>,
         base_commit_sha: &str,
         commit_sha: &str,
     ) -> errors::Result<Option<bool>> {
@@ -268,7 +325,7 @@ impl GitHubEventProcessor {
                     repository: repo,
                     branch,
                     path,
-                    previous_path: None,
+                    previous_path,
                     external_revision: commit_sha,
                     base_external_revision: Some(base_commit_sha),
                     content: Some(&content),
@@ -500,6 +557,7 @@ impl GitHubEventProcessor {
                             repo,
                             branch,
                             &file.filename,
+                            None,
                             pr_event.pull_request.base.sha.as_str(),
                             pr_event
                                 .pull_request
@@ -756,6 +814,19 @@ pub trait GitHubClient: Send + Sync + std::fmt::Debug {
         pr_number: u64,
     ) -> errors::Result<Vec<PullRequestFile>>;
 
+    /// Files renamed between two commits, as `(old path, new path)`.
+    ///
+    /// Empty when GitHub can no longer compare the two commits.
+    async fn get_renamed_files(
+        &self,
+        _tenant_id: &value_object::TenantId,
+        _repo: &str,
+        _base: &str,
+        _head: &str,
+    ) -> errors::Result<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
+
     /// List all files in a repository (for Initial Sync).
     ///
     /// # Arguments
@@ -921,6 +992,17 @@ mod tests {
             Ok(vec![])
         }
 
+        async fn get_renamed_files(
+            &self,
+            _tenant_id: &TenantId,
+            _repo: &str,
+            base: &str,
+            head: &str,
+        ) -> errors::Result<Vec<(String, String)>> {
+            assert_eq!((base, head), ("previous-commit", "event-commit"));
+            Ok(vec![("docs/old.md".into(), "docs/new.md".into())])
+        }
+
         async fn list_repository_contents(
             &self,
             _tenant_id: &TenantId,
@@ -1063,6 +1145,7 @@ mod tests {
                 "owner/repo",
                 "main",
                 "docs/a.md",
+                None,
                 "sha_before",
                 "sha_echo",
             )
@@ -1093,6 +1176,7 @@ mod tests {
                 "owner/repo",
                 "main",
                 "docs/a.md",
+                None,
                 "sha_old",
                 "sha_new",
             )
@@ -1115,6 +1199,7 @@ mod tests {
                 "owner/repo",
                 "main",
                 "docs/a.md",
+                None,
                 "sha_before",
                 "sha_new",
             )
@@ -1331,5 +1416,61 @@ mod tests {
                 .await
                 .is_err());
         }
+    }
+
+    #[derive(Debug, Default)]
+    struct RecordingSink(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl super::GitHubChangeSetSink for RecordingSink {
+        async fn capture(
+            &self,
+            input: super::GitHubChangeSetInput<'_>,
+        ) -> errors::Result<bool> {
+            self.0.lock().unwrap().push(format!(
+                "{}<-{} {}",
+                input.path,
+                input.previous_path.unwrap_or("none"),
+                if input.content.is_some() {
+                    "content"
+                } else {
+                    "removed"
+                },
+            ));
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rename_in_a_push_is_one_change_and_other_files_stay_separate(
+    ) {
+        let mut push = review_push(false);
+        push.commits[0].modified.clear();
+        push.commits[0].added =
+            vec!["docs/new.md".into(), "docs/added.md".into()];
+        push.commits[0].removed =
+            vec!["docs/old.md".into(), "docs/gone.md".into()];
+        let sink = Arc::new(RecordingSink::default());
+        GitHubEventProcessor::new(
+            Arc::new(StubGitHubClient),
+            Arc::new(SeededSyncStateRepo {
+                state: std::sync::Mutex::new(None),
+            }),
+            Arc::new(CountingDataHandler::default()),
+        )
+        .with_change_set_sink(sink.clone())
+        .process_push(&push, &test_endpoint())
+        .await
+        .unwrap();
+        let mut captured = sink.0.lock().unwrap().clone();
+        captured.sort();
+        assert_eq!(
+            captured,
+            [
+                "docs/added.md<-none content",
+                "docs/gone.md<-none removed",
+                "docs/new.md<-docs/old.md content",
+            ]
+        );
     }
 }

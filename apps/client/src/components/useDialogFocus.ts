@@ -59,6 +59,9 @@ export function useDialogFocus({
       const dialog = dialogRef.current
       if (!dialog) return
 
+      // Escape and Tab belong to the IME while it converts; WebKit marks its last key only with 229.
+      if (event.isComposing || event.keyCode === 229) return
+
       if (event.key === 'Escape') {
         event.preventDefault()
         onCloseRef.current()

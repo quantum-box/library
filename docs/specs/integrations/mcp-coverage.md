@@ -8,7 +8,7 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 | --- | --- | --- |
 | 現在の利用者 | `get_me` | 追加。認証済みuser / service accountのID・種別・名前を返す |
 | 所属org一覧 | `list_orgs` | 追加。検証済みmembershipとLibraryのorganizationsテーブルの共通部分をページングする。API keyは発行orgだけ |
-| org取得・作成・編集 | `get_org`, `create_org`, `update_org` | 既存。patchで省略した説明・URLを消さないよう修正。明示nullでクリア |
+| org取得・作成・編集 | `get_org`, `create_org`, `update_org` | 既存。patchで省略した説明・URLを消さないよう修正。明示nullでクリア。`create_org` は MCP クライアントのサインインでつないだ接続には出さない |
 | repo一覧 | `list_repos` | 追加。既存のorg取得を使用しページング。非メンバーには公開repoのみ |
 | repo検索・取得 | `search_repos`, `get_repo` | 既存。検索は所属org内の名前の部分一致。匿名検索の空結果を認証challengeに変更 |
 | repo作成・編集・削除 | `create_repo`, `update_repo`, `delete_repo` | 既存。全write toolに認証challengeを適用 |
@@ -27,8 +27,9 @@ PLT-4345では、Claude Code / Codexから「所属先を探す → repository�
 | Source CRUD | `list_sources`, `get_source`, `create_source`, `update_source`, `delete_source` | 既存。URL省略と明示nullが区別されず解除できなかった不具合を修正 |
 | 共有リンク | `create_share_link`, `list_share_links`, `revoke_share_link` | private Dataの外部閲覧用リンクを作成・一覧・失効。`list_share_links`は状態を変更しないread tool |
 | 本文画像 | `upload_image` | REST `POST /v1beta/repos/{org}/{repo}/images` と同じ保存処理。base64かdata URLで受け取り、本文Markdownに埋める`![](url)`を返す。repoへの書き込み権限が必要 |
+| 動画・字幕・大きな画像 | `upload_media` | 公開のhttps URLからファイルを取り込む。動画は50 MiBまで。repoへの書き込み権限が必要 |
 
-合計38 tools。本番の`/mcp`は接続自体に認証が必要（`MCP_AUTH_REQUIRED=true`）。`/mcp/public`は認証なしで接続でき、public repoの読み取りツールだけを表示する。off の環境では匿名接続でも一部の読み取りツールを表示するが、`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細の実行には認証が必要。書き込みツールは書き込み可能な接続に表示する。カタログへの表示は操作権限の付与ではない。
+合計39 tools。本番の`/mcp`は接続自体に認証が必要（`MCP_AUTH_REQUIRED=true`）。`/mcp/public`は認証なしで接続でき、public repoの読み取りツールだけを表示する。off の環境では匿名接続でも一部の読み取りツールを表示するが、`get_me`、`list_orgs`、`search_repos`、ブランチの一覧・詳細の実行には認証が必要。書き込みツールは書き込み可能な接続に表示する。カタログへの表示は操作権限の付与ではない。
 
 全toolは成功時のJSON形を`outputSchema`で広告する。返却値は構造化処理向けの`structuredContent`と、既存clientとの互換性を保つ同内容の`content[0].text`の両方に載せる。schema追加によってtoolの入力、認可、操作内容は変えない。
 

@@ -17,7 +17,10 @@ use database_manager::usecase::CreateDatabaseInputData;
 use database_manager::{domain::DatabaseId, AddPropertyInputData};
 use database_manager::{AddDataInputData, PropertyDataInputData};
 use derive_new::new;
+use tachyon_sdk::auth::{AuthApp, ExecutorAction, MultiTenancyAction};
 use value_object::{Identifier, LongText, TenantId};
+
+const REPO_OWNER_POLICY: &str = "pol_01libraryrepoowner";
 
 async fn authorize_creation_in_destination(
     input: &CreateRepoInputData<'_>,
@@ -60,30 +63,34 @@ fn ensure_creation_tenant(
 /// Reuse that authorization instead of requiring a redundant IAM mutation.
 /// In particular, a resource-bound OAuth token can request delegated policy
 /// decisions but cannot be forwarded to the upstream policy-write endpoint.
-async fn ensure_creator_owner_access(
-    input: &CreateRepoInputData<'_>,
+///
+/// Returns whether a grant was attached.
+pub(super) async fn ensure_creator_owner_access(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    multi_tenancy: &dyn MultiTenancyAction,
+    user_id: &str,
     repo: &Repo,
-) -> errors::Result<()> {
-    ensure_creation_tenant(input.multi_tenancy, repo.organization_id())?;
+) -> errors::Result<bool> {
+    ensure_creation_tenant(multi_tenancy, repo.organization_id())?;
     let resource_trn = format!("trn:library:repo:{}", repo.id());
     if verified_org_scope::may_reuse_owner_access(
-        input.executor.is_user(),
-        input.executor.get_id().as_bytes(),
-        input.user_id.as_bytes(),
+        executor.is_user(),
+        executor.get_id().as_bytes(),
+        user_id.as_bytes(),
     ) {
-        match input
-            .auth
+        match auth
             .check_policy_for_resource(
                 &tachyon_sdk::auth::CheckPolicyForResourceInput {
-                    executor: input.executor,
-                    multi_tenancy: input.multi_tenancy,
+                    executor,
+                    multi_tenancy,
                     action: "library:ManageRepoPolicy",
                     resource_trn: &resource_trn,
                 },
             )
             .await
         {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(false),
             // A user without existing owner access still needs the scoped
             // grant, authorized independently by the upstream IAM service.
             Err(errors::Error::Forbidden { .. }) => {}
@@ -91,21 +98,54 @@ async fn ensure_creator_owner_access(
         }
     }
 
-    input
-        .auth
-        .attach_user_policy_with_scope(
-            &tachyon_sdk::auth::AttachUserPolicyWithScopeInput {
-                executor: input.executor,
-                multi_tenancy: input.multi_tenancy,
-                user_id: &input.user_id.parse()?,
-                policy_id: &tachyon_sdk::auth::PolicyId::new(
-                    "pol_01libraryrepoowner",
-                ),
-                tenant_id: repo.organization_id(),
-                resource_scope: &resource_trn,
-            },
-        )
-        .await
+    auth.attach_user_policy_with_scope(
+        &tachyon_sdk::auth::AttachUserPolicyWithScopeInput {
+            executor,
+            multi_tenancy,
+            user_id: &user_id.parse()?,
+            policy_id: &tachyon_sdk::auth::PolicyId::new(REPO_OWNER_POLICY),
+            tenant_id: repo.organization_id(),
+            resource_scope: &resource_trn,
+        },
+    )
+    .await?;
+    Ok(true)
+}
+
+/// Undo a grant that [`ensure_creator_owner_access`] attached.
+pub(super) async fn revoke_creator_owner_access(
+    auth: &dyn AuthApp,
+    executor: &dyn ExecutorAction,
+    multi_tenancy: &dyn MultiTenancyAction,
+    user_id: &str,
+    repo: &Repo,
+) -> errors::Result<()> {
+    auth.detach_user_policy_with_scope(
+        &tachyon_sdk::auth::DetachUserPolicyWithScopeInput {
+            executor,
+            multi_tenancy,
+            user_id: &user_id.parse()?,
+            policy_id: &tachyon_sdk::auth::PolicyId::new(REPO_OWNER_POLICY),
+            tenant_id: repo.organization_id(),
+            resource_scope: &format!("trn:library:repo:{}", repo.id()),
+        },
+    )
+    .await
+}
+
+async fn grant_owner_access(
+    input: &CreateRepoInputData<'_>,
+    repo: &Repo,
+) -> errors::Result<()> {
+    ensure_creator_owner_access(
+        input.auth.as_ref(),
+        input.executor,
+        input.multi_tenancy,
+        &input.user_id,
+        repo,
+    )
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, new)]
@@ -269,7 +309,7 @@ impl CreateRepoInputPort for CreateRepo {
                 crate::domain::RepoBackend::Database => unreachable!(),
             }
             let repo = repo.with_backend(input.backend.clone());
-            ensure_creator_owner_access(&input, &repo).await?;
+            grant_owner_access(&input, &repo).await?;
             self.repo_repository.save(&repo).await?;
             return Ok(repo);
         }
@@ -357,7 +397,7 @@ impl CreateRepoInputPort for CreateRepo {
 
         let repo = repo.add_database(database.id());
 
-        ensure_creator_owner_access(&input, &repo).await?;
+        grant_owner_access(&input, &repo).await?;
 
         self.repo_repository.save(&repo).await?;
         Ok(repo)
@@ -368,7 +408,7 @@ impl CreateRepoInputPort for CreateRepo {
 mod tests {
     use super::*;
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-    use tachyon_sdk::auth::{ExecutorAction, MultiTenancy};
+    use tachyon_sdk::auth::MultiTenancy;
 
     #[derive(Debug)]
     struct Caller;
@@ -520,7 +560,7 @@ mod tests {
         );
         let result = crate::sdk_auth::caller_token_scope(
             Some(token),
-            ensure_creator_owner_access(&input, &repo),
+            grant_owner_access(&input, &repo),
         )
         .await;
         server.abort();

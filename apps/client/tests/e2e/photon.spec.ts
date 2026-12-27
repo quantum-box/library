@@ -6,8 +6,8 @@ const e2eRepositoryId = 'quantum-box/photon-core'
 const e2eApiUrl = 'http://127.0.0.1:50063'
 
 async function openChat(page: Page) {
-  await page.keyboard.press('Meta+k')
-  await page.getByRole('option', { name: /Ask Library/ }).click()
+  // Demo chat has no entry point in the shell; its address still opens it.
+  await page.goto('/chat')
 }
 
 interface E2eFixtureData {
@@ -63,10 +63,10 @@ async function seedCreatedFixtureProperties(
 
 /**
  * Board, workflow and timeline views are opt-in, so a test that wants one adds
- * it the way a user would — from the view options menu.
+ * it the way a user would — from the new view menu.
  */
 async function addDatabaseView(page: Page, type: 'board' | 'workflow' | 'timeline') {
-  await page.getByTestId('view-options').click()
+  await page.getByTestId('add-view').click()
   await page.getByTestId(`new-${type}-view`).click()
 }
 
@@ -128,7 +128,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/\/home/)
     await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'New data', exact: true }).first().click()
+    await page.getByRole('button', { name: 'New data', exact: true }).click()
 
     // Only the repository is asked for; the name is written in the editor.
     await expect(page.getByTestId('create-record-modal')).toBeVisible()
@@ -213,7 +213,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/view=/)
     await expect(page.getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
-    await expect(page.getByText('drag to move')).toBeVisible()
+    await expect(page.getByTestId('repository-board')).toBeVisible()
 
     await page.getByTestId('view-workflow').click()
 
@@ -261,19 +261,32 @@ test.describe('Library shell', () => {
     await page.keyboard.press('Escape')
     await page.keyboard.press('ControlOrMeta+B')
     await expect(page).toHaveURL(/view=/)
-    await expect(page.getByText('drag to move')).toBeVisible()
+    await expect(page.getByTestId('repository-board')).toBeVisible()
 
+    // Demo chat is not offered, and its old sequence must not start a new record.
     await page.keyboard.press('g')
     await page.keyboard.press('c')
-    await expect(page).toHaveURL(/\/chat$/)
-    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+    await expect(page.getByTestId('create-record-modal')).toHaveCount(0)
+    await expect(page).toHaveURL(/\/data\?view=/)
+
+    await page.keyboard.press('g')
+    await page.keyboard.press('h')
+    await expect(page).toHaveURL(/\/home$/)
+    await expect(page.getByTestId('view-home').locator('kbd')).toHaveText('G H')
+
+    await page.keyboard.press('g')
+    await page.keyboard.press('s')
+    await expect(page).toHaveURL(/\/sync$/)
 
     await page.keyboard.press('?')
-    await expect(page.getByTestId('keyboard-shortcuts-panel')).not.toContainText('Toggle table or board')
+    const shortcuts = page.getByTestId('keyboard-shortcuts-panel')
+    await expect(shortcuts).toContainText('Home')
+    await expect(shortcuts).not.toContainText('Chat')
+    await expect(shortcuts).not.toContainText('Toggle table or board')
     await page.keyboard.press('Escape')
     await page.keyboard.press('g')
     await page.keyboard.press('b')
-    await expect(page).toHaveURL(/\/chat$/)
+    await expect(page).toHaveURL(/\/sync$/)
 
     await page.keyboard.press('c')
     await expect(page).toHaveURL(/\/home$/)
@@ -291,6 +304,67 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('keyboard-shortcuts-panel')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('keyboard-shortcuts-panel')).toHaveCount(0)
+  })
+
+  test('leaves the Mac text editing keys alone', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
+    })
+    await page.goto('/quantum-box/photon-core/data')
+    const filter = page.getByTestId('library-table-global-filter')
+    await expect(filter).toBeVisible()
+
+    // Ctrl moves the caret on a Mac; only ⌘ reaches the app's own shortcuts.
+    await page.keyboard.press('Control+f')
+    await page.keyboard.press('Control+b')
+    await expect(filter).not.toBeFocused()
+    await expect(page).toHaveURL(/\/data$/)
+    await page.keyboard.press('Meta+f')
+    await expect(filter).toBeFocused()
+
+    // Bold and find in a record must not leave it for the data list.
+    await page.goto('/quantum-box/photon-core/data/seed-data-201')
+    const record = page.url()
+    const body = page.locator('.record-body-blocknote [contenteditable="true"]').first()
+    await body.click()
+    for (const key of ['Meta+b', 'Meta+f', 'Control+f', 'Control+b']) await page.keyboard.press(key)
+    await page.waitForTimeout(500)
+    expect(page.url()).toBe(record)
+    await expect(body).toBeFocused()
+  })
+
+  test('keeps workspace search in sight whether or not the sidebar is pinned', async ({ page }) => {
+    await page.goto('/home')
+    const search = page.getByRole('dialog').getByRole('combobox', { name: 'Search Library' })
+    const headerSearch = page.getByRole('main').getByRole('button', { name: /Search Library/ })
+
+    await page.getByTestId('open-command-palette').click()
+    await expect(search).toBeVisible()
+    await expect(page.getByRole('option', { name: /Ask Library/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(headerSearch).toHaveCount(0)
+
+    await page.getByTestId('toggle-side-nav').click()
+    await page.mouse.move(700, 400)
+    await expect(page.getByTestId('open-command-palette')).toBeHidden()
+    await headerSearch.click()
+    await expect(search).toBeVisible()
+  })
+
+  test('shows no status or priority for a repository of plain documents', async ({ page }) => {
+    await page.request.post(`${e2eApiUrl}/__e2e/adopted-organization`)
+    await page.goto('/adopted/handbook')
+    const overview = page.getByTestId('repository-page')
+    await expect(overview.getByRole('link', { name: /Imported organization guide/ })).toBeVisible()
+    await expect(overview.getByRole('complementary')).toHaveCount(0)
+    await expect(overview.getByText('Open', { exact: true })).toHaveCount(0)
+    await expect(overview.getByText('Backlog', { exact: true })).toHaveCount(0)
+    await expect(overview.getByText('None', { exact: true })).toHaveCount(0)
+    await expect(overview.getByRole('heading', { name: 'Labels' })).toHaveCount(0)
+
+    await page.goto('/quantum-box/photon-core')
+    await expect(overview.getByText('Open', { exact: true })).toBeVisible()
+    await expect(overview.getByText('In Progress', { exact: true })).toBeVisible()
   })
 
   test('adds database items to the workflow canvas', async ({ page }) => {
@@ -390,7 +464,7 @@ test.describe('Library shell', () => {
     await page.getByTestId('workflow-template-tree').click()
     await page.getByTestId('workflow-add-record').first().click()
     await page.getByTestId('workflow-add-record').nth(1).click()
-    await page.getByText('Node properties', { exact: true }).click()
+    await page.getByTestId('workflow-display-settings').click()
     const cards = page.getByTestId('workflow-node-record')
     await expect(cards.getByText('High', { exact: true })).toHaveCount(0)
     await expect(cards.getByText('Todo', { exact: true })).toHaveCount(0)
@@ -403,8 +477,8 @@ test.describe('Library shell', () => {
     await page.getByRole('checkbox', { name: 'Status', exact: true }).uncheck()
     await expect(cards.getByText('Todo', { exact: true })).toHaveCount(0)
     await page.getByRole('checkbox', { name: 'Priority', exact: true }).check()
-    await page.getByText('Node properties', { exact: true }).click()
     await page.getByLabel('Connections', { exact: true }).selectOption('e2e-property-1')
+    await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Auto arrange', exact: true }).click()
     await page.getByTestId('workflow-handle-source').first().click()
     await page.getByTestId('workflow-handle-target').nth(1).click()
@@ -418,16 +492,22 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('workflow-node-record')).toHaveCount(1)
     await expect(page.getByTestId('workflow-persistence-status')).toHaveText('Saved')
     await page.reload()
+    await page.getByTestId('workflow-display-settings').click()
     await expect(page.getByLabel('Connections', { exact: true })).toHaveValue('e2e-property-1')
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: 'Expand branch', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Expand all', exact: true }).click()
     await expect(page.getByTestId('workflow-node-record')).toHaveCount(2)
-    await page.getByLabel('New data title', { exact: true }).fill('Revenue per customer')
     const firstNodeId = await page.locator('.react-flow__node').first().getAttribute('data-id')
+    await page.getByTestId('workflow-new-data').click()
+    await page.getByLabel('New data title', { exact: true }).fill('Revenue per customer')
     await page.getByLabel('Parent node', { exact: true }).selectOption(firstNodeId!)
     await page.locator('form').getByRole('button', { name: 'Add', exact: true }).click()
     await expect(page.getByTestId('workflow-node-record')).toHaveCount(3)
     await expect(page.locator('.react-flow__edge')).toHaveCount(2)
+    await expect(page.getByLabel('New data title', { exact: true })).toHaveCount(0)
+    // Every control above the canvas fits on one row.
+    expect((await page.getByTestId('workflow-toolbar').boundingBox())!.height).toBeLessThanOrEqual(41)
     await page.getByRole('button', { name: 'Auto arrange', exact: true }).click()
     await expect(page.getByTestId('workflow-persistence-status')).toHaveText('Saved')
     await page.screenshot({ path: testInfo.outputPath('node-view.png'), fullPage: true })
@@ -438,7 +518,7 @@ test.describe('Library shell', () => {
     const canvasDatabase = e2eRepositoryId
 
     await page.goto(`/databases/workflow?database=${encodeURIComponent(canvasDatabase)}`)
-    await page.getByTestId('view-options').click()
+    await page.getByTestId('add-view').click()
     await page.getByTestId('new-workflow-view').click()
     const defaultWorkflowView = `${canvasDatabase}:workflow`
     await expect.poll(() => new URL(page.url()).searchParams.get('view')).not.toBe(defaultWorkflowView)
@@ -497,7 +577,7 @@ test.describe('Library shell', () => {
       'page',
     )
 
-    await page.getByTestId('repository-open-data').click()
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Data', exact: true }).click()
 
     await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data$/)
     await expect(page.getByTestId('selected-database-pill')).toHaveText('Repository data')
@@ -509,7 +589,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data/)
     await expect(page).toHaveURL(/view=/)
-    await expect(page.getByText('drag to move')).toBeVisible()
+    await expect(page.getByTestId('repository-board')).toBeVisible()
     await expect(page.getByTestId('selected-database-pill')).toHaveText('Repository data')
 
     await page.getByTestId('view-table').click()
@@ -610,7 +690,7 @@ test.describe('Library shell', () => {
 
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Repository settings' })).toBeVisible()
-    await expect(page.getByTestId('repository-property-list')).toContainText('Status')
+    await expect(page.getByTestId('repository-property-list')).toHaveCount(0)
 
     const save = page.getByRole('button', { name: 'Save changes' })
     const saved = page.getByText('Repository settings saved.', { exact: true })
@@ -641,8 +721,8 @@ test.describe('Library shell', () => {
   })
 
   test('creates a Relation Property, links records, reloads them, and clears them', async ({ page }) => {
-    await page.goto('/quantum-box/photon-core/settings')
-    await expect(page.getByTestId('repository-settings-page')).toBeVisible()
+    await page.goto('/quantum-box/photon-core/properties')
+    await expect(page.getByTestId('repository-properties-page')).toBeVisible()
 
     await page.getByRole('button', { name: 'Add Property' }).click()
     const propertyDialog = page.getByRole('dialog')
@@ -801,8 +881,28 @@ test.describe('Library shell', () => {
     await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
 
-    await page.getByTestId('repository-settings-back').click()
+    // Settings no longer edits Properties; its count leads back to the tab.
+    await page.getByTestId('repository-settings-body').getByRole('link', { name: /Propert(y|ies)$/ }).click()
+    await expect(page).toHaveURL(/\/quantum-box\/photon-core\/properties$/)
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
+    await expect(page.getByTestId('repository-settings-page')).toBeVisible()
+
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Overview' }).click()
     await expect(page.getByTestId('repository-page')).toBeVisible()
+  })
+
+  test('keeps the repository tabs in the same place and order on every section', async ({ page }) => {
+    const tabs = page.getByTestId('repository-tabs')
+    const labels = ['Overview', 'Data', 'Properties', 'API', 'Settings']
+    let position: { x: number; y: number } | undefined
+    for (const [index, path] of ['', '/data', '/properties', '/api', '/settings'].entries()) {
+      await page.goto(`/quantum-box/photon-core${path}`)
+      await expect(tabs.locator('[aria-current="page"]')).toHaveText(labels[index])
+      await expect(tabs.locator(':scope > a, :scope > span')).toHaveText(labels)
+      const box = await tabs.boundingBox()
+      position ??= { x: box!.x, y: box!.y }
+      expect({ x: box!.x, y: box!.y }).toEqual(position)
+    }
   })
 
   test('keeps the repository tabs on the data screen alongside the view tabs', async ({ page }) => {
@@ -834,7 +934,7 @@ test.describe('Library shell', () => {
   test('creates, renames, duplicates, and deletes named database views', async ({ page }) => {
     await page.goto('/quantum-box/photon-core/data')
 
-    await page.getByTestId('view-options').click()
+    await page.getByTestId('add-view').click()
     await page.getByTestId('new-board-view').click()
     await expect(page).toHaveURL(/view=/)
     await expect(page.getByRole('button', { name: /New Board/ })).toBeVisible()

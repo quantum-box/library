@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router'
 import { Button } from '@tachyon-sdk/native-ui'
 import {
   ArrowLeft,
-  Check,
   ChevronRight,
   Database,
   FileText,
@@ -56,15 +55,17 @@ import { libraryPageTarget, repositoryDataId, repositoryPagePath, type LibraryPa
 import { openExternalUrl } from '../lib/desktop/openExternalUrl'
 import { RecordSaveQueue, versionAfterOwnWrites } from '../lib/libraryTable/recordSaveQueue'
 import { pageWithDraft, savedRow, type RowEdits } from '../lib/libraryTable/rowEdits'
+import type { LiveBodySaveState } from '../lib/photonLive/liveBody'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
 import { useDocumentTitle } from '../lib/ui/useDocumentTitle'
 import { toFileAttachment } from '../lib/attachments/presentation'
 import type { FileAttachment } from './files/types'
 import { PageProperties } from './PageProperties'
 import { FilePreviewModal } from './files/FilePreviewModal'
-import { DataEditorOfflineIndicator } from './DataEditorOfflineIndicator'
+import { DataEditorSaveStatus } from './DataEditorSaveStatus'
 import { DataEditorHeader } from './DataEditorHeader'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
+import { UnsavedChangesGuard } from './UnsavedChangesGuard'
 import { RecordBodyEditor } from './RecordBodyEditor'
 import { RecordContextDialog } from './RecordContextDialog'
 import { BranchDialog } from './branches/BranchDialog'
@@ -189,7 +190,9 @@ function RecordPage({
   const fieldRevisions = useRef(new Map<string | undefined, number>())
   const [liveOffline, setLiveOffline] = useState(false)
   const [bodyPending, setBodyPending] = useState(false)
+  const [bodyUnsaved, setBodyUnsaved] = useState(false)
   const [livePending, setLivePending] = useState(false)
+  const [liveSaveState, setLiveSaveState] = useState<LiveBodySaveState>('idle')
   const [contextPanel, setContextPanel] = useState<'relations' | 'history'>()
   const [branchSource, setBranchSource] = useState<BranchSource>()
   const [conflicted, setConflicted] = useState(false)
@@ -375,7 +378,7 @@ function RecordPage({
           }
         }
       } else {
-        setLoadError(`${dataId} is not available in ${org}/${repo}.`)
+        setLoadError(translate('dataEditor.notInRepository', { dataId, path: `${org}/${repo}` }))
       }
     } catch (error: unknown) {
       // Whatever is on screen stays, read-only, under the error.
@@ -402,6 +405,7 @@ function RecordPage({
     setConflicted(false)
     setSaveError(null)
     setLivePending(false)
+    setLiveSaveState('idle')
     setBodyPending(false)
     ownVersionsRef.current.clear()
     conflictFields.current.clear()
@@ -737,7 +741,9 @@ function RecordPage({
     onOpenLink={openLibraryLink}
     onLiveOfflineChange={handleLiveOfflineChange}
     onPendingChange={setBodyPending}
+    onUnsavedChange={setBodyUnsaved}
     onLivePendingChange={setLivePending}
+    onLiveSaveStateChange={setLiveSaveState}
     liveTarget={
     confirmed &&
     appKitConfig.dataLive.baseUrl &&
@@ -782,6 +788,7 @@ function RecordPage({
       />
       <PageProperties
         repository={`${org}/${repo}`}
+        target={repoTarget}
         item={item}
         properties={pageProperties}
         attachments={attachments}
@@ -821,7 +828,7 @@ function RecordPage({
           dataId={item.id}
           name={item.name}
           properties={properties}
-          restoreBlocked={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
+          restoreBlocked={!confirmed || liveOffline || livePending || bodyPending || bodyUnsaved || saveState === 'saving' || saveState === 'failed'}
           onClose={() => setContextPanel(undefined)}
           onRestored={afterRestore}
           onBranch={(version) => {
@@ -852,24 +859,17 @@ function RecordPage({
         onOpenData={onOpenData}
       >
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <DataEditorOfflineIndicator offline={liveOffline} />
-          <span
-            className={`hidden items-center gap-1 text-xs sm:flex ${saveState === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
-            title={saveError ?? undefined}
-          >
-            {pendingSave ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-            {saveState === 'saved' ? <Check className="size-3.5 text-status-done" aria-hidden="true" /> : null}
-            {saveState === 'failed' ? <TriangleAlert className="size-3.5" aria-hidden="true" /> : null}
-            {pendingSave
-              ? t('workflow.saving')
-              : saveState === 'failed'
-                ? t('dataEditor.saveFailedShort')
-                : saveState === 'saved' || (confirmed && !liveBodyConfigured)
-                  ? t('common.saved')
-                  : null}
-          </span>
+          <DataEditorSaveStatus
+            saveState={pendingSave ? 'saving' : saveState}
+            bodyPending={bodyPending}
+            bodyUnsaved={bodyUnsaved}
+            liveBody={liveSaveState}
+            offline={liveOffline}
+            clean={confirmed && !liveBodyConfigured}
+            error={saveError}
+          />
           <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
-            disabled={!confirmed || liveOffline || livePending || bodyPending || saveState === 'saving' || saveState === 'failed'}
+            disabled={!confirmed || liveOffline || livePending || bodyPending || bodyUnsaved || saveState === 'saving' || saveState === 'failed'}
             onClick={() => setBranchSource({ dataId: item.id, name: item.name, baseVersion: item.recordVersion })}
             aria-label={t('branch.branches')} title={t('branch.branches')}>
             <GitBranch className="size-3.5" aria-hidden="true" />
@@ -1014,6 +1014,7 @@ function RecordPage({
         </div>
       )}
 
+      {bodyUnsaved ? <UnsavedChangesGuard /> : null}
       {previewFile ? <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} /> : null}
     </PageRoot>
   )

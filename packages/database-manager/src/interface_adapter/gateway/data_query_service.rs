@@ -171,18 +171,14 @@ impl DataQueryService {
             )
         })?;
         let canonical = read.values(&data_rows, None).await?;
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )
-            .map_err(anyhow::Error::from)?;
-            data_vec.push(data);
-        }
+        let data_vec = hydrate_data_rows(
+            data_rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )
+        .map_err(anyhow::Error::from)?;
         let paginator = OffsetPaginator::new(page, total);
         Ok((data_vec, paginator))
     }

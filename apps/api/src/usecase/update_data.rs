@@ -2,7 +2,7 @@ use database_manager::{
     domain::{
         Data, Property, PropertyData, PropertyType, PropertyValue,
         PropertyValueCommand, RecordMutationDecision, RecordOperationId,
-        RecordVersion,
+        RecordRejectionCode, RecordVersion,
     },
     usecase::ArchivedRecord,
     usecase::{
@@ -39,7 +39,6 @@ pub(crate) fn restore_changes(
     archived: &ArchivedRecord,
     current: &Data,
     properties: &[Property],
-    versioned_record_mutation: bool,
 ) -> errors::Result<Vec<database_manager::PropertyDataInputData>> {
     let incompatible = || {
         errors::Error::conflict(
@@ -82,14 +81,6 @@ pub(crate) fn restore_changes(
         if value.as_ref() == now.value() {
             continue;
         }
-        // The external sync writer needs a complete RelationEdge projection
-        // for a link edit, including Clear. Do not offer a restore that this
-        // writer cannot commit. Unchanged links never need to be rewritten.
-        if versioned_record_mutation
-            && matches!(property.property_type(), PropertyType::Relation(_))
-        {
-            return Err(incompatible());
-        }
         let command = value
             .map(PropertyValueCommand::try_from)
             .transpose()
@@ -104,6 +95,38 @@ pub(crate) fn restore_changes(
         });
     }
     Ok(changes)
+}
+
+/// Whether the versioned writer stored the edit. `Ok(false)` means it wrote
+/// nothing and the compatibility writer must store it instead.
+///
+/// The external sync engine turns the versioned writer on for every
+/// organization, so an edit that worked without the engine has to keep
+/// working with it: link and indexed-property edits, whose projections that
+/// writer does not maintain yet, and edits without a version precondition
+/// that lose a race.
+fn accepted_or_compatible(
+    decision: RecordMutationDecision,
+    has_precondition: bool,
+) -> errors::Result<bool> {
+    match decision {
+        RecordMutationDecision::Accepted { .. } => Ok(true),
+        RecordMutationDecision::Conflict { .. } if has_precondition => {
+            Err(errors::Error::conflict("data was modified concurrently"))
+        }
+        RecordMutationDecision::Conflict { .. }
+        | RecordMutationDecision::Rejected {
+            code:
+                RecordRejectionCode::RelationProjectionRequired
+                | RecordRejectionCode::IndexProjectionRequired,
+            ..
+        } => Ok(false),
+        RecordMutationDecision::Rejected { code, .. } => {
+            Err(errors::Error::business_logic(format!(
+                "record update was rejected: {code:?}"
+            )))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -287,12 +310,8 @@ impl UpdateDataInputPort for UpdateData {
                     ));
                 }
                 let archived = &comparison.archived;
-                let changes = restore_changes(
-                    archived,
-                    current,
-                    &properties,
-                    self.versioned_record_mutation,
-                )?;
+                let changes =
+                    restore_changes(archived, current, &properties)?;
                 (
                     archived.summary.name.clone(),
                     changes,
@@ -315,40 +334,38 @@ impl UpdateDataInputPort for UpdateData {
             &property_data,
         )
         .await?;
-        let data = if self.versioned_record_mutation {
-            let expected_version = match expected_version {
+        let versioned = if self.versioned_record_mutation {
+            let current_version = match expected_version {
                 Some(version) => version,
                 None => *read_current().await?.record_version(),
             };
             let operation_id = RecordOperationId::default();
+            // The policy check above decided who may edit. This writer also
+            // compares the scope and the caller's memberships with the
+            // organization, and a request can name Library's own tenant or
+            // carry no membership list.
+            let editor =
+                super::AuthorizedEditor::new(input.executor, org.id());
             let decision = self
                 .database
                 .patch_record_usecase()
                 .execute(PatchRecordInputData {
-                    executor: input.executor,
-                    multi_tenancy: input.multi_tenancy,
+                    executor: &editor,
+                    multi_tenancy: &scope,
                     tenant_id: org.id(),
                     database_id: &database_id,
                     data_id: &data_id,
                     operation_id: &operation_id,
-                    expected_version,
+                    expected_version: current_version,
                     name: Some(&name),
-                    properties: property_data,
+                    properties: property_data.clone(),
                 })
                 .await?;
-            match decision {
-                RecordMutationDecision::Accepted { .. } => {}
-                RecordMutationDecision::Conflict { .. } => {
-                    return Err(errors::Error::conflict(
-                        "data was modified concurrently",
-                    ));
-                }
-                RecordMutationDecision::Rejected { code, .. } => {
-                    return Err(errors::Error::business_logic(format!(
-                        "record update was rejected: {code:?}"
-                    )));
-                }
-            }
+            accepted_or_compatible(decision, expected_version.is_some())?
+        } else {
+            false
+        };
+        let data = if versioned {
             read_current().await?
         } else {
             self.database
@@ -411,6 +428,37 @@ mod architecture_tests {
         assert!(app_source
             .contains("UpdateData::new_with_versioned_record_mutation"));
         assert!(app_source.contains("external_sync_engine_enabled"));
+    }
+}
+
+#[cfg(test)]
+mod versioned_fallback_tests {
+    use super::*;
+
+    fn rejected(code: RecordRejectionCode) -> RecordMutationDecision {
+        RecordMutationDecision::rejected(
+            &RecordOperationId::default(),
+            code,
+        )
+    }
+
+    #[test]
+    fn edits_the_versioned_writer_cannot_project_use_the_compatible_one() {
+        for code in [
+            RecordRejectionCode::RelationProjectionRequired,
+            RecordRejectionCode::IndexProjectionRequired,
+        ] {
+            assert!(!accepted_or_compatible(rejected(code), true).unwrap());
+        }
+    }
+
+    #[test]
+    fn other_rejections_still_fail_the_edit() {
+        assert!(accepted_or_compatible(
+            rejected(RecordRejectionCode::InvalidPropertyValue),
+            false
+        )
+        .is_err());
     }
 }
 
@@ -520,7 +568,7 @@ mod restore_tests {
         )?;
         let properties = [property.clone(), reused.clone()];
         let old = archive(&property, Some(json!(false)));
-        let changes = restore_changes(&old, &current, &properties, false)?;
+        let changes = restore_changes(&old, &current, &properties)?;
         assert_eq!(changes.len(), 1);
         assert_eq!(&changes[0].property_id, property.id());
         assert!(matches!(
@@ -531,18 +579,16 @@ mod restore_tests {
             &archive(&property, None),
             &current,
             &properties,
-            true,
         )?;
         assert!(matches!(clear[0].value, PropertyValueCommand::Clear));
         assert!(restore_changes(
             &archive(&property, Some(json!(true))),
             &current,
             &properties,
-            false,
         )?
         .is_empty());
         assert!(matches!(
-            restore_changes(&old, &current, &[reused], false),
+            restore_changes(&old, &current, &[reused]),
             Err(errors::Error::Conflict { .. })
         ));
         let changed = Property::new(
@@ -554,7 +600,7 @@ mod restore_tests {
             false,
             0,
         );
-        assert!(restore_changes(&old, &current, &[changed], false).is_err());
+        assert!(restore_changes(&old, &current, &[changed]).is_err());
         Ok(())
     }
 
@@ -589,7 +635,6 @@ mod restore_tests {
             &archive(&property, None),
             &current,
             fields,
-            true,
         )?
         .is_empty());
         let other = archive(
@@ -598,13 +643,12 @@ mod restore_tests {
                 json!({"database_id": DatabaseId::default(), "data_ids": []}),
             ),
         );
-        assert!(restore_changes(&other, &current, fields, false).is_err());
+        assert!(restore_changes(&other, &current, fields).is_err());
         let mut empty = archive(
             &property,
             Some(json!({"database_id": db, "data_ids": []})),
         );
-        assert!(restore_changes(&empty, &current, fields, true).is_err());
-        let commands = restore_changes(&empty, &current, fields, false)?;
+        let commands = restore_changes(&empty, &current, fields)?;
         assert!(
             matches!(&commands[0].value, PropertyValueCommand::Relation(ids) if ids.is_empty())
         );
@@ -617,7 +661,7 @@ mod restore_tests {
             .unwrap()
             .encoding_version =
             database_manager::domain::ValueEncodingVersion::new(2)?;
-        assert!(restore_changes(&empty, &current, fields, false).is_err());
+        assert!(restore_changes(&empty, &current, fields).is_err());
         Ok(())
     }
 }

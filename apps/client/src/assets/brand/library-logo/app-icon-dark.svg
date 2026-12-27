@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Library compact logo for dark backgrounds</title>
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <rect width="1024" height="1024" fill="#fff"/>
+    <path d="M221.0 680.0A640 640 0 0 0 803.0 344.0" fill="none" stroke="#000" stroke-width="180"/>
+    <circle cx="221.0" cy="680.0" r="154" fill="#000"/>
+    <circle cx="803.0" cy="344.0" r="154" fill="#000"/>
+  </mask>
+  <circle cx="512" cy="512" r="336" fill="#ffffff" mask="url(#gap)"/>
+  <path d="M221.0 680.0A640 640 0 0 0 803.0 344.0" fill="none" stroke="#4d7cff" stroke-width="88"/>
+  <circle cx="221.0" cy="680.0" r="108" fill="#4d7cff"/>
+  <circle cx="803.0" cy="344.0" r="108" fill="#4d7cff"/>
+</svg>

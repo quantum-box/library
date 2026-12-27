@@ -15,7 +15,7 @@ import { splitRepoDatabaseId } from './dataLocation'
  * organization username, because `/$organization/$repository` is the shape of
  * every repository route.
  */
-const sectionSegments = new Set(['home', 'databases', 'chat', 'sync', 'kanban', 'public', 's'])
+const sectionSegments = new Set(['home', 'databases', 'chat', 'sync', 'kanban', 'public', 's', 't'])
 
 function decodeSegment(value: string): string {
   try {
@@ -35,6 +35,19 @@ export function organizationUsernameFromPathname(pathname: string): string | nul
   // `/<org>/<repo>` and everything below it. A lone unknown segment matches no
   // route at all, so it is a 404 rather than an organization.
   return second ? first : null
+}
+
+/**
+ * An organization's URL name. The organization list carries no username, but any
+ * repository of it does.
+ */
+export function organizationSlug(
+  organization: { id: string; label: string },
+  repositories: RepositoryOwnership[],
+): string {
+  return repositories.find(
+    (repository) => repository.operatorId === organization.id && repository.orgUsername,
+  )?.orgUsername ?? organization.label
 }
 
 /**

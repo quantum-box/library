@@ -1,15 +1,20 @@
-const publicHost = 'planet-library.txcloud.app'
+const publicHost = 'txlibrary.com'
+// The public host before txlibrary.com; kept links move to the new one.
+const formerHost = 'planet-library.txcloud.app'
 const indexablePaths = new Set([
   '/',
   '/en/',
   '/sitemap.xml',
+  '/sitemap-pages.xml',
   '/llms.txt',
   '/favicon.ico',
   '/brand/planet-library-logo-512.png',
   '/brand/planet-library-share-ja.png',
   '/brand/planet-library-share-en.png',
 ])
-const standaloneAppRoutes = new Set([
+// The product lives in the Library client; this site is only the landing page.
+const appOrigin = 'https://app.txlibrary.com'
+const retiredAppRoutes = new Set([
   '/sign_in',
   '/sign_up',
   '/sign_out',
@@ -19,6 +24,17 @@ const standaloneAppRoutes = new Set([
   '/account/security',
   '/auth/callback',
 ])
+
+// Sends bookmarks of the retired web app to the same place in the client.
+function clientUrl(route, search) {
+  if (retiredAppRoutes.has(route)) return `${appOrigin}/`
+  const match = route.match(/^\/v1beta(?:\/(.*))?$/)
+  if (!match) return null
+  const [org, repo, page, dataId] = (match[1] ?? '').split('/')
+  if (!org || !repo || org === 'organization') return `${appOrigin}/`
+  const record = page === 'data' && dataId && dataId !== 'new' ? `/data/${dataId}` : ''
+  return `${appOrigin}/${org}/${repo}${record}${search}`
+}
 const legalPages = new Set(['/terms', '/privacy', '/security'])
 
 function withRobots(response, value) {
@@ -33,6 +49,11 @@ export default {
     const host = request.headers.get('X-Forwarded-Host') ?? url.hostname
     const isPublicHost = host === publicHost
     const path = url.pathname
+
+    // The proxy in front serves plain http too; search engines see one scheme.
+    if (isPublicHost && request.headers.get('X-Forwarded-Proto') === 'http') {
+      return Response.redirect(`https://${publicHost}${path}${url.search}`, 301)
+    }
 
     if (path === '/robots.txt' && !isPublicHost) {
       return new Response('User-agent: *\nAllow: /\n', {
@@ -56,15 +77,14 @@ export default {
       return Response.redirect(`https://quantum-box.com${route}`, 308)
     }
 
-    const isAppRoute = standaloneAppRoutes.has(route) || /^\/v1beta(?:\/|$)/.test(path)
-    if (isAppRoute) {
-      const asset = new Request(new URL('/app', url), request)
-      return withRobots(await env.ASSETS.fetch(asset), 'noindex, nofollow')
+    const target = clientUrl(route, url.search)
+    if (target) {
+      // Sign-in callbacks carry codes in the query; only record links keep it.
+      return Response.redirect(target, 302)
     }
 
-    if (route === '/app' || route === '/app.html') {
-      const missing = await env.ASSETS.fetch(new Request(new URL('/404', url), request))
-      return withRobots(new Response(missing.body, { status: 404, headers: missing.headers }), 'noindex, nofollow')
+    if (host === formerHost) {
+      return Response.redirect(`https://${publicHost}${path}${url.search}`, 301)
     }
 
     const response = await env.ASSETS.fetch(request)

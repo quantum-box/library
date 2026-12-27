@@ -104,7 +104,7 @@ it('gives each preview its own element ids for the same diagram', async () => {
   const first = render(<DiagramPreview language="mermaid" source="graph TD; Twin" />)
   await waitFor(() => expect(first.container.querySelector('svg text')?.textContent).toBe('Twice'))
   const second = render(<DiagramPreview language="mermaid" source="graph TD; Twin" />)
-  const ids = [first, second].map((view) => view.container.querySelector('svg')?.id)
+  const ids = [first, second].map((view) => view.container.querySelector('.library-diagram-image svg')?.id)
   expect(ids[0]).toMatch(/^library-diagram-/)
   expect(ids[1]).toMatch(/^library-diagram-/)
   expect(ids[0]).not.toBe(ids[1])

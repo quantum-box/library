@@ -1,8 +1,7 @@
 import { Cloud, FolderOpen } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { supportsLocalWorkspace } from '../../lib/desktop/localWorkspace'
-
-type WorkspaceMode = 'cloud' | 'local'
+import { saveWorkspaceMode, type WorkspaceMode } from '../../lib/desktop/workspaceMode'
 
 const modes = [
   { id: 'cloud', href: '/home', icon: Cloud, labelKey: 'local.switch.cloud' },
@@ -30,9 +29,15 @@ export function WorkspaceModeSwitch({ current, className = '', beforeSwitch }: {
           key={id}
           href={href}
           onClick={(event) => {
-            if (!beforeSwitch || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey) return
+            if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey) return
+            if (!beforeSwitch) return saveWorkspaceMode(id)
             event.preventDefault()
-            if (id !== current) beforeSwitch(() => window.location.assign(href))
+            if (id !== current) {
+              beforeSwitch(() => {
+                saveWorkspaceMode(id)
+                window.location.assign(href)
+              })
+            }
           }}
           data-testid={`workspace-mode-${id}`}
           aria-current={current === id ? 'page' : undefined}

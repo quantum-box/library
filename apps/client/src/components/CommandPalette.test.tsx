@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DatabaseRecord } from '../data/mock'
+import { appKitConfig } from '../app/kitConfig'
 import { CommandPalette } from './CommandPalette'
 
 const mocks = vi.hoisted(() => ({
@@ -26,8 +27,14 @@ vi.mock('../contexts/DatabasesContext', () => ({
 }))
 
 describe('CommandPalette', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    appKitConfig.chat.stream.mode = 'mock'
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
+    appKitConfig.chat.stream.mode = 'backend'
     mocks.records = []
     mocks.databases = []
     mocks.location = { pathname: '/home', search: {} }
@@ -56,7 +63,7 @@ describe('CommandPalette', () => {
     mocks.scrollIntoView.mockClear()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     expect(input).toHaveAttribute('aria-activedescendant', 'command-nav-chat')
-    expect(within(listbox).getAllByRole('option')).toHaveLength(3)
+    expect(within(listbox).getAllByRole('option')).toHaveLength(4)
     await waitFor(() => expect(mocks.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }))
 
     fireEvent.keyDown(input, { key: 'End' })
@@ -67,6 +74,43 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/chat' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves demo chat out while keeping the other destinations', () => {
+    appKitConfig.chat.stream.mode = 'mock'
+    render(<CommandPalette open onClose={vi.fn()} />)
+
+    expect(screen.queryByRole('option', { name: /Ask Library/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Home/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Sync status/ })).toBeInTheDocument()
+  })
+
+  it('leaves sync diagnostics out of a production build', () => {
+    vi.stubEnv('PROD', true)
+    render(<CommandPalette open onClose={vi.fn()} />)
+
+    expect(screen.queryByRole('option', { name: /Sync status/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Ask Library/ })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['isComposing', { isComposing: true }],
+    ['keyCode 229 after WebKit ends the composition', { keyCode: 229 }],
+  ])('leaves keys to the IME while converting (%s)', (_, composing) => {
+    const onClose = vi.fn()
+    render(<CommandPalette open onClose={onClose} />)
+    const input = screen.getByRole('combobox', { name: 'Search Library' })
+
+    fireEvent.keyDown(input, { key: 'ArrowDown', ...composing })
+    expect(input).toHaveAttribute('aria-activedescendant', 'command-nav-home')
+    fireEvent.keyDown(input, { key: 'Enter', ...composing })
+    expect(mocks.navigate).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Escape', ...composing })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/home' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 

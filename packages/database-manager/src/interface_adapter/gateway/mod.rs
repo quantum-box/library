@@ -16,6 +16,7 @@ mod record_mutation_uow_create_tests;
 mod record_mutation_uow_delete_tests;
 #[cfg(test)]
 mod record_mutation_uow_relation_edge_tests;
+mod record_projection;
 mod relation_edge_repository;
 mod relation_repository;
 mod relation_schema_repository;
@@ -50,6 +51,20 @@ fn data_page_order_by(order: DataListOrder) -> &'static str {
     match order {
         DataListOrder::Id => "id ASC",
         DataListOrder::NewestFirst => "created_at DESC, id DESC",
+    }
+}
+
+/// Index hint for the canonical page subquery.
+///
+/// It selects few columns, and past the first pages TiDB then preferred to
+/// read the whole `data` table, record bodies included, over walking the
+/// creation-time index (2,067 Request Units against 57 for one page).
+fn data_page_index_hint(order: DataListOrder) -> &'static str {
+    match order {
+        DataListOrder::Id => "",
+        DataListOrder::NewestFirst => {
+            "FORCE INDEX (idx_data_tenant_object_created_at_id)"
+        }
     }
 }
 

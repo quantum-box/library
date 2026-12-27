@@ -1,18 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  BlockNoteEditor,
-  createExtension,
-  YCursorExtension,
-  YSyncExtension,
-  YUndoExtension,
-  filterSuggestionItems,
-  insertOrUpdateBlockForSlashMenu,
-} from '@blocknote/core'
-import { blocksToYDoc, blocksToYXmlFragment, yXmlFragmentToBlocks } from '@blocknote/core/yjs'
-import { redoCommand, undoCommand, yUndoPlugin } from 'y-prosemirror'
-import { carryIntoRoom, roomUndoManager } from '../lib/photonLive/roomUndo'
-import { merge3 } from '../lib/photonLive/merge3'
-import { comparableBody } from '../lib/photonLive/comparable'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import {
   SuggestionMenuController,
   getDefaultReactSlashMenuItems,
@@ -20,11 +7,12 @@ import {
   useEditorChange,
 } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/shadcn'
-import { CodeXml, FilePlus2, Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { CodeXml, FilePlus2 } from 'lucide-react'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/shadcn/style.css'
 import { recordBodySchema } from './blocknote/schema'
 import { ChildPageExtension, type WatchChildPageTitle } from './blocknote/paragraphBlock'
+import { useMediaPreview } from './useMediaPreview'
 import { PastedPageLinkDialog } from './PastedPageLinkDialog'
 import { HtmlArtifactEditor } from './HtmlArtifactEditor'
 import { isArtifactHtml } from '../lib/libraryTable/bodyProperty'
@@ -38,9 +26,11 @@ import { openBodyLink } from './blocknote/openBodyLink'
 import { fetchRepositoryMembers, type RepositoryMember } from '../lib/repositorySettingsApi'
 import { fetchOrganizationMembers, uploadLibraryImage, type LibraryDataItem } from '../lib/recordsApi'
 import {
-  takeImageWidthFragments,
-  withImageWidthFragments,
-} from './blocknote/imageWidthFragments'
+  liveBodyEditorPort,
+  seedBlocks,
+  seedUpdate,
+  serializeBlocks,
+} from './blocknote/liveBinding'
 import { getActiveLocale, t } from '../i18n'
 import { bodyDictionary } from './blocknote/dictionary'
 import { appKitConfig } from '../app/kitConfig'
@@ -48,60 +38,17 @@ import { useJupyterDocument } from '../lib/desktop/jupyter'
 import { PhotonLiveStatus } from './PhotonLiveStatus'
 import {
   LiveBodySession,
+  liveBodySaveState,
   createPhotonLiveProvider,
   defaultUser,
-  type LiveBodyEditorPort,
+  type LiveBodySaveState,
   type LiveBodyView,
   type PhotonLiveFormat,
-  type PhotonLiveProvider,
   type PhotonLiveRecordTarget,
-  type PhotonLiveState,
 } from '../lib/photonLive'
 import * as Y from 'yjs'
 
 export type RecordBodyFormat = 'markdown' | 'richText' | 'html'
-
-interface ImagePreviewOffset {
-  x: number
-  y: number
-}
-
-interface ImagePreviewPoint {
-  x: number
-  y: number
-}
-
-type ImagePreviewGesture =
-  | { type: 'pan'; point: ImagePreviewPoint; offset: ImagePreviewOffset }
-  | {
-    type: 'pinch'
-    distance: number
-    midpoint: ImagePreviewPoint
-    zoom: number
-    offset: ImagePreviewOffset
-  }
-
-const MAX_IMAGE_PREVIEW_ZOOM = 6
-
-function clampImagePreviewZoom(zoom: number) {
-  return Math.min(MAX_IMAGE_PREVIEW_ZOOM, Math.max(1, zoom))
-}
-
-function constrainImagePreviewOffset(offset: ImagePreviewOffset, zoom: number, width: number, height: number) {
-  const maxX = (width * (zoom - 1)) / 2
-  const maxY = (height * (zoom - 1)) / 2
-  return {
-    x: Math.max(-maxX, Math.min(maxX, offset.x)),
-    y: Math.max(-maxY, Math.min(maxY, offset.y)),
-  }
-}
-
-function imagePreviewMidpoint(first: ImagePreviewPoint, second: ImagePreviewPoint, rect: DOMRect) {
-  return {
-    x: (first.x + second.x) / 2 - rect.left,
-    y: (first.y + second.y) / 2 - rect.top,
-  }
-}
 
 /** The repository an image dropped into the body is stored against. */
 export interface RecordBodyImageTarget {
@@ -184,6 +131,10 @@ export interface RecordBodyEditorProps {
   /** Unsent editor input and unacknowledged room writes both block restore. */
   onPendingChange?: (pending: boolean) => void
   onLivePendingChange?: (pending: boolean) => void
+  /** Whether the body holds changes that only the person can save or discard. */
+  onUnsavedChange?: (unsaved: boolean) => void
+  /** Whether Live has the body saved. The data screen app bar shows this. */
+  onLiveSaveStateChange?: (state: LiveBodySaveState) => void
 }
 
 export function RecordBodyEditor(props: RecordBodyEditorProps) {
@@ -198,6 +149,7 @@ export function RecordBodyEditor(props: RecordBodyEditorProps) {
         value={props.value}
         onCommit={props.onCommit}
         onPendingChange={props.onPendingChange}
+        onUnsavedChange={props.onUnsavedChange}
         editable={props.editable}
         surface={props.surface}
       />
@@ -252,7 +204,7 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   })
   const [view, setView] = useState<LiveBodyView>(() => session.getView())
   const onLiveOfflineChange = props.onLiveOfflineChange
-  const liveOffline = isLiveOffline(liveStatusState(view))
+  const liveOffline = isLiveOffline(view)
   const onLivePendingChange = props.onLivePendingChange
   const livePending = view.holding || view.mode === 'conflict' ||
     Boolean(view.provider?.hasUnackedChanges) ||
@@ -260,6 +212,18 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   useEffect(() => {
     onLivePendingChange?.(livePending)
   }, [livePending, onLivePendingChange])
+
+  const onLiveSaveStateChange = props.onLiveSaveStateChange
+  const liveSaveState = liveBodySaveState(view)
+  // Before paint: the editor reports its input as handed over in the same
+  // update, and a frame between the two would call the page saved.
+  useLayoutEffect(() => {
+    onLiveSaveStateChange?.(liveSaveState)
+  }, [liveSaveState, onLiveSaveStateChange])
+
+  useEffect(() => {
+    return () => onLiveSaveStateChange?.('idle')
+  }, [onLiveSaveStateChange])
 
   useEffect(() => {
     onLiveOfflineChange?.(liveOffline)
@@ -296,7 +260,7 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
 
   return (
     <>
-      <PhotonLiveStatus state={liveStatusState(view)} />
+      <PhotonLiveStatus mode={view.mode} />
       <BlockRecordBodyEditor
         {...props}
         collaboration={initialBinding}
@@ -309,24 +273,6 @@ function PhotonLiveRecordBodyEditor(props: RecordBodyEditorProps & {
   )
 }
 
-/** The body, as a Yjs update in a document of its own. */
-function seedUpdate(body: string, seedFormat: PhotonLiveFormat): Uint8Array {
-  const seedEditor = BlockNoteEditor.create({ schema: recordBodySchema })
-  const seedDoc = blocksToYDoc(
-    seedEditor,
-    seedBlocks(seedEditor, body, seedFormat),
-    appKitConfig.dataLive.fragmentName,
-  )
-  try {
-    return Y.encodeStateAsUpdate(seedDoc)
-  } finally {
-    // This temporary document is intentionally separate from any room.
-    // Applying its update to a room would make every client look seeded
-    // before the server has selected the initialization winner.
-    seedDoc.destroy()
-  }
-}
-
 /**
  * A room that is not carrying the body, including one being reopened.
  *
@@ -336,53 +282,13 @@ function seedUpdate(body: string, seedFormat: PhotonLiveFormat): Uint8Array {
  * indicator while the handshake is still stalled. Only `connected` ends it.
  * A room that has never connected is not offline — the first join is not news.
  */
-function isLiveOffline(state: PhotonLiveState | null): boolean {
-  if (!state || state.status === 'connected') return false
-  if (state.status === 'disconnected') return true
-  if (!state.initialized) return false
-  return state.status === 'authorizing'
-    || state.status === 'connecting'
-    || state.status === 'initializing'
-}
-
-/**
- * What the status line should say for the session as a whole.
- *
- * Only the room carrying the body speaks for it. While a room is being
- * (re)opened the line reports the session itself: unsaved edits waiting for
- * a room, a conflict left to the person. A lost room is reported as
- * `disconnected` so the app bar can say so; the editor does not print it.
- */
-function liveStatusState(view: LiveBodyView): PhotonLiveState | null {
-  const idle: PhotonLiveState = {
-    status: 'connected',
-    saveStatus: 'idle',
-    error: null,
-    initialized: true,
-    version: 0,
-    recordVersion: '',
-    hasUnackedChanges: false,
-    canEdit: true,
-  }
-  switch (view.mode) {
-    case 'live': {
-      const state = view.provider
-      if (!state) return null
-      // A retryable failure is the room reconnecting, not the end of it.
-      if (state.status === 'failed' && (state.error === null || state.error.retryable)) {
-        return { ...state, status: 'disconnected' }
-      }
-      return state
-    }
-    case 'joining':
-      return view.holding ? { ...idle, saveStatus: 'saving' } : null
-    case 'rejoining':
-      return { ...idle, status: 'disconnected' }
-    case 'conflict':
-      return { ...idle, saveStatus: 'conflict' }
-    case 'unavailable':
-      return { ...idle, status: 'failed' }
-  }
+function isLiveOffline({ mode, provider }: LiveBodyView): boolean {
+  if (mode === 'rejoining') return true
+  if (mode !== 'live' || !provider || provider.status === 'connected') return false
+  if (provider.status === 'disconnected') return true
+  // A retryable failure is the room reconnecting, not the end of it.
+  if (provider.status === 'failed') return provider.error === null || provider.error.retryable
+  return provider.initialized
 }
 
 /**
@@ -463,8 +369,6 @@ interface InitialCollaboration {
   fragment: Y.XmlFragment
   user: { name: string; color: string }
 }
-/** A partial block in the record body schema — what replaceBlocks accepts. */
-type BodyPartialBlock = Parameters<BodyEditor['replaceBlocks']>[1][number]
 
 function BlockRecordBodyEditor({
   value,
@@ -505,14 +409,7 @@ function BlockRecordBodyEditor({
   const onDraftChangeRef = useRef(onDraftChange)
   const onPendingChangeRef = useRef(onPendingChange)
   const [uploadFailed, setUploadFailed] = useState(false)
-  const [imagePreview, setImagePreview] = useState<{ src: string; alt: string } | null>(null)
-  const [imagePreviewZoom, setImagePreviewZoom] = useState(1)
-  const [imagePreviewOffset, setImagePreviewOffset] = useState<ImagePreviewOffset>({ x: 0, y: 0 })
-  const imagePreviewDialogRef = useRef<HTMLDialogElement>(null)
-  const imagePreviewCloseRef = useRef<HTMLButtonElement>(null)
-  const imagePreviewStageRef = useRef<HTMLDivElement>(null)
-  const imagePreviewPointers = useRef(new Map<number, ImagePreviewPoint>())
-  const imagePreviewGesture = useRef<ImagePreviewGesture | null>(null)
+  const { openMediaPreview, mediaPreview } = useMediaPreview()
   const editor = useBodyEditor(
     imageTarget, collaboration, setUploadFailed, watchChildPageTitle, childPageParentPath, onOpenLink,
   )
@@ -525,137 +422,11 @@ function BlockRecordBodyEditor({
   const [mentionsFailed, setMentionsFailed] = useState(false)
   const [pastedPage, setPastedPage] = useState<{ dataId: string; text: string; anchorId: string }>()
 
-  useEffect(() => {
-    const dialog = imagePreviewDialogRef.current
-    if (imagePreview && dialog && !dialog.open) {
-      dialog.showModal()
-      imagePreviewCloseRef.current?.focus()
-    }
-  }, [imagePreview])
-
-  const openImagePreview = (image: HTMLImageElement) => {
-    const src = image.currentSrc || image.src
-    if (!src) return
-    imagePreviewPointers.current.clear()
-    imagePreviewGesture.current = null
-    setImagePreviewZoom(1)
-    setImagePreviewOffset({ x: 0, y: 0 })
-    setImagePreview({ src, alt: image.alt })
-  }
-
-  const closeImagePreview = () => {
-    const dialog = imagePreviewDialogRef.current
-    if (dialog?.open) dialog.close()
-    else setImagePreview(null)
-  }
-
-  const handleImageClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!(event.target instanceof Element)) return
-    const image = event.target.closest<HTMLImageElement>('img.bn-visual-media')
-    if (image && event.currentTarget.contains(image)) openImagePreview(image)
-  }
-
   const handleImageKeyDownCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if ((event.key !== 'Enter' && event.key !== ' ') || !(event.target instanceof HTMLImageElement)) return
-    if (!event.target.matches('img.bn-visual-media')) return
-    event.preventDefault()
-    openImagePreview(event.target)
+    if (openMediaPreview(event.target)) event.preventDefault()
   }
 
-  const zoomImageAt = (zoom: number, clientX?: number, clientY?: number) => {
-    const stage = imagePreviewStageRef.current
-    if (!stage) return
-    const rect = stage.getBoundingClientRect()
-    const nextZoom = clampImagePreviewZoom(zoom)
-    if (nextZoom === 1) {
-      setImagePreviewOffset({ x: 0, y: 0 })
-    } else {
-      const focusX = (clientX ?? rect.left + rect.width / 2) - rect.left
-      const focusY = (clientY ?? rect.top + rect.height / 2) - rect.top
-      const nextOffset = {
-        x: focusX - rect.width / 2 - ((focusX - rect.width / 2 - imagePreviewOffset.x) / imagePreviewZoom) * nextZoom,
-        y: focusY - rect.height / 2 - ((focusY - rect.height / 2 - imagePreviewOffset.y) / imagePreviewZoom) * nextZoom,
-      }
-      setImagePreviewOffset(constrainImagePreviewOffset(nextOffset, nextZoom, rect.width, rect.height))
-    }
-    setImagePreviewZoom(nextZoom)
-  }
-
-  const handleImagePreviewPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    const stage = event.currentTarget
-    stage.setPointerCapture(event.pointerId)
-    const pointers = imagePreviewPointers.current
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
-    const points = [...pointers.values()]
-    if (points.length >= 2) {
-      const rect = stage.getBoundingClientRect()
-      imagePreviewGesture.current = {
-        type: 'pinch',
-        distance: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y),
-        midpoint: imagePreviewMidpoint(points[0], points[1], rect),
-        zoom: imagePreviewZoom,
-        offset: imagePreviewOffset,
-      }
-    } else {
-      imagePreviewGesture.current = {
-        type: 'pan',
-        point: { x: event.clientX, y: event.clientY },
-        offset: imagePreviewOffset,
-      }
-    }
-  }
-
-  const handleImagePreviewPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const pointers = imagePreviewPointers.current
-    if (!pointers.has(event.pointerId)) return
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
-    const gesture = imagePreviewGesture.current
-    const stage = event.currentTarget
-    const rect = stage.getBoundingClientRect()
-    const points = [...pointers.values()]
-
-    if (points.length >= 2 && gesture?.type === 'pinch') {
-      const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
-      const nextZoom = clampImagePreviewZoom(gesture.zoom * distance / Math.max(gesture.distance, 1))
-      const midpoint = imagePreviewMidpoint(points[0], points[1], rect)
-      const nextOffset = nextZoom === 1
-        ? { x: 0, y: 0 }
-        : {
-          x: midpoint.x - rect.width / 2 - ((gesture.midpoint.x - rect.width / 2 - gesture.offset.x) / gesture.zoom) * nextZoom,
-          y: midpoint.y - rect.height / 2 - ((gesture.midpoint.y - rect.height / 2 - gesture.offset.y) / gesture.zoom) * nextZoom,
-        }
-      setImagePreviewZoom(nextZoom)
-      setImagePreviewOffset(constrainImagePreviewOffset(nextOffset, nextZoom, rect.width, rect.height))
-    } else if (points.length === 1 && gesture?.type === 'pan' && imagePreviewZoom > 1) {
-      const nextOffset = {
-        x: gesture.offset.x + event.clientX - gesture.point.x,
-        y: gesture.offset.y + event.clientY - gesture.point.y,
-      }
-      setImagePreviewOffset(constrainImagePreviewOffset(nextOffset, imagePreviewZoom, rect.width, rect.height))
-    }
-  }
-
-  const finishImagePreviewPointer = (event: React.PointerEvent<HTMLDivElement>) => {
-    const stage = event.currentTarget
-    const pointers = imagePreviewPointers.current
-    pointers.delete(event.pointerId)
-    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
-    const remaining = [...pointers.values()]
-    if (remaining.length === 1) {
-      imagePreviewGesture.current = {
-        type: 'pan',
-        point: remaining[0],
-        offset: imagePreviewOffset,
-      }
-    } else {
-      imagePreviewGesture.current = null
-    }
-  }
-
-  const handleImagePreviewWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    zoomImageAt(imagePreviewZoom * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY)
-  }
   const getMentionItems = useCallback(async (query: string) => {
     if (!imageTarget) return []
     try {
@@ -708,44 +479,21 @@ function BlockRecordBodyEditor({
 
   useEffect(() => {
     if (!live) return
-    const port: LiveBodyEditorPort = {
-      serializeFragment: (fragment) =>
-        serializeBlocks(editor, yXmlFragmentToBlocks(editor, fragment), format),
-      comparable: (body) => comparableBody(body, format),
-      writeInto: (target, from) => {
-        blocksToYXmlFragment(editor, yXmlFragmentToBlocks(editor, from), target)
-      },
-      mergeInto: (target, from, base) => {
-        const blockKey = (block: BodyEditor['document'][number]) =>
-          comparableBody(serializeBlocks(editor, [block], format), format)
-        const merged = merge3(
-          fullBlocks(editor, seedBlocks(editor, base, format)),
-          yXmlFragmentToBlocks(editor, from),
-          yXmlFragmentToBlocks(editor, target),
-          blockKey,
-        )
-        blocksToYXmlFragment(editor, withUniqueBlockIds(merged), target)
-      },
-      bind: (provider, change) => {
+    live.setEditor(liveBodyEditorPort(editor, format, {
+      rebinding: (rebind) => {
         // Rebinding re-renders the document from the room. That is not an
         // edit, and must not come back as a checkpoint of the room's body.
         const wasLoading = loading.current
         loading.current = true
         try {
-          // What this editor carries into the room is its own typing: written
-          // under an undo manager that is already tracking it, it stays
-          // undoable after the switch instead of starting a fresh history.
-          const undoManager = change ? roomUndoManager(provider.fragment) : undefined
-          if (change) carryIntoRoom(provider.doc, change)
-          bindEditorToRoom(editor, provider, undoManager)
+          rebind()
         } finally {
           loading.current = wasLoading
         }
       },
       composing: () =>
         composing.current || editor.prosemirrorView?.composing === true,
-    }
-    live.setEditor(port)
+    }))
   }, [editor, format, live])
 
   const commitPendingValue = useCallback((
@@ -1031,7 +779,7 @@ function BlockRecordBodyEditor({
         }
         live?.compositionEnded()
       }}
-      onClickCapture={handleImageClickCapture}
+      onClickCapture={(event) => { openMediaPreview(event.target) }}
       onKeyDownCapture={(event) => {
         // Leave BlockNote's normal Shift+Enter shortcut intact everywhere
         // except a connected, editable Python block with a caret in it.
@@ -1098,91 +846,7 @@ function BlockRecordBodyEditor({
           onChild={addPastedChild}
         />
       )}
-      <dialog
-        ref={imagePreviewDialogRef}
-        className="m-0 h-dvh w-screen max-h-none max-w-none overflow-hidden border-0 bg-transparent p-0 text-white backdrop:bg-black/45 backdrop:backdrop-blur-sm"
-        aria-label={t('editor.imagePreview')}
-        onClose={() => {
-          imagePreviewPointers.current.clear()
-          imagePreviewGesture.current = null
-          setImagePreview(null)
-        }}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) closeImagePreview()
-        }}
-      >
-        {imagePreview && (
-          <div className="relative flex h-full w-full items-center justify-center overflow-hidden">
-            <button
-              type="button"
-              className="absolute inset-0 z-0 h-full w-full cursor-zoom-out border-0 bg-transparent p-0"
-              aria-label={t('editor.closeImagePreview')}
-              onClick={closeImagePreview}
-            />
-            <div
-              ref={imagePreviewStageRef}
-              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
-              onPointerDown={handleImagePreviewPointerDown}
-              onPointerMove={handleImagePreviewPointerMove}
-              onPointerUp={finishImagePreviewPointer}
-              onPointerCancel={finishImagePreviewPointer}
-              onDoubleClick={(event) => zoomImageAt(imagePreviewZoom > 1 ? 1 : 2, event.clientX, event.clientY)}
-              onWheel={handleImagePreviewWheel}
-            >
-              <img
-                src={imagePreview.src}
-                alt={imagePreview.alt}
-                draggable={false}
-                className="pointer-events-auto max-h-[90dvh] max-w-[95vw] touch-none select-none object-contain"
-                style={{ transform: `translate3d(${imagePreviewOffset.x}px, ${imagePreviewOffset.y}px, 0) scale(${imagePreviewZoom})` }}
-              />
-            </div>
-            <div
-              className="absolute right-4 top-4 z-20 flex items-center gap-1.5 rounded-full bg-black/70 p-1.5 text-sm shadow-lg"
-              style={{ top: 'max(env(safe-area-inset-top), 1rem)', right: 'max(env(safe-area-inset-right), 1rem)' }}
-              role="group"
-              aria-label={t('editor.imagePreview')}
-            >
-              <button
-                type="button"
-                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
-                aria-label={t('editor.zoomOutImage')}
-                onClick={() => zoomImageAt(imagePreviewZoom - 0.5)}
-                disabled={imagePreviewZoom <= 1}
-              >
-                <Minus size={20} />
-              </button>
-              <span className="min-w-12 text-center tabular-nums" aria-live="polite">{Math.round(imagePreviewZoom * 100)}%</span>
-              <button
-                type="button"
-                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
-                aria-label={t('editor.zoomInImage')}
-                onClick={() => zoomImageAt(imagePreviewZoom + 0.5)}
-                disabled={imagePreviewZoom >= MAX_IMAGE_PREVIEW_ZOOM}
-              >
-                <Plus size={20} />
-              </button>
-              <button
-                type="button"
-                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15"
-                aria-label={t('editor.resetImageZoom')}
-                onClick={() => zoomImageAt(1)}
-              >
-                <RotateCcw size={18} />
-              </button>
-              <button
-                ref={imagePreviewCloseRef}
-                type="button"
-                className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15"
-                aria-label={t('editor.closeImagePreview')}
-                onClick={closeImagePreview}
-              >
-                <X size={20} />
-              </button>
-            </div>
-          </div>
-        )}
-      </dialog>
+      {mediaPreview}
       {creatingChildPage && (
         <p role="status" className="mt-2 px-2 text-sm text-muted-foreground">
           {t('common.loading')}
@@ -1248,113 +912,4 @@ function serializeDocument(
   format: RecordBodyFormat,
 ): string {
   return serializeBlocks(editor, editor.document, format)
-}
-
-function serializeBlocks(
-  editor: BodyEditor,
-  blocks: BodyEditor['document'],
-  format: RecordBodyFormat,
-): string {
-  if (format === 'richText') return JSON.stringify(blocks)
-  if (format === 'html') return editor.blocksToHTMLLossy(blocks)
-  return editor.blocksToMarkdownLossy(
-    withImageWidthFragments(blocks) as typeof blocks,
-  )
-}
-
-/** Parsed body blocks with every default filled in, as a document holds them. */
-function fullBlocks(editor: BodyEditor, blocks: BodyPartialBlock[]): BodyEditor['document'] {
-  const doc = blocksToYDoc(editor, blocks, appKitConfig.dataLive.fragmentName)
-  try {
-    return yXmlFragmentToBlocks(editor, doc.getXmlFragment(appKitConfig.dataLive.fragmentName))
-  } finally {
-    doc.destroy()
-  }
-}
-
-/**
- * A merge that kept both sides' version of a block keeps both of its ids
- * too. The copy that comes second gets new ones, all the way down.
- */
-function withUniqueBlockIds(blocks: BodyEditor['document']): BodyEditor['document'] {
-  const seen = new Set<string>()
-  const visit = (block: BodyEditor['document'][number]): BodyEditor['document'][number] => {
-    const children = block.children.map(visit)
-    if (!seen.has(block.id)) {
-      seen.add(block.id)
-      return { ...block, children }
-    }
-    const id = globalThis.crypto?.randomUUID?.() ?? `${block.id}-${seen.size}`
-    seen.add(id)
-    return { ...block, id, children }
-  }
-  return blocks.map(visit)
-}
-
-/**
- * Re-point the editor's Yjs plugins at a room, in place.
- *
- * This is what BlockNote's own fork/merge does. The sync plugin re-renders
- * the document from the room on registration and keeps the selection at the
- * same positions, so when the room already holds what is on screen nothing
- * visible changes -- no remount, no lost caret, no broken composition.
- */
-/** BlockNote's YUndoExtension, on a given undo manager. */
-function roomUndoExtension(undoManager: Y.UndoManager): ReturnType<typeof YUndoExtension> {
-  // Same shape as YUndoExtension; typed as it, since BlockNote's source and
-  // built typings disagree on this overload's arity.
-  const factory = createExtension({
-    key: 'yUndo',
-    prosemirrorPlugins: [yUndoPlugin({ undoManager })],
-    dependsOn: ['yCursor', 'ySync'],
-    undoCommand,
-    redoCommand,
-  } as const) as unknown as typeof YUndoExtension
-  return factory()
-}
-
-function bindEditorToRoom(
-  editor: BodyEditor,
-  provider: PhotonLiveProvider,
-  undoManager?: Y.UndoManager,
-): void {
-  editor.unregisterExtension(['ySync', 'yCursor', 'yUndo'])
-  editor.registerExtension([
-    YSyncExtension({ fragment: provider.fragment }),
-    YCursorExtension({
-      fragment: provider.fragment,
-      user: provider.user,
-      provider: { awareness: provider.awareness },
-      showCursorLabels: 'activity',
-    }),
-    undoManager ? roomUndoExtension(undoManager) : YUndoExtension(),
-  ])
-}
-
-function seedBlocks(
-  editor: BodyEditor,
-  value: string,
-  format: RecordBodyFormat,
-): BodyPartialBlock[] {
-  if (format === 'richText' && value) {
-    const parsed = richTextDocumentBlocks(parseRichTextDocument(value)) as BodyPartialBlock[] | undefined
-    if (parsed) return parsed
-    // A value that predates the property's conversion — most likely plain
-    // Markdown text still sitting in it. Opening it as content beats
-    // opening a blank page over someone's body text.
-  }
-  if (format === 'html' && looksLikeHtml(value)) {
-    return editor.tryParseHTMLToBlocks(value)
-  }
-  return takeImageWidthFragments(editor.tryParseMarkdownToBlocks(value || ''))
-}
-
-
-/**
- * Whether an Html Property's value is really markup. Kept for the block
- * editor's seeding path even though artifact-shaped values no longer reach
- * it, because a read-only view can still be handed either dialect.
- */
-function looksLikeHtml(value: string): boolean {
-  return /^\s*</.test(value)
 }

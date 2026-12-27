@@ -3,6 +3,7 @@ import {
   addAuthAccount,
   authStorageKey,
   clearAuthTokens,
+  completeMfaSignIn,
   legacyAuthStorageKey,
   listAuthAccounts,
   reloadWhenActiveAccountChanges,
@@ -11,6 +12,7 @@ import {
   getValidAuthTokens,
   loadAuthTokens,
   loadStoredAuthIdentity,
+  MfaRequiredError,
   refreshAccessToken,
   refreshStoredAuthTokens,
   setAuthTokenStorage,
@@ -79,6 +81,39 @@ describe('Library authentication', () => {
       'Missing VITE_COGNITO_CLIENT_ID',
     )
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('answers the authenticator app challenge and finishes signing in', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          ChallengeName: 'SOFTWARE_TOKEN_MFA',
+          Session: 'cognito-session',
+          ChallengeParameters: { USER_ID_FOR_SRP: 'person' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ AuthenticationResult: { AccessToken: 'cognito-access-token' } }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ Username: 'person', UserAttributes: [] }))
+      .mockResolvedValueOnce(jsonResponse({ data: { signIn: { id: 'library-user' } } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const error = await signInWithCredentials('person@example.test', 'secret').catch(
+      (reason: unknown) => reason,
+    )
+    expect(error).toBeInstanceOf(MfaRequiredError)
+
+    await expect(
+      completeMfaSignIn((error as MfaRequiredError).challenge, '123456'),
+    ).resolves.toMatchObject({ accessToken: 'cognito-access-token', userId: 'library-user' })
+    expect(requestBody(fetchMock.mock.calls[1]!)).toEqual({
+      ChallengeName: 'SOFTWARE_TOKEN_MFA',
+      ClientId: 'cognito-client-id',
+      Session: 'cognito-session',
+      ChallengeResponses: { USERNAME: 'person', SOFTWARE_TOKEN_MFA_CODE: '123456' },
+    })
   })
 
   it('signs in through Cognito and then registers the session with Library', async () => {

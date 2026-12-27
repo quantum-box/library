@@ -98,7 +98,7 @@ export function FilePreviewModal({ file, onClose }: FilePreviewModalProps) {
                 download={file.name}
                 className="px-3 py-1 rounded text-xs cursor-pointer bg-surface-hover text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
-                Download
+                {t('files.download')}
               </a>
             )}
             <button

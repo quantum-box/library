@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
@@ -19,7 +19,7 @@ const server = await createServer({
 })
 
 try {
-  const { landingLanguages, landingOrigin, landingPages, renderLanding, renderLlmsTxt, renderSitemap } =
+  const { landingLanguages, landingOrigin, landingPages, renderLanding, renderLlmsTxt, renderPageSitemap, renderSitemap } =
     await server.ssrLoadModule('/src/landing-prerender.tsx')
   const templateUrl = new URL('landing.html', dist)
   const template = await readFile(templateUrl, 'utf8')
@@ -27,7 +27,6 @@ try {
     throw new Error('The built landing template is missing its metadata or root placeholder')
   }
 
-  await rename(new URL('index.html', dist), new URL('app.html', dist))
   for (const lang of landingLanguages) {
     const directory = new URL(landingPages[lang].path.slice(1), dist)
     const { body, head } = renderLanding(lang)
@@ -45,6 +44,7 @@ try {
     )
   }
   await writeFile(new URL('sitemap.xml', dist), renderSitemap())
+  await writeFile(new URL('sitemap-pages.xml', dist), renderPageSitemap())
   await writeFile(new URL('llms.txt', dist), renderLlmsTxt())
   await writeFile(new URL('robots.txt', dist),
     `User-agent: *\nAllow: /\nSitemap: ${landingOrigin}/sitemap.xml\n`,

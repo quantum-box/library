@@ -24,31 +24,188 @@ fn escape(text: &str) -> String {
     out
 }
 
-fn styled(text: &str, styles: Option<&Value>) -> String {
-    let flag = |name: &str| {
-        styles
-            .and_then(|value| value.get(name))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+/// Styles Markdown can carry, outermost first when several open together.
+///
+/// `underline`, `textColor` and `backgroundColor` are dropped -- Markdown
+/// has no equivalent, and smuggling them through as raw HTML would corrupt
+/// the /docs renderer.
+const STYLES: [(&str, &str); 3] =
+    [("italic", "*"), ("bold", "**"), ("strike", "~~")];
+
+/// Which of [`STYLES`] apply, by index.
+type StyleSet = [bool; STYLES.len()];
+
+/// One text run, before its delimiters are decided.
+struct Run<'a> {
+    text: &'a str,
+    code: bool,
+    styles: StyleSet,
+}
+
+impl<'a> Run<'a> {
+    fn new(item: &'a Value) -> Self {
+        let flag = |name: &str| {
+            item.get("styles")
+                .and_then(|styles| styles.get(name))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        };
+        let code = flag("code");
+        Self {
+            text: item.get("text").and_then(Value::as_str).unwrap_or(""),
+            code,
+            // The editor's code mark excludes every other mark.
+            styles: STYLES.map(|(name, _)| !code && flag(name)),
+        }
+    }
+}
+
+/// A stretch of rendered text and the styles that enclose it.
+struct Segment {
+    rendered: String,
+    styles: StyleSet,
+    blank: bool,
+}
+
+/// Whether a delimiter next to a code span still opens or closes emphasis
+/// with `outside` on its other side. Against a letter it would not.
+fn allows_delimiter(outside: Option<char>) -> bool {
+    outside.is_none_or(|character| {
+        character.is_whitespace() || character.is_ascii_punctuation()
+    })
+}
+
+/// The styles to keep open across the code span at `index`.
+///
+/// The document cannot say that a code span is bold: `**`a` b**` is stored
+/// as a code run followed by a bold " b". Enclosing the span again gives
+/// back what was written, and parses to the same document.
+fn styles_around_code(
+    runs: &[Run<'_>],
+    index: usize,
+    at_start: bool,
+    at_end: bool,
+) -> StyleSet {
+    let previous = index.checked_sub(1).map(|index| &runs[index]);
+    let next = runs.get(index + 1);
+    // What lies beyond the span on a side: nothing, or a text run. A code
+    // span, link or mention there leaves the span outside the emphasis.
+    let open_before = match previous {
+        Some(run) => {
+            !run.code && allows_delimiter(run.text.chars().next_back())
+        }
+        None => at_start,
+    };
+    let open_after = match next {
+        Some(run) => !run.code && allows_delimiter(run.text.chars().next()),
+        None => at_end,
     };
 
-    // `code` short-circuits: a code span is literal, so escaping inside it
-    // would show the backslashes. `underline`, `textColor` and
-    // `backgroundColor` are dropped -- Markdown has no equivalent, and
-    // smuggling them through as raw HTML would corrupt the /docs renderer.
-    if flag("code") {
-        return format!("`{text}`");
+    std::array::from_fn(|style| {
+        // Whitespace alone never carries a delimiter.
+        let styled = |run: &&Run<'_>| {
+            run.styles[style] && !run.text.trim().is_empty()
+        };
+        match (previous.filter(styled), next.filter(styled)) {
+            (Some(_), Some(_)) => true,
+            (Some(run), None) => {
+                open_after && run.text.ends_with(char::is_whitespace)
+            }
+            (None, Some(run)) => {
+                open_before && run.text.starts_with(char::is_whitespace)
+            }
+            (None, None) => false,
+        }
+    })
+}
+
+/// Render consecutive text runs, sharing delimiters between neighbours.
+///
+/// Styling each run on its own produces delimiters that are not emphasis at
+/// all, such as `** b**`, which the next import then escapes into literal
+/// asterisks.
+fn render_runs(runs: &[Run<'_>], at_start: bool, at_end: bool) -> String {
+    let mut segments = Vec::new();
+    for (index, run) in runs.iter().enumerate() {
+        if run.code {
+            segments.push(Segment {
+                // A code span is literal: escaping inside it would show
+                // the backslashes.
+                rendered: format!("`{}`", run.text),
+                styles: styles_around_code(runs, index, at_start, at_end),
+                blank: false,
+            });
+            continue;
+        }
+        // Whitespace at the edges is split off, because a delimiter with
+        // whitespace on its inner side is literal text.
+        let rest = run.text.trim_start();
+        let (leading, rest) =
+            run.text.split_at(run.text.len() - rest.len());
+        let (core, trailing) = rest.split_at(rest.trim_end().len());
+        for (text, blank) in
+            [(leading, true), (core, false), (trailing, true)]
+        {
+            if !text.is_empty() {
+                segments.push(Segment {
+                    rendered: escape(text),
+                    styles: run.styles,
+                    blank,
+                });
+            }
+        }
     }
 
-    let mut out = escape(text);
-    if flag("strike") {
-        out = format!("~~{out}~~");
+    // Whitespace keeps its style only when the text on both sides has it.
+    let mut before = StyleSet::default();
+    for index in 0..segments.len() {
+        if segments[index].blank {
+            let after = segments[index..]
+                .iter()
+                .find(|segment| !segment.blank)
+                .map(|segment| segment.styles)
+                .unwrap_or_default();
+            let own = segments[index].styles;
+            segments[index].styles = std::array::from_fn(|style| {
+                own[style] && before[style] && after[style]
+            });
+        }
+        before = segments[index].styles;
     }
-    if flag("bold") {
-        out = format!("**{out}**");
+
+    let mut out = String::new();
+    let mut open: Vec<usize> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        // Delimiters nest, so ending one style ends those inside it too.
+        let kept = open
+            .iter()
+            .position(|style| !segment.styles[*style])
+            .unwrap_or(open.len());
+        for style in open.drain(kept..).rev() {
+            out.push_str(STYLES[style].1);
+        }
+
+        let mut opening: Vec<usize> = (0..STYLES.len())
+            .filter(|style| segment.styles[*style] && !open.contains(style))
+            .collect();
+        // The style that lasts longest goes outside; ties keep the order
+        // of `STYLES`.
+        opening.sort_by_key(|style| {
+            std::cmp::Reverse(
+                segments[index..]
+                    .iter()
+                    .take_while(|segment| segment.styles[*style])
+                    .count(),
+            )
+        });
+        for style in opening {
+            out.push_str(STYLES[style].1);
+            open.push(style);
+        }
+        out.push_str(&segment.rendered);
     }
-    if flag("italic") {
-        out = format!("*{out}*");
+    for style in open.into_iter().rev() {
+        out.push_str(STYLES[style].1);
     }
     out
 }
@@ -70,14 +227,32 @@ pub fn render_inline(content: Option<&Value>) -> String {
         return String::new();
     };
 
+    let is_text = |item: &Value| {
+        item.get("type").and_then(Value::as_str) == Some("text")
+    };
     let mut out = String::new();
-    for item in items {
-        match item.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                let text =
-                    item.get("text").and_then(Value::as_str).unwrap_or("");
-                out.push_str(&styled(text, item.get("styles")));
+    let mut index = 0;
+    while index < items.len() {
+        let item = &items[index];
+        if is_text(item) {
+            let start = index;
+            while index < items.len() && is_text(&items[index]) {
+                index += 1;
             }
+            let runs: Vec<Run<'_>> = items[start..index]
+                .iter()
+                .map(Run::new)
+                .filter(|run| !run.text.is_empty())
+                .collect();
+            out.push_str(&render_runs(
+                &runs,
+                start == 0,
+                index == items.len(),
+            ));
+            continue;
+        }
+        index += 1;
+        match item.get("type").and_then(Value::as_str) {
             Some("userMention") => {
                 if let Some(name) = item["props"]["name"].as_str() {
                     out.push('@');

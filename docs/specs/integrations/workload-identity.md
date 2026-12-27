@@ -9,7 +9,41 @@ CI やバックエンドから Library の非公開データを扱うとき、Ta
 
 この 2 つは独立している。呼び出し元の WIF を受け入れるために Library API 自身の資格情報を変更する必要はない。Library に Tachyon の署名鍵や発行用シークレットを配布する必要もない。
 
-## GitHub Actions から非公開 Repo を読む
+## 画面から接続を追加する
+
+組織のオーナーは、Library のリポジトリ画面の「API」タブにある「キー不要の接続（WIF）」から登録できる。Tachyon CLI の操作は要らない。
+
+1. 「作成」を押し、GitHub Actions なら `所有者/名前` とブランチ、Cloudflare Worker ならアカウント ID と Worker ID、ほかの発行元なら issuer と subject を入力する。
+2. 権限を選ぶ。閲覧者は組織の全 Repo の読み取り、編集者はデータの作成・更新もできる。Repo 単位に絞る場合は、次の節の手順で Tachyon CLI から登録する。
+3. 表示された設定をワークフロー、または Worker に貼り付ける。設定に秘密の値は含まれない。一覧からいつでも表示できる。
+
+登録ごとに専用のサービスアカウントとバインディング（環境名は `library`）を作る。GitHub Actions は `repository` と `ref` のクレームで照合する。2026 年 7 月 15 日より後に作られたリポジトリでは `sub` に数値 ID が入るため、`sub` の形には依存しない。GitHub 側でリポジトリ名を変えたときは登録し直す。旧名を別の人が取得すると条件に一致するため、使わなくなった接続は削除する。
+
+削除すると、発行済みの短期トークンも使えなくなる。GraphQL では `workloadConnections`、`createWorkloadConnection`、`removeWorkloadConnection` を使う。
+
+### Cloudflare Worker をつなぐ
+
+Tachyon Cloud App として直接デプロイした Worker は、自身の OIDC トークンで接続できる。Dispatch namespace、RustWorker、CodeBuild でのビルドは `oidcTokens` に対応していない。
+
+1. `tachyon.yaml` の `worker` に次の設定を追加する。Wrangler を直接使う Worker では、同じ値を `oidc_tokens` に書く。
+
+   ```yaml
+   worker:
+     oidcTokens:
+       - binding: TACHYON_WIF
+         audience: "tachyon-api/workload-identity"
+         alg: RS256
+   ```
+
+2. 作成画面の「ID の調べ方」にあるコードを Worker で一度実行し、`tachyon compute logs --tail` などの実行ログで `iss` と `sub` を確かめる。Tachyon のビルドログには Worker ID が出ない。確かめたらこのコードは外す。
+3. 接続元に「Cloudflare Worker」を選び、`iss` をアカウント ID、`sub` を Worker ID の欄にそのまま貼り付けて作成する。
+4. 表示されたコードを Worker に追加してデプロイする。`getToken()` のトークンを Tachyon で交換し、得た Bearer を期限の 30 秒前まで使い回す。
+
+信頼条件は `worker:<Worker ID>` の完全一致と `execution=deployed`。プレビュー版は `sub` も `execution` も異なるため接続できない。Worker の名前を変えても ID は変わらないが、削除して作り直すと新しい ID になり、接続の作り直しが必要になる。
+
+一般の Lambda の Cloud App は、実行ロールをほかのアプリと共有するため、この方式では区別できない。共有ロールの ARN を信頼先に登録しない。
+
+## GitHub Actions から特定の非公開 Repo を読む
 
 ### 1. 組織側で信頼先を登録する
 

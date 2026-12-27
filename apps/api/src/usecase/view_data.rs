@@ -16,7 +16,6 @@ pub struct ViewData {
         Arc<dyn crate::usecase::GetOrganizationByUsernameQuery>,
     get_repo_by_username: Arc<dyn crate::usecase::GetRepoByUsernameQuery>,
     database: Arc<database_manager::App>,
-    versioned_record_mutation: bool,
 }
 
 impl ViewData {
@@ -29,14 +28,12 @@ impl ViewData {
             dyn crate::usecase::GetRepoByUsernameQuery,
         >,
         database: Arc<database_manager::App>,
-        versioned_record_mutation: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             auth,
             get_org_by_username,
             get_repo_by_username,
             database,
-            versioned_record_mutation,
         })
     }
 
@@ -135,11 +132,12 @@ impl ViewDataInputPort for ViewData {
         input: &ViewDataInputData<'_>,
         caller_auth: Option<&dyn AuthApp>,
         cursor: Option<&str>,
+        details: bool,
     ) -> errors::Result<super::record_context::Relations> {
         let auth = caller_auth.unwrap_or(self.auth.as_ref());
         let (_, data, properties) =
             self.stored_record(input, auth, false).await?;
-        super::record_context::relations(
+        let mut relations = super::record_context::relations(
             self.database.record_context().as_ref(),
             self.get_repo_by_username.as_ref(),
             auth,
@@ -148,7 +146,19 @@ impl ViewDataInputPort for ViewData {
             &properties,
             cursor,
         )
-        .await
+        .await?;
+        if details {
+            super::record_link_details::describe(
+                &self.database,
+                self.get_repo_by_username.as_ref(),
+                auth,
+                (input.executor, input.multi_tenancy),
+                data.tenant_id(),
+                &mut relations,
+            )
+            .await?;
+        }
+        Ok(relations)
     }
 
     async fn versions(
@@ -229,7 +239,6 @@ impl ViewDataInputPort for ViewData {
             input,
             scope,
             version,
-            self.versioned_record_mutation,
         )
         .await
     }

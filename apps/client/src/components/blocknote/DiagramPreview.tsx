@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Maximize2 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 
 import { diagramLanguage } from './diagramLanguage'
@@ -87,27 +88,42 @@ export function DiagramPreview({
   }, [kind, nearViewport, source])
 
   if (!kind) return null
+  const drawn = Boolean(source.trim() && svg && !failed)
   return (
     <div ref={container} contentEditable={false} className="library-code-diagram overflow-auto rounded border border-border bg-white p-4 text-black">
-      {onSourceVisibilityChange && (
-        <div className="mb-2 flex justify-end">
-          <button
-            type="button"
-            className="rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2"
-            aria-expanded={sourceVisible}
-            onClick={() => {
-              const visible = !sourceVisible
-              setSourceVisible(visible)
-              onSourceVisibilityChange(visible)
-            }}
-          >
-            {t(sourceVisible ? 'editor.diagramOnly' : 'editor.diagramShowCode')}
-          </button>
+      {(onSourceVisibilityChange || drawn) && (
+        <div className="mb-2 flex items-center justify-end gap-1">
+          {onSourceVisibilityChange && (
+            <button
+              type="button"
+              className="rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2"
+              aria-expanded={sourceVisible}
+              onClick={() => {
+                const visible = !sourceVisible
+                setSourceVisible(visible)
+                onSourceVisibilityChange(visible)
+              }}
+            >
+              {t(sourceVisible ? 'editor.diagramOnly' : 'editor.diagramShowCode')}
+            </button>
+          )}
+          {/* The editor around the block opens the enlarged view: see useMediaPreview. */}
+          {drawn && (
+            <button
+              type="button"
+              className="library-diagram-expand rounded p-1.5 text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2"
+              aria-label={t('editor.zoomDiagram')}
+              title={t('editor.zoomDiagram')}
+              aria-haspopup="dialog"
+            >
+              <Maximize2 size={16} />
+            </button>
+          )}
         </div>
       )}
       {source.trim() && (
         failed ? <p role="status">{t('editor.diagramFailed')}</p>
-          : svg ? <div dangerouslySetInnerHTML={{ __html: withDiagramId(svg, diagramId) }} />
+          : svg ? <div className="library-diagram-image" dangerouslySetInnerHTML={{ __html: withDiagramId(svg, diagramId) }} />
             : <p role="status">{t('editor.diagramLoading')}</p>
       )}
     </div>

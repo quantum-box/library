@@ -8,6 +8,77 @@ pub use global_id_mapping::{
 };
 pub use source::{CreateSourceInput, UpdateSourceInput};
 
+#[derive(InputObject, Debug)]
+pub struct RelationSummaryInput {
+    pub database_id: String,
+    pub relation_id: String,
+    pub group_id: Option<String>,
+    pub record_ids: Vec<String>,
+}
+
+#[derive(InputObject, Debug)]
+pub struct DataListConditionInput {
+    pub property_id: String,
+    /// is, isNot, empty, notEmpty, me, today, thisWeek, nextWeek, overdue, currentPeriod or nextPeriod.
+    pub op: String,
+    #[graphql(default)]
+    pub values: Vec<String>,
+    pub start_id: Option<String>,
+    pub end_id: Option<String>,
+}
+
+#[derive(InputObject, Debug)]
+pub struct DataListViewInput {
+    #[graphql(default)]
+    pub conditions: Vec<DataListConditionInput>,
+    #[graphql(default)]
+    pub match_any: bool,
+    #[graphql(default)]
+    pub search: String,
+    /// Search names and properties but not HTML, rich text or Markdown. Light enough for a large repository.
+    #[graphql(default)]
+    pub search_properties_only: bool,
+    #[graphql(default)]
+    pub order_by: String,
+    #[graphql(default)]
+    pub locale: String,
+    #[graphql(default)]
+    pub descending: bool,
+    #[graphql(default)]
+    pub offset_minutes: i32,
+    #[graphql(default)]
+    pub member_order: Vec<String>,
+    #[graphql(default)]
+    pub member_matches: Vec<String>,
+}
+
+impl From<DataListViewInput> for crate::usecase::data_search::ListView {
+    fn from(v: DataListViewInput) -> Self {
+        Self {
+            conditions: v
+                .conditions
+                .into_iter()
+                .map(|c| crate::domain::repository_view::ViewCondition {
+                    property_id: c.property_id,
+                    op: c.op,
+                    values: c.values,
+                    start_id: c.start_id,
+                    end_id: c.end_id,
+                })
+                .collect(),
+            match_any: v.match_any,
+            search: v.search,
+            search_properties_only: v.search_properties_only,
+            order_by: v.order_by,
+            locale: v.locale,
+            descending: v.descending,
+            offset_minutes: v.offset_minutes,
+            member_order: v.member_order,
+            member_matches: v.member_matches,
+        }
+    }
+}
+
 /// Equality on a saved view's Member, Select or Boolean column.
 #[derive(InputObject, Debug)]
 pub struct DataListFilterInput {
@@ -76,6 +147,85 @@ pub struct RevokeApiKeyInput {
     pub organization_username: String,
     /// Identifier of the key to revoke, as returned by `apiKeys`.
     pub api_key_id: String,
+}
+
+/// Connect a workload (a CI job, a backend) without an API key, through
+/// workload identity federation.
+#[derive(InputObject, Debug, Clone)]
+pub struct CreateWorkloadConnectionInput {
+    /// Organization the workload reaches.
+    pub organization_username: String,
+    /// Access across every repository of the organization.
+    pub role: crate::domain::WorkloadConnectionRole,
+    pub trust: WorkloadTrustInput,
+}
+
+/// Which workload to let in.
+#[derive(OneofObject, Debug, Clone)]
+pub enum WorkloadTrustInput {
+    Github(GitHubWorkloadTrustInput),
+    CloudflareWorker(CloudflareWorkerTrustInput),
+    Oidc(OidcWorkloadTrustInput),
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct GitHubWorkloadTrustInput {
+    /// GitHub repository in "owner/repo" format, spelled as on GitHub.
+    pub repository: String,
+    /// Only jobs running on this branch. Omit for any job of the
+    /// repository.
+    pub branch: Option<String>,
+}
+
+/// The deployed version of one Worker. Its previews cannot connect.
+#[derive(InputObject, Debug, Clone)]
+pub struct CloudflareWorkerTrustInput {
+    /// Cloudflare account ID, or the `iss` of the Worker's token.
+    pub account_id: String,
+    /// Worker ID, which is not its name, or the `sub` of the Worker's
+    /// token.
+    pub worker_id: String,
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct OidcWorkloadTrustInput {
+    /// Issuer URL, as in the token's `iss`.
+    pub issuer: String,
+    /// The token's `sub`. `*` matches any characters.
+    pub subject: String,
+    /// The token's `aud`. Defaults to `tachyon-api/workload-identity`.
+    pub audience: Option<String>,
+}
+
+impl TryFrom<WorkloadTrustInput> for crate::domain::WorkloadTrust {
+    type Error = errors::Error;
+
+    fn try_from(value: WorkloadTrustInput) -> errors::Result<Self> {
+        match value {
+            WorkloadTrustInput::Github(github) => {
+                Self::github(&github.repository, github.branch.as_deref())
+            }
+            WorkloadTrustInput::CloudflareWorker(worker) => {
+                Self::cloudflare_worker(
+                    &worker.account_id,
+                    &worker.worker_id,
+                )
+            }
+            WorkloadTrustInput::Oidc(oidc) => Self::oidc(
+                &oidc.issuer,
+                &oidc.subject,
+                oidc.audience.as_deref(),
+            ),
+        }
+    }
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct RemoveWorkloadConnectionInput {
+    /// Organization the connection belongs to.
+    pub organization_username: String,
+    /// Identifier returned by `workloadConnections`.
+    pub connection_id: String,
 }
 
 #[derive(InputObject, Debug, Clone)]

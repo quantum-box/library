@@ -1,0 +1,477 @@
+{
+  "id": "crm-ja",
+  "language": "ja",
+  "revision": 1,
+  "updatedAt": "2026-12-27T00:00:00Z",
+  "title": "顧客・商談管理",
+  "description": "会社、連絡先、商談をつなげて、問い合わせから受注までを管理します。",
+  "category": "sales",
+  "manifest": {
+    "schemaVersion": 1,
+    "repos": [
+      {
+        "id": "db_1",
+        "name": "会社",
+        "slug": "companies",
+        "description": "取引先と見込み客の一覧です。",
+        "properties": [
+          {
+            "id": "prop_1_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_1_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_1_3",
+            "name": "status",
+            "displayName": "関係",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_1_3_1",
+                  "key": "prospect",
+                  "name": "見込み客"
+                },
+                {
+                  "id": "op_1_3_2",
+                  "key": "customer",
+                  "name": "取引中"
+                },
+                {
+                  "id": "op_1_3_3",
+                  "key": "partner",
+                  "name": "パートナー"
+                },
+                {
+                  "id": "op_1_3_4",
+                  "key": "former",
+                  "name": "取引終了"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_1_4",
+            "name": "industry",
+            "displayName": "業種",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_1_5",
+            "name": "website",
+            "displayName": "ウェブサイト",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_1_6",
+            "name": "owner",
+            "displayName": "担当者",
+            "type": "MEMBER",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "会社と商談",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_1_1",
+                "prop_1_2"
+              ],
+              "widths": {},
+              "summary": {
+                "databaseId": "db_3",
+                "relationId": "prop_3_4",
+                "groupId": "prop_3_3",
+                "completeId": "op_3_3_5"
+              }
+            }
+          },
+          {
+            "name": "取引中の会社",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_1_3",
+                  "op": "is",
+                  "values": [
+                    "op_1_3_2"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_2",
+        "name": "連絡先",
+        "slug": "contacts",
+        "description": "会社ごとの担当者と連絡方法です。",
+        "properties": [
+          {
+            "id": "prop_2_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_2_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_2_3",
+            "name": "company",
+            "displayName": "会社",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_2_4",
+            "name": "job_title",
+            "displayName": "役職",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_2_5",
+            "name": "email",
+            "displayName": "メールアドレス",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_2_6",
+            "name": "phone",
+            "displayName": "電話番号",
+            "type": "STRING",
+            "meta": null
+          },
+          {
+            "id": "prop_2_7",
+            "name": "last_contacted",
+            "displayName": "最終連絡日",
+            "type": "DATE",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "連絡先",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_2_1",
+                "prop_2_2"
+              ],
+              "widths": {}
+            }
+          }
+        ],
+        "richTextTemplates": []
+      },
+      {
+        "id": "db_3",
+        "name": "商談",
+        "slug": "deals",
+        "description": "商談を段階ごとに進めます。",
+        "properties": [
+          {
+            "id": "prop_3_1",
+            "name": "id",
+            "displayName": "ID",
+            "type": "ID",
+            "meta": {
+              "auto_generate": true
+            }
+          },
+          {
+            "id": "prop_3_2",
+            "name": "content",
+            "displayName": "本文",
+            "type": "RICH_TEXT",
+            "meta": null
+          },
+          {
+            "id": "prop_3_3",
+            "name": "status",
+            "displayName": "段階",
+            "type": "SELECT",
+            "meta": {
+              "items": [
+                {
+                  "id": "op_3_3_1",
+                  "key": "lead",
+                  "name": "問い合わせ"
+                },
+                {
+                  "id": "op_3_3_2",
+                  "key": "qualified",
+                  "name": "ヒアリング済み"
+                },
+                {
+                  "id": "op_3_3_3",
+                  "key": "proposal",
+                  "name": "提案中"
+                },
+                {
+                  "id": "op_3_3_4",
+                  "key": "negotiation",
+                  "name": "交渉中"
+                },
+                {
+                  "id": "op_3_3_5",
+                  "key": "won",
+                  "name": "受注"
+                },
+                {
+                  "id": "op_3_3_6",
+                  "key": "lost",
+                  "name": "失注"
+                }
+              ]
+            }
+          },
+          {
+            "id": "prop_3_4",
+            "name": "company",
+            "displayName": "会社",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_1"
+            }
+          },
+          {
+            "id": "prop_3_5",
+            "name": "contact",
+            "displayName": "連絡先",
+            "type": "RELATION",
+            "meta": {
+              "database_id": "db_2"
+            }
+          },
+          {
+            "id": "prop_3_6",
+            "name": "amount",
+            "displayName": "金額",
+            "type": "DECIMAL",
+            "meta": {
+              "precision": 18,
+              "scale": 2
+            }
+          },
+          {
+            "id": "prop_3_7",
+            "name": "close_date",
+            "displayName": "受注予定日",
+            "type": "DATE",
+            "meta": null
+          },
+          {
+            "id": "prop_3_8",
+            "name": "owner",
+            "displayName": "担当者",
+            "type": "MEMBER",
+            "meta": null
+          },
+          {
+            "id": "prop_3_9",
+            "name": "next_step",
+            "displayName": "次にすること",
+            "type": "STRING",
+            "meta": null
+          }
+        ],
+        "views": [
+          {
+            "name": "ボード",
+            "type": "board",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "board": {
+              "compact": false,
+              "groupPropertyId": "prop_3_3",
+              "showEmpty": true
+            }
+          },
+          {
+            "name": "自分の商談",
+            "type": "list",
+            "filters": {
+              "options": {},
+              "labels": [],
+              "conditions": [
+                {
+                  "propertyId": "prop_3_8",
+                  "op": "me"
+                },
+                {
+                  "propertyId": "prop_3_3",
+                  "op": "isNot",
+                  "values": [
+                    "op_3_3_5",
+                    "op_3_3_6"
+                  ]
+                }
+              ]
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_3_1",
+                "prop_3_2",
+                "prop_3_8",
+                "prop_3_5"
+              ],
+              "widths": {},
+              "sort": {
+                "id": "property:prop_3_7",
+                "desc": false
+              }
+            }
+          },
+          {
+            "name": "すべての商談",
+            "type": "table",
+            "filters": {
+              "options": {},
+              "labels": []
+            },
+            "layout": {
+              "order": [],
+              "hidden": [
+                "prop_3_1",
+                "prop_3_2"
+              ],
+              "widths": {}
+            }
+          }
+        ],
+        "richTextTemplates": [
+          {
+            "name": "商談メモ",
+            "richText": [
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "相手の課題",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "決裁者と進め方",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "提案の内容",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "paragraph",
+                "content": [],
+                "children": []
+              },
+              {
+                "type": "heading",
+                "props": {
+                  "level": 2
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "次にすること",
+                    "styles": {}
+                  }
+                ],
+                "children": []
+              },
+              {
+                "type": "checkListItem",
+                "props": {
+                  "checked": false
+                },
+                "content": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

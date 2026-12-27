@@ -52,7 +52,7 @@ describe('WindowTabStrip', () => {
 
   it('renders the native tabs and reports the route as the tab title', async () => {
     mockCommands('macos')
-    render(<WindowTabStrip pathname="/acme/handbook/data" />)
+    render(<WindowTabStrip pathname="/acme/handbook/data" href="/acme/handbook/data?view=board" />)
 
     expect(await screen.findByRole('tab', { name: 'Home' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'acme/handbook · Data' })).toBeInTheDocument()
@@ -61,6 +61,7 @@ describe('WindowTabStrip', () => {
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('update_window_tab_title', {
         title: 'acme/handbook · Data',
+        path: '/acme/handbook/data?view=board',
       })
     )
     expect(listen).toHaveBeenCalledWith('library-tabs-changed', expect.any(Function))

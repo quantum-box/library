@@ -178,7 +178,7 @@ JavaScript の number に変換せず、そのまま扱う。PUT の `expected_r
 
 `DataResponse.url` は当該ドキュメントを Library Client（`apps/client`）で
 開く絶対 URL。オリジンは環境変数 `LIBRARY_CLIENT_BASE_URL` から取得する
-（本番は `https://planetlibrary.txcloud.app`）。利用側が UI の URL 構造を
+（本番は `https://app.txlibrary.com`）。利用側が UI の URL 構造を
 ハードコードしなくて済むよう、`/md` 系エンドポイントの YAML frontmatter でも
 同じ値を `url` キーで返す。
 

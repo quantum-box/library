@@ -177,7 +177,7 @@ export function RichTextTemplatesSection({
               aria-current={selectedId === template.id ? 'true' : undefined}
               onClick={() => selectTemplate(template)}
               disabled={busy || readOnly}
-              className={`block w-full truncate rounded-md px-2 py-2 text-left text-sm ${selectedId === template.id ? 'bg-selected text-primary' : 'text-foreground hover:bg-muted'}`}
+              className={`block w-full truncate rounded-md px-2 py-2 text-left text-sm ${selectedId === template.id ? 'bg-selected text-primary dark:text-foreground' : 'text-foreground hover:bg-muted'}`}
             >
               {template.name}
             </button>

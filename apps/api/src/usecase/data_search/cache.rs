@@ -7,7 +7,7 @@
 //! without any invalidation message having to reach it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use super::index::SearchIndex;
@@ -20,6 +20,8 @@ pub const DEFAULT_CAPACITY: usize = 32;
 pub struct SearchIndexCache {
     capacity: usize,
     entries: Mutex<HashMap<String, Entry>>,
+    /// Held while an index is built, by key.
+    builds: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(Debug)]
@@ -40,7 +42,32 @@ impl SearchIndexCache {
         Self {
             capacity: capacity.max(1),
             entries: Mutex::new(HashMap::new()),
+            builds: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Wait until no one else builds the index for `key`. Look it up again
+    /// afterwards: the one before may have built it.
+    pub async fn building(
+        &self,
+        key: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let build = {
+            let mut builds = self
+                .builds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            builds.retain(|_, build| build.strong_count() > 0);
+            match builds.get(key).and_then(Weak::upgrade) {
+                Some(build) => build,
+                None => {
+                    let build = Arc::new(tokio::sync::Mutex::new(()));
+                    builds.insert(key.to_string(), Arc::downgrade(&build));
+                    build
+                }
+            }
+        };
+        build.lock_owned().await
     }
 
     /// The index for `key`, if one was built at `fingerprint`.
@@ -113,6 +140,17 @@ mod tests {
         cache.insert("db", "rev-2", index());
         assert!(cache.get("db", "rev-1").is_none());
         assert!(cache.get("db", "rev-2").is_some());
+    }
+
+    #[tokio::test]
+    async fn one_index_is_built_at_a_time_for_each_database() {
+        use futures::FutureExt;
+        let cache = SearchIndexCache::new(2);
+        let first = cache.building("db").await;
+        assert!(cache.building("db").now_or_never().is_none());
+        assert!(cache.building("other").now_or_never().is_some());
+        drop(first);
+        assert!(cache.building("db").now_or_never().is_some());
     }
 
     #[test]

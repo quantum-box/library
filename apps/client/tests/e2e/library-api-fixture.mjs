@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -67,6 +68,12 @@ const propertyTemplates = [
 ]
 
 const clone = (value) => structuredClone(value)
+
+// The templates the API ships, so the gallery is tested with the real ones.
+const officialTemplates = ['issue-management', 'crm', 'meetings-and-decisions'].flatMap((name) =>
+  ['en', 'ja'].map((language) => JSON.parse(readFileSync(
+    new URL(`../../../api/templates/${name}.${language}.json`, import.meta.url), 'utf8',
+  ))))
 
 const graphqlPropertyValue = (value = {}) => {
   if (typeof value !== 'object' || Array.isArray(value) || value === null) return { string: String(value ?? '') }
@@ -275,6 +282,12 @@ function resetState() {
     repositoryViews: {},
     relationRepository: clone(relationRepositoryTemplate),
     externalRepositories: [],
+    // Repositories installed from a template: { org, repository, properties, data }.
+    installedRepositories: [],
+    templates: [],
+    nextTemplateNumber: 1,
+    // Holds back the next install, as a real one that takes seconds would be.
+    installDelayMs: 0,
     properties: clone(propertyTemplates),
     relationProperties: [
       { id: 'people-identifier', name: 'Identifier', typ: 'Id', meta: { autoGenerate: true } },
@@ -304,6 +317,8 @@ function readableRepository(org, repo) {
     const repository = state.adoptedRepositories.find((entry) => entry.username === repo)
     return repository ? { repository, properties: [], data: repo === 'handbook' ? state.adoptedData : [] } : null
   }
+  const installed = state.installedRepositories.find((entry) => entry.org === org && entry.repository.username === repo)
+  if (installed) return installed
   if (org !== 'quantum-box') return null
   if (repo === state.repository?.username) {
     return { repository: state.repository, properties: state.properties, data: state.data }
@@ -351,6 +366,10 @@ function publicRepository(repository = state.repository) {
     description: repository.description,
   }
 }
+
+const installedIn = (org) => state.installedRepositories
+  .filter((entry) => entry.org === org)
+  .map((entry) => entry.repository)
 
 function restRepository(repository = state.repository) {
   return {
@@ -641,9 +660,12 @@ function graphqlResponse(query, variables, authorization) {
               ...(state.repository ? [publicRepository()] : []),
               publicRepository(state.relationRepository),
               ...state.externalRepositories.map(publicRepository),
+              ...installedIn('quantum-box').map(publicRepository),
             ],
           }
-        : null,
+        : installedIn(variables.org).length > 0
+          ? { id: 'org-2', name: variables.org, username: variables.org, repos: installedIn(variables.org).map(publicRepository) }
+          : null,
     }
   }
 
@@ -661,6 +683,9 @@ function graphqlResponse(query, variables, authorization) {
 
   if (query.includes('LibraryClientRepositorySettings')) {
     const exists = repositoryExists(variables.orgUsername, variables.repoUsername)
+    const installed = state.installedRepositories.find((entry) =>
+      entry.org === variables.orgUsername && entry.repository.username === variables.repoUsername)
+    if (installed) return { repo: clone(installed.repository), properties: wireProperties(installed.properties) }
     return {
       repo: exists ? clone(state.repository) : null,
       properties: exists ? repositorySettingsProperties() : [],
@@ -822,6 +847,143 @@ function graphqlResponse(query, variables, authorization) {
   return null
 }
 
+function templateCard({ id, title, description, category, manifest, revision, publisher = null, updatedAt = '2026-12-01T00:00:00.000Z' }) {
+  return { id, title, description, category, revision, publisher, updatedAt, repoNames: manifest.repos.map((repo) => repo.name) }
+}
+
+function listTemplates(search) {
+  const query = (search.get('q') ?? '').toLowerCase()
+  const matches = (template) =>
+    (!search.get('category') || template.category === search.get('category')) &&
+    (!search.get('org') || template.publisher?.username === search.get('org')) &&
+    `${template.title} ${template.description}`.toLowerCase().includes(query)
+  const language = search.get('lang')?.startsWith('ja') ? 'ja' : 'en'
+  return {
+    featured: officialTemplates.filter((template) => template.language === language && matches(template)).map(templateCard),
+    items: state.templates.filter(matches).reverse().map(templateCard),
+    nextCursor: null,
+  }
+}
+
+/** The API's export, reduced to what the fixture repositories contain. */
+function draftTemplate(slugs) {
+  const sources = slugs.map((slug) => readableRepository('quantum-box', slug))
+  const warnings = []
+  const repos = sources.map((source, repoIndex) => ({
+    id: `db_${repoIndex + 1}`,
+    name: source.repository.name,
+    slug: source.repository.username,
+    description: source.repository.description,
+    properties: source.properties.flatMap((property, index) => {
+      const type = wirePropertyType(property.typ)
+      const common = {
+        id: `prop_${repoIndex + 1}_${index + 1}`,
+        name: property.name,
+        displayName: property.displayName ?? property.name,
+        type,
+      }
+      if (type === 'RELATION') {
+        const target = sources.findIndex((entry) => entry.repository.databases.includes(property.meta.databaseId))
+        if (target >= 0) return [{ ...common, meta: { database_id: `db_${target + 1}` } }]
+        warnings.push({
+          code: 'relation_outside_selection', message: `${common.displayName} was left out because it points at a repository outside the template`,
+          repo: source.repository.username, name: common.displayName, targetRepo: state.relationRepository.username,
+        })
+        return []
+      }
+      const items = property.meta?.options?.map(({ key, name }, option) => ({
+        id: `op_${repoIndex + 1}_${index + 1}_${option + 1}`, key, name,
+      }))
+      return [{ ...common, meta: items ? { items } : type === 'ID' ? { auto_generate: true } : null }]
+    }),
+    views: (state.repositoryViews[source.repository.id] ?? []).map(({ definition: { name, type } }) => ({
+      name, type, filters: { options: {}, labels: [] },
+    })),
+    richTextTemplates: source.repository === state.repository ? [{
+      name: 'Weekly report',
+      richText: [{ type: 'paragraph', content: [{ type: 'text', text: 'Numbers for the Acme account', styles: {} }], children: [] }],
+    }] : [],
+  }))
+  return { manifest: { schemaVersion: 1, repos }, warnings }
+}
+
+function installTemplate(org, template, input) {
+  const databases = new Map(input.repos.map((repo) => [repo.id, `db_installed_${randomUUID()}`]))
+  const ids = new Map(template.manifest.repos.flatMap((repo) =>
+    repo.properties.map((property) => [property.id, `prop-installed-${randomUUID()}`])))
+  const remap = (value) => JSON.parse(JSON.stringify(value).replace(/"((?:db|prop)_[\d_]+)"/g, (match, id) =>
+    JSON.stringify(databases.get(id) ?? ids.get(id) ?? id)))
+  return input.repos.map(({ id, name, slug }) => {
+    const source = template.manifest.repos.find((repo) => repo.id === id)
+    const repository = {
+      id: `repo-installed-${randomUUID()}`, databases: [databases.get(id)], username: slug, name,
+      description: source.description ?? null, isPublic: input.isPublic,
+      policies: [{ userId: 'library-e2e-user', role: 'owner' }],
+    }
+    state.installedRepositories.push({
+      org,
+      repository,
+      data: [],
+      properties: source.properties.map((property) => ({
+        id: ids.get(property.id),
+        name: property.name,
+        displayName: property.displayName,
+        typ: property.meta?.parent ? 'PARENT' : property.type,
+        meta: property.meta?.items ? { options: property.meta.items }
+          : property.meta?.database_id ? { databaseId: databases.get(property.meta.database_id) } : null,
+      })),
+    })
+    state.repositoryViews[repository.id] = (source.views ?? []).map((view) => ({
+      id: randomUUID(), revision: 1, definition: { visibleProperties: [], ...remap(view) },
+    }))
+    return { templateRepoId: id, id: repository.id, name, username: slug }
+  })
+}
+
+function templateResponse(method, url, authorization, input) {
+  const [, publicId] = url.pathname.match(/^\/v1beta\/templates(?:\/([^/]+))?$/) ?? []
+  const find = (id) => [...officialTemplates, ...state.templates].find((template) => template.id === id)
+  if (method === 'GET' && [...(url.searchParams.get('q') ?? '')].length > 100) {
+    return [400, { message: 'BadRequest: q can have at most 100 characters' }]
+  }
+  if (method === 'GET' && url.pathname === '/v1beta/templates') return [200, listTemplates(url.searchParams)]
+  if (method === 'GET' && publicId) {
+    const template = find(publicId)
+    return template ? [200, { ...templateCard(template), manifest: template.manifest }] : [404, { message: 'NotFoundError: template' }]
+  }
+
+  const [, org, route, id] = url.pathname.match(/^\/v1beta\/orgs\/([^/]+)\/(template-drafts|template-installs|templates)(?:\/([^/]+))?$/) ?? []
+  if (!route) return null
+  if (authorization !== 'Bearer dev:local') return [401, { message: 'Sign in first' }]
+  if (route === 'template-drafts') return [200, draftTemplate(input.repos)]
+  if (route === 'template-installs') {
+    const template = find(input.templateId)
+    if (!template) return [404, { message: 'NotFoundError: template' }]
+    if (template.revision !== input.revision) return [409, { message: 'The template changed' }]
+    const taken = input.repos.map((repo) => repo.slug).filter((slug) => readableRepository(org, slug))
+    if (taken.length > 0) return [409, { message: `Already in use: ${taken.join(', ')}` }]
+    return [200, { repos: installTemplate(org, template, input) }]
+  }
+  if (method === 'POST') {
+    const template = {
+      ...input, id: `tpl_${state.nextTemplateNumber++}`, revision: 1,
+      publisher: { name: 'Quantum Box', username: org }, updatedAt: new Date().toISOString(),
+    }
+    state.templates.push(template)
+    return [200, templateCard(template)]
+  }
+  const index = state.templates.findIndex((template) => template.id === id)
+  if (state.templates[index]?.revision !== Number(url.searchParams.get('revision'))) {
+    return [409, { message: 'Conflict: Template changed or no longer available' }]
+  }
+  if (method === 'DELETE') {
+    state.templates.splice(index, 1)
+    return [204, null]
+  }
+  Object.assign(state.templates[index], input, { revision: state.templates[index].revision + 1 })
+  return [200, templateCard(state.templates[index])]
+}
+
 function restData(item) {
   return {
     id: item.id,
@@ -890,6 +1052,12 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    if (request.method === 'POST' && url.pathname === '/__e2e/install-delay') {
+      state.installDelayMs = Math.min(10_000, Math.max(0, Number((await readJson(request)).ms) || 0))
+      sendJson(response, 200, { ms: state.installDelayMs })
+      return
+    }
+
     if (request.method === 'GET' && url.pathname === '/__e2e/state') {
       sendJson(response, 200, state)
       return
@@ -905,7 +1073,20 @@ const server = createServer(async (request, response) => {
         ...(state.repository ? [restRepository()] : []),
         restRepository(state.relationRepository),
         ...state.externalRepositories.map(restRepository),
+        ...installedIn('quantum-box').map(restRepository),
       ])
+      return
+    }
+
+    if (/^\/v1beta\/(templates|orgs\/[^/]+\/template(s|-drafts|-installs))(\/|$)/.test(url.pathname)) {
+      const input = ['POST', 'PUT'].includes(request.method) ? await readJson(request) : null
+      if (url.pathname.endsWith('/template-installs')) {
+        const delay = state.installDelayMs
+        state.installDelayMs = 0
+        await new Promise((resolve) => setTimeout(resolve, delay))
+      }
+      const result = templateResponse(request.method, url, request.headers.authorization, input)
+      sendJson(response, ...(result ?? [404, { message: 'Not found' }]))
       return
     }
 

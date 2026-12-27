@@ -12,6 +12,7 @@
 //!     rewriting a document
 
 use blocknote::{from_markdown, plain_text, to_markdown};
+use serde_json::json;
 
 /// Markdown that survives a round trip unchanged.
 const EXACT: &[(&str, &str)] = &[
@@ -31,6 +32,16 @@ const EXACT: &[(&str, &str)] = &[
     ("bare code", "```\nplain\n```"),
     ("emphasis", "**bold** and *italic* and ~~struck~~"),
     ("inline code", "a `span` here"),
+    (
+        "code opening bold",
+        "- **`webhook-id` は Tachyon が作る。**",
+    ),
+    ("code closing bold", "see **the `id`**, then go"),
+    ("code inside bold", "**b `a` c**"),
+    ("code inside italic and strike", "*`a` b* and ~~b `a`~~"),
+    ("code beside bold", "`a` **b** `c`"),
+    ("code in a bold table cell", "| **`a` b** |\n| --- |\n| x |"),
+    ("nested emphasis", "**a *b* c**"),
     ("link", "[label](https://example.com)"),
     ("image", "![cap](https://example.com/a.png)"),
     ("divider", "before\n\n---\n\nafter"),
@@ -178,4 +189,66 @@ fn nesting_survives_three_levels_in_html() {
         html,
         "<ul><li>outer<ul><li>inner<ul><li>deeper</li></ul></li></ul></li></ul>"
     );
+}
+
+/// Documents only the editor can produce, where the text next to a style
+/// decides whether its delimiter counts as one.
+#[test]
+fn styles_survive_whatever_text_they_touch() {
+    let text = |text: &str, style: Option<&str>| {
+        let mut run = json!({ "type": "text", "text": text, "styles": {} });
+        if let Some(style) = style {
+            run["styles"][style] = json!(true);
+        }
+        run
+    };
+    let cases = [
+        (
+            "bold ending in a space",
+            json!([text("a ", Some("bold")), text("b", None)]),
+            "**a** b",
+        ),
+        (
+            "bold starting with a space",
+            json!([text("a", None), text(" b", Some("bold"))]),
+            "a **b**",
+        ),
+        (
+            "bold whitespace alone",
+            json!([
+                text("a", None),
+                text(" ", Some("bold")),
+                text("b", None)
+            ]),
+            "a b",
+        ),
+        (
+            "a letter right after the code",
+            json!([
+                text("b ", Some("bold")),
+                text("a", Some("code")),
+                text("は", None)
+            ]),
+            "**b** `a`は",
+        ),
+        (
+            "a letter right before the code",
+            json!([
+                text("は", None),
+                text("a", Some("code")),
+                text(" b", Some("bold"))
+            ]),
+            "は`a` **b**",
+        ),
+    ];
+    for (name, content, expected) in cases {
+        let document = json!([{ "type": "paragraph", "content": content }]);
+        let rendered = to_markdown(&document);
+        assert_eq!(rendered, expected, "{name}");
+        assert_eq!(
+            to_markdown(&from_markdown(&rendered)),
+            expected,
+            "{name} changes on re-import"
+        );
+    }
 }

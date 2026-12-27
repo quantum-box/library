@@ -75,7 +75,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   )
 }
 
-function Snippet({ code, label }: { code: string; label: string }) {
+export function Snippet({ code, label }: { code: string; label: string }) {
   return (
     <div className="relative rounded-md border border-border bg-surface">
       <div className="absolute right-1 top-1">

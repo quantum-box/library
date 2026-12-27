@@ -58,6 +58,9 @@ pub struct LibraryApp {
     pub view_data: Arc<dyn usecase::ViewDataInputPort>,
     pub branches: Arc<usecase::branches::Branches>,
     pub repository_views: Arc<usecase::repository_views::RepositoryViews>,
+    pub repo_templates: Arc<usecase::repo_templates::RepoTemplates>,
+    pub install_repo_template:
+        Arc<usecase::install_repo_template::InstallRepoTemplate>,
     pub update_data: Arc<dyn usecase::UpdateDataInputPort>,
     pub upsert_data: Arc<dyn usecase::UpsertDataInputPort>,
     pub delete_data: Arc<dyn usecase::DeleteDataInputPort>,
@@ -77,6 +80,7 @@ pub struct LibraryApp {
     pub create_api_key: Arc<dyn usecase::CreateApiKeyInputPort>,
     pub list_api_keys: Arc<dyn usecase::ListApiKeysInputPort>,
     pub revoke_api_key: Arc<dyn usecase::RevokeApiKeyInputPort>,
+    pub workload_connections: Arc<usecase::WorkloadConnections>,
     pub create_source: Arc<dyn usecase::CreateSourceInputPort>,
     pub update_source: Arc<dyn usecase::UpdateSourceInputPort>,
     pub delete_source: Arc<dyn usecase::DeleteSourceInputPort>,
@@ -323,6 +327,9 @@ impl LibraryApp {
             webhook_endpoint_repo,
             sync_state_repo,
         );
+        let branch_outbox = external_outbox
+            .clone()
+            .filter(|_| external_sync_engine_enabled);
         if let Some(external_outbox) = external_outbox {
             github_writeback =
                 github_writeback.with_external_outbox(external_outbox);
@@ -392,14 +399,13 @@ impl LibraryApp {
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             database_app.clone(),
-            external_sync_engine_enabled,
+            branch_outbox,
         ));
         let view_data = usecase::ViewData::new(
             auth_app.clone(),
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             database_app.clone(),
-            external_sync_engine_enabled,
         );
         let update_data_inner = if external_sync_engine_enabled {
             usecase::UpdateData::new_with_versioned_record_mutation(
@@ -470,6 +476,7 @@ impl LibraryApp {
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             repo_repo.clone(),
+            database_app.delete_database_usecase().clone(),
             auth_app.clone(),
         );
 
@@ -551,8 +558,35 @@ impl LibraryApp {
             Arc::new(usecase::DeleteRichTextTemplate::new(
                 auth_app.clone(),
                 view_repo.clone(),
-                rich_text_template_repo,
+                rich_text_template_repo.clone(),
             ));
+
+        let repo_template_store =
+            Arc::new(interface_adapter::RepoTemplateStoreImpl::new(
+                library_db.clone(),
+            ));
+        let repo_templates =
+            Arc::new(usecase::repo_templates::RepoTemplates::new(
+                get_organization_by_username.clone(),
+                get_repo_by_username.clone(),
+                database_app.clone(),
+                Arc::new(interface_adapter::RepositoryViewStore::new(
+                    library_db.clone(),
+                )),
+                rich_text_template_repo,
+                repo_template_store.clone(),
+            ));
+        let install_repo_template = Arc::new(
+            usecase::install_repo_template::InstallRepoTemplate::new(
+                get_organization_by_username.clone(),
+                repo_repo.clone(),
+                database_app.clone(),
+                repo_template_store,
+                Arc::new(interface_adapter::TemplateInstallStoreImpl::new(
+                    library_db.clone(),
+                )),
+            ),
+        );
 
         let tachyon_translator =
             interface_adapter::TachyonTranslator::from_env(sdk.clone());
@@ -590,6 +624,13 @@ impl LibraryApp {
             auth_app.clone(),
             get_organization_by_username.clone(),
         ));
+
+        let workload_connections =
+            Arc::new(usecase::WorkloadConnections::new(
+                auth_app.clone(),
+                sdk.clone(),
+                get_organization_by_username.clone(),
+            ));
 
         let sign_in = Arc::new(usecase::SignIn::new(sdk.clone()));
 
@@ -744,6 +785,8 @@ impl LibraryApp {
             view_data,
             branches,
             repository_views,
+            repo_templates,
+            install_repo_template,
             update_data,
             upsert_data,
             delete_data,
@@ -762,6 +805,7 @@ impl LibraryApp {
             create_api_key,
             list_api_keys,
             revoke_api_key,
+            workload_connections,
             add_data,
             create_source,
             update_source,

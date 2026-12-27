@@ -134,6 +134,21 @@ input ChangeRepoUsernameInput {
 }
 
 """
+The deployed version of one Worker. Its previews cannot connect.
+"""
+input CloudflareWorkerTrustInput {
+	"""
+	Cloudflare account ID, or the `iss` of the Worker's token.
+	"""
+	accountId: String!
+	"""
+	Worker ID, which is not its name, or the `sub` of the Worker's
+	token.
+	"""
+	workerId: String!
+}
+
+"""
 Input for connecting to an integration.
 """
 input ConnectIntegrationInput {
@@ -289,6 +304,22 @@ type CreateWebhookEndpointOutput {
 	secret: String!
 }
 
+"""
+Connect a workload (a CI job, a backend) without an API key, through
+workload identity federation.
+"""
+input CreateWorkloadConnectionInput {
+	"""
+	Organization the workload reaches.
+	"""
+	organizationUsername: String!
+	"""
+	Access across every repository of the organization.
+	"""
+	role: WorkloadConnectionRole!
+	trust: WorkloadTrustInput!
+}
+
 type Data {
 	id: String!
 	tenantId: String!
@@ -304,8 +335,23 @@ type Data {
 }
 
 type DataList {
+	"""
+	Concrete values for each requested rule, in order. Never persisted.
+	"""
+	resolved: [[String!]!]!
 	items: [Data!]!
 	paginator: Paginator!
+}
+
+input DataListConditionInput {
+	propertyId: String!
+	"""
+	is, isNot, empty, notEmpty, me, today, thisWeek, nextWeek, overdue, currentPeriod or nextPeriod.
+	"""
+	op: String!
+	values: [String!]! = []
+	startId: String
+	endId: String
 }
 
 """
@@ -317,6 +363,22 @@ input DataListFilterInput {
 	User ID or "unassigned", option ID, or "true"/"false".
 	"""
 	value: String!
+}
+
+input DataListViewInput {
+	conditions: [DataListConditionInput!]! = []
+	matchAny: Boolean! = false
+	search: String! = ""
+	"""
+	Search names and properties but not HTML, rich text or Markdown. Light enough for a large repository.
+	"""
+	searchPropertiesOnly: Boolean! = false
+	orderBy: String! = ""
+	locale: String! = ""
+	descending: Boolean! = false
+	offsetMinutes: Int! = 0
+	memberOrder: [String!]! = []
+	memberMatches: [String!]! = []
 }
 
 type DataTreeItem {
@@ -651,6 +713,18 @@ type GitHubRepository {
 	Default branch name
 	"""
 	defaultBranch: String
+}
+
+input GitHubWorkloadTrustInput {
+	"""
+	GitHub repository in "owner/repo" format, spelled as on GitHub.
+	"""
+	repository: String!
+	"""
+	Only jobs running on this branch. Omit for any job of the
+	repository.
+	"""
+	branch: String
 }
 
 type GlobalIdMapping {
@@ -1229,6 +1303,16 @@ type ImportMarkdownResult {
 	repoId: String!
 }
 
+type IncomingRelation {
+	databaseId: String!
+	repo: String!
+	name: String!
+	relationId: String!
+	label: String!
+	groups: [Property!]!
+	records: [RelatedRecordSummary!]!
+}
+
 """
 Input for initializing OAuth authorization.
 """
@@ -1570,6 +1654,16 @@ type Mutation {
 	"""
 	revokeApiKey(input: RevokeApiKeyInput!): Boolean!
 	"""
+	[LIBRARY-API] Let a workload reach an organization's repositories
+	without an API key. Requires `library:ManageRepoPolicy`.
+	"""
+	createWorkloadConnection(input: CreateWorkloadConnectionInput!): WorkloadConnection!
+	"""
+	[LIBRARY-API] Stop a workload connection and remove it. Requires
+	`library:ManageRepoPolicy`.
+	"""
+	removeWorkloadConnection(input: RemoveWorkloadConnectionInput!): Boolean!
+	"""
 	TODO: add English documentation
 	"""
 	createSource(input: CreateSourceInput!): Source!
@@ -1799,6 +1893,21 @@ type OauthInitOutput {
 	State parameter for CSRF protection
 	"""
 	state: String!
+}
+
+input OidcWorkloadTrustInput {
+	"""
+	Issuer URL, as in the token's `iss`.
+	"""
+	issuer: String!
+	"""
+	The token's `sub`. `*` matches any characters.
+	"""
+	subject: String!
+	"""
+	The token's `aud`. Defaults to `tachyon-api/workload-identity`.
+	"""
+	audience: String
 }
 
 type Operator {
@@ -2087,7 +2196,7 @@ type Query {
 	"""
 	canViewRepo(orgUsername: String!, repoUsername: String!): Boolean!
 	data(orgUsername: String!, repoUsername: String!, dataId: String!): Data!
-	dataList(orgUsername: String!, repoUsername: String!, pageSize: Int, page: Int, filters: [DataListFilterInput!]): DataList!
+	dataList(orgUsername: String!, repoUsername: String!, pageSize: Int, page: Int, filters: [DataListFilterInput!], view: DataListViewInput): DataList!
 	properties(orgUsername: String!, repoUsername: String!): [Property!]!
 	source(orgUsername: String!, repoUsername: String!, sourceId: String!): Source!
 	"""
@@ -2107,6 +2216,11 @@ type Query {
 	that created them.
 	"""
 	apiKeys(orgUsername: String!): [PublicApiKey!]!
+	"""
+	[LIBRARY-API] List the workloads that reach an organization
+	without an API key.
+	"""
+	workloadConnections(orgUsername: String!): [WorkloadConnection!]!
 	"""
 	[LIBRARY-API] Get GitHub connection status
 	"""
@@ -2202,6 +2316,32 @@ type Query {
 	syncOperations(endpointId: String!, limit: Int, offset: Int): [GqlSyncOperation!]!
 }
 
+"""
+Enough of a record to tell whether a client's copy is current.
+"""
+type RecordStamp {
+	id: String!
+	updatedAt: DateTime!
+}
+
+type RelatedRecordSummary {
+	recordId: String!
+	total: Int!
+	counts: [RelationCount!]!
+}
+
+type RelationCount {
+	optionId: String!
+	count: Int!
+}
+
+input RelationSummaryInput {
+	databaseId: String!
+	relationId: String!
+	groupId: String
+	recordIds: [String!]!
+}
+
 type RelationType {
 	databaseId: String!
 }
@@ -2225,6 +2365,17 @@ input RemoveRepoMemberInput {
 	userId: String!
 }
 
+input RemoveWorkloadConnectionInput {
+	"""
+	Organization the connection belongs to.
+	"""
+	organizationUsername: String!
+	"""
+	Identifier returned by `workloadConnections`.
+	"""
+	connectionId: String!
+}
+
 type Repo {
 	id: String!
 	organizationId: String!
@@ -2241,7 +2392,15 @@ type Repo {
 	publicDocsNavigationPropertyId: String
 	sidebarPageOrder: String
 	tags: [String!]!
-	dataList(pageSize: Int, page: Int, filters: [DataListFilterInput!]): DataList!
+	dataList(pageSize: Int, page: Int, filters: [DataListFilterInput!], view: DataListViewInput): DataList!
+	"""
+	Identity and last change of every record, for incremental sync.
+	"""
+	recordStamps: [RecordStamp!]!
+	"""
+	Discover readable incoming relations or summarize a page of records.
+	"""
+	incomingRelations(selection: RelationSummaryInput): [IncomingRelation!]!
 	"""
 	The repository's top-level records or one page's immediate children.
 	"""
@@ -2712,6 +2871,63 @@ type User {
 	unless the user is the caller.
 	"""
 	organizations: [Operator!]!
+}
+
+"""
+A workload that reaches the organization through workload identity
+federation. Nothing here is a secret.
+"""
+type WorkloadConnection {
+	"""
+	Set as `TACHYON_WORKLOAD_IDENTITY_APP_ID` in the workload.
+	"""
+	id: String!
+	"""
+	Set as `TACHYON_TENANT_ID` in the workload.
+	"""
+	tenantId: String!
+	"""
+	Set as `TACHYON_WORKLOAD_IDENTITY_ENVIRONMENT` in the workload.
+	"""
+	environment: String!
+	role: WorkloadConnectionRole!
+	"""
+	`false` when a removal stopped the connection but did not finish.
+	"""
+	enabled: Boolean!
+	issuer: String
+	audience: String
+	subject: String
+	githubRepository: String
+	"""
+	`null` when any branch may connect.
+	"""
+	githubBranch: String
+	createdAt: DateTime!
+}
+
+"""
+Repository access of a connection, across the organization. Managing
+repositories and their members stays with people and owner keys.
+"""
+enum WorkloadConnectionRole {
+	"""
+	Read private repositories.
+	"""
+	READER
+	"""
+	Read private repositories and write their data.
+	"""
+	WRITER
+}
+
+"""
+Which workload to let in.
+"""
+input WorkloadTrustInput @oneOf {
+	github: GitHubWorkloadTrustInput
+	cloudflareWorker: CloudflareWorkerTrustInput
+	oidc: OidcWorkloadTrustInput
 }
 
 """

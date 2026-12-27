@@ -89,6 +89,9 @@ creation, then opt in with `PROPERTY_VALUE_STORAGE_MODE` in this order:
 
 1. `dual_write_legacy_read`: write both representations in one transaction,
    continue serving legacy values, and inspect parity logs.
+   Parity is logged at `DEBUG`. Reads load the canonical copy only while that
+   level is enabled for `database_manager`, because it has no other use in this
+   mode; use the backfill dry-run to check parity across a whole Database.
 2. `dual_write_canonical_read`: keep dual-writing but serve a canonical row
    when present; only a missing row falls back to legacy.
 

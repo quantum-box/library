@@ -737,3 +737,61 @@ This repeat confirms normal cron-driven Library-to-GitHub delivery, reviewed
 GitHub-to-Library acceptance, persistence after reload, and echo suppression.
 Retry exhaustion, an independent concurrent-edit conflict, rename, tombstone
 acceptance, and production activation remain separate gates.
+
+
+### Local round trip against real GitHub on 2026-12-26
+
+Preview could not be used: its service account no longer has the permissions
+that sign-in and GitHub token reads need (#524). `library-api` therefore ran
+locally on a throwaway MySQL 8.0 with a stand-in for Tachyon (authentication,
+policy checks, GitHub token and webhook brokers) and for the dispatch Worker.
+GitHub itself was real: the public repository `quantum-box/library-sample`, a
+dedicated branch, and fictional documents. Each webhook body was the one GitHub
+had built for the repository's existing hook, signed again with the local
+endpoint's secret and posted to the local API.
+
+| Scenario | Result |
+|---|---|
+| Initial scan of three files, accepted | Three linked records |
+| Library edit after an unrelated commit | Delivered in one attempt |
+| Webhook for that delivery, and a repeated webhook | No new ChangeSet |
+| GitHub edit after unrelated commits | One pending ChangeSet; the record changed only after acceptance |
+| Webhook with a wrong signature | 401, nothing stored |
+| Both sides edited the same file | Delivery became `conflict`; GitHub's text was kept |
+| A push whose webhook never arrived, then another edit | ChangeSet marked `conflict` |
+| Token broker unavailable during a save | `retrying`; a manual retry delivered it |
+| Upsert, relation-only edit, relation and body edit | All delivered |
+| Update with a stale record version | 409 |
+| Deletion merged through a pull request | Tombstone; the record stayed after acceptance |
+| Rename merged through a pull request | **Failed first**: a second record appeared and the old path came back. After the fix: one `rename`, same data ID, later edits went to the new path |
+| Manual retry of an old delivery after a newer one | **Failed first**: the newer text on GitHub was overwritten. After the fix: 409, the newer text stayed |
+
+The scenarios before the two fixes ran on the build of `cd17be23`; the last two
+rows were repeated on the fixed build. Pull requests 1 to 3 of `library-sample`
+are the test merges.
+
+Not covered: the GitHub consent screen, delivery from GitHub to a public API
+URL, the real Tachyon brokers and policies, the scheduled outbox scanner, retry
+exhaustion, and the settings screen.
+
+## Production round trip (2026-12-27)
+
+Run in the production client against a private test repository in Library and
+the branch `e2e/production-round-trip-20261227` of `quantum-box/library-sample`,
+with one fictional document. The Tachyon side needed
+[tachyon-apps #16398](https://github.com/quantum-box/tachyon-apps/pull/16398).
+
+| Scenario | Result |
+|---|---|
+| Connect GitHub and save the binding | Hook created on GitHub; its ping returned 200. An earlier grant was reused, so the consent screen did not appear |
+| Commit on GitHub | Push delivered with 200; one pending ChangeSet; the record appeared after acceptance |
+| Edit a property in Library | Committed to GitHub within seconds |
+| Webhook for that commit | No new ChangeSet |
+| Edit only the body in Library | **Not delivered** for over a minute; it reached GitHub with the later property edit |
+
+The body edit is saved through `live/checkpoint`, which writes the record event
+but does not push. Only the scheduled scan delivers it, and the scan was still
+disabled in production.
+
+Not covered in production: the scheduled scan, conflicts, renames, deletions,
+and retry after a provider failure.

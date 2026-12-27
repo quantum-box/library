@@ -1,5 +1,5 @@
 [toolchain]
 channel = "nightly-2026-06-04"
 profile = "minimal"
-components = ["cargo", "rustfmt", "clippy"]
+components = ["cargo", "rustfmt", "clippy", "llvm-tools"]
 targets = ["wasm32-unknown-unknown"]

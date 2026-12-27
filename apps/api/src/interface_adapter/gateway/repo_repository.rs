@@ -7,6 +7,7 @@ use crate::{
     },
 };
 use derive_new::new;
+use sqlx::{MySql, Transaction};
 use value_object::TenantId;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -93,6 +94,151 @@ fn repo_from_stored(
     .with_sidebar_page_order(row.sidebar_page_order))
 }
 
+/// Lock the owning organization row for the rest of the transaction.
+/// Organization deletion takes the same lock before it removes the
+/// organization's repos, so a repo is either saved before the deletion (and
+/// removed with it) or rejected here because its organization is gone; it is
+/// never left orphaned.
+pub(super) async fn lock_organization(
+    tx: &mut Transaction<'_, MySql>,
+    organization_id: &TenantId,
+) -> errors::Result<()> {
+    let org_exists = sqlx::query(
+        "SELECT id FROM organizations WHERE platform_id = ? AND id = ? FOR UPDATE",
+    )
+    .bind(crate::domain::LIBRARY_TENANT.to_string())
+    .bind(organization_id.to_string())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(errors::Error::internal_server_error)?;
+    if org_exists.is_none() {
+        return Err(errors::Error::not_found("organization is not found"));
+    }
+    Ok(())
+}
+
+/// Write one repo. The caller holds the lock of [`lock_organization`].
+pub(super) async fn write_repo(
+    tx: &mut Transaction<'_, MySql>,
+    entity: &Repo,
+    write_navigation: bool,
+) -> errors::Result<()> {
+    // The organization lock serializes competing saves for the same slug.
+    let conflicting: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND org_id = ? AND username = ? AND id <> ?)",
+    )
+    .bind(crate::domain::LIBRARY_TENANT.to_string())
+    .bind(entity.organization_id().to_string())
+    .bind(entity.username().to_string())
+    .bind(entity.id().to_string())
+    .fetch_one(&mut **tx)
+    .await?;
+    if conflicting {
+        return Err(errors::Error::conflict(
+            "Repository username already exists",
+        ));
+    }
+
+    sqlx::query(
+        "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id, backend, public_docs_navigation_property_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE \
+         org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id), \
+         public_docs_navigation_property_id = IF(?, VALUES(public_docs_navigation_property_id), public_docs_navigation_property_id)",
+    )
+    .bind(entity.id().to_string())
+    .bind(entity.organization_id().to_string())
+    .bind(entity.org_username().to_string())
+    .bind(entity.username().to_string())
+    .bind(entity.name().to_string())
+    .bind(entity.description().as_ref().map(ToString::to_string))
+    .bind(i8::from(*entity.is_public()))
+    .bind(crate::domain::LIBRARY_TENANT.to_string())
+    .bind(match entity.backend() {
+        crate::domain::RepoBackend::Database => None,
+        backend => Some(sqlx::types::Json(backend)),
+    })
+    .bind(entity.public_docs_navigation_property_id().as_ref().map(ToString::to_string))
+    .bind(write_navigation)
+    .execute(&mut **tx)
+    .await
+    .map_err(errors::Error::internal_server_error)?;
+
+    sqlx::query!(
+        "DELETE FROM `databases` WHERE repo_id = ?",
+        entity.id().to_string()
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(errors::Error::internal_server_error)?;
+
+    for database in entity.databases() {
+        sqlx::query!(
+            "INSERT INTO `databases` (database_id, repo_id, platform_id) VALUES (?, ?, ?)",
+            database.to_string(),
+            entity.id().to_string(),
+            crate::domain::LIBRARY_TENANT.to_string()
+        )
+        .execute(&mut **tx)
+        .await
+        .map_err(errors::Error::internal_server_error)?;
+    }
+
+    // Delete existing tags if the table exists
+    let delete_tags_result = sqlx::query!(
+        "DELETE FROM tags WHERE repo_id = ?",
+        entity.id().to_string()
+    )
+    .execute(&mut **tx)
+    .await;
+
+    // TODO: add English comment
+    if let Err(e) = delete_tags_result {
+        if !is_missing_table(&e) {
+            return Err(errors::Error::internal_server_error(e));
+        }
+    }
+
+    // Delete existing sources if the table exists
+    let delete_sources_result = sqlx::query!(
+        "DELETE FROM sources WHERE repo_id = ?",
+        entity.id().to_string()
+    )
+    .execute(&mut **tx)
+    .await;
+
+    // TODO: add English comment
+    if let Err(e) = delete_sources_result {
+        if !is_missing_table(&e) {
+            return Err(errors::Error::internal_server_error(e));
+        }
+    }
+
+    // Insert tags if the table exists
+    for tag in entity.tags() {
+        let insert_tag_result = sqlx::query!(
+            "INSERT INTO tags (id, repo_id, tag, platform_id) VALUES (?, ?, ?, ?)",
+            value_object::Ulid::new().to_string(),
+            entity.id().to_string(),
+            tag.to_string(),
+            crate::domain::LIBRARY_TENANT.to_string()
+        )
+        .execute(&mut **tx)
+        .await;
+
+        // TODO: add English comment
+        if let Err(e) = insert_tag_result {
+            if !is_missing_table(&e) {
+                return Err(errors::Error::internal_server_error(e));
+            }
+        }
+    }
+
+    // Insert sources if the table exists
+    // TODO: add English comment
+
+    Ok(())
+}
+
 impl RepoRepositoryImpl {
     async fn save_repo(
         &self,
@@ -106,138 +252,8 @@ impl RepoRepositoryImpl {
             .await
             .map_err(errors::Error::internal_server_error)?;
 
-        // Lock the owning organization row for the rest of the
-        // transaction. Organization deletion takes the same lock before
-        // it removes the organization's repos, so a repo is either saved
-        // before the deletion (and removed with it) or rejected here
-        // because its organization is gone; it is never left orphaned.
-        let org_exists = sqlx::query(
-            "SELECT id FROM organizations WHERE platform_id = ? AND id = ? FOR UPDATE",
-        )
-        .bind(crate::domain::LIBRARY_TENANT.to_string())
-        .bind(entity.organization_id().to_string())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(errors::Error::internal_server_error)?;
-        if org_exists.is_none() {
-            return Err(errors::Error::not_found(
-                "organization is not found",
-            ));
-        }
-
-        // The organization lock serializes competing saves for the same slug.
-        let conflicting: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND org_id = ? AND username = ? AND id <> ?)",
-        )
-        .bind(crate::domain::LIBRARY_TENANT.to_string())
-        .bind(entity.organization_id().to_string())
-        .bind(entity.username().to_string())
-        .bind(entity.id().to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-        if conflicting {
-            return Err(errors::Error::conflict(
-                "Repository username already exists",
-            ));
-        }
-
-        sqlx::query(
-            "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id, backend, public_docs_navigation_property_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE \
-             org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id), \
-             public_docs_navigation_property_id = IF(?, VALUES(public_docs_navigation_property_id), public_docs_navigation_property_id)",
-        )
-        .bind(entity.id().to_string())
-        .bind(entity.organization_id().to_string())
-        .bind(entity.org_username().to_string())
-        .bind(entity.username().to_string())
-        .bind(entity.name().to_string())
-        .bind(entity.description().as_ref().map(ToString::to_string))
-        .bind(i8::from(*entity.is_public()))
-        .bind(crate::domain::LIBRARY_TENANT.to_string())
-        .bind(match entity.backend() {
-            crate::domain::RepoBackend::Database => None,
-            backend => Some(sqlx::types::Json(backend)),
-        })
-        .bind(entity.public_docs_navigation_property_id().as_ref().map(ToString::to_string))
-        .bind(write_navigation)
-        .execute(&mut *tx)
-        .await
-        .map_err(errors::Error::internal_server_error)?;
-
-        sqlx::query!(
-            "DELETE FROM `databases` WHERE repo_id = ?",
-            entity.id().to_string()
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(errors::Error::internal_server_error)?;
-
-        for database in entity.databases() {
-            sqlx::query!(
-                "INSERT INTO `databases` (database_id, repo_id, platform_id) VALUES (?, ?, ?)",
-                database.to_string(),
-                entity.id().to_string(),
-                crate::domain::LIBRARY_TENANT.to_string()
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(errors::Error::internal_server_error)?;
-        }
-
-        // Delete existing tags if the table exists
-        let delete_tags_result = sqlx::query!(
-            "DELETE FROM tags WHERE repo_id = ?",
-            entity.id().to_string()
-        )
-        .execute(&mut *tx)
-        .await;
-
-        // TODO: add English comment
-        if let Err(e) = delete_tags_result {
-            if !is_missing_table(&e) {
-                return Err(errors::Error::internal_server_error(e));
-            }
-        }
-
-        // Delete existing sources if the table exists
-        let delete_sources_result = sqlx::query!(
-            "DELETE FROM sources WHERE repo_id = ?",
-            entity.id().to_string()
-        )
-        .execute(&mut *tx)
-        .await;
-
-        // TODO: add English comment
-        if let Err(e) = delete_sources_result {
-            if !is_missing_table(&e) {
-                return Err(errors::Error::internal_server_error(e));
-            }
-        }
-
-        // Insert tags if the table exists
-        for tag in entity.tags() {
-            let insert_tag_result = sqlx::query!(
-                "INSERT INTO tags (id, repo_id, tag, platform_id) VALUES (?, ?, ?, ?)",
-                value_object::Ulid::new().to_string(),
-                entity.id().to_string(),
-                tag.to_string(),
-                crate::domain::LIBRARY_TENANT.to_string()
-            )
-            .execute(&mut *tx)
-            .await;
-
-            // TODO: add English comment
-            if let Err(e) = insert_tag_result {
-                if !is_missing_table(&e) {
-                    return Err(errors::Error::internal_server_error(e));
-                }
-            }
-        }
-
-        // Insert sources if the table exists
-        // TODO: add English comment
-
+        lock_organization(&mut tx, entity.organization_id()).await?;
+        write_repo(&mut tx, entity, write_navigation).await?;
         tx.commit()
             .await
             .map_err(errors::Error::internal_server_error)?;

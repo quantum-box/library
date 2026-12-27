@@ -10,6 +10,7 @@ import { newPropertyDraft, tablePropertyTypeChoices, validPropertyKey, validProp
 import { useRelationRepositories } from '../../lib/libraryTable/useRelationRepositories'
 import type { RepositoryPropertyDraft, RepositoryPropertyType, RepositorySettingsTarget } from '../../lib/repositorySettingsApi'
 import { useI18n } from '../../i18n'
+import { retainNewFocus } from '../../lib/ui/retainNewFocus'
 import {
   DEFAULT_DATE_PROPERTY_OPTIONS,
   type DatePropertyOptions,
@@ -76,7 +77,7 @@ export function AddPropertyMenu({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={8} data-testid="library-table-add-column-panel"
-        aria-label={t('libraryTable.addColumn')} className="max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto p-1">
+        aria-label={t('libraryTable.addColumn')} onCloseAutoFocus={retainNewFocus} className="max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto p-1">
         <div className="p-1">
           <p className="px-1 pb-1.5 text-2xs font-semibold uppercase tracking-wide text-subtle-foreground">
             {t('libraryTable.newColumnTitle')}

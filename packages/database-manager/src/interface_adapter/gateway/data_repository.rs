@@ -839,6 +839,7 @@ impl DataRepositoryImpl {
         // Resolve slot numbers from this tenant's schema, then read records.
         // Never interpolate column names or property IDs from a caller.
         let sql = if let Some(ids) = columns {
+            let all_fields = fields.clone();
             fields.retain(|field| {
                 ids.iter().any(|id| id.as_str() == field.id)
             });
@@ -846,6 +847,36 @@ impl DataRepositoryImpl {
                 return Err(errors::Error::conflict(
                     "Listing fields changed",
                 ));
+            }
+            // The copy holds the legacy representation.
+            if !uses_canonical_values(self.property_value_mode) {
+                // Refreshing the legacy copy borrows the pool. Release the
+                // non-transactional lease first, even on single-connection hosts.
+                drop(read);
+                if let Some(rows) = record_projection::read(
+                    self.db.as_ref(),
+                    tenant_id,
+                    id,
+                    &all_fields,
+                    &fields,
+                )
+                .await?
+                {
+                    return Ok(DataCollection::new(hydrate_data_rows(
+                        rows,
+                        &fields,
+                        &Default::default(),
+                        self.property_value_mode,
+                        self.property_definition_mode,
+                    )?));
+                }
+                read = RecordRead::open(
+                    &self.db,
+                    tenant_id,
+                    id,
+                    self.property_value_mode,
+                )
+                .await?;
             }
             snapshot_sql(
                 self.property_value_mode,
@@ -863,17 +894,13 @@ impl DataRepositoryImpl {
         let canonical = read
             .values(&data_rows, columns.map(|_| fields.as_slice()))
             .await?;
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )?;
-            data_vec.push(data);
-        }
+        let data_vec = hydrate_data_rows(
+            data_rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )?;
         Ok(DataCollection::new(data_vec))
     }
 }
@@ -966,17 +993,13 @@ impl DataRepository for DataRepositoryImpl {
             .fetch_all(read.conn())
             .await?;
         let canonical = read.values(&rows, None).await?;
-        rows.into_iter()
-            .map(|row| {
-                hydrate_data_row(
-                    row,
-                    &fields,
-                    &canonical,
-                    self.property_value_mode,
-                    self.property_definition_mode,
-                )
-            })
-            .collect()
+        hydrate_data_rows(
+            rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )
     }
 
     async fn find_by_id(
@@ -1129,6 +1152,7 @@ impl DataRepository for DataRepositoryImpl {
         let (fields, data_rows, total, canonical) = if self
             .property_value_mode
             .reads_canonical_first()
+            || !uses_canonical_values(self.property_value_mode)
         {
             let (mut read, fields, rows) = fields_then_rows.await?;
             let total = count().fetch_one(read.conn()).await?;
@@ -1169,17 +1193,13 @@ impl DataRepository for DataRepositoryImpl {
             .await?;
             (fields, data_rows, total, canonical)
         };
-        let mut data_vec = vec![];
-        for data_row in data_rows {
-            let data = hydrate_data_row(
-                data_row,
-                &fields,
-                &canonical,
-                self.property_value_mode,
-                self.property_definition_mode,
-            )?;
-            data_vec.push(data);
-        }
+        let data_vec = hydrate_data_rows(
+            data_rows,
+            &fields,
+            &canonical,
+            self.property_value_mode,
+            self.property_definition_mode,
+        )?;
         let total = u32::try_from(total).map_err(|_| {
             errors::Error::internal_server_error(
                 "data count exceeds the supported pagination range",

@@ -5,12 +5,19 @@
 
 mod cache;
 mod index;
+mod listing;
+mod summary;
+pub use listing::{ListView, ListedRows};
+pub use summary::{IncomingRelation, SummarySelection};
 mod query;
 
 pub use query::DataSearchQuery;
 
+/// A repository listing searches the same rich-text preview it renders.
+pub const RICH_TEXT_PREVIEW_LIMIT: usize = 200;
+
 use cache::SearchIndexCache;
-use index::{SearchIndex, Visibility};
+use index::{ComputedText, SearchIndex, Visibility};
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -108,7 +115,14 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
         &self,
         input: &super::ViewDataListInputData<'_>,
         filters: &[ListOptionFilter],
-    ) -> errors::Result<(Vec<Data>, OffsetPaginator)>;
+        view: &ListView,
+    ) -> errors::Result<ListedRows>;
+
+    async fn incoming_relations(
+        &self,
+        input: &super::ViewDataListInputData<'_>,
+        selection: Option<SummarySelection>,
+    ) -> errors::Result<Vec<IncomingRelation>>;
 
     async fn list_data_tree(
         &self,
@@ -124,9 +138,13 @@ pub trait DataSearchInputPort: Debug + Send + Sync {
 /// A listing only needs identity, order, parent edges and view options.
 /// Never let a projected entry serve full-text or location search.
 #[derive(Debug, Clone, Copy)]
-enum IndexKind {
+enum IndexKind<'a> {
     Search,
     Listing,
+    View,
+    /// `View` without the bodies.
+    Properties,
+    Projection(&'a [PropertyId]),
 }
 
 fn listing_columns(properties: &[Property]) -> Vec<PropertyId> {
@@ -167,6 +185,15 @@ fn ordered_page(selection: &[&Data], rows: Vec<Data>) -> Option<Vec<Data>> {
             .then_some(row)
         })
         .collect()
+}
+
+/// One page of complete rows, and the index and fingerprint it was
+/// selected from.
+struct ListingPage<T> {
+    rows: Vec<Data>,
+    meta: T,
+    index: Arc<SearchIndex>,
+    fingerprint: String,
 }
 
 #[derive(Debug)]
@@ -233,7 +260,7 @@ impl DataSearch {
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
-        kind: IndexKind,
+        kind: IndexKind<'_>,
     ) -> errors::Result<(Arc<SearchIndex>, String)> {
         let database_id = repo
             .databases()
@@ -271,19 +298,51 @@ impl DataSearch {
         let index = match self.cache.get(&cache_key, &data_fingerprint) {
             Some(index) => index,
             None => {
+                // One request may hold a listing for each column of a board.
+                // Build what they share once, not once for each in memory.
+                let _building = self.cache.building(&cache_key).await;
+                if let Some(index) =
+                    self.cache.get(&cache_key, &data_fingerprint)
+                {
+                    return Ok((index, data_fingerprint));
+                }
                 let snapshot = self.database.data_snapshot();
                 let data = match kind {
                     IndexKind::Search => {
                         snapshot.load_all(tenant_id, &database_id).await?
                     }
-                    IndexKind::Listing => {
-                        let columns = listing_columns(&properties);
+                    IndexKind::Listing
+                    | IndexKind::View
+                    | IndexKind::Properties
+                    | IndexKind::Projection(_) => {
+                        let columns = match kind {
+                            IndexKind::View => {
+                                listing::view_columns(&properties, true)
+                            }
+                            IndexKind::Properties => {
+                                listing::view_columns(&properties, false)
+                            }
+                            IndexKind::Projection(ids) => {
+                                let mut fields = listing::view_columns(
+                                    &properties,
+                                    false,
+                                );
+                                fields.retain(|id| ids.contains(id));
+                                fields
+                            }
+                            _ => listing_columns(&properties),
+                        };
                         snapshot
                             .load_columns(tenant_id, &database_id, &columns)
                             .await?
                     }
                 };
-                let index = Arc::new(SearchIndex::build(data, properties));
+                let index = Arc::new(match kind {
+                    IndexKind::View | IndexKind::Properties => {
+                        SearchIndex::build_index(data, properties, true)
+                    }
+                    _ => SearchIndex::build(data, properties),
+                });
                 tracing::info!(
                     records = index.record_count(),
                     %cache_key,
@@ -313,23 +372,74 @@ impl DataSearch {
         .await
     }
 
+    /// Rollup results depend on the reader's permissions and on other
+    /// repositories' current revisions. Never add them to the shared index.
+    /// Reuse the listing evaluator and its target authorization for each
+    /// bounded batch. Ordinary listings and searches without computed
+    /// columns do no additional work.
+    async fn computed_search_text(
+        &self,
+        tenant_id: &TenantId,
+        index: &SearchIndex,
+        input: Option<&super::ViewDataListInputData<'_>>,
+    ) -> errors::Result<ComputedText> {
+        let mut text = ComputedText::new();
+        let Some(input) = input else { return Ok(text) };
+        if !index
+            .properties()
+            .iter()
+            .any(|p| p.property_type().is_computed())
+        {
+            return Ok(text);
+        }
+        for batch in index.computation_batches() {
+            let records = super::computed_properties::evaluate(
+                &self.database,
+                self.get_repo_by_username.as_ref(),
+                self.auth_app.as_ref(),
+                (input.executor, input.multi_tenancy),
+                tenant_id,
+                batch,
+                index.properties(),
+            )
+            .await?;
+            for record in records {
+                text.insert(
+                    record.id().clone(),
+                    index::computed_text(&record),
+                );
+            }
+        }
+        Ok(text)
+    }
+
     /// Select from the small projection, then load complete values for at
     /// most one page. Retry once on a concurrent edit, including a deletion.
     async fn load_listing_page<T>(
         &self,
         tenant_id: &TenantId,
         repo: &Repo,
+        kind: IndexKind<'_>,
+        compute: Option<&super::ViewDataListInputData<'_>>,
         select: impl for<'a> Fn(
             &'a SearchIndex,
+            &ComputedText,
         ) -> errors::Result<(Vec<&'a Data>, T)>,
-    ) -> errors::Result<(Vec<Data>, T, Arc<SearchIndex>)> {
+    ) -> errors::Result<ListingPage<T>> {
         for _ in 0..2 {
-            let (index, _) = self
-                .load_index(tenant_id, repo, IndexKind::Listing)
+            let (index, fingerprint) =
+                self.load_index(tenant_id, repo, kind).await?;
+            let computed = self
+                .computed_search_text(tenant_id, &index, compute)
                 .await?;
-            let (selection, meta) = select(&index)?;
+            let (selection, meta) = select(&index, &computed)?;
             let Some(first) = selection.first() else {
-                return Ok((vec![], meta, index));
+                return Ok(ListingPage {
+                    rows: vec![],
+                    meta,
+                    index,
+                    fingerprint,
+                });
             };
             let ids = selection
                 .iter()
@@ -340,8 +450,13 @@ impl DataSearch {
                 .data_snapshot()
                 .load_ids(tenant_id, first.database_id(), &ids)
                 .await?;
-            if let Some(page) = ordered_page(&selection, rows) {
-                return Ok((page, meta, index));
+            if let Some(rows) = ordered_page(&selection, rows) {
+                return Ok(ListingPage {
+                    rows,
+                    meta,
+                    index,
+                    fingerprint,
+                });
             }
         }
         Err(errors::Error::conflict(
@@ -352,6 +467,14 @@ impl DataSearch {
 
 #[async_trait::async_trait]
 impl DataSearchInputPort for DataSearch {
+    async fn incoming_relations(
+        &self,
+        input: &super::ViewDataListInputData<'_>,
+        selection: Option<SummarySelection>,
+    ) -> errors::Result<Vec<IncomingRelation>> {
+        self.summarize(input, selection).await
+    }
+
     #[tracing::instrument(
         name = "DataSearch::list_filtered_rows",
         skip_all
@@ -360,11 +483,12 @@ impl DataSearchInputPort for DataSearch {
         &self,
         input: &super::ViewDataListInputData<'_>,
         filters: &[ListOptionFilter],
-    ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
+        view: &ListView,
+    ) -> errors::Result<ListedRows> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
-        if filters.is_empty()
-            || filters.len()
-                > database_manager::domain::MAX_PROPERTY_NUM as usize + 1
+        view.validate()?;
+        if filters.len()
+            > database_manager::domain::MAX_PROPERTY_NUM as usize + 1
             || filters
                 .iter()
                 .any(|f| f.property_id.len() > 128 || f.value.len() > 256)
@@ -379,10 +503,39 @@ impl DataSearchInputPort for DataSearch {
                 &input.repo_username,
             )
             .await?;
-        let (rows, paginator, index) = self
-            .load_listing_page(&tenant_id, &repo, |index| {
-                index.filtered_page(filters, page)
-            })
+        let projection = view.projection(filters);
+        let kind = if !view.search.is_empty() {
+            if view.search_properties_only {
+                IndexKind::Properties
+            } else {
+                IndexKind::View
+            }
+        } else if !view.conditions.is_empty()
+            || view.order_by.starts_with("property:")
+        {
+            IndexKind::Projection(&projection)
+        } else {
+            IndexKind::Listing
+        };
+        let resolved = self
+            .resolve_conditions(&tenant_id, &repo, input, view)
+            .await?;
+        let ListingPage {
+            rows,
+            meta: paginator,
+            index,
+            ..
+        } = self
+            .load_listing_page(
+                &tenant_id,
+                &repo,
+                kind,
+                (!view.search.trim().is_empty()).then_some(input),
+                |index, computed| {
+                    index
+                        .view_page(filters, page, view, &resolved, computed)
+                },
+            )
             .await?;
         let items = super::computed_properties::evaluate(
             &self.database,
@@ -394,7 +547,11 @@ impl DataSearchInputPort for DataSearch {
             index.properties(),
         )
         .await?;
-        Ok((items, paginator))
+        Ok(ListedRows {
+            items,
+            paginator,
+            resolved,
+        })
     }
 
     #[tracing::instrument(name = "DataSearch::execute", skip_all)]
@@ -433,25 +590,56 @@ impl DataSearchInputPort for DataSearch {
         } else {
             Visibility::PublishedOnly
         };
-        let (index, data_fingerprint) = self
-            .load_index(&tenant_id, &repo, IndexKind::Search)
-            .await?;
-
-        let matches = index.search(&input.query, visibility)?;
-        let total = u32::try_from(matches.len()).map_err(|_| {
-            errors::Error::internal_server_error(
-                "result count exceeds the supported pagination range",
-            )
-        })?;
-        let mut hits: Vec<DataSearchHit> = matches
-            .into_iter()
-            .skip(page.offset() as usize)
-            .take(page.items_per_page() as usize)
-            .map(|hit| DataSearchHit {
-                data: hit.data.clone(),
-                distance_meters: hit.distance_meters,
-            })
-            .collect();
+        let (mut hits, total, index, data_fingerprint) =
+            if input.query.is_plain_listing() {
+                // Walking a repository page by page must not hold every body in
+                // memory: a large one exhausts the Lambda before answering.
+                let found = self
+                    .load_listing_page(
+                        &tenant_id,
+                        &repo,
+                        IndexKind::Listing,
+                        None,
+                        |index, _| {
+                            let matches =
+                                index.search(&input.query, visibility)?;
+                            let total = result_count(matches.len())?;
+                            let rows = matches
+                                .into_iter()
+                                .skip(page.offset() as usize)
+                                .take(page.items_per_page() as usize)
+                                .map(|hit| hit.data)
+                                .collect();
+                            Ok((rows, total))
+                        },
+                    )
+                    .await?;
+                let hits = found
+                    .rows
+                    .into_iter()
+                    .map(|data| DataSearchHit {
+                        data,
+                        distance_meters: None,
+                    })
+                    .collect::<Vec<_>>();
+                (hits, found.meta, found.index, found.fingerprint)
+            } else {
+                let (index, fingerprint) = self
+                    .load_index(&tenant_id, &repo, IndexKind::Search)
+                    .await?;
+                let matches = index.search(&input.query, visibility)?;
+                let total = result_count(matches.len())?;
+                let hits = matches
+                    .into_iter()
+                    .skip(page.offset() as usize)
+                    .take(page.items_per_page() as usize)
+                    .map(|hit| DataSearchHit {
+                        data: hit.data.clone(),
+                        distance_meters: hit.distance_meters,
+                    })
+                    .collect::<Vec<_>>();
+                (hits, total, index, fingerprint)
+            };
 
         let has_computed = index.properties().iter().any(|p| {
             matches!(
@@ -529,13 +717,24 @@ impl DataSearchInputPort for DataSearch {
     ) -> errors::Result<(Vec<DataTreeRow>, OffsetPaginator)> {
         let page = OffsetPage::from_options(input.page, input.page_size)?;
         let (tenant_id, repo) = self.tree_repo(input).await?;
-        let (rows, (children, paginator), index) = self
-            .load_listing_page(&tenant_id, &repo, |index| {
-                let branch = index.tree_page(input.parent_id, page)?;
-                let (rows, flags): (Vec<_>, Vec<_>) =
-                    branch.rows.into_iter().unzip();
-                Ok((rows, (flags, branch.paginator)))
-            })
+        let ListingPage {
+            rows,
+            meta: (children, paginator),
+            index,
+            ..
+        } = self
+            .load_listing_page(
+                &tenant_id,
+                &repo,
+                IndexKind::Listing,
+                None,
+                |index, _| {
+                    let branch = index.tree_page(input.parent_id, page)?;
+                    let (rows, flags): (Vec<_>, Vec<_>) =
+                        branch.rows.into_iter().unzip();
+                    Ok((rows, (flags, branch.paginator)))
+                },
+            )
             .await?;
         let data = super::computed_properties::evaluate(
             &self.database,
@@ -554,6 +753,14 @@ impl DataSearchInputPort for DataSearch {
             .collect();
         Ok((items, paginator))
     }
+}
+
+fn result_count(count: usize) -> errors::Result<u32> {
+    u32::try_from(count).map_err(|_| {
+        errors::Error::internal_server_error(
+            "result count exceeds the supported pagination range",
+        )
+    })
 }
 
 fn properties_digest(properties: &[Property]) -> String {

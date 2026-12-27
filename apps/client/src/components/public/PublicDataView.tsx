@@ -210,7 +210,7 @@ export function PublicDataView({
             </section>
 
             <section className="mt-6" aria-labelledby="public-data-body">
-              <h2 id="public-data-body" className="sr-only">Body</h2>
+              <h2 id="public-data-body" className="sr-only">{t('detail.body')}</h2>
               {bodyProperty ? (
                 <RecordBodyEditor
                   key={`${item.id}:${bodyProperty.id}`}
@@ -222,7 +222,7 @@ export function PublicDataView({
                 />
               ) : (
                 <p className="py-10 text-sm text-muted-foreground">
-                  This page has no body content.
+                  {t('public.noBody')}
                 </p>
               )}
             </section>

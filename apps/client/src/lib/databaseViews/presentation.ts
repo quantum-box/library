@@ -39,12 +39,17 @@ export function statusOption(item: LibraryDataItem, field?: LibraryProperty) {
 }
 
 export function optionTone(property: LibraryProperty, option: LibrarySelectOption) {
-  const key = (option.key || option.name || option.id).toLowerCase().replace(/[ -]/g, '_')
+  const index = property.meta?.options?.findIndex((candidate) => candidate.id === option.id) ?? 0
+  return toneFor(option.key || option.name || option.id, index)
+}
+
+/** The color of an option named `label` at `index` among its siblings. */
+export function toneFor(label: string, index: number) {
+  const key = label.toLowerCase().replace(/[ -]/g, '_')
   if (Object.hasOwn(statusTone, key)) return statusTone[key as Status]
   if (key === 'urgent' || key === 'high') return tones[5]
   if (key === 'medium') return tones[1]
   if (key === 'low') return tones[0]
-  const index = property.meta?.options?.findIndex((candidate) => candidate.id === option.id) ?? 0
   return tones[Math.max(0, index) % tones.length]
 }
 

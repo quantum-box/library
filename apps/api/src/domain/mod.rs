@@ -4,6 +4,8 @@ pub mod ingredient_catalog;
 mod organization;
 pub mod policy;
 pub mod repo;
+// Not glob re-exported, for the same reason as `translation`.
+pub mod repo_template;
 pub mod repository_view;
 pub mod rich_text_template;
 mod role;
@@ -11,6 +13,7 @@ pub mod share_link;
 // Not glob re-exported: `source_hash` and `LanguageTag` are generic
 // enough that pulling them into `domain::*` would be confusing.
 pub mod translation;
+mod workload_connection;
 
 pub use api_key_role::*;
 pub use global_id_mapping::*;
@@ -21,6 +24,7 @@ pub use repo::*;
 pub use rich_text_template::*;
 pub use role::*;
 pub use share_link::*;
+pub use workload_connection::*;
 
 use once_cell::sync::Lazy;
 use value_object::TenantId;

@@ -791,13 +791,13 @@ test('replay result index remains bounded to 128 operations', async (t) => {
 
 test('production native origins pass preflight while authentication and exact matching remain required', async (t) => {
   const s = await scenario(t, { bindings: { PHOTON_LIVE_ALLOWED_ORIGINS: productionOrigins } })
-  for (const nativeOrigin of ['tauri://localhost', 'http://tauri.localhost']) {
+  for (const nativeOrigin of ['tauri://localhost', 'http://tauri.localhost', 'library-ios://localhost']) {
     const preflight = await s.fetch('/live/session', { method: 'OPTIONS', headers: { origin: nativeOrigin } })
     assert.equal(preflight.status, 204); assert.equal(preflight.headers.get('access-control-allow-origin'), nativeOrigin)
     const denied = await s.fetch('/live/session', { method: 'POST', headers: { origin: nativeOrigin }, body: JSON.stringify({ org: 'acme', repo: 'guide', data_id: 'data-test', property_id: 'body' }) })
     assert.equal(denied.status, 401); assert.equal(denied.headers.get('access-control-allow-origin'), nativeOrigin)
   }
-  for (const untrusted of ['null', 'http://localhost', 'tauri://localhost.evil.test', 'http://tauri.localhost.evil.test']) {
+  for (const untrusted of ['null', 'http://localhost', 'tauri://localhost.evil.test', 'http://tauri.localhost.evil.test', 'library-ios://localhost.evil.test', 'library-ios://other']) {
     const response = await s.issue({ origin: untrusted }); assert.equal(response.status, 403); assert.equal(response.headers.get('access-control-allow-origin'), null)
   }
 })

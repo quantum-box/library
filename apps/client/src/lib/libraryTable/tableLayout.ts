@@ -1,4 +1,5 @@
 import { appKitConfig, namespacedKey } from '../../app/kitConfig'
+import { isOwnerField } from '../databaseViews/presentation'
 import type { LibraryProperty } from '../recordsApi'
 import { getBodyProperty } from './bodyProperty'
 
@@ -7,6 +8,7 @@ import { getBodyProperty } from './bodyProperty'
  * views include the same settings in their repository view definition.
  */
 export interface LibraryTableLayout {
+  summary?: SummaryColumn
   /** Property ids, in display order. Ids absent here fall in after them. */
   order: string[]
   /** Property ids hidden from the table. The name column cannot be hidden. */
@@ -16,6 +18,24 @@ export interface LibraryTableLayout {
   hierarchy?: boolean
   showUpdatedAt?: boolean
   sort?: { id: string; desc: boolean }
+}
+
+export interface SummaryColumn {
+  databaseId: string
+  relationId: string
+  groupId?: string
+  completeId?: string
+}
+
+export function summaryColumn(value?: SummaryColumn): SummaryColumn | undefined {
+  if (!value?.databaseId || !value.relationId || typeof value.databaseId !== 'string' || typeof value.relationId !== 'string') return
+  const { databaseId, relationId, groupId, completeId } = value
+  return {
+    databaseId, relationId,
+    ...(typeof groupId === 'string' && groupId ? {
+      groupId, ...(typeof completeId === 'string' && completeId ? { completeId } : {}),
+    } : {}),
+  }
 }
 
 export const emptyTableLayout: LibraryTableLayout = { order: [], hidden: [], widths: {} }
@@ -34,6 +54,22 @@ export function defaultListLayout(properties: LibraryProperty[]): LibraryTableLa
   ].slice(0, 5))
   const hidden = properties.filter((p) => p !== body && !visible.has(p)).map((p) => p.id)
   return { ...emptyTableLayout, hidden }
+}
+
+/**
+ * What a board's cards show. Until the reader picks, that is the parent and
+ * the owner. Picking records the order of every property, which is how a
+ * choice is told apart from the table defaults that earlier versions stored
+ * in `hidden` when only a sort was set. Properties added after the choice
+ * stay off the cards.
+ */
+export function boardLayout(properties: LibraryProperty[], layout: LibraryTableLayout, showOwner = true): LibraryTableLayout {
+  const owner = showOwner ? properties.find(isOwnerField) : undefined
+  const picked = new Set(layout.order)
+  const hidden = properties
+    .filter((p) => layout.order.length ? !picked.has(p.id) || layout.hidden.includes(p.id) : p !== owner && p.typ !== 'Parent')
+    .map((p) => p.id)
+  return { ...layout, hidden }
 }
 
 export const NAME_COLUMN_ID = 'name'
@@ -80,6 +116,7 @@ function readStoredLayout(key: string): LibraryTableLayout {
               ),
             )
           : {},
+      ...(parsed.summary ? { summary: summaryColumn(parsed.summary) } : {}),
       ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
       ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
       ...(typeof parsed.sort?.id === 'string'
@@ -212,5 +249,5 @@ export function setColumnWidth(
 export function resetTableLayout(layout: LibraryTableLayout): LibraryTableLayout {
   return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.widths).length === 0 && layout.showUpdatedAt === undefined
     ? layout
-    : { ...emptyTableLayout, hierarchy: layout.hierarchy, sort: layout.sort }
+    : { ...emptyTableLayout, hierarchy: layout.hierarchy, sort: layout.sort, summary: layout.summary }
 }

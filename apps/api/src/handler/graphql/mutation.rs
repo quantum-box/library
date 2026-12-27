@@ -543,6 +543,15 @@ impl LibraryMutation {
             }
         }
 
+        // A tenant on Library's own platform is a descendant Library may
+        // already ask about. Any other has to consent, or MCP and CLI
+        // callers are refused in the organization being imported.
+        if home_platform != *crate::domain::LIBRARY_TENANT {
+            sdk.consent_to_delegated_evaluation(executor, &tenant_scope)
+                .await
+                .map_err(|e| e.extend())?;
+        }
+
         // An existing organization only gains its platform: saving the
         // snapshot read before the grants would overwrite a profile edit made
         // meanwhile.
@@ -1383,6 +1392,78 @@ impl LibraryMutation {
                 e.extend()
             })?;
 
+        Ok(true)
+    }
+
+    /// [LIBRARY-API] Let a workload reach an organization's repositories
+    /// without an API key. Requires `library:ManageRepoPolicy`.
+    #[tracing::instrument(
+        name = "create_workload_connection",
+        skip(self, ctx)
+    )]
+    async fn create_workload_connection(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: input::CreateWorkloadConnectionInput,
+    ) -> Result<super::model::WorkloadConnection> {
+        let trust = input
+            .trust
+            .try_into()
+            .map_err(|e: errors::Error| e.extend())?;
+        let connection = ctx
+            .data::<Arc<LibraryApp>>()?
+            .workload_connections
+            .create(
+                usecase::WorkloadConnectionCaller {
+                    executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+                    multi_tenancy: ctx
+                        .data::<tachyon_sdk::auth::MultiTenancy>()?,
+                    org_name: &input.organization_username.parse()?,
+                },
+                input.role,
+                trust,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    "Failed to create workload connection: {:?}",
+                    e
+                );
+                e.extend()
+            })?;
+        Ok(connection.into())
+    }
+
+    /// [LIBRARY-API] Stop a workload connection and remove it. Requires
+    /// `library:ManageRepoPolicy`.
+    #[tracing::instrument(
+        name = "remove_workload_connection",
+        skip(self, ctx)
+    )]
+    async fn remove_workload_connection(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: input::RemoveWorkloadConnectionInput,
+    ) -> Result<bool> {
+        ctx.data::<Arc<LibraryApp>>()?
+            .workload_connections
+            .remove(
+                usecase::WorkloadConnectionCaller {
+                    executor: ctx.data::<tachyon_sdk::auth::Executor>()?,
+                    multi_tenancy: ctx
+                        .data::<tachyon_sdk::auth::MultiTenancy>()?,
+                    org_name: &input.organization_username.parse()?,
+                },
+                &input.connection_id,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    "Failed to remove workload connection: {:?}",
+                    e
+                );
+                e.extend()
+            })?;
         Ok(true)
     }
 
@@ -2465,6 +2546,27 @@ mod tests {
             "the member listing must be scoped to the tenant being \
              imported, not the request's operator scope"
         );
+    }
+
+    /// An organization stored without its tenant's consent looks imported
+    /// but refuses every MCP and CLI caller, so the consent comes first.
+    #[test]
+    fn seed_library_tenant_consents_before_storing_the_organization() {
+        let source = include_str!("mutation.rs");
+        let impl_source =
+            source.split("#[cfg(test)]").next().unwrap_or(source);
+        let seed_source = impl_source
+            .split("async fn seed_library_tenant")
+            .nth(1)
+            .and_then(|rest| rest.split("async fn create_operator").next())
+            .expect("the seed mutation must exist");
+        let consent = seed_source
+            .find("consent_to_delegated_evaluation(")
+            .expect("an import must record the tenant's consent");
+        let stored = seed_source
+            .find("organization_repo.insert(")
+            .expect("an import must store the organization");
+        assert!(consent < stored);
     }
 
     #[tokio::test]

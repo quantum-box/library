@@ -35,12 +35,16 @@ pub struct Place {
     pub files: Vec<Selection>,
 }
 
+/// A recent place by ID, and the file selected in it.
+pub type TabPlace = (String, Option<Selection>);
+
 pub struct History {
     file: PathBuf,
     places: Vec<Place>,
     // Navigating to the cloud and back should resume this tab's location.
-    // Tab labels and grants never survive a restart.
-    tabs: HashMap<String, (String, Option<Selection>)>,
+    // Labels and grants never survive a restart; the macOS tab session puts
+    // the places back under the new labels.
+    tabs: HashMap<String, TabPlace>,
     saved: bool,
 }
 
@@ -93,6 +97,16 @@ impl History {
         } else {
             None
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn tab(&self, tab: &str) -> Option<TabPlace> {
+        self.tabs.get(tab).cloned()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn restore_tab(&mut self, tab: &str, place: TabPlace) {
+        self.tabs.insert(tab.to_owned(), place);
     }
 
     pub fn closed(&mut self, tab: &str) {
@@ -224,6 +238,17 @@ mod tests {
             history.resume("other").unwrap().files.first(),
             Some(&b)
         );
+        #[cfg(target_os = "macos")]
+        {
+            let place = history.tab("other").unwrap();
+            let mut restarted = History::new(data.path());
+            assert!(restarted.resume("library-tab-1").is_none());
+            restarted.restore_tab("library-tab-1", place);
+            assert_eq!(
+                restarted.resume("library-tab-1").unwrap().files,
+                [b.clone()]
+            );
+        }
         history.closed("other");
         assert!(history.resume("other").is_none());
         let recent = History::new(data.path()).recent();

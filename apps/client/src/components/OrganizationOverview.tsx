@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { Badge, Button } from '@tachyon-sdk/native-ui'
 import {
   Activity,
@@ -7,21 +7,24 @@ import {
   Database,
   FileText,
   FolderGit2,
+  LayoutTemplate,
   Plus,
   RefreshCw,
 } from 'lucide-react'
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   useWorkspaceDatabases,
   type WorkspaceDatabase,
-  type WorkspaceOrganization,
 } from '../contexts/DatabasesContext'
 import { useDatabaseRecords } from '../contexts/RecordsContext'
 import { statusConfig, type DatabaseRecord, type Status } from '../data/mock'
+import { organizationSlug } from '../lib/ui/organizationLocation'
 import { openCreateRepository } from '../lib/ui/workspaceEvents'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { DataLink } from './DataLink'
 import { OrganizationMembers } from './OrganizationMembers'
+import { PublishTemplateDialog } from './PublishTemplateDialog'
+import { StartFromTemplateLink } from './StartFromTemplateLink'
 
 const statusOrder: Status[] = ['in_progress', 'in_review', 'todo', 'backlog', 'done', 'cancelled']
 
@@ -41,17 +44,6 @@ function relativeDate(value: string, i18n: I18nContextValue) {
 
   return (
     i18n.formatDate(time, { month: 'short', day: 'numeric' }) ?? i18n.t('home.time.recently')
-  )
-}
-
-function organizationSlug(
-  organization: WorkspaceOrganization,
-  databases: WorkspaceDatabase[],
-) {
-  return (
-    databases.find(
-      (database) => database.operatorId === organization.id && database.orgUsername,
-    )?.orgUsername ?? organization.label
   )
 }
 
@@ -93,6 +85,8 @@ function OrganizationState({
 export function OrganizationOverview({ organization: organizationPath }: { organization: string }) {
   const i18n = useI18n()
   const { t, tPlural } = i18n
+  const navigate = useNavigate()
+  const [publishing, setPublishing] = useState(false)
   const { records } = useDatabaseRecords()
   const {
     databases,
@@ -258,6 +252,12 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
                   {t('sidebar.repositories.heading')}
                 </h2>
                 <Badge variant="neutral">{repositories.length}</Badge>
+                {repositories.some(({ backendKind }) => !backendKind || backendKind === 'DATABASE') ? (
+                  <Button className="ml-auto" variant="ghost" size="sm" onClick={() => setPublishing(true)}>
+                    <LayoutTemplate aria-hidden="true" />
+                    {t('repoTemplates.publishTitle')}
+                  </Button>
+                ) : null}
               </div>
               <div className="grid h-8 grid-cols-[minmax(0,1fr)_70px_70px_24px] items-center gap-3 border-t border-border bg-surface/30 px-4 font-mono text-2xs text-subtle-foreground md:px-5">
                 <span>{t('table.column.repository')}</span>
@@ -315,15 +315,17 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
                   <FolderGit2 className="mx-auto size-5 text-subtle-foreground" aria-hidden="true" />
                   <p className="mt-3 text-sm font-medium">{t('organization.noRepositories')}</p>
                   <p className="mt-1 text-xs text-muted-foreground">{t('organization.noRepositoriesHint')}</p>
-                  <Button
-                    className="mt-4"
-                    variant="primary"
-                    size="sm"
-                    onClick={() => openCreateRepository(organization.id)}
-                  >
-                    <Plus aria-hidden="true" />
-                    {t('sidebar.repositories.create')}
-                  </Button>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => openCreateRepository(organization.id)}
+                    >
+                      <Plus aria-hidden="true" />
+                      {t('sidebar.repositories.create')}
+                    </Button>
+                    <StartFromTemplateLink size="sm" />
+                  </div>
                 </div>
               )}
             </section>
@@ -439,6 +441,14 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
           </aside>
         </div>
       </div>
+      {publishing ? (
+        <PublishTemplateDialog
+          organization={organization}
+          databases={databases}
+          onClose={() => setPublishing(false)}
+          onPublished={(card) => void navigate({ to: '/t/$templateId', params: { templateId: card.id } })}
+        />
+      ) : null}
     </main>
   )
 }

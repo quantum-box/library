@@ -4,6 +4,7 @@
 
 | ドキュメント | 内容 |
 |---|---|
+| [`repository-views.md`](./repository-views.md) | 一覧の担当・期間フィルター、一括編集と関連レコードの集計 |
 | [`strategy-projection.md`](./strategy-projection.md) | Initiative・Projectのオンライン一覧、共有関係、Library補足の編集 |
 | [`app-platforms.md`](./app-platforms.md) | web / desktop / mobile の各シェルと、プラットフォームごとの差異 |
 | [`desktop-release.md`](./desktop-release.md) | desktop アプリの配布と自動更新（署名鍵の扱いを含む） |

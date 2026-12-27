@@ -22,7 +22,11 @@ import {
   type NodeProps,
   type ReactFlowInstance,
 } from '@xyflow/react'
-import { ListPlus, PanelLeftClose, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import {
+  Check, ChevronDown, ChevronRight, ListPlus, ListTree, Network, PanelLeftClose, Plus, RefreshCw, Search, ShieldCheck, SlidersHorizontal,
+  Trash2, UnfoldVertical, Users, WandSparkles, type LucideIcon,
+} from 'lucide-react'
+import { Popover, PopoverContent, PopoverTrigger } from '@tachyon-sdk/native-ui'
 import '@xyflow/react/dist/style.css'
 import { hiddenWorkflowNodes, layoutWorkflowNodes, normalizeWorkflowSettings, wouldCreateCycle, type WorkflowSettings } from '../lib/workflows/workflowGraph'
 import { getLibraryDataPropertyValue, type LibraryDataItem, type LibraryProperty } from '../lib/recordsApi'
@@ -61,7 +65,7 @@ type WorkflowTemplate = {
   id: WorkflowTemplateId
   labelKey: MessageKey
   descriptionKey: MessageKey
-  canvasHintKey: MessageKey
+  icon: LucideIcon
 }
 
 type WorkflowNodeData = {
@@ -90,13 +94,13 @@ const workflowTemplates: WorkflowTemplate[] = [
     id: 'business-flow',
     labelKey: 'workflow.template.graph.label',
     descriptionKey: 'workflow.template.graph.description',
-    canvasHintKey: 'workflow.template.graph.canvasHint',
+    icon: Network,
   },
   {
     id: 'tree',
     labelKey: 'workflow.template.tree.label',
     descriptionKey: 'workflow.template.tree.description',
-    canvasHintKey: 'workflow.template.tree.canvasHint',
+    icon: ListTree,
   },
 ]
 
@@ -105,46 +109,49 @@ function WorkflowRecordNode({ data, selected }: NodeProps<WorkflowRecordNode>) {
 
   return (
     <div
-      className={`w-[260px] rounded-lg border bg-surface p-3 shadow-soft transition-colors ${
-        selected ? 'border-accent' : 'border-border'
-      } ${data.replaced ? 'opacity-50' : ''}`}
-      style={data.statusColor ? { borderLeft: `4px solid ${data.statusColor}` } : undefined}
+      className={`group/node w-[260px] rounded-lg border bg-panel px-3 py-2.5 shadow-soft transition-[border-color,box-shadow] ${
+        selected ? 'border-primary ring-2 ring-primary/25' : 'border-border hover:border-border-strong'
+      } ${data.replaced ? 'opacity-55' : ''}`}
       title={data.statusLabel}
       data-testid="workflow-node-record"
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        className="!-left-2 !z-20 !h-4 !w-4 !border-2 !border-panel !bg-accent"
-        data-testid="workflow-handle-target"
-      />
-      {/* The state shows as the border color only; card text is limited to the chosen properties. */}
-      {Boolean(data.issueCount) && <div className="mb-1.5 flex justify-end text-[10px] font-medium">
-        <span className="rounded bg-status-progress px-1.5 py-0.5 text-white">
-          {t('workflow.maintenance.nodeIssues', { count: data.issueCount! })}
-        </span>
-      </div>}
-      <div className="min-w-0">
-        <div className={`line-clamp-2 text-sm font-semibold text-foreground ${data.replaced ? 'line-through' : ''}`}>{data.title}</div>
-        <div className="mt-0.5 truncate text-[10px] text-subtle" title={data.identifier}>{data.identifier}</div>
+      <Handle type="target" position={Position.Left} className="workflow-handle" data-testid="workflow-handle-target" />
+      {/* The state shows as the dot's color only; card text is limited to the chosen properties. */}
+      <div className="flex items-start gap-2">
+        {data.statusColor && <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: data.statusColor }} aria-hidden="true" />}
+        <div className="min-w-0 flex-1">
+          <div className={`line-clamp-2 text-sm font-medium leading-5 text-foreground ${data.replaced ? 'line-through' : ''}`}>{data.title}</div>
+          <div className="truncate text-[11px] leading-4 text-subtle" title={data.identifier}>{data.identifier}</div>
+        </div>
+        {data.hasChildren && <button type="button" className="nodrag nopan -mr-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+          aria-expanded={!data.collapsed} aria-label={t(data.collapsed ? 'workflow.expand' : 'workflow.collapse')}
+          title={t(data.collapsed ? 'workflow.expand' : 'workflow.collapse')}
+          onClick={(event) => { event.stopPropagation(); data.onToggle?.() }}>
+          {data.collapsed ? <ChevronRight className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
+        </button>}
       </div>
-      {data.fields?.map((field) => <div key={field.id} className="mt-2 flex justify-between gap-3 text-xs">
-        <span className="truncate text-subtle">{field.label}</span>
-        <span className="max-w-36 truncate text-foreground" title={field.value}>{field.value}</span>
-      </div>)}
-      {data.hasChildren && <button type="button" className="nodrag nopan mt-2 rounded bg-surface-hover px-2 py-1 text-xs"
-        aria-expanded={!data.collapsed} onClick={(event) => { event.stopPropagation(); data.onToggle?.() }}>
-        {t(data.collapsed ? 'workflow.expand' : 'workflow.collapse')}
-      </button>}
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!-right-2 !z-20 !h-4 !w-4 !border-2 !border-panel !bg-accent"
-        data-testid="workflow-handle-source"
-      />
+      {Boolean(data.fields?.length) && <dl className="mt-2 space-y-1 border-t border-border pt-2 text-xs">
+        {data.fields!.map((field) => <div key={field.id} className="flex justify-between gap-3">
+          <dt className="truncate text-subtle">{field.label}</dt>
+          <dd className="max-w-36 truncate text-foreground" title={field.value}>{field.value}</dd>
+        </div>)}
+      </dl>}
+      {Boolean(data.issueCount) && <div className="mt-2 flex items-center gap-1 text-[11px] font-medium text-foreground">
+        <ShieldCheck className="size-3.5 text-status-progress" aria-hidden="true" />
+        {t('workflow.maintenance.nodeIssues', { count: data.issueCount! })}
+      </div>}
+      <Handle type="source" position={Position.Right} className="workflow-handle" data-testid="workflow-handle-source" />
     </div>
   )
 }
+
+// One row above the canvas. Buttons keep only their icon where space is short.
+const toolButton = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-1.5 text-xs font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 @min-[760px]/canvas:px-2'
+const toolLabel = 'hidden whitespace-nowrap @min-[760px]/canvas:inline'
+// Never enlarge a small graph past its natural size.
+const FIT_VIEW = { padding: 0.12, maxZoom: 1 }
+const MINIMAP_FROM_NODES = 12
+const settingsHeading = 'mb-1 font-medium text-foreground'
 
 const nodeTypes = {
   workflowRecord: WorkflowRecordNode,
@@ -217,7 +224,7 @@ export function WorkflowView({
   onUpdateRecord,
   onDeleteRecord,
   properties = [], items = [], repositoryId, onChangeRelation, onCreateRecord, onOpenRecord,
-  itemsComplete = false, onChangeOption,
+  itemsComplete = false, onChangeOption, onRefresh, refreshing = false,
 }: {
   databaseId: string
   /** Undefined uses personal sync. Null denotes an empty shared canvas. */
@@ -227,6 +234,8 @@ export function WorkflowView({
   itemsComplete?: boolean
   /** Sets one Select property of a record to an option. */
   onChangeOption?: (recordId: string, propertyId: string, optionId: string) => Promise<void>
+  onRefresh?: () => void
+  refreshing?: boolean
   properties?: LibraryProperty[]
   items?: LibraryDataItem[]
   repositoryId?: string
@@ -241,6 +250,7 @@ export function WorkflowView({
   const [settings, setSettings] = useState<WorkflowSettings>(() => normalizeWorkflowSettings())
   const [operationError, setOperationError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [newOpen, setNewOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [parentNodeId, setParentNodeId] = useState('')
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
@@ -278,10 +288,6 @@ export function WorkflowView({
   const lastSyncAt = useRef(0)
   const localNodeDragActive = useRef(false)
   const workflowLoaded = loadedDatabaseId === databaseId
-
-  const selectedTemplate = workflowTemplates.find(
-    (template) => template.id === selectedTemplateId
-  ) ?? workflowTemplates[0]
 
   const normalizedRecordQuery = recordQuery.trim().toLowerCase()
   const matchingRecords = useMemo(() => {
@@ -411,10 +417,18 @@ export function WorkflowView({
     }
     return collapsed
   }, [allEdges, settings.collapsedNodeIds, settings.hiddenStatusOptionIds, maintenance.statusPropertyId, nodes, itemsById])
-  const renderedEdges = useMemo(() => [...allEdges, ...overlayEdges].map((edge) => ({
-    ...edge, selected: edge.id === selectedEdgeId,
-    hidden: hidden.has(edge.source) || hidden.has(edge.target),
-  })), [allEdges, overlayEdges, hidden, selectedEdgeId])
+  const renderedEdges = useMemo(() => [...allEdges, ...overlayEdges].map((edge) => {
+    const selected = edge.id === selectedEdgeId
+    const stroke = selected ? 'hsl(var(--nui-primary))' : 'var(--text-muted)'
+    return {
+      ...edge, selected,
+      // Solid lines are the relation chosen in the settings; only the dashed extras need a name.
+      ...(edge.data?.relation ? { label: undefined } : {}),
+      style: { ...edge.style, stroke, strokeWidth: selected ? 2 : 1.5 },
+      ...(edge.markerEnd ? { markerEnd: { type: 'arrowclosed' as MarkerType, color: stroke } } : {}),
+      hidden: hidden.has(edge.source) || hidden.has(edge.target),
+    }
+  }), [allEdges, overlayEdges, hidden, selectedEdgeId])
   const fieldsByRecordId = useMemo(() => new Map(items.map((item) => [item.id,
     properties.filter((property) => settings.visiblePropertyIds.includes(property.id)).map((property) => {
         const value = getLibraryDataPropertyValue(item, property.id)
@@ -777,8 +791,8 @@ export function WorkflowView({
       nodeSequence.current += 1
       const nextPosition =
         position ?? {
-          x: 120 + (nodeSequence.current % 3) * 300,
-          y: 120 + Math.floor(nodeSequence.current / 3) * 180,
+          x: 120 + (nodeSequence.current % 3) * 340,
+          y: 120 + Math.floor(nodeSequence.current / 3) * 140,
         }
 
       setNodes((current) => [
@@ -789,16 +803,17 @@ export function WorkflowView({
     [selectedTemplateId]
   )
 
+  const onCanvas = useMemo(() => new Set(nodes.map((node) => node.data.recordId)), [nodes])
   // Records that match the current search and are not on the canvas yet.
-  const recordsToAdd = useMemo(() => {
-    const onCanvas = new Set(nodes.map((node) => node.data.recordId))
-    return matchingRecords.filter((record) => !onCanvas.has(record.id))
-  }, [matchingRecords, nodes])
+  const recordsToAdd = useMemo(
+    () => matchingRecords.filter((record) => !onCanvas.has(record.id)),
+    [matchingRecords, onCanvas],
+  )
   const applyLayout = (canvasNodes: WorkflowRecordNode[], connections: Edge[]) => {
-    const positions = layoutWorkflowNodes(canvasNodes, connections, 220 + settings.visiblePropertyIds.length * 28)
+    const positions = layoutWorkflowNodes(canvasNodes, connections, 132 + settings.visiblePropertyIds.length * 24)
     hasLocalCanvasChanges.current = true
     setNodes(canvasNodes.map((node) => ({ ...node, position: positions.get(node.id)! })))
-    requestAnimationFrame(() => { void reactFlowInstance?.fitView({ padding: 0.25 }) })
+    requestAnimationFrame(() => { void reactFlowInstance?.fitView(FIT_VIEW) })
   }
   const addAllRecords = () => {
     if (recordsToAdd.length === 0) return
@@ -912,11 +927,12 @@ export function WorkflowView({
       const record = await onCreateRecord(newTitle.trim(), parent?.data.recordId, relationProperty?.id)
       nodeSequence.current += 1
       const node = createRecordNode(record, selectedTemplateId, parent
-        ? { x: parent.position.x + 340, y: parent.position.y + 220 } : { x: 80, y: 80 }, nodeSequence.current)
+        ? { x: parent.position.x + 340, y: parent.position.y + 140 } : { x: 80, y: 80 }, nodeSequence.current)
       hasLocalCanvasChanges.current = true
       setNodes((current) => [...current, node])
       if (parent && !relationProperty) setEdges((current) => addEdge({ id: `annotation:${parent.id}:${node.id}`, source: parent.id, target: node.id, type: 'smoothstep' }, current))
       setNewTitle('')
+      setNewOpen(false)
     })
   }
 
@@ -998,6 +1014,12 @@ export function WorkflowView({
     setSelectedEdgeId(null)
   }
 
+  const selectedNode = nodes.find((node) => node.id === selectedNodeId)
+  const selectedRecord = selectedNode && records.find((record) => record.id === selectedNode.data.recordId)
+  const isAnnotation = selectedEdgeId && !relationEdges.some((edge) => edge.id === selectedEdgeId)
+  const canvasSaving = !shared && (saveStatus === 'saving' || savedSignature !== canvasSignature)
+  const StatusIcon = shared ? Users : canvasSaving ? RefreshCw : Check
+
   return (
     <div className="relative flex h-full min-h-0 bg-canvas">
       {!itemsPanelOpen && (
@@ -1017,17 +1039,17 @@ export function WorkflowView({
       {itemsPanelOpen && (
       <aside
         data-testid="workflow-elements-panel"
-        className="absolute inset-x-2 bottom-2 top-2 z-30 flex min-h-0 shrink-0 flex-col rounded-md border border-border bg-panel p-2.5 shadow-soft md:static md:inset-auto md:z-auto md:w-72 md:rounded-none md:border-y-0 md:border-l-0 md:shadow-none"
+        className="absolute inset-x-2 bottom-2 top-2 z-30 flex min-h-0 shrink-0 flex-col rounded-md border border-border bg-panel p-2.5 shadow-soft md:static md:inset-auto md:z-auto md:w-64 md:rounded-none md:border-y-0 md:border-l-0 md:shadow-none"
       >
         <div className="mb-2 px-0.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-medium uppercase tracking-wider text-subtle">
+            <div className="text-xs font-medium text-foreground">
               {t('workflow.libraryData')}
             </div>
             <button
               type="button"
               data-testid="toggle-workflow-items"
-              className="flex h-7 w-7 items-center justify-center rounded bg-surface-hover text-muted hover:text-foreground"
+              className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               title={t('workflow.closeLibraryData')}
               aria-label={t('workflow.closeLibraryData')}
               onClick={() => setItemsPanelOpen(false)}
@@ -1035,9 +1057,6 @@ export function WorkflowView({
               <PanelLeftClose className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
-          <p className="mt-1 text-[11px] leading-snug text-subtle">
-            {t('workflow.addDataHint')}
-          </p>
         </div>
         <div className="mb-2 px-0.5">
           <div className="relative">
@@ -1067,7 +1086,7 @@ export function WorkflowView({
           <button
             type="button"
             data-testid="workflow-add-all-records"
-            className="mt-1 w-full rounded bg-surface-hover px-2 py-1 text-[11px] font-medium text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            className="mt-1.5 w-full rounded border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
             disabled={!workflowLoaded || recordsToAdd.length === 0}
             onClick={addAllRecords}
           >
@@ -1075,13 +1094,13 @@ export function WorkflowView({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-px">
             {visibleRecords.map((record) => (
               <div
                 key={record.id}
                 draggable
                 onDragStart={(event) => handleDragStart(event, record)}
-                className="group flex items-center gap-2 rounded border border-border bg-surface px-2 py-1.5"
+                className="group flex cursor-grab items-center gap-2 rounded px-2 py-1.5 hover:bg-surface-hover"
                 data-testid="workflow-database-item"
               >
                 <div className="min-w-0 flex-1">
@@ -1095,11 +1114,15 @@ export function WorkflowView({
                 <button
                   type="button"
                   data-testid="workflow-add-record"
-                  className="shrink-0 rounded bg-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-panel hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  aria-label={`${t(onCanvas.has(record.id) ? 'workflow.showOnCanvas' : 'common.add')}: ${record.title}`}
+                  title={t(onCanvas.has(record.id) ? 'workflow.showOnCanvas' : 'common.add')}
                   disabled={!workflowLoaded}
-                  onClick={() => addRecord(record)}
+                  onClick={() => onCanvas.has(record.id) ? focusRecord(record.id) : addRecord(record)}
                 >
-                  {t('common.add')}
+                  {onCanvas.has(record.id)
+                    ? <Check className="size-4 text-primary" aria-hidden="true" />
+                    : <Plus className="size-4" aria-hidden="true" />}
                 </button>
               </div>
             ))}
@@ -1140,121 +1163,90 @@ export function WorkflowView({
       </aside>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col p-1 md:p-2">
-        <div className="shrink-0 border-b border-border px-3 py-2 md:px-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {!itemsPanelOpen && (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded bg-surface-hover px-2 py-1 text-[11px] font-medium text-muted hover:text-foreground md:hidden"
-                aria-label={t('workflow.openLibraryData')}
-                onClick={() => setItemsPanelOpen(true)}
-              >
-                <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                {t('workflow.items')}
+      <div className="@container/canvas flex min-w-0 flex-1 flex-col">
+        <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1 @min-[760px]/canvas:gap-1 @min-[760px]/canvas:px-2" data-testid="workflow-toolbar">
+          {!itemsPanelOpen && (
+            <button type="button" className={`${toolButton} md:hidden`} title={t('workflow.openLibraryData')}
+              aria-label={t('workflow.openLibraryData')} onClick={() => setItemsPanelOpen(true)}>
+              <ListPlus className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {workflowTemplates.map(({ id, icon: Icon, labelKey, descriptionKey }) => (
+            <button type="button" key={id} disabled={!workflowLoaded} data-testid={`workflow-template-${id}`}
+              aria-label={t(labelKey)} aria-pressed={selectedTemplateId === id} title={t(descriptionKey)}
+              className={`${toolButton} aria-pressed:bg-selected aria-pressed:text-foreground`}
+              onClick={() => {
+                hasLocalCanvasChanges.current = true
+                setSelectedTemplateId(id)
+                if (id === 'tree' && !relationProperty) {
+                  const parent = relationProperties.find((property) => property.typ === 'Parent')
+                  if (parent) changeSettings({ relationPropertyId: parent.id })
+                }
+              }}>
+              <Icon className="size-3.5" aria-hidden="true" />
+              <span className={toolLabel}>{t(labelKey)}</span>
+            </button>
+          ))}
+          <span className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+          <button type="button" disabled={!workflowLoaded} onClick={arrange} className={toolButton}
+            aria-label={t('workflow.arrange')} title={t('workflow.arrange')}>
+            <WandSparkles className="size-3.5" aria-hidden="true" />
+            <span className={toolLabel}>{t('workflow.arrange')}</span>
+          </button>
+          <button type="button" onClick={() => changeSettings({ collapsedNodeIds: [] })} className={toolButton}
+            aria-label={t('workflow.expandAll')} title={t('workflow.expandAll')}>
+            <UnfoldVertical className="size-3.5" aria-hidden="true" />
+            <span className={toolLabel}>{t('workflow.expandAll')}</span>
+          </button>
+          <button type="button" data-testid="workflow-maintenance-toggle" aria-pressed={maintenanceOpen}
+            aria-label={t('workflow.maintenance.title', { count: issues.length })} title={t('workflow.maintenance.title', { count: issues.length })}
+            className={`${toolButton} aria-pressed:bg-selected aria-pressed:text-foreground`}
+            onClick={() => setMaintenanceOpen((open) => !open)}>
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
+            <span className={toolLabel}>{t('workflow.maintenance.title', { count: issues.length })}</span>
+            {issues.length > 0 && <span className="tabular-nums @min-[760px]/canvas:hidden">{issues.length}</span>}
+          </button>
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" data-testid="workflow-display-settings" className={toolButton}
+                aria-label={t('workflow.displaySettings')} title={t('workflow.displaySettings')}>
+                <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                <span className={toolLabel}>{t('workflow.displaySettings')}</span>
               </button>
-            )}
-            <span className="text-xs font-medium text-foreground">{t('workflow.canvas')}</span>
-            <span className="min-w-0 truncate text-xs text-subtle">
-              {t(selectedTemplate.canvasHintKey)}
-            </span>
-            <span
-              className="ml-auto text-[10px] font-medium uppercase tracking-wider text-subtle"
-              data-saved-signature={savedCountSignature}
-              data-testid="workflow-persistence-status"
-            >
-              {shared ? t('shared.badge') : saveStatus === 'saving' || savedSignature !== canvasSignature
-                ? t('workflow.saving')
-                : t('common.saved')}
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1">
-            {workflowTemplates.map((template) => (
-              <button
-                type="button"
-                key={template.id}
-                disabled={!workflowLoaded}
-                data-testid={`workflow-template-${template.id}`}
-                className={`rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  selectedTemplateId === template.id
-                    ? 'bg-accent text-white'
-                    : 'bg-surface-hover text-muted hover:text-foreground'
-                }`}
-                onClick={() => {
-                  hasLocalCanvasChanges.current = true
-                  setSelectedTemplateId(template.id)
-                  if (template.id === 'tree' && !relationProperty) {
-                    const parent = relationProperties.find((property) => property.typ === 'Parent')
-                    if (parent) changeSettings({ relationPropertyId: parent.id })
-                  }
-                }}
-              >
-                {t(template.labelKey)}
-              </button>
-            ))}
-            <span className="ml-1 self-center text-xs text-subtle">
-              {t(selectedTemplate.descriptionKey)}
-            </span>
-            {selectedEdgeId && (
-              <button
-                type="button"
-                data-testid="workflow-delete-edge"
-                className="ml-auto inline-flex items-center gap-1 rounded bg-status-cancelled px-2.5 py-1.5 text-xs font-medium text-white"
-                onClick={deleteSelectedEdge}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                {t('workflow.deleteConnection')}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
-          <button type="button" disabled={!workflowLoaded} onClick={arrange} className="rounded bg-surface-hover px-2 py-1">{t('workflow.arrange')}</button>
-          <button type="button" onClick={() => changeSettings({ collapsedNodeIds: [] })} className="rounded bg-surface-hover px-2 py-1">{t('workflow.expandAll')}</button>
-          <>
-            <button type="button" disabled={busy || !selectedNodeId} className="rounded bg-surface-hover px-2 py-1 disabled:opacity-40" onClick={() => {
-              hasLocalCanvasChanges.current = true
-              setNodes((current) => current.filter((node) => node.id !== selectedNodeId))
-              setEdges((current) => current.filter((edge) => edge.source !== selectedNodeId && edge.target !== selectedNodeId))
-              setSelectedNodeId(null)
-            }}>{t('workflow.removeFromView')}</button>
-            {onOpenRecord && <button type="button" disabled={!selectedNodeId} className="rounded bg-surface-hover px-2 py-1 disabled:opacity-40" onClick={() => {
-              const node = nodes.find((candidate) => candidate.id === selectedNodeId)
-              const record = records.find((candidate) => candidate.id === node?.data.recordId)
-              if (record) onOpenRecord(record)
-            }}>{t('workflow.openData')}</button>}
-          </>
-          {properties.length > 0 && <details className="relative">
-            <summary className="cursor-pointer rounded bg-surface-hover px-2 py-1">{t('workflow.properties')}</summary>
-            <div className="absolute left-0 top-full z-30 mt-1 max-h-64 w-56 overflow-auto rounded border border-border bg-panel p-2 shadow-soft">
-              {properties.map((property) => <label key={property.id} className="flex items-center gap-2 p-1">
-                <input type="checkbox" checked={settings.visiblePropertyIds.includes(property.id)} onChange={(event) => changeSettings({ visiblePropertyIds: event.target.checked ? [...settings.visiblePropertyIds, property.id] : settings.visiblePropertyIds.filter((id) => id !== property.id) })} />
-                {property.displayName || property.name}
-              </label>)}
-            </div>
-          </details>}
-          {relationProperties.length > 0 && <label className="flex items-center gap-2">{t('workflow.connections')}
-            <select aria-label={t('workflow.connections')} disabled={busy} className="rounded border border-border bg-panel p-1" value={relationProperty?.id ?? ''}
-              onChange={(event) => { setSelectedEdgeId(null); changeSettings({ relationPropertyId: event.target.value }) }}>
-              <option value="">{t('workflow.annotations')}</option>
-              {relationProperties.map((property) => <option key={property.id} value={property.id}>{property.displayName || property.name}</option>)}
-            </select>
-          </label>}
-          {relationProperties.length > 1 && <details className="relative">
-            <summary className="cursor-pointer rounded bg-surface-hover px-2 py-1">{t('workflow.overlayRelations')}</summary>
-            <div className="absolute left-0 top-full z-30 mt-1 max-h-64 w-56 overflow-auto rounded border border-border bg-panel p-2 shadow-soft" data-testid="workflow-overlay-relations">
-              <p className="mb-1 text-[11px] leading-snug text-subtle">{t('workflow.overlayRelationsHint')}</p>
-              {relationProperties.filter((property) => property.id !== relationProperty?.id).map((property) => <label key={property.id} className="flex items-center gap-2 p-1">
-                <input type="checkbox" checked={settings.overlayRelationPropertyIds.includes(property.id)}
-                  onChange={(event) => changeSettings({ overlayRelationPropertyIds: toggle(settings.overlayRelationPropertyIds, property.id, event.target.checked) })} />
-                {property.displayName || property.name}
-              </label>)}
-            </div>
-          </details>}
-          <details className="relative">
-            <summary className="cursor-pointer rounded bg-surface-hover px-2 py-1">{t('workflow.maintenance.settings')}</summary>
-            <div className="absolute left-0 top-full z-30 mt-1 max-h-96 w-72 overflow-auto rounded border border-border bg-panel p-2 shadow-soft" data-testid="workflow-maintenance-settings">
+            </PopoverTrigger>
+            <PopoverContent align="start" aria-label={t('workflow.displaySettings')}
+              className="max-h-[min(80vh,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1rem))] space-y-3 overflow-y-auto p-3 text-xs">
+              {properties.length > 0 && <section role="group" aria-label={t('workflow.properties')}>
+                <h3 className={settingsHeading}>{t('workflow.properties')}</h3>
+                <div className="max-h-44 overflow-y-auto">
+                  {properties.map((property) => <label key={property.id} className="flex items-center gap-2 py-1">
+                    <input type="checkbox" checked={settings.visiblePropertyIds.includes(property.id)}
+                      onChange={(event) => changeSettings({ visiblePropertyIds: toggle(settings.visiblePropertyIds, property.id, event.target.checked) })} />
+                    {property.displayName || property.name}
+                  </label>)}
+                </div>
+              </section>}
+              {relationProperties.length > 0 && <section>
+                <label className="grid gap-1"><span className={settingsHeading}>{t('workflow.connections')}</span>
+                  <select aria-label={t('workflow.connections')} disabled={busy} className="h-8 w-full rounded border border-border bg-panel px-2" value={relationProperty?.id ?? ''}
+                    onChange={(event) => { setSelectedEdgeId(null); changeSettings({ relationPropertyId: event.target.value }) }}>
+                    <option value="">{t('workflow.annotations')}</option>
+                    {relationProperties.map((property) => <option key={property.id} value={property.id}>{property.displayName || property.name}</option>)}
+                  </select>
+                </label>
+                {relationProperty && <p className="mt-1 text-[11px] leading-snug text-subtle">{t('workflow.relationHint')}</p>}
+              </section>}
+              {relationProperties.length > 1 && <section role="group" aria-label={t('workflow.overlayRelations')} data-testid="workflow-overlay-relations">
+                <h3 className={settingsHeading}>{t('workflow.overlayRelations')}</h3>
+                <p className="mb-1 text-[11px] leading-snug text-subtle">{t('workflow.overlayRelationsHint')}</p>
+                {relationProperties.filter((property) => property.id !== relationProperty?.id).map((property) => <label key={property.id} className="flex items-center gap-2 py-1">
+                  <input type="checkbox" checked={settings.overlayRelationPropertyIds.includes(property.id)}
+                    onChange={(event) => changeSettings({ overlayRelationPropertyIds: toggle(settings.overlayRelationPropertyIds, property.id, event.target.checked) })} />
+                  {property.displayName || property.name}
+                </label>)}
+              </section>}
+              <section role="group" aria-label={t('workflow.maintenance.settings')} data-testid="workflow-maintenance-settings">
+                <h3 className={settingsHeading}>{t('workflow.maintenance.settings')}</h3>
               <p className="mb-2 text-[11px] leading-snug text-subtle">{t('workflow.maintenance.settingsHint')}</p>
               <label className="mb-2 flex flex-col gap-1">{t('workflow.maintenance.statusProperty')}
                 <select aria-label={t('workflow.maintenance.statusProperty')} className="rounded border border-border bg-panel p-1" value={maintenance.statusPropertyId}
@@ -1288,38 +1280,57 @@ export function WorkflowView({
                 <input type="number" min={1} aria-label={t('workflow.maintenance.staleDays')} className="w-16 rounded border border-border bg-panel p-1" value={maintenance.staleDays}
                   onChange={(event) => { const days = Number(event.target.value); if (days > 0) changeMaintenance({ staleDays: days }) }} />
               </label>
-            </div>
-          </details>
-          <button type="button" data-testid="workflow-maintenance-toggle" aria-pressed={maintenanceOpen}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 ${maintenanceOpen ? 'bg-accent text-white' : 'bg-surface-hover'}`}
-            onClick={() => setMaintenanceOpen((open) => !open)}>
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('workflow.maintenance.title', { count: issues.length })}
-          </button>
-          {onCreateRecord && <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); createNode() }}>
-            <input className="rounded border border-border bg-panel p-1" aria-label={t('workflow.newData')} placeholder={t('workflow.newData')} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} disabled={busy} />
-            <select className="max-w-40 rounded border border-border bg-panel p-1" aria-label={t('workflow.parent')} value={parentNodeId} onChange={(event) => setParentNodeId(event.target.value)} disabled={busy}>
-              <option value="">{t('workflow.noParent')}</option>
-              {nodes.map((node) => <option key={node.id} value={node.id}>{node.data.title}</option>)}
-            </select>
-            <button type="submit" disabled={busy || !newTitle.trim() || !workflowLoaded} className="rounded bg-surface-hover px-2 py-1 disabled:opacity-40">{t('common.add')}</button>
-          </form>}
-          {selectedEdgeId && !relationEdges.some((edge) => edge.id === selectedEdgeId) && <label className="flex items-center gap-2">{t('workflow.edgeLabel')}
-            <input aria-label={t('workflow.edgeLabel')} className="rounded border border-border bg-panel p-1" value={String(edges.find((edge) => edge.id === selectedEdgeId)?.label ?? '')}
-              onChange={(event) => { hasLocalCanvasChanges.current = true; setEdges((current) => current.map((edge) => edge.id === selectedEdgeId ? { ...edge, label: event.target.value } : edge)) }} />
-          </label>}
-          {relationProperty && <span className="text-subtle">{t('workflow.relationHint')}</span>}
-          {operationError && <div role="alert" className="w-full text-red-500">{operationError}</div>}
+              </section>
+            </PopoverContent>
+          </Popover>
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 px-1 text-xs text-subtle"
+            data-saved-signature={savedCountSignature} data-testid="workflow-persistence-status">
+            <StatusIcon className={`size-3.5 ${canvasSaving ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+            <span className="sr-only whitespace-nowrap @min-[760px]/canvas:not-sr-only">
+              {t(shared ? 'shared.badge' : canvasSaving ? 'workflow.saving' : 'common.saved')}
+            </span>
+          </span>
+          {onRefresh && <button type="button" disabled={refreshing} className={toolButton} onClick={onRefresh}
+            aria-label={t('common.refresh')} title={t('common.refresh')}>
+            <RefreshCw className={`size-3.5 ${refreshing ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+          </button>}
+          {onCreateRecord && <Popover open={newOpen} onOpenChange={setNewOpen}>
+            <PopoverTrigger asChild>
+              <button type="button" data-testid="workflow-new-data" disabled={!workflowLoaded} aria-label={t('data.new')} title={t('data.new')}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40">
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span className={toolLabel}>{t('data.new')}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" aria-label={t('data.new')} className="w-[min(18rem,calc(100vw-1rem))] p-3 text-xs">
+              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); createNode() }}>
+                <label className="grid gap-1">{t('workflow.newData')}
+                  <input className="h-8 w-full rounded border border-border bg-panel px-2" value={newTitle}
+                    onChange={(event) => setNewTitle(event.target.value)} disabled={busy} />
+                </label>
+                <label className="grid gap-1">{t('workflow.parent')}
+                  <select aria-label={t('workflow.parent')} className="h-8 w-full rounded border border-border bg-panel px-2" value={parentNodeId}
+                    onChange={(event) => setParentNodeId(event.target.value)} disabled={busy}>
+                    <option value="">{t('workflow.noParent')}</option>
+                    {nodes.map((node) => <option key={node.id} value={node.id}>{node.data.title}</option>)}
+                  </select>
+                </label>
+                <button type="submit" disabled={busy || !newTitle.trim() || !workflowLoaded}
+                  className="h-8 w-full rounded bg-primary font-medium text-primary-foreground disabled:opacity-40">{t('common.add')}</button>
+              </form>
+            </PopoverContent>
+          </Popover>}
         </div>
+        {operationError && <div role="alert" className="border-b border-border px-3 py-1.5 text-xs text-destructive">{operationError}</div>}
 
-        {statusOptions.length > 0 && <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5 text-[11px]" data-testid="workflow-status-filter">
+        {statusOptions.length > 0 && <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1 text-[11px] @min-[760px]/canvas:px-3" data-testid="workflow-status-filter">
           <span className="mr-1 text-subtle">{statusProperty?.displayName || statusProperty?.name}</span>
           {statusOptions.map((option) => {
             const shown = !settings.hiddenStatusOptionIds.includes(option.id)
             return <button key={option.id} type="button" aria-pressed={shown}
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${shown ? 'bg-surface-hover text-foreground' : 'text-subtle line-through'}`}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-hover ${shown ? 'text-foreground' : 'text-subtle line-through'}`}
               onClick={() => changeSettings({ hiddenStatusOptionIds: toggle(settings.hiddenStatusOptionIds, option.id, shown) })}>
-              <span className="h-2 w-2 rounded-full" style={{ background: optionColor(statusOptions, option.id) }} />
+              <span className="h-2 w-2 rounded-full" style={{ background: optionColor(statusOptions, option.id), opacity: shown ? 1 : 0.35 }} />
               {option.name || option.key || option.id}
             </button>
           })}
@@ -1337,18 +1348,47 @@ export function WorkflowView({
         {pendingReplaced && <div role="status" data-testid="workflow-replaced-prompt"
           className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
           <span className="min-w-0 flex-1">{t('workflow.maintenance.replacedPrompt', { title: pendingReplaced.title, status: replacedOptionName })}</span>
-          <button type="button" disabled={busy} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
+          <button type="button" disabled={busy} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-40"
             onClick={() => markReplaced(pendingReplaced.recordId)}>{t('workflow.maintenance.replacedConfirm', { status: replacedOptionName })}</button>
           <button type="button" className="rounded bg-surface-hover px-2 py-1" onClick={() => setPendingReplaced(null)}>{t('workflow.maintenance.replacedKeep')}</button>
         </div>}
 
         <div
           ref={wrapperRef}
-          className="relative min-h-0 flex-1 overflow-hidden rounded-md bg-canvas"
+          className="relative min-h-0 flex-1 overflow-hidden bg-canvas"
           data-testid="workflow-canvas"
           onDrop={handleDrop}
           onDragOver={handleDragOver}
         >
+          {(selectedNode || selectedEdgeId) && <div data-testid="workflow-selection"
+            className="absolute left-1/2 top-2 z-10 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center gap-1 rounded-md border border-border bg-panel p-1 text-xs shadow-soft">
+            {selectedNode && <>
+              {onOpenRecord && selectedRecord && <button type="button" className="rounded px-2 py-1 hover:bg-surface-hover"
+                onClick={() => onOpenRecord(selectedRecord)}>{t('workflow.openData')}</button>}
+              <button type="button" disabled={busy} className="rounded px-2 py-1 hover:bg-surface-hover disabled:opacity-40" onClick={() => {
+                hasLocalCanvasChanges.current = true
+                setNodes((current) => current.filter((node) => node.id !== selectedNodeId))
+                setEdges((current) => current.filter((edge) => edge.source !== selectedNodeId && edge.target !== selectedNodeId))
+                setSelectedNodeId(null)
+              }}>{t('workflow.removeFromView')}</button>
+            </>}
+            {isAnnotation && <label className="flex items-center gap-2 pl-1">{t('workflow.edgeLabel')}
+              <input aria-label={t('workflow.edgeLabel')} className="w-32 rounded border border-border bg-panel p-1" value={String(edges.find((edge) => edge.id === selectedEdgeId)?.label ?? '')}
+                onChange={(event) => { hasLocalCanvasChanges.current = true; setEdges((current) => current.map((edge) => edge.id === selectedEdgeId ? { ...edge, label: event.target.value } : edge)) }} />
+            </label>}
+            {selectedEdgeId && <button type="button" data-testid="workflow-delete-edge" disabled={busy}
+              className="inline-flex items-center gap-1 rounded px-2 py-1 text-destructive hover:bg-destructive/10 disabled:opacity-40" onClick={deleteSelectedEdge}>
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              {t('workflow.deleteConnection')}
+            </button>}
+          </div>}
+          {workflowLoaded && nodes.length === 0 && <div data-testid="workflow-empty"
+            className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
+            <Network className="size-6 text-subtle" aria-hidden="true" />
+            {t('workflow.addDataHint')}
+            {!itemsPanelOpen && <button type="button" className="pointer-events-auto rounded border border-border bg-panel px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover"
+              onClick={() => setItemsPanelOpen(true)}>{t('workflow.openLibraryData')}</button>}
+          </div>}
           <ReactFlow<WorkflowRecordNode>
             nodes={renderedNodes}
             edges={renderedEdges}
@@ -1371,7 +1411,7 @@ export function WorkflowView({
             onPaneClick={() => setSelectedEdgeId(null)}
             onInit={setReactFlowInstance}
             fitView
-            fitViewOptions={{ padding: 0.25 }}
+            fitViewOptions={FIT_VIEW}
             minZoom={0.05}
             maxZoom={1.6}
           >
@@ -1381,12 +1421,15 @@ export function WorkflowView({
               size={1}
               color="var(--border-color)"
             />
-            <MiniMap
-              nodeColor={(node) => (node as WorkflowRecordNode).data.statusColor ?? (node as WorkflowRecordNode).data.accent}
-              maskColor="rgba(10, 10, 15, 0.55)"
+            {nodes.length >= MINIMAP_FROM_NODES && <MiniMap
+              className="!hidden overflow-hidden rounded-md border border-border @min-[760px]/canvas:!block"
+              style={{ width: 160, height: 104 }}
+              nodeColor={(node) => (node as WorkflowRecordNode).data.statusColor ?? 'var(--text-muted)'}
+              nodeBorderRadius={12}
+              maskColor="color-mix(in srgb, var(--bg-primary) 65%, transparent)"
               pannable
               zoomable
-            />
+            />}
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>

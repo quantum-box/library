@@ -362,7 +362,7 @@ export function AddSchedule({ fields, layout, defaultDay, labelWidth, pointer, o
           onKeyDown={(event) => { if (event.key === 'Escape') cancelDrag() }}
           onClick={(event) => { if (event.detail === 0) setSelection(range(defaultDay)) }}>
           {preview && (
-            <span className="pointer-events-none absolute inset-y-2 flex items-center gap-1 whitespace-nowrap rounded border border-dashed border-indigo-500/60 bg-selected text-xs"
+            <span className="pointer-events-none absolute inset-y-2 flex items-center gap-1 whitespace-nowrap rounded border border-dashed border-primary/60 bg-selected text-xs"
               style={{
                 left: (preview.start - rangeStart) / DAY_MS * pxPerDay,
                 width: Math.max(8, ((preview.end - preview.start) / DAY_MS + 1) * pxPerDay),

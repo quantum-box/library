@@ -11,6 +11,7 @@ import type { DatabaseRecord } from '../data/mock'
 import { openCreateRepository } from '../lib/ui/workspaceEvents'
 import { useI18n } from '../i18n'
 import { DataLink } from './DataLink'
+import { StartFromTemplateLink } from './StartFromTemplateLink'
 
 function recordBelongsToRepository(record: DatabaseRecord, database: WorkspaceDatabase) {
   if (record.orgUsername && record.repoUsername) {
@@ -173,10 +174,13 @@ export function RepositoriesPage() {
             </p>
             <p className="mt-1 text-xs text-muted-foreground">{t('repositories.emptyHint')}</p>
             {!repositoriesLoading && (
-              <Button className="mt-4" variant="primary" size="sm" onClick={() => openCreateRepository()}>
-                <Plus aria-hidden="true" />
-                {t('sidebar.repositories.create')}
-              </Button>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Button variant="primary" size="sm" onClick={() => openCreateRepository()}>
+                  <Plus aria-hidden="true" />
+                  {t('sidebar.repositories.create')}
+                </Button>
+                <StartFromTemplateLink size="sm" />
+              </div>
             )}
           </div>
         )}

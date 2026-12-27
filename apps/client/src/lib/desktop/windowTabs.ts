@@ -53,8 +53,18 @@ export function closeWindowTab(label: string) {
   return invoke<void>('close_window_tab', { label })
 }
 
-export function updateWindowTabTitle(title: string) {
-  return invoke<void>('update_window_tab_title', { title })
+/** Reports where this tab is: its title for the strip, its path for the next launch. */
+export function updateWindowTab(title: string, path: string) {
+  return invoke<void>('update_window_tab_title', { title, path })
+}
+
+/**
+ * Tells the shell which account this page runs as, before anything mounts.
+ * At launch it reopens that account's other tabs and returns the path this one
+ * should load; after that it returns null.
+ */
+export function restoreWindowTabs(account: string) {
+  return invoke<string | null>('restore_window_tabs', { account })
 }
 
 /**
@@ -111,6 +121,7 @@ export function tabTitleForPath(pathname: string): string {
   if (segments.length === 1 && first in STATIC_TITLE_KEYS) return t(STATIC_TITLE_KEYS[first])
   if (first === 'databases') return t('repository.tab.data')
 
+  if (first === 't') return t('repoTemplates.title')
   if (first === 'organizations' && second) return second
   if (first === 'public' && second && third) {
     return `${second}/${third} · ${t('createRepo.public')}`

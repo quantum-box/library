@@ -106,7 +106,7 @@ export function TimelineBar({
         aria-label={caption}
         aria-keyshortcuts={!onMove ? undefined : resizable
           ? 'Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : 'Alt+ArrowLeft Alt+ArrowRight'}
-        className={`group/bar absolute top-2 flex h-7 items-center rounded-md border text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:[--bar-fill:25%] dark:[--bar-border:80%] ${compact ? 'overflow-visible' : 'overflow-clip'} ${selected || preview ? 'z-10 ring-1 ring-indigo-500' : 'hover:brightness-95'} ${onMove ? 'cursor-grab touch-pan-y active:cursor-grabbing hover:ring-1 hover:ring-indigo-500' : 'cursor-pointer'}`}
+        className={`group/bar absolute top-2 flex h-7 items-center rounded-md border text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary dark:[--bar-fill:25%] dark:[--bar-border:80%] ${compact ? 'overflow-visible' : 'overflow-clip'} ${selected || preview ? 'z-10 ring-1 ring-primary' : 'hover:brightness-95'} ${onMove ? 'cursor-grab touch-pan-y active:cursor-grabbing hover:ring-1 hover:ring-primary' : 'cursor-pointer'}`}
         style={{
           left, width,
           borderColor: `color-mix(in srgb, ${tone} var(--bar-border, 42%), transparent)`,
@@ -138,7 +138,7 @@ export function TimelineBar({
         </span>
         {onMove && resizable && width >= 26 && (['start', 'end'] as const).map((edge) => (
           <span key={edge} data-edge={edge} aria-hidden
-            className={`absolute inset-y-0 w-2.5 cursor-ew-resize opacity-0 group-hover/bar:opacity-100 group-focus-visible/bar:opacity-100 ${edge === 'start' ? 'left-0 border-l-[3px]' : 'right-0 border-r-[3px]'} border-indigo-500`} />
+            className={`absolute inset-y-0 w-2.5 cursor-ew-resize opacity-0 group-hover/bar:opacity-100 group-focus-visible/bar:opacity-100 ${edge === 'start' ? 'left-0 border-l-[3px]' : 'right-0 border-r-[3px]'} border-primary`} />
         ))}
         {compact && !preview && before + width > 0 && after + width > 0 && available >= 40 && (
           <span aria-hidden className="absolute top-[-1px] flex h-7 w-max items-center gap-2 whitespace-nowrap rounded bg-background/80 px-1 text-xs"

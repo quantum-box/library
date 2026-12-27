@@ -8,7 +8,7 @@ function serverMetadata() {
   document.head.querySelector('title')!.setAttribute('data-public-docs-title', '')
   const canonical = document.createElement('link')
   canonical.rel = 'canonical'
-  canonical.href = 'https://planetlibrary.txcloud.app/public/acme/guide'
+  canonical.href = 'https://app.txlibrary.com/public/acme/guide'
   canonical.setAttribute('data-public-docs-meta', '')
   document.head.append(canonical)
 }

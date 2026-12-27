@@ -157,7 +157,7 @@ export function CreateRecordModal({
         aria-describedby={error ? 'create-record-modal-error' : undefined}
         aria-busy={busy}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-lg shadow-xl"
+        className="w-full max-w-lg rounded-xl shadow-xl"
         style={{
           background: 'var(--bg-surface)',
           border: '1px solid var(--border-color)',
@@ -402,7 +402,7 @@ export function CreateRecordModal({
             className="px-3 py-1.5 rounded text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             style={{
               background: canSubmit ? 'var(--accent)' : 'var(--bg-hover)',
-              color: canSubmit ? '#fff' : 'var(--text-muted)',
+              color: canSubmit ? 'var(--accent-foreground)' : 'var(--text-muted)',
               cursor: canSubmit ? 'pointer' : 'not-allowed',
             }}
           >

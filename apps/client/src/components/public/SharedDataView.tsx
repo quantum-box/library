@@ -213,7 +213,7 @@ export function SharedDataView({ token }: { token: string }) {
               </section>
 
               <section className="mt-6" aria-labelledby="shared-data-body">
-                <h2 id="shared-data-body" className="sr-only">Body</h2>
+                <h2 id="shared-data-body" className="sr-only">{t('detail.body')}</h2>
                 {bodyProperty ? (
                   <RecordBodyEditor
                     key={`${item.id}:${bodyProperty.id}`}

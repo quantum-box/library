@@ -148,15 +148,24 @@ describe('CreateOrganizationDialog — import', () => {
     })
   })
 
-  it('blocks tenants already in Library and those the user cannot administer', async () => {
+  it('imports a tenant already in Library again to refresh its access', async () => {
+    const loadTenants = loadFn().mockResolvedValue(tenants)
+    const { onImport } = renderDialog({ loadTenants })
+
+    const already = await screen.findByRole('button', { name: /Already Imported/ })
+    expect(already).toHaveTextContent('Already in Library')
+    expect(already).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(already)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh access' }))
+
+    await waitFor(() => expect(onImport).toHaveBeenCalledWith('tn_already'))
+  })
+
+  it('blocks tenants the user cannot administer', async () => {
     const loadTenants = loadFn().mockResolvedValue(tenants)
     renderDialog({ loadTenants })
 
-    const already = await screen.findByRole('button', { name: /Already Imported/ })
-    expect(already).toBeDisabled()
-    expect(already).toHaveTextContent('Already in Library')
-
-    const readOnly = screen.getByRole('button', { name: /Read Only/ })
+    const readOnly = await screen.findByRole('button', { name: /Read Only/ })
     expect(readOnly).toBeDisabled()
     expect(readOnly).toHaveTextContent('No permission to import')
   })

@@ -6,7 +6,8 @@ pub mod ga_server;
 use ga_server::{
     create_test_client, delete, get_json, post_json, put_json,
     request_text, setup_test_server, string_field, unique_suffix,
-    DENIED_TOKEN, LIBRARY_TENANT_ID, OUTSIDER_TOKEN, TOKEN, USER_ID,
+    CONNECTOR_TOKEN, DENIED_TOKEN, LIBRARY_TENANT_ID, OUTSIDER_TOKEN,
+    TOKEN, USER_ID,
 };
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
@@ -761,6 +762,207 @@ async fn mcp_authenticated_core_workflow_is_stable() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// People are told that a deletion is permanent, so nothing may stay behind
+/// where only the operator can see it.
+#[tokio::test]
+async fn deleting_a_repo_deletes_its_records() -> anyhow::Result<()> {
+    let (server, shutdown, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = ga_server::create_organization(&client, &server).await?;
+    let repos = format!("{server}/v1beta/repos/{org}");
+    for repo in ["target", "source"] {
+        post_json(
+            &client,
+            &repos,
+            json!({"name":repo,"username":repo,"is_public":false}),
+            StatusCode::OK,
+        )
+        .await?;
+    }
+    let created = mcp_call(
+        &client,
+        &server,
+        "create_data",
+        json!({"org":org,"repo":"target","name":"Secret","property_data":[]}),
+    )
+    .await?;
+    let data_id = string_field(&created["data"], "id")?;
+
+    let dsn = std::env::var("DEV_DATABASE_URL")?;
+    let pool = sqlx::MySqlPool::connect(&format!(
+        "{dsn}/tachyon_apps_database_manager"
+    ))
+    .await?;
+    let (tenant, database): (String, String) = sqlx::query_as(
+        "SELECT tenant_id, object_id FROM data WHERE id = ?",
+    )
+    .bind(&data_id)
+    .fetch_one(&pool)
+    .await?;
+    // Count what is left of the database in every table that holds it.
+    let left = || async {
+        let mut left = Vec::new();
+        for (table, column) in [
+            ("objects", "id"),
+            ("fields", "object_id"),
+            ("data", "object_id"),
+            ("property_values", "database_id"),
+            ("record_versions", "database_id"),
+            ("record_projections", "database_id"),
+        ] {
+            let rows: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM {table} WHERE tenant_id = ? AND {column} = ?"
+            ))
+            .bind(&tenant)
+            .bind(&database)
+            .fetch_one(&pool)
+            .await?;
+            if rows > 0 {
+                left.push(table);
+            }
+        }
+        anyhow::Ok(left)
+    };
+    assert!(left().await?.contains(&"data"));
+
+    // A link from another repository is not cut silently.
+    let link = post_json(
+        &client,
+        &format!("{repos}/source/properties"),
+        json!({"name":"link","property_type":"relation","database_id":database}),
+        StatusCode::OK,
+    )
+    .await?;
+    let refused = mcp_call(
+        &client,
+        &server,
+        "delete_repo",
+        json!({"org":org,"repo":"target"}),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("linked with another"), "{refused}");
+    assert!(left().await?.contains(&"data"));
+
+    mcp_call(
+        &client,
+        &server,
+        "delete_property",
+        json!({"org":org,"repo":"source","property_id":link["id"]}),
+    )
+    .await?;
+    mcp_call(
+        &client,
+        &server,
+        "delete_repo",
+        json!({"org":org,"repo":"target"}),
+    )
+    .await?;
+    assert_eq!(left().await?, Vec::<&str>::new());
+    get_json(&client, &format!("{repos}/target"), StatusCode::NOT_FOUND)
+        .await?;
+    shutdown.send(()).ok();
+    Ok(())
+}
+
+/// The policy alone decides who may edit. The token of an MCP connection
+/// names no organization, and every write path has to accept it as it
+/// accepts a member's, with whatever settings the server runs.
+#[tokio::test]
+async fn an_editor_without_a_membership_list_can_edit() -> anyhow::Result<()>
+{
+    let (server, shutdown, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let org = ga_server::create_organization(&client, &server).await?;
+    let repo = "connector-edits";
+    post_json(
+        &client,
+        &format!("{server}/v1beta/repos/{org}"),
+        json!({"name":"Connector edits","username":repo,"is_public":false}),
+        StatusCode::OK,
+    )
+    .await?;
+    let created = mcp_call(
+        &client,
+        &server,
+        "create_data",
+        json!({"org":org,"repo":repo,"name":"created","property_data":[]}),
+    )
+    .await?;
+    let data_id = created["data"]["id"].as_str().unwrap();
+    let record =
+        format!("{server}/v1beta/repos/{org}/{repo}/data/{data_id}");
+
+    for (token, allowed) in
+        [(CONNECTOR_TOKEN, true), (OUTSIDER_TOKEN, false)]
+    {
+        let mcp: Value = mcp_rpc(
+            &client,
+            &server,
+            Some(token),
+            "tools/call",
+            json!({"name":"update_data","arguments":{
+                "org":org,"repo":repo,"data_id":data_id,
+                "name":format!("mcp {token}"),"property_data":[]
+            }}),
+        )
+        .await?
+        .json()
+        .await?;
+        let refused =
+            mcp["error"].is_object() || mcp["result"]["isError"] == true;
+        assert_eq!(refused, !allowed, "MCP as {token}: {mcp}");
+
+        let rest = client
+            .put(&record)
+            .bearer_auth(token)
+            .json(&json!({
+                "name":format!("rest {token}"),"property_data":[]
+            }))
+            .send()
+            .await?;
+        let status = rest.status();
+        let body = rest.text().await?;
+        assert_eq!(
+            status.is_success(),
+            allowed,
+            "REST as {token}: {status} {body}"
+        );
+
+        let graphql: Value = client
+            .post(format!("{server}/v1/graphql"))
+            .bearer_auth(token)
+            .header("x-platform-id", LIBRARY_TENANT_ID)
+            // The apps name Library's own tenant unless told otherwise.
+            .header("x-operator-id", LIBRARY_TENANT_ID)
+            .json(&json!({
+                "query": "mutation Edit($input: UpdateDataInputData!) { updateData(input: $input) { name } }",
+                "variables": {"input": {
+                    "actor": USER_ID, "orgUsername": org,
+                    "repoUsername": repo, "dataId": data_id,
+                    "dataName": format!("graphql {token}"),
+                    "propertyData": []
+                }}
+            }))
+            .send()
+            .await?
+            .json()
+            .await?;
+        assert_eq!(
+            graphql.get("errors").is_none(),
+            allowed,
+            "GraphQL as {token}: {graphql}"
+        );
+    }
+
+    // The last allowed edit stands: no refused one was stored.
+    let stored = get_json(&client, &record, StatusCode::OK).await?;
+    assert_eq!(stored["name"], format!("graphql {CONNECTOR_TOKEN}"));
+    shutdown.send(()).ok();
+    Ok(())
+}
+
 async fn mcp_rpc(
     client: &Client,
     server: &str,
@@ -1139,13 +1341,9 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
     assert_eq!(outgoing["items"][0]["dataId"], data_id);
     assert_eq!(outgoing["items"][0]["incoming"], false);
     delete(&client, &record_url, StatusCode::CONFLICT).await?;
-    post_json(
-        &client,
-        &format!("{source_url}/versions/1/restore"),
-        json!({"expectedRecordVersion":"2"}),
-        StatusCode::OK,
-    )
-    .await?;
+    let unlink = format!("{source_url}/versions/1/restore");
+    let current = json!({"expectedRecordVersion":"2"});
+    post_json(&client, &unlink, current, StatusCode::OK).await?;
     let cleared = get_json(
         &client,
         &format!("{record_url}/relations"),
@@ -2403,5 +2601,115 @@ async fn mcp_database_proposal_uses_the_same_approval_and_revision_as_rest(
         *branch
     );
     let _ = shutdown.send(());
+    Ok(())
+}
+
+#[tokio::test]
+async fn relation_details_report_status_parent_and_dependencies(
+) -> anyhow::Result<()> {
+    let (server_url, shutdown_tx, _) = setup_test_server().await?;
+    let client = create_test_client();
+    let suffix = unique_suffix();
+    let org = format!("ga-links-org-{suffix}");
+    let repo = format!("ga-links-repo-{suffix}");
+
+    post_json(
+        &client,
+        &format!("{server_url}/v1beta/orgs"),
+        json!({"name": format!("GA Links Org {suffix}"), "username": org}),
+        StatusCode::OK,
+    )
+    .await?;
+    let created = post_json(
+        &client,
+        &format!("{server_url}/v1beta/repos/{org}"),
+        json!({"name": repo, "username": repo, "is_public": false}),
+        StatusCode::OK,
+    )
+    .await?;
+    let database_id = created["databases"][0].as_str().unwrap();
+    let base = format!("{server_url}/v1beta/repos/{org}/{repo}");
+
+    let status = graphql(
+        &client,
+        &server_url,
+        "mutation AddProperty($input: PropertyInput!) {
+            addProperty(input: $input) { id }
+        }",
+        json!({"input": {
+            "orgUsername": org,
+            "repoUsername": repo,
+            "propertyName": "status",
+            "propertyType": "SELECT",
+            "meta": {"select": [{"identifier": "in_progress", "label": "In Progress"}]}
+        }}),
+    )
+    .await?;
+    let status_id = string_at(&status, &["addProperty", "id"])?;
+    let fetched = get_json(
+        &client,
+        &format!("{base}/properties/{status_id}"),
+        StatusCode::OK,
+    )
+    .await?;
+    let option_id = fetched["options"][0]["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no option id in {fetched}"))?
+        .to_string();
+    let blocked_by = post_json(
+        &client,
+        &format!("{base}/properties"),
+        json!({"name":"blocked_by", "property_type":"relation", "database_id":database_id}),
+        StatusCode::OK,
+    )
+    .await?;
+    let parent = post_json(
+        &client,
+        &format!("{base}/properties"),
+        json!({"name":"parent", "property_type":"parent"}),
+        StatusCode::OK,
+    )
+    .await?;
+
+    let record = |name: &str, values: Value| {
+        let client = client.clone();
+        let url = format!("{base}/data");
+        let body = json!({"name": name, "property_data": values});
+        async move {
+            let created =
+                post_json(&client, &url, body, StatusCode::OK).await?;
+            string_field(&created, "id")
+        }
+    };
+    let blocker = record("blocker", json!([])).await?;
+    let epic = record("epic", json!([])).await?;
+    let task = record(
+        "task",
+        json!([
+            {"property_id": status_id, "value": {"select": option_id}},
+            {"property_id": blocked_by["id"], "value": {"relation": [blocker]}},
+            {"property_id": parent["id"], "value": {"relation": [epic]}},
+        ]),
+    )
+    .await?;
+
+    let relations = format!("{base}/data/{blocker}/relations");
+    let plain = get_json(&client, &relations, StatusCode::OK).await?;
+    assert!(plain["items"][0].get("details").is_none(), "{plain}");
+
+    let detailed = get_json(
+        &client,
+        &format!("{relations}?details=true"),
+        StatusCode::OK,
+    )
+    .await?;
+    let link = &detailed["items"][0];
+    assert_eq!(link["dataId"], task.as_str(), "{detailed}");
+    assert_eq!(link["details"]["dependency"], "blockedBy", "{detailed}");
+    assert_eq!(link["details"]["status"]["name"], "In Progress");
+    assert_eq!(link["details"]["parent"]["name"], "epic");
+    assert_eq!(link["details"]["blockedBy"][0]["name"], "blocker");
+
+    let _ = shutdown_tx.send(());
     Ok(())
 }

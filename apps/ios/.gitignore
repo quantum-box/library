@@ -1,0 +1,6 @@
+build/
+build-device/
+LibraryKit/.build/
+LibraryKit/.swiftpm/
+xcuserdata/
+Library/Editor/
