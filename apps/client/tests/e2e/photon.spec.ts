@@ -213,7 +213,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/view=/)
     await expect(page.getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
-    await expect(page.getByText('drag to move')).toBeVisible()
+    await expect(page.getByTestId('repository-board')).toBeVisible()
 
     await page.getByTestId('view-workflow').click()
 
@@ -261,7 +261,7 @@ test.describe('Library shell', () => {
     await page.keyboard.press('Escape')
     await page.keyboard.press('ControlOrMeta+B')
     await expect(page).toHaveURL(/view=/)
-    await expect(page.getByText('drag to move')).toBeVisible()
+    await expect(page.getByTestId('repository-board')).toBeVisible()
 
     // Demo chat is not offered, and its old sequence must not start a new record.
     await page.keyboard.press('g')
@@ -583,7 +583,7 @@ test.describe('Library shell', () => {
 
     await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data/)
     await expect(page).toHaveURL(/view=/)
-    await expect(page.getByText('drag to move')).toBeVisible()
+    await expect(page.getByTestId('repository-board')).toBeVisible()
     await expect(page.getByTestId('selected-database-pill')).toHaveText('Repository data')
 
     await page.getByTestId('view-table').click()
