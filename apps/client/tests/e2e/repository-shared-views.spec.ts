@@ -212,6 +212,7 @@ test('keeps the new node and connection when creating a record refreshes a share
   const nodes = page.getByTestId('workflow-node-record')
   await expect(nodes).toHaveCount(1)
   const parent = await page.locator('.react-flow__node').first().getAttribute('data-id')
+  await page.getByTestId('workflow-new-data').click()
   await page.getByLabel('New data title', { exact: true }).fill('Map out next steps')
   await page.getByLabel('Parent node', { exact: true }).selectOption(parent!)
   await page.locator('form').getByRole('button', { name: 'Add', exact: true }).click()

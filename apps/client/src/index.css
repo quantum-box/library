@@ -872,6 +872,36 @@
   --xy-controls-button-border-color: var(--border-color);
   --xy-minimap-background-color: var(--bg-hover);
   --xy-attribution-background-color: transparent;
+  --xy-edge-label-background-color: var(--bg-primary);
+  --xy-edge-label-color: var(--text-secondary);
+}
+.react-flow .react-flow__edge-text {
+  font-size: 11px;
+}
+.react-flow .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: none;
+}
+/* A small dot with a larger area to grab, including by touch. */
+.react-flow .workflow-handle {
+  z-index: 20;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--text-muted);
+  background: var(--bg-primary);
+}
+.react-flow .workflow-handle::after {
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  content: '';
+}
+.react-flow .workflow-handle:hover,
+.react-flow .workflow-handle.connectingfrom,
+.react-flow .react-flow__node.selected .workflow-handle {
+  border-color: hsl(var(--nui-primary));
 }
 
 /*

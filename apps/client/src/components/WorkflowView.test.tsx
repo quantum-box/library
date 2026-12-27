@@ -300,6 +300,7 @@ describe('WorkflowView', () => {
       properties={[{ id: 'target', name: 'Target', typ: 'Integer' }]} />)
     fireEvent.click(await screen.findByTestId('mock-workflow-edge-edge'))
     fireEvent.change(screen.getByLabelText('Connection label'), { target: { value: '×' } })
+    fireEvent.click(screen.getByTestId('workflow-display-settings'))
     fireEvent.click(screen.getByLabelText('Target'))
     await waitFor(() => expect(workflowMocks.saveSyncedWorkflowCanvas).toHaveBeenCalledWith(expect.objectContaining({
       settings: expect.objectContaining({ visiblePropertyIds: ['target'] }),
@@ -321,6 +322,7 @@ describe('WorkflowView', () => {
       items={[{ id: 'one', name: 'First', propertyData: [{ propertyId: 'parent', value: { dataIds: ['two'] } }] }]}
       onChangeRelation={update} />)
     await screen.findByTestId('mock-workflow-node-node-one')
+    fireEvent.click(screen.getByTestId('workflow-display-settings'))
     fireEvent.change(screen.getByLabelText('Connections'), { target: { value: 'parent' } })
     const edge = await screen.findByTestId('mock-workflow-edge-relation:parent:node-one:node-two')
     fireEvent.click(edge)
@@ -355,8 +357,11 @@ describe('WorkflowView', () => {
     }
     const remove = vi.fn()
     render(<WorkflowView databaseId="graph" records={[first]} onDeleteRecord={remove} />)
-    fireEvent.click(await screen.findByTestId('mock-workflow-node-node-one'))
+    const node = await screen.findByTestId('mock-workflow-node-node-one')
+    expect(screen.queryByText('Remove from view')).not.toBeInTheDocument()
+    fireEvent.click(node)
     fireEvent.click(screen.getByText('Remove from view'))
+    expect(screen.queryByText('Remove from view')).not.toBeInTheDocument()
     expect(screen.queryByTestId('mock-workflow-node-node-one')).not.toBeInTheDocument()
     expect(screen.getAllByTestId('workflow-database-item')).toHaveLength(1)
     expect(remove).not.toHaveBeenCalled()
@@ -375,6 +380,7 @@ describe('WorkflowView', () => {
       properties={[{ id: 'related', name: 'Related', typ: 'Relation', meta: { databaseId: 'repo' } }]}
       items={[{ id: second.id, name: second.title, propertyData: [{ propertyId: 'related', value: { dataIds: [first.id] } }] }]} />)
     await screen.findByTestId('mock-workflow-node-node-one')
+    fireEvent.click(screen.getByTestId('workflow-display-settings'))
     fireEvent.change(screen.getByRole('combobox', { name: 'Connections' }), { target: { value: 'related' } })
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search Library data' }), { target: { value: 'decision' } })
 
@@ -388,6 +394,21 @@ describe('WorkflowView', () => {
   })
 
 
+  it('jumps to a record already on the canvas instead of placing it twice', async () => {
+    workflowMocks.canvas = {
+      databaseId: 'graph', selectedTemplateId: 'business-flow',
+      nodes: [{ id: 'node-one', recordId: 'one', templateId: 'business-flow', position: { x: 0, y: 0 } }],
+      edges: [], updatedAt: '',
+    }
+    render(<WorkflowView databaseId="graph" records={[record('one', 'First'), record('two', 'Second')]} />)
+    await screen.findByTestId('mock-workflow-node-node-one')
+    fireEvent.click(screen.getByRole('button', { name: 'Show on canvas: First' }))
+    expect(workflowMocks.flowProps?.nodes).toHaveLength(1)
+    expect(screen.getByText('Remove from view')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add: Second' }))
+    expect(workflowMocks.flowProps?.nodes).toHaveLength(2)
+  })
+
   it('shares only the arranged positions when adding a batch with relations', () => {
     const records = [record('one', 'First'), record('two', 'Second')]
     const onChange = vi.fn<(canvas: SharedViewCanvas) => void>()
@@ -395,6 +416,7 @@ describe('WorkflowView', () => {
       sharedCanvas={null} onSharedCanvasChange={onChange}
       properties={[{ id: 'related', name: 'related', typ: 'Relation', meta: { databaseId: 'repo' } }]}
       items={[{ id: 'two', name: 'Second', propertyData: [{ propertyId: 'related', value: { dataIds: ['one'] } }] }]} />)
+    fireEvent.click(screen.getByTestId('workflow-display-settings'))
     fireEvent.change(screen.getByLabelText('Connections'), { target: { value: 'related' } })
     onChange.mockClear()
     fireEvent.click(screen.getByTestId('workflow-add-all-records'))
@@ -435,8 +457,8 @@ describe('WorkflowView', () => {
     it('colors nodes by state, overlays other relations and hides replaced states on request', async () => {
       render(<WorkflowView databaseId="adr" records={decisions} repositoryId="repo" properties={[status, supersedes, related]} items={items} />)
       await screen.findByTestId('mock-workflow-node-node-new')
+      fireEvent.click(screen.getByTestId('workflow-display-settings'))
       fireEvent.change(screen.getByLabelText('Connections'), { target: { value: 'supersedes' } })
-      fireEvent.click(screen.getByText('Also show'))
       fireEvent.click(within(screen.getByTestId('workflow-overlay-relations')).getByRole('checkbox', { name: 'Related' }))
       await waitFor(() => expect(workflowMocks.flowProps?.edges.map((edge) => edge.id)).toEqual([
         'relation:supersedes:node-new:node-old', 'overlay:related:node-new:node-next',
@@ -465,6 +487,7 @@ describe('WorkflowView', () => {
       render(<WorkflowView databaseId="adr" records={decisions} repositoryId="repo" properties={[status, supersedes, related]}
         items={items} onChangeRelation={relate} onChangeOption={change} />)
       await screen.findByTestId('mock-workflow-node-node-new')
+      fireEvent.click(screen.getByTestId('workflow-display-settings'))
       fireEvent.change(screen.getByLabelText('Connections'), { target: { value: 'supersedes' } })
       act(() => workflowMocks.flowProps!.onConnect!({ source: 'node-next', target: 'node-new', sourceHandle: null, targetHandle: null }))
       await waitFor(() => expect(relate).toHaveBeenCalledWith('supersedes', 'next', 'new', false))
