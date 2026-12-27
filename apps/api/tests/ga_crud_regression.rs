@@ -1239,20 +1239,7 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
     delete(&client, &record_url, StatusCode::CONFLICT).await?;
     let unlink = format!("{source_url}/versions/1/restore");
     let current = json!({"expectedRecordVersion":"2"});
-    if ga_server::sync_engine_enabled() {
-        request_text(
-            &client,
-            &unlink,
-            Method::POST,
-            Some(current),
-            StatusCode::CONFLICT,
-        )
-        .await?;
-        put_json(&client, &source_url, json!({"name":"source", "expected_record_version":"2",
-            "property_data":[{"property_id":related["id"], "value":{"relation":[]}}]}), StatusCode::OK).await?;
-    } else {
-        post_json(&client, &unlink, current, StatusCode::OK).await?;
-    }
+    post_json(&client, &unlink, current, StatusCode::OK).await?;
     let cleared = get_json(
         &client,
         &format!("{record_url}/relations"),
@@ -1266,7 +1253,7 @@ async fn rest_core_crud_lifecycle_is_stable() -> anyhow::Result<()> {
         before["relationNames"][database_id][data_id.as_str()],
         data["name"]
     );
-    assert_eq!(before["compatible"], !ga_server::sync_engine_enabled());
+    assert_eq!(before["compatible"], true);
 
     delete(
         &client,

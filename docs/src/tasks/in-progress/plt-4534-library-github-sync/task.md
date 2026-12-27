@@ -206,10 +206,13 @@ Preview surface で別 gate として記録する。
   `library:UpdateRepo` の許可後に、組織の scope と `AuthorizedEditor` を渡すようにした。
   CI は同期を有効にした構成を通していなかったので、結合テストを `tachyon.yaml` の本番の設定でも実行する
   （`LIBRARY_TEST_SETTINGS=production`）。
+- **下書きと復元でのリンク編集（2026-12-27）**: 同期を有効にすると、下書き（branch）での既存レコードの
+  Relation の編集と、Relation が変わる版の復元を断っていた。通常の編集と同じく、versioned writer が
+  リンク列と index 対象列を断ったときは従来の writer で保存する。この保存は Record event を書かず
+  scanner に拾われないため、マージの直後に送信する。event がある版はこれまでどおり scanner が送る。
 
 #### 残っている制約
 
-- 同期を有効にすると、下書き（branch）での既存レコードの Relation の編集と、Relation が変わる版の復元はできない。
 - Library で新しく作ったレコードは、GitHub にファイルを作らない。送信されるのは、
   GitHub から受理したレコードと、旧 `ext_github` で同期を有効にしたレコードだけである。
 - event を書かない保存の直後に API process が停止すると、その送信は scanner で回収されない。

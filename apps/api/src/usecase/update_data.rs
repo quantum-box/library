@@ -39,7 +39,6 @@ pub(crate) fn restore_changes(
     archived: &ArchivedRecord,
     current: &Data,
     properties: &[Property],
-    versioned_record_mutation: bool,
 ) -> errors::Result<Vec<database_manager::PropertyDataInputData>> {
     let incompatible = || {
         errors::Error::conflict(
@@ -81,14 +80,6 @@ pub(crate) fn restore_changes(
         };
         if value.as_ref() == now.value() {
             continue;
-        }
-        // The external sync writer needs a complete RelationEdge projection
-        // for a link edit, including Clear. Do not offer a restore that this
-        // writer cannot commit. Unchanged links never need to be rewritten.
-        if versioned_record_mutation
-            && matches!(property.property_type(), PropertyType::Relation(_))
-        {
-            return Err(incompatible());
         }
         let command = value
             .map(PropertyValueCommand::try_from)
@@ -319,12 +310,8 @@ impl UpdateDataInputPort for UpdateData {
                     ));
                 }
                 let archived = &comparison.archived;
-                let changes = restore_changes(
-                    archived,
-                    current,
-                    &properties,
-                    self.versioned_record_mutation,
-                )?;
+                let changes =
+                    restore_changes(archived, current, &properties)?;
                 (
                     archived.summary.name.clone(),
                     changes,
@@ -581,7 +568,7 @@ mod restore_tests {
         )?;
         let properties = [property.clone(), reused.clone()];
         let old = archive(&property, Some(json!(false)));
-        let changes = restore_changes(&old, &current, &properties, false)?;
+        let changes = restore_changes(&old, &current, &properties)?;
         assert_eq!(changes.len(), 1);
         assert_eq!(&changes[0].property_id, property.id());
         assert!(matches!(
@@ -592,18 +579,16 @@ mod restore_tests {
             &archive(&property, None),
             &current,
             &properties,
-            true,
         )?;
         assert!(matches!(clear[0].value, PropertyValueCommand::Clear));
         assert!(restore_changes(
             &archive(&property, Some(json!(true))),
             &current,
             &properties,
-            false,
         )?
         .is_empty());
         assert!(matches!(
-            restore_changes(&old, &current, &[reused], false),
+            restore_changes(&old, &current, &[reused]),
             Err(errors::Error::Conflict { .. })
         ));
         let changed = Property::new(
@@ -615,7 +600,7 @@ mod restore_tests {
             false,
             0,
         );
-        assert!(restore_changes(&old, &current, &[changed], false).is_err());
+        assert!(restore_changes(&old, &current, &[changed]).is_err());
         Ok(())
     }
 
@@ -650,7 +635,6 @@ mod restore_tests {
             &archive(&property, None),
             &current,
             fields,
-            true,
         )?
         .is_empty());
         let other = archive(
@@ -659,13 +643,12 @@ mod restore_tests {
                 json!({"database_id": DatabaseId::default(), "data_ids": []}),
             ),
         );
-        assert!(restore_changes(&other, &current, fields, false).is_err());
+        assert!(restore_changes(&other, &current, fields).is_err());
         let mut empty = archive(
             &property,
             Some(json!({"database_id": db, "data_ids": []})),
         );
-        assert!(restore_changes(&empty, &current, fields, true).is_err());
-        let commands = restore_changes(&empty, &current, fields, false)?;
+        let commands = restore_changes(&empty, &current, fields)?;
         assert!(
             matches!(&commands[0].value, PropertyValueCommand::Relation(ids) if ids.is_empty())
         );
@@ -678,7 +661,7 @@ mod restore_tests {
             .unwrap()
             .encoding_version =
             database_manager::domain::ValueEncodingVersion::new(2)?;
-        assert!(restore_changes(&empty, &current, fields, false).is_err());
+        assert!(restore_changes(&empty, &current, fields).is_err());
         Ok(())
     }
 }

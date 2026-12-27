@@ -230,7 +230,6 @@ pub(super) async fn compare_version(
     input: &ViewDataInputData<'_>,
     scope: HistoryScope,
     version: RecordVersion,
-    versioned_record_mutation: bool,
 ) -> errors::Result<VersionComparison> {
     let data = &scope.data;
     let tenant = data.tenant_id();
@@ -241,13 +240,8 @@ pub(super) async fn compare_version(
             version,
         )
         .await?;
-    let mut compatible = super::restore_changes(
-        &archived,
-        data,
-        &scope.properties,
-        versioned_record_mutation,
-    )
-    .is_ok();
+    let mut compatible =
+        super::restore_changes(&archived, data, &scope.properties).is_ok();
     let mut targets = BTreeMap::<DatabaseId, BTreeSet<DataId>>::new();
     let mut required = BTreeSet::new();
     for property in &scope.properties {

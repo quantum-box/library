@@ -141,8 +141,7 @@ fn apply_production_settings() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Link edits are not offered in drafts and restores while the external sync
-/// engine is on, because its writer does not maintain their projection yet.
+/// Whether saves go through the external sync engine in this run.
 pub fn sync_engine_enabled() -> bool {
     std::env::var("LIBRARY_EXTERNAL_SYNC_ENGINE_ENABLED").as_deref()
         == Ok("true")

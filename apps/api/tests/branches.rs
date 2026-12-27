@@ -4,11 +4,21 @@
 pub mod ga_server;
 
 use ga_server::*;
+use inbound_sync::interface_adapter::{
+    SqlxExternalObjectLinkRepository, SqlxExternalSyncBindingRepository,
+};
+use inbound_sync_domain::OAuthProvider;
+use integration_domain::{
+    ConnectionId, ExternalObjectLink, ExternalObjectLinkRepository,
+    ExternalScope, ExternalSyncBinding, ExternalSyncBindingRepository,
+    LibraryDataId, LibraryRepoId,
+};
+use library_api::handler::types::RepoResponse;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 const OK: StatusCode = StatusCode::OK;
-const BAD_REQUEST: StatusCode = StatusCode::BAD_REQUEST;
 const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 
@@ -497,12 +507,6 @@ async fn missing_draft_links_block_review_and_a_clear_only_takes_effect_at_merge
         .clone();
     let set = json!({"operation":"edit","expectedRevision":"2", "dataId":data,
         "values":[{"propertyId":link["id"],"value":{"database_id":db,"data_ids":[reserved]}}]});
-    if sync_engine_enabled() {
-        request_text(&client, &edits, Method::POST, Some(set), BAD_REQUEST)
-            .await?;
-        let _ = shutdown.send(());
-        return Ok(());
-    }
     post_json(&client, &edits, set, OK).await?;
     let broken = post_json(&client, &edits,
         json!({"operation":"remove","expectedRevision":"3","dataId":reserved}), OK).await?;
@@ -612,6 +616,151 @@ async fn racing_edits_have_one_winner_and_deleted_main_is_never_recreated(
     .await?;
     assert_eq!(closed["branch"]["status"], "closed");
     request_text(&client,&actions,Method::POST,Some(json!({"action":"comment","message":"Too late","expectedRevision":"5"})),CONFLICT).await?;
+    let _ = shutdown.send(());
+    Ok(())
+}
+
+/// Link a record to a GitHub file, as accepting that file would.
+async fn link_to_github(
+    pool: &sqlx::MySqlPool,
+    repo: &RepoResponse,
+    data_id: &str,
+    path: &str,
+) -> anyhow::Result<()> {
+    let tenant = repo.organization_id.parse()?;
+    let connection = ConnectionId::generate();
+    sqlx::query(
+        "INSERT INTO integration_connections
+         (id, tenant_id, integration_id, provider) VALUES (?, ?, ?, 'github')",
+    )
+    .bind(connection.as_str())
+    .bind(&repo.organization_id)
+    .bind(connection.as_str())
+    .execute(pool)
+    .await?;
+    let binding = ExternalSyncBinding::create(
+        tenant,
+        LibraryRepoId::parse(&repo.id)?,
+        OAuthProvider::Github,
+        connection,
+        ExternalScope::new(
+            json!({"repository":"example/docs","ref":"main"}),
+        )?,
+        "markdown_document",
+        json!({"content":"body"}),
+    )?;
+    let pool = Arc::new(pool.clone());
+    SqlxExternalSyncBindingRepository::new(pool.clone())
+        .save(&binding)
+        .await?;
+    let link = ExternalObjectLink::new(
+        binding.id().clone(),
+        LibraryDataId::parse(data_id)?,
+        path,
+        None,
+        None,
+        None,
+    )?;
+    SqlxExternalObjectLinkRepository::new(pool)
+        .save(binding.tenant_id(), &link)
+        .await?;
+    Ok(())
+}
+
+/// A link edit is stored without a Record event, so the scanner never sees
+/// it. The merge itself has to send it.
+#[tokio::test]
+async fn a_merged_link_edit_is_sent_to_github() -> anyhow::Result<()> {
+    let (server, shutdown, _) = setup_test_server().await?;
+    if !sync_engine_enabled() {
+        let _ = shutdown.send(());
+        return Ok(());
+    }
+    let client = create_test_client();
+    let org = create_organization(&client, &server).await?;
+    let repo =
+        create_database_repo(&client, &server, &org, "notes").await?;
+    let db = &repo.databases[0];
+    let root = format!("{server}/v1beta/repos/{org}/notes");
+    let link = post_json(&client, &format!("{root}/properties"),
+        json!({"name":"related","property_type":"relation","database_id":db}), OK).await?;
+    let mut ids = Vec::new();
+    for name in ["Target", "Linked", "Renamed only"] {
+        let record = post_json(
+            &client,
+            &format!("{root}/data"),
+            json!({"name":name,"property_data":[]}),
+            OK,
+        )
+        .await?;
+        ids.push(string_field(&record, "id")?);
+    }
+    let [target, linked, renamed] = &ids[..] else {
+        unreachable!()
+    };
+    let pool =
+        sqlx::MySqlPool::connect(&library_dsn()?.to_string()).await?;
+    link_to_github(&pool, &repo, linked, "docs/linked.md").await?;
+    let list = format!("{root}/branches");
+    let branch = post_json(
+        &client,
+        &list,
+        json!({"name":"notes/link","dataId":linked}),
+        OK,
+    )
+    .await?;
+    let url = format!("{list}/{}", string_field(&branch["branch"], "id")?);
+    let edits = format!("{url}/records");
+    let actions = format!("{url}/actions");
+    post_json(&client, &edits, json!({"operation":"edit","expectedRevision":"1","dataId":linked,
+        "values":[{"propertyId":link["id"],"value":{"database_id":db,"data_ids":[target]}}]}), OK).await?;
+    post_json(
+        &client,
+        &edits,
+        json!({"operation":"edit","expectedRevision":"2","dataId":renamed,
+        "name":"Renamed"}),
+        OK,
+    )
+    .await?;
+    submit_and_approve(&client, &actions, 3).await?;
+    let sent = async || {
+        sqlx::query_as::<_, (String, Value)>(
+            "SELECT library_revision, payload FROM outbound_deliveries
+             WHERE data_id = ?",
+        )
+        .bind(linked)
+        .fetch_all(&pool)
+        .await
+    };
+    assert!(sent().await?.is_empty());
+    let merged = post_json(
+        &client,
+        &actions,
+        json!({"action":"merge","expectedRevision":"5"}),
+        OK,
+    )
+    .await?;
+    assert_eq!(merged["branch"]["status"], "merged");
+
+    let sent = sent().await?;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, format!("{linked}@2"));
+    let content = sent[0].1["content"].as_str().unwrap();
+    assert!(content.contains(target.as_str()), "{content}");
+    // The other record of the same merge kept its Record event, which is
+    // what the scanner sends.
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT aggregate_id FROM tachyon_apps_database_manager.domain_outbox_events
+         WHERE database_id = ? AND aggregate_version = 2",
+    )
+    .bind(db)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(events, [renamed.clone()]);
+    let backlinks =
+        get_json(&client, &format!("{root}/data/{target}/relations"), OK)
+            .await?;
+    assert_eq!(backlinks["items"][0]["dataId"], *linked);
     let _ = shutdown.send(());
     Ok(())
 }
