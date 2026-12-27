@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
 import {
   type FormEvent,
   useCallback,
@@ -40,7 +41,6 @@ import {
 import { propertyTypeLabel } from '../lib/repositoryPropertyTypes'
 import { ExternalSyncSection } from './ExternalSyncSection'
 import { RepositoryAccessSection } from './RepositoryAccessSection'
-import { RepositoryPropertiesSection } from './RepositoryPropertiesSection'
 import { RichTextTemplatesSection } from './RichTextTemplatesSection'
 import { RepositoryHeader } from './RepositoryHeader'
 import { PublicDocsActions } from './public/PublicDocsActions'
@@ -399,13 +399,17 @@ export function RepositorySettingsView({
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-xl font-semibold tracking-tight">{t('repoSettings.title')}</h1>
-                  {!externalRepository ? <Badge variant="neutral">
-                    {tPlural('repoSettings.propertyCount', settings.properties.length)}
-                  </Badge> : null}
+                  {/* Properties are edited on their own tab, never here. */}
+                  {!externalRepository ? (
+                    <Link
+                      to="/$organization/$repository/properties"
+                      params={{ organization, repository }}
+                      className="rounded-sm text-xs text-primary no-underline hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                      {tPlural('repoSettings.propertyCount', settings.properties.length)}
+                    </Link>
+                  ) : null}
                 </div>
-                {!externalRepository ? (
-                  <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{t('repoSettings.subtitle')}</p>
-                ) : null}
               </div>
               <div className="space-y-0.5 text-2xs text-subtle-foreground sm:text-right">
                 <p className="font-mono">{settings.repository.id}</p>
@@ -441,147 +445,131 @@ export function RepositorySettingsView({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.35fr)]">
-              <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="repository-profile-heading">
-                <div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-3">
-                  <FolderCog className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <h2 id="repository-profile-heading" className="text-sm font-semibold">
-                    {t('repoSettings.profile')}
-                  </h2>
+            <section className="overflow-hidden rounded-lg border border-border bg-background shadow-soft" aria-labelledby="repository-profile-heading">
+              <div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-3">
+                <FolderCog className="size-4 text-muted-foreground" aria-hidden="true" />
+                <h2 id="repository-profile-heading" className="text-sm font-semibold">
+                  {t('repoSettings.profile')}
+                </h2>
+              </div>
+              <form onSubmit={(event) => void handleMetadataSave(event)} className="space-y-5 p-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="repository-name">{t('createRepo.nameLabel')}</Label>
+                  <Input
+                    id="repository-name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    disabled={metadataDisabled}
+                  />
                 </div>
-                <form onSubmit={(event) => void handleMetadataSave(event)} className="space-y-5 p-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="repository-name">{t('createRepo.nameLabel')}</Label>
-                    <Input
-                      id="repository-name"
-                      value={name}
-                      onChange={(event) => setName(event.target.value)}
+                <div className="space-y-1.5">
+                  <Label htmlFor="repository-description">{t('createRepo.descriptionLabel')}</Label>
+                  <textarea
+                    id="repository-description"
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    placeholder={t('createRepo.descriptionPlaceholder')}
+                    rows={5}
+                    disabled={metadataDisabled}
+                    className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:opacity-50"
+                  />
+                  <p className="text-2xs text-muted-foreground">
+                    {t('repoSettings.descriptionHelp')}
+                  </p>
+                </div>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-medium">{t('createRepo.visibility')}</legend>
+                  <div role="radiogroup" aria-label={t('repoSettings.visibilityGroup')} className="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!isPublic}
                       disabled={metadataDisabled}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="repository-description">{t('createRepo.descriptionLabel')}</Label>
-                    <textarea
-                      id="repository-description"
-                      value={description}
-                      onChange={(event) => setDescription(event.target.value)}
-                      placeholder={t('createRepo.descriptionPlaceholder')}
-                      rows={5}
-                      disabled={metadataDisabled}
-                      className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:opacity-50"
-                    />
-                    <p className="text-2xs text-muted-foreground">
-                      {t('repoSettings.descriptionHelp')}
-                    </p>
-                  </div>
-
-                  <fieldset className="space-y-2">
-                    <legend className="text-xs font-medium">{t('createRepo.visibility')}</legend>
-                    <div role="radiogroup" aria-label={t('repoSettings.visibilityGroup')} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={!isPublic}
-                        disabled={metadataDisabled}
-                        onClick={() => setIsPublic(false)}
-                        className={`flex items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 ${!isPublic ? 'border-primary bg-selected' : 'border-border bg-background hover:bg-muted'}`}
-                      >
-                        <Lock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          <span className="block text-xs font-medium">{t('createRepo.private')}</span>
-                          <span className="block text-2xs text-muted-foreground">
-                            {t('repoSettings.privateHint')}
-                          </span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={isPublic}
-                        disabled={metadataDisabled}
-                        onClick={() => setIsPublic(true)}
-                        className={`flex items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 ${isPublic ? 'border-primary bg-selected' : 'border-border bg-background hover:bg-muted'}`}
-                      >
-                        <Eye className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          <span className="block text-xs font-medium">{t('createRepo.public')}</span>
-                          <span className="block text-2xs text-muted-foreground">
-                            {t('repoSettings.publicHint')}
-                          </span>
-                        </span>
-                      </button>
-                    </div>
-                  </fieldset>
-
-                  {!externalRepository && settings.repository.publicDocsNavigationPropertyId !== undefined && (
-                    <fieldset className="space-y-2 border-t border-border pt-3">
-                      <legend className="pr-2 text-xs font-medium">{t('repoSettings.publicPage')}</legend>
-                      <Label htmlFor="public-docs-navigation-property">{t('repoSettings.publicNavigationProperty')}</Label>
-                      <select
-                        id="public-docs-navigation-property"
-                        value={navigationPropertyId}
-                        disabled={metadataDisabled}
-                        aria-describedby="public-docs-navigation-help"
-                        className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
-                        onChange={(event) => setNavigationPropertyId(event.target.value)}
-                      >
-                        <option value="">{t('repoSettings.publicNavigationFlat')}</option>
-                        {navigationPropertyMissing && (
-                          <option value={navigationPropertyId} disabled>{t('repoSettings.publicNavigationUnavailable')}</option>
-                        )}
-                        {navigationProperties.map((property) => {
-                          const name = property.displayName || property.name
-                          const type = propertyTypeLabel(property.typ)
-                          return (
-                            <option key={property.id} value={property.id}>
-                              {name === type ? name : `${name} (${type})`}
-                            </option>
-                          )
-                        })}
-                      </select>
-                      <p id="public-docs-navigation-help" className="text-2xs text-muted-foreground">
-                        {t('repoSettings.publicNavigationHelp')}
-                      </p>
-                      {settings.repository.isPublic && <PublicDocsActions organization={organization} repository={repository} />}
-                    </fieldset>
-                  )}
-
-                  {metadataError ? (
-                    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                      {metadataError}
-                    </div>
-                  ) : null}
-
-                  <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-                    <span className="text-2xs text-muted-foreground">
-                      {metadataDirty ? t('viewTabs.unsavedChanges') : t('repoSettings.upToDate')}
-                    </span>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="sm"
-                      disabled={!metadataDirty || metadataDisabled}
+                      onClick={() => setIsPublic(false)}
+                      className={`flex items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 ${!isPublic ? 'border-primary bg-selected' : 'border-border bg-background hover:bg-muted'}`}
                     >
-                      {metadataBusy ? t('common.saving') : t('repoSettings.saveChanges')}
-                    </Button>
+                      <Lock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        <span className="block text-xs font-medium">{t('createRepo.private')}</span>
+                        <span className="block text-2xs text-muted-foreground">
+                          {t('repoSettings.privateHint')}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={isPublic}
+                      disabled={metadataDisabled}
+                      onClick={() => setIsPublic(true)}
+                      className={`flex items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 ${isPublic ? 'border-primary bg-selected' : 'border-border bg-background hover:bg-muted'}`}
+                    >
+                      <Eye className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        <span className="block text-xs font-medium">{t('createRepo.public')}</span>
+                        <span className="block text-2xs text-muted-foreground">
+                          {t('repoSettings.publicHint')}
+                        </span>
+                      </span>
+                    </button>
                   </div>
-                </form>
-              </section>
+                </fieldset>
 
-              {!externalRepository ? <RepositoryPropertiesSection
-                target={target}
-                properties={settings.properties}
-                readOnly={writePermissionDenied}
-                onPropertiesChange={(properties) =>
-                  setSettings((current) => current ? { ...current, properties } : current)
-                }
-                onNotice={(message) => {
-                  setMetadataError(null)
-                  setNotice(message)
-                }}
-                onPermissionDenied={() => setWritePermissionDenied(true)}
-              /> : null}
-            </div>
+                {!externalRepository && settings.repository.publicDocsNavigationPropertyId !== undefined && (
+                  <fieldset className="space-y-2 border-t border-border pt-3">
+                    <legend className="pr-2 text-xs font-medium">{t('repoSettings.publicPage')}</legend>
+                    <Label htmlFor="public-docs-navigation-property">{t('repoSettings.publicNavigationProperty')}</Label>
+                    <select
+                      id="public-docs-navigation-property"
+                      value={navigationPropertyId}
+                      disabled={metadataDisabled}
+                      aria-describedby="public-docs-navigation-help"
+                      className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+                      onChange={(event) => setNavigationPropertyId(event.target.value)}
+                    >
+                      <option value="">{t('repoSettings.publicNavigationFlat')}</option>
+                      {navigationPropertyMissing && (
+                        <option value={navigationPropertyId} disabled>{t('repoSettings.publicNavigationUnavailable')}</option>
+                      )}
+                      {navigationProperties.map((property) => {
+                        const name = property.displayName || property.name
+                        const type = propertyTypeLabel(property.typ)
+                        return (
+                          <option key={property.id} value={property.id}>
+                            {name === type ? name : `${name} (${type})`}
+                          </option>
+                        )
+                      })}
+                    </select>
+                    <p id="public-docs-navigation-help" className="text-2xs text-muted-foreground">
+                      {t('repoSettings.publicNavigationHelp')}
+                    </p>
+                    {settings.repository.isPublic && <PublicDocsActions organization={organization} repository={repository} />}
+                  </fieldset>
+                )}
+
+                {metadataError ? (
+                  <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {metadataError}
+                  </div>
+                ) : null}
+
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                  <span className="text-2xs text-muted-foreground">
+                    {metadataDirty ? t('viewTabs.unsavedChanges') : t('repoSettings.upToDate')}
+                  </span>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={!metadataDirty || metadataDisabled}
+                  >
+                    {metadataBusy ? t('common.saving') : t('repoSettings.saveChanges')}
+                  </Button>
+                </div>
+              </form>
+            </section>
 
             <RepositoryAccessSection target={target} repositoryId={settings.repository.id} />
 
