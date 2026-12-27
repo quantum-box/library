@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuSeparator, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger,
+  DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger,
 } from '@tachyon-sdk/native-ui'
 import { CalendarRange, Check, ChevronDown, Columns3, Copy, CornerDownLeft, Link2, ListTree, LockKeyhole, MoreHorizontal, Pencil, Plus, Table2, Trash2, UsersRound, Workflow, X } from 'lucide-react'
 import { retainNewFocus } from '../lib/ui/retainNewFocus'
@@ -352,17 +352,6 @@ export function DatabaseViewTabs({
           <DropdownMenuItem data-testid="delete-view" disabled={!canDelete || saving} onSelect={() => onDeleteView({ ...selectedView, name: displayName(selectedView) })}>
             <Trash2 className="size-4" aria-hidden />{t('common.delete')}
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>{t('viewTabs.newView')} · {t('viewTabs.onlyMe')}</DropdownMenuLabel>
-          {types.map((type) => {
-            const { icon: Icon, labelKey } = viewTypeMeta[type]
-            return (
-              <DropdownMenuItem key={type} data-testid={`new-${type}-view`} onSelect={() => onCreateView(type)}>
-                <Icon className="size-4 text-muted-foreground" aria-hidden />
-                {t(labelKey)}
-              </DropdownMenuItem>
-            )
-          })}
         </DropdownMenuContent>
       </DropdownMenu>
       {copyForTeam === selectedView.id && (

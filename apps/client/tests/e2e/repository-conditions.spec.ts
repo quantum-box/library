@@ -158,6 +158,7 @@ test('drills down from live incoming counts and reloads the summary with the lis
   await page.screenshot({ path: testInfo.outputPath('progress.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const before = queries
-  await page.getByRole('button', { name: 'Refresh data', exact: true }).click()
+  await page.getByTestId('data-options').click()
+  await page.getByRole('menuitem', { name: 'Refresh data', exact: true }).click()
   await expect.poll(() => queries).toBeGreaterThan(before)
 })
