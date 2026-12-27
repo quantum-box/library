@@ -92,7 +92,7 @@ iOS and Android too, so the key is gated on the target OS
 leave it to the browser, which already shows and copies the same URL. And the
 shell serves the app from `tauri://localhost`, which no one outside the app can
 open, so `src/lib/shareUrl.ts` rewrites that origin onto
-`appKitConfig.app.publicOrigin` (`https://planetlibrary.txcloud.app`,
+`appKitConfig.app.publicOrigin` (`https://app.txlibrary.com`,
 overridable with `VITE_LIBRARY_CLIENT_ORIGIN`). A hosted or dev-server origin is
 copied as it stands.
 

@@ -480,7 +480,7 @@ const appProfile = {
   displayName: 'Library',
   storageNamespace: 'library-client',
   publicOrigin: (
-    viteEnv.VITE_LIBRARY_CLIENT_ORIGIN ?? 'https://planetlibrary.txcloud.app'
+    viteEnv.VITE_LIBRARY_CLIENT_ORIGIN ?? 'https://app.txlibrary.com'
   ).replace(/\/+$/, ''),
 } as const
 const DEFAULT_TENANT_ID = 'library'

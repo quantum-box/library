@@ -253,7 +253,7 @@ Preview migration gateの局所テスト8件も成功。
 
 ## 本番有効化（2026-09-05）
 
-- 画面: https://planetlibrary.txcloud.app（https://library-client.txcloud.app も許可）
+- 画面: https://app.txlibrary.com（https://library-client.txcloud.app も許可）
 - API: https://library-api.txcloud.app
 - Worker: https://library-client-sync.quantum-box.workers.dev
 - API: `PROPERTY_VALUE_STORAGE_MODE=dual_write_legacy_read` と

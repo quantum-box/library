@@ -19,8 +19,9 @@ const ID_LENGTH: usize = 26;
 /// The hosts that serve or served Library, whose links name organizations
 /// and repositories. Previews are `{name}--{host}`. A list in the code
 /// cannot be missing from a deployment.
-const LIBRARY_HOSTS: [&str; 9] = [
+const LIBRARY_HOSTS: [&str; 10] = [
     // The client
+    "app.txlibrary.com",
     "planetlibrary.txcloud.app",
     "library-client.txcloud.app",
     "library-client.pages.dev",
