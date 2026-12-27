@@ -200,6 +200,11 @@ Preview surface で別 gate として記録する。
 `outbound_sync` 7件、MySQL 8.0 での scanner / capture / 再試行 3件、clippy、fmt が成功。
 実 GitHub との往復は `verification-report.md` の 2026-12-26 の節に記録した。
 
+- **更新が 404 になる（2026-12-27、本番で発生）**: versioned writer は、scope と caller の
+  所属一覧が組織と一致することも求める。所属一覧を持たない MCP の接続や、`x-operator-id` が
+  Library の tenant のリクエストは、policy が許可しても `resource not found` になっていた。
+  `library:UpdateRepo` の許可後に、組織の scope と `AuthorizedEditor` を渡すようにした。
+
 #### 残っている制約
 
 - Library で新しく作ったレコードは、GitHub にファイルを作らない。送信されるのは、
