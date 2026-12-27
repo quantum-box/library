@@ -1,5 +1,5 @@
-import { Badge, Button, Label, Separator } from '@tachyon-sdk/native-ui'
-import { FolderOpen, GitBranch, LoaderCircle, LockKeyhole, Network, UserRound } from 'lucide-react'
+import { Button, Label, Separator } from '@tachyon-sdk/native-ui'
+import { FolderOpen, LoaderCircle, UserRound } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import {
   getValidAuthTokens,
@@ -88,70 +88,18 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
   const savedAccounts = listAuthAccounts().filter((account) => !account.active)
 
   return (
-    <main className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[minmax(420px,0.9fr)_minmax(480px,1.1fr)]">
-      <section className="relative hidden min-h-0 overflow-hidden border-r border-border bg-surface lg:flex">
-        <div className="absolute inset-0 opacity-70 [background-image:linear-gradient(to_right,hsl(var(--nui-border))_1px,transparent_1px),linear-gradient(to_bottom,hsl(var(--nui-border))_1px,transparent_1px)] [background-size:36px_36px] [mask-image:linear-gradient(to_bottom,black,transparent_88%)]" />
-        <div className="relative flex w-full flex-col justify-between p-10 xl:p-14">
-          <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-md border border-border bg-background shadow-soft">
-              <LibraryMark className="size-5" />
-            </span>
-            <div>
-              <div className="text-sm font-semibold">Library</div>
-              <div className="font-mono text-2xs text-subtle-foreground">
-                {t('auth.tagline')}
-              </div>
-            </div>
-          </div>
-
-          <div className="max-w-lg">
-            <Badge variant="outline">{t('auth.pathShape')}</Badge>
-            <h1 className="mt-5 text-[34px] font-semibold leading-[1.08] tracking-tight xl:text-[40px]">
-              {t('auth.headline')}
-            </h1>
-            <p className="mt-5 max-w-md text-sm leading-6 text-muted-foreground">
-              {t('auth.subheadline')}
-            </p>
-
-            <div className="mt-9 grid gap-3 text-xs text-muted-foreground">
-              <div className="flex items-center gap-3 rounded-lg border border-border bg-background/80 px-3 py-2.5">
-                <Network className="size-4 text-primary" aria-hidden="true" />
-                <span>{t('auth.pointAccess')}</span>
-              </div>
-              <div className="flex items-center gap-3 rounded-lg border border-border bg-background/80 px-3 py-2.5">
-                <GitBranch className="size-4 text-primary" aria-hidden="true" />
-                <span>{t('auth.pointRepositories')}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="font-mono text-2xs text-subtle-foreground">
-            {t('auth.platforms')}
-          </div>
+    // The shell pins the viewport, so this page owns its own scrolling:
+    // `min-h-full` keeps the card centred when it fits and lets it scroll
+    // when it does not — a phone in landscape, or a tall error message.
+    <main className="h-full min-h-0 overflow-y-auto bg-background px-4 py-8 text-foreground sm:bg-surface">
+      <div className="mx-auto flex min-h-full w-full max-w-[400px] flex-col justify-center">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <LibraryMark className="size-12" />
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight">Library</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">{t('auth.mobileSubtitle')}</p>
         </div>
-      </section>
 
-      {/* The shell pins the viewport, so this column owns its own scrolling:
-          `min-h-full` keeps the form centred when it fits and lets it scroll
-          when it does not — a phone in landscape, or a tall error message. */}
-      <section className="min-w-0 overflow-y-auto px-5 py-8 sm:px-8">
-        <div className="mx-auto flex min-h-full w-full max-w-[380px] flex-col justify-center">
-          <div className="mb-8 lg:hidden">
-            <span className="mb-4 flex size-9 items-center justify-center rounded-md border border-border bg-surface shadow-soft">
-              <LibraryMark className="size-5" />
-            </span>
-            <h1 className="text-2xl font-semibold tracking-tight">Library</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t('auth.mobileSubtitle')}</p>
-          </div>
-
-          <div className="mb-6 hidden lg:block">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <LockKeyhole className="size-4 text-muted-foreground" aria-hidden="true" />
-              {t('auth.signIn')}
-            </div>
-            <p className="mt-1.5 text-sm text-muted-foreground">{t('auth.signInHint')}</p>
-          </div>
-
+        <div className="sm:rounded-xl sm:border sm:border-border sm:bg-background sm:p-8 sm:shadow-soft">
           <SignInForm
             prefillUsername
             onSignedIn={(tokens) => {
@@ -215,7 +163,7 @@ export function AuthGate({ children, anonymousContent }: AuthGateProps) {
             </div>
           )}
         </div>
-      </section>
+      </div>
     </main>
   )
 }

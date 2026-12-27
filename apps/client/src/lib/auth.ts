@@ -944,3 +944,32 @@ export function refreshStoredAuthTokens(): Promise<AuthTokens | null> {
 
   return refreshPromise
 }
+
+/**
+ * Emails a code that {@link confirmPasswordReset} accepts. An unknown account
+ * resolves like a known one, so the form does not tell who has an account.
+ */
+export async function requestPasswordReset(username: string): Promise<void> {
+  try {
+    await requestCognito('ForgotPassword', {
+      ClientId: configuredCognitoClientId(),
+      Username: username,
+    })
+  } catch (error) {
+    if (error instanceof Error && error.name === 'UserNotFoundException') return
+    throw error
+  }
+}
+
+export async function confirmPasswordReset(
+  username: string,
+  code: string,
+  password: string,
+): Promise<void> {
+  await requestCognito('ConfirmForgotPassword', {
+    ClientId: configuredCognitoClientId(),
+    Username: username,
+    ConfirmationCode: code,
+    Password: password,
+  })
+}

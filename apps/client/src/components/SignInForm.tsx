@@ -18,6 +18,7 @@ import {
   rememberSignInUsername,
 } from '../lib/passkey'
 import { HostedSignInButtons } from './HostedSignInButtons'
+import { PasswordResetForm } from './PasswordResetForm'
 
 interface SignInFormProps {
   /**
@@ -48,6 +49,8 @@ export function SignInForm({
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [resetting, setResetting] = useState(false)
+  const [passwordChanged, setPasswordChanged] = useState(false)
 
   const canSubmit = challenge ? code.length === 6 : Boolean(username.trim() && password)
 
@@ -115,14 +118,36 @@ export function SignInForm({
     }
   }
 
+  if (resetting) {
+    return (
+      <PasswordResetForm
+        initialUsername={username}
+        idPrefix={idPrefix}
+        onBack={() => setResetting(false)}
+        onDone={(name) => {
+          setUsername(name)
+          setPassword('')
+          setPasswordChanged(true)
+          setResetting(false)
+        }}
+      />
+    )
+  }
+
   return (
     <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+      {!challenge && <HostedSignInButtons disabled={busy} />}
+      {passwordChanged && (
+        <div className="rounded-md border border-border bg-surface px-3 py-2 text-xs leading-5" role="status">
+          {t('auth.passwordChanged')}
+        </div>
+      )}
       {challenge ? (
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-code`}>{t('auth.mfaCodeLabel')}</Label>
           <Input
             id={`${idPrefix}-code`}
-            className="h-9"
+            className="h-10"
             autoComplete="one-time-code"
             inputMode="numeric"
             autoFocus
@@ -137,7 +162,7 @@ export function SignInForm({
           <Label htmlFor={`${idPrefix}-username`}>{t('auth.usernameLabel')}</Label>
           <Input
             id={`${idPrefix}-username`}
-            className="h-9"
+            className="h-10"
             autoComplete="username"
             autoCapitalize="none"
             autoFocus={autoFocus}
@@ -152,13 +177,27 @@ export function SignInForm({
           <Label htmlFor={`${idPrefix}-password`}>{t('auth.passwordLabel')}</Label>
           <Input
             id={`${idPrefix}-password`}
-            className="h-9"
+            className="h-10"
             type="password"
             autoComplete="current-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             disabled={busy}
           />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="rounded-sm text-xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+              disabled={busy}
+              onClick={() => {
+                setError(null)
+                setPasswordChanged(false)
+                setResetting(true)
+              }}
+            >
+              {t('auth.forgotPassword')}
+            </button>
+          </div>
         </div>
         </>
       )}
@@ -176,7 +215,7 @@ export function SignInForm({
         type="submit"
         variant="primary"
         size="lg"
-        className="w-full"
+        className="h-10 w-full"
         disabled={busy || !canSubmit}
       >
         {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
@@ -210,8 +249,6 @@ export function SignInForm({
           {t('auth.continueWithPasskey')}
         </Button>
       )}
-
-      {!challenge && <HostedSignInButtons disabled={busy} />}
     </form>
   )
 }
