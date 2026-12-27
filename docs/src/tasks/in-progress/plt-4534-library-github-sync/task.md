@@ -204,9 +204,12 @@ Preview surface で別 gate として記録する。
   所属一覧が組織と一致することも求める。所属一覧を持たない MCP の接続や、`x-operator-id` が
   Library の tenant のリクエストは、policy が許可しても `resource not found` になっていた。
   `library:UpdateRepo` の許可後に、組織の scope と `AuthorizedEditor` を渡すようにした。
+  CI は同期を有効にした構成を通していなかったので、結合テストを `tachyon.yaml` の本番の設定でも実行する
+  （`LIBRARY_TEST_SETTINGS=production`）。
 
 #### 残っている制約
 
+- 同期を有効にすると、下書き（branch）での既存レコードの Relation の編集と、Relation が変わる版の復元はできない。
 - Library で新しく作ったレコードは、GitHub にファイルを作らない。送信されるのは、
   GitHub から受理したレコードと、旧 `ext_github` で同期を有効にしたレコードだけである。
 - event を書かない保存の直後に API process が停止すると、その送信は scanner で回収されない。

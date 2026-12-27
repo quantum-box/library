@@ -179,6 +179,8 @@ jobs:
           cargo test -p library-api-preview-migrate --lib preview_migrations_replay_on_empty_mysql -- --ignored --test-threads=1
           cargo test -p library-api --features integration_tests --test branches --test ga_crud_regression --test properties --test repos --test repo_templates -- --test-threads=1
           NUMERIC_TEST_DATABASE_URL="${DEV_DATABASE_URL}" cargo test -p library-api --features integration_tests --test ga_crud_regression numeric_recipe_mcp_rest_graphql_round_trip -- --ignored --test-threads=1
+          # Once more with the switches production turns on in tachyon.yaml.
+          LIBRARY_TEST_SETTINGS=production cargo test -p library-api --features integration_tests --test branches --test ga_crud_regression --test properties --test repos --test repo_templates -- --test-threads=1
 
   node:
     # Playwright 1.59 cannot install browsers on ubuntu-latest (26.04).
