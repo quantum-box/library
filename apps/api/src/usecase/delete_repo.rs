@@ -3,14 +3,19 @@ use crate::usecase::{
     DeleteRepoInputData, DeleteRepoInputPort,
     GetOrganizationByUsernameQuery, GetRepoByUsernameQuery,
 };
+use database_manager::usecase::{
+    DeleteDatabaseInputData, DeleteDatabaseInputPort,
+};
 use std::sync::Arc;
 use tachyon_sdk::auth::{AuthApp, CheckPolicyInput};
 
+/// Deletes a repository together with the records and properties in it.
 #[derive(Debug, Clone)]
 pub struct DeleteRepo {
     get_org_by_username: Arc<dyn GetOrganizationByUsernameQuery>,
     get_repo_by_username: Arc<dyn GetRepoByUsernameQuery>,
     repo_repo: Arc<dyn RepoRepository>,
+    delete_database: Arc<dyn DeleteDatabaseInputPort>,
     auth: Arc<dyn AuthApp>,
 }
 
@@ -19,12 +24,14 @@ impl DeleteRepo {
         get_org_by_username: Arc<dyn GetOrganizationByUsernameQuery>,
         get_repo_by_username: Arc<dyn GetRepoByUsernameQuery>,
         repo_repo: Arc<dyn RepoRepository>,
+        delete_database: Arc<dyn DeleteDatabaseInputPort>,
         auth: Arc<dyn AuthApp>,
     ) -> Arc<Self> {
         Arc::new(Self {
             get_org_by_username,
             get_repo_by_username,
             repo_repo,
+            delete_database,
             auth,
         })
     }
@@ -68,6 +75,35 @@ impl DeleteRepoInputPort for DeleteRepo {
 
         // repo.can_delete(user.id())?;
 
+        // The records live in another database, so no transaction covers both
+        // sides. They go first: a failure leaves a repository that can be
+        // deleted again, never records that nobody can reach.
+        let tenant_id = org.id().to_string();
+        for database_id in repo.databases() {
+            let deleted = self
+                .delete_database
+                .execute(&DeleteDatabaseInputData {
+                    executor: input.executor,
+                    multi_tenancy: &scope,
+                    tenant_id: &tenant_id,
+                    database_id: &database_id.to_string(),
+                })
+                .await;
+            match deleted {
+                Ok(_) => {}
+                // An earlier attempt already removed it.
+                Err(errors::Error::NotFound { .. }) => {}
+                Err(errors::Error::Conflict { .. }) => {
+                    return Err(errors::Error::conflict(
+                        "This repository is linked with another repository. \
+                         Delete the relation property that links them, then \
+                         delete the repository.",
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+
         self.repo_repo.delete(org.id(), repo.id()).await?;
 
         Ok(())
@@ -87,6 +123,7 @@ mod tests {
 
     use super::*;
     use crate::domain::{Organization, Repo, RepoId, LIBRARY_TENANT};
+    use database_manager::domain::{Database, DatabaseId};
 
     mock! {
         #[derive(Debug)]
@@ -120,6 +157,27 @@ mod tests {
         }
     }
 
+    /// Fails every deletion with `error` and remembers the tenants asked for.
+    #[derive(Debug)]
+    struct FailingDatabases {
+        error: fn() -> errors::Error,
+        tenants: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl DeleteDatabaseInputPort for FailingDatabases {
+        async fn execute(
+            &self,
+            input: &DeleteDatabaseInputData<'_>,
+        ) -> errors::Result<Database> {
+            self.tenants
+                .lock()
+                .unwrap()
+                .push(input.tenant_id.to_string());
+            Err((self.error)())
+        }
+    }
+
     fn caller_org() -> TenantId {
         "tn_01hjryxysgey07h5jz5wagqj0a".parse().unwrap()
     }
@@ -136,6 +194,19 @@ mod tests {
         header: TenantId,
         allowed_in: TenantId,
     ) -> (errors::Result<()>, Vec<TenantId>) {
+        // The records are already gone, as after an interrupted attempt.
+        delete_victim_repo_with(header, allowed_in, || {
+            errors::Error::not_found("database")
+        })
+        .await
+    }
+
+    async fn delete_victim_repo_with(
+        header: TenantId,
+        allowed_in: TenantId,
+        database_error: fn() -> errors::Error,
+    ) -> (errors::Result<()>, Vec<TenantId>) {
+        let may_delete = allowed_in == victim_org();
         let mut auth = MockAuthApp::new();
         auth.expect_check_policy().returning(move |input| {
             let allowed = input.multi_tenancy.operator_id().as_ref()
@@ -168,7 +239,7 @@ mod tests {
                 &Identifier::from_str("victim-repo").unwrap(),
                 false,
                 None,
-                vec![],
+                vec![DatabaseId::default()],
                 vec![],
             )))
         });
@@ -179,10 +250,16 @@ mod tests {
             log.lock().unwrap().push(tenant.clone());
             Ok(())
         });
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let databases = FailingDatabases {
+            error: database_error,
+            tenants: asked.clone(),
+        };
         let usecase = DeleteRepo::new(
             Arc::new(orgs),
             Arc::new(repos),
             Arc::new(store),
+            Arc::new(databases),
             Arc::new(auth),
         );
         let executor = create_test_executor();
@@ -195,6 +272,13 @@ mod tests {
                 repo_username: "victim-repo".into(),
             })
             .await;
+        // Records are touched only after the policy check, in the repo's org.
+        let expected = if may_delete {
+            vec![victim_org().to_string()]
+        } else {
+            vec![]
+        };
+        assert_eq!(*asked.lock().unwrap(), expected);
         let deleted = deleted.lock().unwrap().clone();
         (result, deleted)
     }
@@ -206,6 +290,20 @@ mod tests {
             delete_victim_repo(caller_org(), caller_org()).await;
         assert!(
             matches!(result, Err(errors::Error::Forbidden { .. })),
+            "{result:?}"
+        );
+        assert!(deleted.is_empty(), "{deleted:?}");
+    }
+
+    #[tokio::test]
+    async fn a_repo_whose_records_could_not_be_deleted_is_kept() {
+        let (result, deleted) =
+            delete_victim_repo_with(victim_org(), victim_org(), || {
+                errors::Error::conflict("referenced")
+            })
+            .await;
+        assert!(
+            matches!(result, Err(errors::Error::Conflict { .. })),
             "{result:?}"
         );
         assert!(deleted.is_empty(), "{deleted:?}");
