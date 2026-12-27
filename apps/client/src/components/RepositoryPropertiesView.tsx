@@ -160,9 +160,6 @@ export function RepositoryPropertiesView({
               target={target}
               properties={properties}
               readOnly={writePermissionDenied}
-              heading={t('viewSettings.properties')}
-              headingLevel="h1"
-              detail={t('repoProperties.sectionDetail')}
               onPropertiesChange={setProperties}
               onNotice={setNotice}
               onPermissionDenied={() => setWritePermissionDenied(true)}
