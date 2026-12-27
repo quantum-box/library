@@ -453,17 +453,13 @@ function DeletePropertyDialog({
 }
 
 /**
- * The Property ledger with its editors. Repository settings and the
- * repository's own Properties tab render the same section, so a schema change
- * is the same interaction wherever it is reached from.
+ * The Property list with its editors, shown on the repository's Properties tab
+ * and nowhere else, so there is one place to change the schema.
  */
 export function RepositoryPropertiesSection({
   target,
   properties,
   readOnly,
-  heading,
-  headingLevel: Heading = 'h2',
-  detail,
   onPropertiesChange,
   onNotice,
   onPermissionDenied,
@@ -471,10 +467,6 @@ export function RepositoryPropertiesSection({
   target: RepositorySettingsTarget
   properties: RepositoryPropertyDefinition[]
   readOnly: boolean
-  heading?: string
-  /** `h1` where the section is the whole screen. */
-  headingLevel?: 'h1' | 'h2'
-  detail?: string
   onPropertiesChange: (properties: RepositoryPropertyDefinition[]) => void
   onNotice: (message: string) => void
   onPermissionDenied: () => void
@@ -559,11 +551,11 @@ export function RepositoryPropertiesSection({
             <FileKey2 className="size-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <Heading id="repository-properties-heading" className="text-sm font-semibold">
-              {heading ?? t('repoSettings.schemaLedger')}
-            </Heading>
+            <h1 id="repository-properties-heading" className="text-sm font-semibold">
+              {t('viewSettings.properties')}
+            </h1>
             <p className="text-2xs text-muted-foreground">
-              {detail ?? t('repoSettings.schemaLedgerSubtitle')}
+              {t('repoProperties.sectionDetail')}
             </p>
           </div>
         </div>

@@ -657,7 +657,7 @@ test.describe('Library shell', () => {
 
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Repository settings' })).toBeVisible()
-    await expect(page.getByTestId('repository-property-list')).toContainText('Status')
+    await expect(page.getByTestId('repository-property-list')).toHaveCount(0)
 
     const save = page.getByRole('button', { name: 'Save changes' })
     const saved = page.getByText('Repository settings saved.', { exact: true })
@@ -688,8 +688,8 @@ test.describe('Library shell', () => {
   })
 
   test('creates a Relation Property, links records, reloads them, and clears them', async ({ page }) => {
-    await page.goto('/quantum-box/photon-core/settings')
-    await expect(page.getByTestId('repository-settings-page')).toBeVisible()
+    await page.goto('/quantum-box/photon-core/properties')
+    await expect(page.getByTestId('repository-properties-page')).toBeVisible()
 
     await page.getByRole('button', { name: 'Add Property' }).click()
     const propertyDialog = page.getByRole('dialog')
@@ -845,6 +845,12 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('repository-properties-page')).toBeVisible()
     await expect(page.getByTestId('repository-property-list')).toContainText('Status')
 
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
+    await expect(page.getByTestId('repository-settings-page')).toBeVisible()
+
+    // Settings no longer edits Properties; its count leads back to the tab.
+    await page.getByTestId('repository-settings-body').getByRole('link', { name: /Propert(y|ies)$/ }).click()
+    await expect(page).toHaveURL(/\/quantum-box\/photon-core\/properties$/)
     await page.getByTestId('repository-tabs').getByRole('link', { name: 'Settings' }).click()
     await expect(page.getByTestId('repository-settings-page')).toBeVisible()
 
