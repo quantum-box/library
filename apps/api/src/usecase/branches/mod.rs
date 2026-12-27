@@ -9,8 +9,8 @@ pub use types::*;
 use super::{
     authorize_private_repo_read,
     computed_properties::readable_database_repo, parse_record_version,
-    record_context::authorize_editor, GetOrganizationByUsernameQuery,
-    GetRepoByUsernameQuery,
+    record_context::authorize_editor, ExternalSyncOutboxDispatch,
+    GetOrganizationByUsernameQuery, GetRepoByUsernameQuery,
 };
 use crate::domain::{Repo, RepoBackendKind, VisibilityService};
 use database_manager::{
@@ -33,7 +33,9 @@ pub struct Branches {
     orgs: Arc<dyn GetOrganizationByUsernameQuery>,
     repos: Arc<dyn GetRepoByUsernameQuery>,
     database: Arc<database_manager::App>,
-    versioned: bool,
+    /// Set while the external sync engine is on. Merges then use the
+    /// versioned writer, and this sends what that writer cannot record.
+    external_outbox: Option<Arc<ExternalSyncOutboxDispatch>>,
 }
 
 pub struct Workspace<'a> {
@@ -51,13 +53,13 @@ impl Branches {
         orgs: Arc<dyn GetOrganizationByUsernameQuery>,
         repos: Arc<dyn GetRepoByUsernameQuery>,
         database: Arc<database_manager::App>,
-        versioned: bool,
+        external_outbox: Option<Arc<ExternalSyncOutboxDispatch>>,
     ) -> Self {
         Self {
             orgs,
             repos,
             database,
-            versioned,
+            external_outbox,
         }
     }
 
@@ -309,12 +311,13 @@ impl Workspace<'_> {
             }
             ProposalAction::Merge => BranchAction::Merge {
                 writes: vec![],
-                versioned: self.service.versioned,
+                versioned: self.service.external_outbox.is_some(),
             },
             ProposalAction::Close => BranchAction::Close,
         };
         branch.head.transition(self.actor.id(), &action)?;
         let mut action = action;
+        let mut merged = Vec::new();
         if matches!(
             input.action,
             ProposalAction::Submit
@@ -331,6 +334,11 @@ impl Workspace<'_> {
                 ));
             }
             if let BranchAction::Merge { writes, .. } = &mut action {
+                merged = planned
+                    .iter()
+                    .filter(|write| write.changed())
+                    .map(|write| write.draft.target.clone())
+                    .collect();
                 *writes = planned;
             }
         }
@@ -339,7 +347,34 @@ impl Workspace<'_> {
             .branches()
             .apply(&self.scope, id, revision, &self.actor, action)
             .await?;
+        for target in &merged {
+            // The merge is committed. A failed send must not report it as
+            // failed, exactly as for an ordinary save.
+            if let Err(error) = self.send_merged(target).await {
+                tracing::error!(
+                    %error,
+                    data_id = %target.data_id(),
+                    "failed to send a merged record to its external source"
+                );
+            }
+        }
         self.detail(id).await
+    }
+
+    async fn send_merged(&self, target: &RecordReference) -> Result<()> {
+        let Some(outbox) = &self.service.external_outbox else {
+            return Ok(());
+        };
+        let data = self.current(target).await?;
+        let properties = self.properties(target.database_id()).await?;
+        outbox
+            .deliver_without_event(
+                self.executor,
+                self.tenancy,
+                &data,
+                &properties,
+            )
+            .await
     }
 }
 

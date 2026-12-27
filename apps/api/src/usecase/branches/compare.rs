@@ -262,13 +262,9 @@ impl Workspace<'_> {
                 && base.is_none_or(|b| {
                     !b.properties.contains_key(id) || supports(b, property)
                 });
-            let gated = self.service.versioned
-                && draft.base.is_some()
-                && draft.merged_version.is_none()
-                && relation_database_id.is_some();
             if let Some(value) = saved {
                 match value.decode(property) {
-                    Ok(decoded) if supported && !gated => {
+                    Ok(decoded) if supported => {
                         if changed && current != proposed {
                             changes.push(
                                 PropertyValueChange::from_property_data(
@@ -277,16 +273,7 @@ impl Workspace<'_> {
                             );
                         }
                     }
-                    _ => {
-                        detail.issue = Some(
-                            if gated {
-                                "relation_sync"
-                            } else {
-                                "schema_changed"
-                            }
-                            .into(),
-                        )
-                    }
+                    _ => detail.issue = Some("schema_changed".into()),
                 }
             }
             detail.fields.push(BranchField {
@@ -300,7 +287,7 @@ impl Workspace<'_> {
                 proposed,
                 changed,
                 conflict,
-                editable: supported && !gated,
+                editable: supported,
             });
         }
         if detail.conflicted() || draft.merged_version.is_some() {
