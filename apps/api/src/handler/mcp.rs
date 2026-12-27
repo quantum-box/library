@@ -3170,7 +3170,7 @@ fn tools_list_result(is_authenticated: bool) -> Value {
             }),
             json!({
                 "name": "delete_repo",
-                "description": "Delete a Library repository.",
+                "description": "Permanently delete a repository with its records, properties and record history. This cannot be undone. Refused while a relation property links it with another repository.",
                 "inputSchema": org_repo_schema()
             }),
             json!({

@@ -476,6 +476,7 @@ impl LibraryApp {
             get_organization_by_username.clone(),
             get_repo_by_username.clone(),
             repo_repo.clone(),
+            database_app.delete_database_usecase().clone(),
             auth_app.clone(),
         );
 
