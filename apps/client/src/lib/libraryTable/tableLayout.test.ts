@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { LibraryProperty } from '../recordsApi'
 import {
+  boardLayout,
   clearTableLayout,
   copyTableLayout,
   defaultListLayout,
@@ -22,6 +23,29 @@ const properties: LibraryProperty[] = [
   { id: 'b', name: 'Beta', typ: 'Select' },
   { id: 'c', name: 'Gamma', typ: 'Boolean' },
 ]
+
+describe('boardLayout', () => {
+  const fields: LibraryProperty[] = [
+    { id: 'parent', name: 'Parent', typ: 'Parent' },
+    { id: 'owner', name: 'Owner', typ: 'Member' },
+    { id: 'priority', name: 'Priority', typ: 'Select' },
+  ]
+  const shown = (layout: Parameters<typeof boardLayout>[1], all = fields, owner?: boolean) =>
+    visibleProperties(all, boardLayout(all, layout, owner)).map((p) => p.id)
+
+  it('shows the parent and owner until properties are chosen, whatever an earlier sort stored', () => {
+    expect(shown(emptyTableLayout)).toEqual(['parent', 'owner'])
+    expect(shown({ ...emptyTableLayout, hidden: ['parent'], sort: { id: 'name', desc: false } })).toEqual(['parent', 'owner'])
+    expect(shown(emptyTableLayout, fields, false)).toEqual(['parent'])
+  })
+
+  it('keeps the chosen properties in order and leaves out ones added later', () => {
+    const chosen = { ...emptyTableLayout, order: ['priority', 'owner', 'parent'], hidden: ['parent'] }
+    expect(shown(chosen)).toEqual(['priority', 'owner'])
+    expect(shown(chosen, [...fields, { id: 'new', name: 'New', typ: 'String' }])).toEqual(['priority', 'owner'])
+    expect(shown({ ...chosen, hidden: ['priority', 'owner', 'parent'] })).toEqual([])
+  })
+})
 
 describe('tableLayout', () => {
   beforeEach(() => {
