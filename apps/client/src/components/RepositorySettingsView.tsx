@@ -407,9 +407,14 @@ export function RepositorySettingsView({
                   <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{t('repoSettings.subtitle')}</p>
                 ) : null}
               </div>
-              <span className="font-mono text-2xs text-subtle-foreground">
-                {settings.repository.id}
-              </span>
+              <div className="space-y-0.5 text-2xs text-subtle-foreground sm:text-right">
+                <p className="font-mono">{settings.repository.id}</p>
+                {operatorId ? (
+                  <p data-testid="repository-operator">
+                    {t('repository.operator')} <span className="font-mono">{operatorId}</span>
+                  </p>
+                ) : null}
+              </div>
             </div>
 
             {writePermissionDenied ? (

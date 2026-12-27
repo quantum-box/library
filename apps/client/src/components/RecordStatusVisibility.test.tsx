@@ -54,10 +54,11 @@ describe('status on the overview screens', () => {
     mocks.records = [record('a', { statusKnown: false }), record('b')]
   })
 
-  it('keeps totals and recent updates but no status for documents alone', () => {
+  it('keeps the count and recent updates but no status for documents alone', () => {
     overview()
 
-    expect(screen.getByText('Total').previousElementSibling).toHaveTextContent('2')
+    expect(screen.getByText('2 data')).toBeInTheDocument()
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     expect(screen.getByText('Document a')).toBeInTheDocument()
     expect(screen.queryByText('Open')).not.toBeInTheDocument()
     expect(screen.queryByText('Backlog')).not.toBeInTheDocument()
@@ -73,12 +74,21 @@ describe('status on the overview screens', () => {
     )
     overview()
 
-    expect(screen.getByText('Total').previousElementSibling).toHaveTextContent('4')
+    expect(screen.getByText('4 data')).toBeInTheDocument()
     expect(screen.getByText('Open').previousElementSibling).toHaveTextContent('1')
     expect(screen.getByLabelText('In Progress')).toBeInTheDocument()
     expect(screen.queryByText('Backlog')).not.toBeInTheDocument()
     expect(screen.getByText('High')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Labels' })).toBeInTheDocument()
+  })
+
+  it('shows only what belongs to this repository', () => {
+    overview()
+
+    // The tabs lead to the data views, and Settings holds the operator.
+    for (const text of ['Data table', 'Board', 'Timeline', 'Workspace', 'Operator', 'team/docs']) {
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+    }
   })
 
   it('lists each record once on Home, with a status only where it is known', () => {
