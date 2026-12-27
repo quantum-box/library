@@ -1,6 +1,7 @@
 import { compareDecimal, compareQuantity } from '../lib/numericPropertyConfig'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { BranchDialog } from './branches/BranchDialog'
+import { retainNewFocus } from '../lib/ui/retainNewFocus'
 import {
   Button,
   Dialog,
@@ -10,6 +11,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
   Label,
 } from '@tachyon-sdk/native-ui'
@@ -33,6 +38,7 @@ import {
   GitBranch,
   Inbox,
   ListTree,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
@@ -458,6 +464,8 @@ function RepositoryTable({
     selectData(edits.snapshot().get(item.id)?.draft ?? item)
   }, [edits, selectData])
   const [branchesOpen, setBranchesOpen] = useState(false)
+  const dataOptionsRef = useRef<HTMLButtonElement>(null)
+  const openBranchesNext = useRef(false)
   const [internalGlobalFilter, setInternalGlobalFilter] = useState('')
   const globalFilter = controlledGlobalFilter ?? internalGlobalFilter
   const setGlobalFilter = onGlobalFilterChange ?? setInternalGlobalFilter
@@ -1880,11 +1888,6 @@ function RepositoryTable({
               </div>
             )}
           </div>
-          <Button type="button" variant="ghost" size="sm" className="h-8 px-2" disabled={rowWritesLocked || creatingRow || pending.size > 0}
-            aria-label={t('branch.branches')} title={t('branch.branches')} onClick={() => setBranchesOpen(true)}>
-            <GitBranch className="size-4" aria-hidden="true" />
-            <span className="hidden xl:inline">{t('branch.branches')}</span>
-          </Button>
           {branchesOpen && (
             <BranchDialog target={repoTarget} onClose={() => setBranchesOpen(false)} onMerged={() => void reload()} />
           )}
@@ -1926,10 +1929,35 @@ function RepositoryTable({
               <Undo2 className="size-4" aria-hidden />
             </Button>
           )}
-          <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground hover:text-foreground max-sm:hidden"
-            onClick={reload} disabled={viewRefreshing || saving} aria-label={t('libraryTable.refresh')} title={t('libraryTable.refresh')}>
-            <RefreshCw className={`size-3.5 ${viewRefreshing || saving ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={dataOptionsRef} type="button" variant="ghost" size="icon" data-testid="data-options"
+                className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t('libraryTable.dataOptions')} title={t('libraryTable.dataOptions')}>
+                {viewRefreshing || saving
+                  ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+                  : <MoreHorizontal className="size-4" aria-hidden />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48 data-[state=closed]:animate-none!"
+              onCloseAutoFocus={(event) => {
+                if (!openBranchesNext.current) return retainNewFocus(event)
+                // The dialog returns focus to whatever held it on opening. The
+                // menu item is gone by then, so hand it the menu's button.
+                openBranchesNext.current = false
+                event.preventDefault()
+                dataOptionsRef.current?.focus()
+                setBranchesOpen(true)
+              }}>
+              <DropdownMenuItem disabled={rowWritesLocked || creatingRow || pending.size > 0}
+                onSelect={() => { openBranchesNext.current = true }}>
+                <GitBranch className="size-4" aria-hidden />{t('branch.branches')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={viewRefreshing || saving} onSelect={() => void reload()}>
+                <RefreshCw className="size-4" aria-hidden />{t('libraryTable.refresh')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button data-testid="library-table-add-row" variant="primary" size="sm" className="ml-1 h-8 shrink-0 max-sm:px-2"
             disabled={loading || listingFailed || rowWritesLocked || creatingRow} aria-busy={creatingRow}
             aria-label={t('data.new')} title={t('data.new')} onClick={() => handleCreateRow()}>

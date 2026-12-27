@@ -157,6 +157,19 @@ test('sorts single-choice fields by the repository option order, leaving unset v
   await page.getByRole('option', { name: 'Status' }).click()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId(/^repository-list-row-/)).toContainText(['Todo', 'In Progress', 'Done', 'Article with no stage'])
+
+  // Filters and the sort are cleared separately.
+  const filter = page.getByTestId('repository-filter')
+  await filter.click()
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Status', exact: true }).click()
+  await page.getByRole('option', { name: 'Todo' }).click()
+  await expect(filter).toContainText('1')
+  await page.getByRole('region', { name: 'Filter', exact: true }).getByRole('button', { name: 'Reset' }).click()
+  const sorting = page.getByRole('region', { name: 'Sort', exact: true })
+  await expect(sorting.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText('Status')
+  await expect(page.getByTestId(/^repository-list-row-/)).toContainText(['Todo', 'In Progress', 'Done', 'Article with no stage'])
+  await sorting.getByRole('button', { name: 'Reset' }).click()
+  await expect(sorting.getByRole('button', { name: 'Reset' })).toHaveCount(0)
 })
 
 test('keeps names aligned with the header when scrolling across a wide table', async ({ page }) => {

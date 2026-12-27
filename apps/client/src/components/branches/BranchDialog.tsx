@@ -72,6 +72,8 @@ export function BranchDialog({ target, source, initialId, onClose, onMerged }: P
   const [error, setError] = useState<Failure>()
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
+  // The dialog has no trigger of its own to return focus to.
+  const [opener] = useState(() => document.activeElement)
   const merged = useRef(false)
   const saving = useRef(false)
   const { actorName, properties } = useMetadata(target, detail)
@@ -175,7 +177,10 @@ export function BranchDialog({ target, source, initialId, onClose, onMerged }: P
   const form = adding || Boolean(editing)
   return (
     <Dialog open onOpenChange={(open) => { if (!open) leave('close') }}>
-      <DialogContent aria-busy={busy} className={`flex max-h-[92dvh] min-w-0 flex-col gap-0 overflow-hidden p-0 ${branch ? 'sm:max-w-5xl' : 'sm:max-w-2xl'}`}>
+      <DialogContent aria-busy={busy} onCloseAutoFocus={(event) => {
+        event.preventDefault()
+        if (opener instanceof HTMLElement) opener.focus()
+      }} className={`flex max-h-[92dvh] min-w-0 flex-col gap-0 overflow-hidden p-0 ${branch ? 'sm:max-w-5xl' : 'sm:max-w-2xl'}`}>
         <DialogHeader className="shrink-0 space-y-2 border-b border-border py-4 pl-5 pr-12 text-left">
           <div className="flex min-w-0 items-center gap-2">
             {(branch || location.id) && (
