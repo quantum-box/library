@@ -349,7 +349,7 @@ Data を作成する。認証必須。
 - `create_repo`: repo を作成する。`org`, `name`, `username`, `is_public`, `description`, `skip_sample_data`。
 - `update_repo`: repo 設定を更新する。`name`, `description`, `is_public`, `tags` を変更可能。
 - `rename_repo`: repoのslugを変更する。必須`org`, `repo`, `new_username`。
-- `delete_repo`: repo を削除する。
+- `delete_repo`: repo と中のレコード、プロパティ、過去の版を削除する。元に戻せない。ほかの repo とリレーションでつながっているときは断る。
 
 ### Property tools
 
