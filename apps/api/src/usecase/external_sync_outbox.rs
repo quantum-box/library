@@ -470,6 +470,30 @@ impl ExternalSyncOutboxDispatch {
         .await
     }
 
+    /// Deliver a saved record only when its version wrote no Record event.
+    /// The scanner delivers every version that has one.
+    pub async fn deliver_without_event(
+        &self,
+        executor: &dyn ExecutorAction,
+        multi_tenancy: &dyn MultiTenancyAction,
+        data: &Data,
+        properties: &[Property],
+    ) -> errors::Result<()> {
+        let event = find_capture_event_id(
+            self.source_pool.as_ref(),
+            data.tenant_id(),
+            data.database_id(),
+            data.id(),
+            data.record_version().get(),
+        )
+        .await?;
+        if event.is_some() {
+            return Ok(());
+        }
+        self.capture_and_deliver(executor, multi_tenancy, data, properties)
+            .await
+    }
+
     async fn capture_and_deliver_event(
         &self,
         executor: &dyn ExecutorAction,
