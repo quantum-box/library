@@ -21,6 +21,10 @@ pub const WORKLOAD_CONNECTION_AUDIENCE: &str =
     tachyon_sdk::workload_identity::DEFAULT_AUDIENCE;
 pub const GITHUB_ACTIONS_ISSUER: &str =
     "https://token.actions.githubusercontent.com";
+/// Followed by the account ID. Tokens a Worker asks for itself come from
+/// here; the `/federated` issuer below it is for other integrations.
+const CLOUDFLARE_ACCOUNT_ISSUER: &str =
+    "https://oidc.cloudflare.com/accounts/";
 
 const NAME_PREFIX: &str = "library-wif-";
 /// Matches either form of GitHub's `sub`. Repositories created since
@@ -139,6 +143,54 @@ impl WorkloadTrust {
             audience: WORKLOAD_CONNECTION_AUDIENCE.to_string(),
             subject_pattern: GITHUB_SUBJECT_PATTERN.to_string(),
             claim_conditions,
+        })
+    }
+
+    /// The deployed version of one Cloudflare Worker, never its previews.
+    ///
+    /// Each ID may also be given as the claim that carries it, `iss` or
+    /// `sub`, since a Worker can read those from its own token.
+    pub fn cloudflare_worker(
+        account_id: &str,
+        worker_id: &str,
+    ) -> errors::Result<Self> {
+        let account_id = account_id.trim();
+        let account_id = account_id
+            .strip_prefix(CLOUDFLARE_ACCOUNT_ISSUER)
+            .unwrap_or(account_id);
+        if account_id.len() != 32
+            || !account_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(errors::Error::bad_request(
+                "Cloudflare account ID must be 32 hexadecimal characters",
+            ));
+        }
+        let worker_id = worker_id.trim();
+        let worker_id =
+            worker_id.strip_prefix("worker:").unwrap_or(worker_id);
+        // Tachyon reads `*` as a wildcard, and a `:` starts the part
+        // that names a preview.
+        if worker_id.is_empty()
+            || worker_id.len() > 64
+            || !worker_id.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"-_".contains(&byte)
+            })
+        {
+            return Err(errors::Error::bad_request(
+                "Worker ID must be the ID of one deployed Worker",
+            ));
+        }
+        Ok(Self {
+            issuer: format!(
+                "{CLOUDFLARE_ACCOUNT_ISSUER}{}",
+                account_id.to_ascii_lowercase()
+            ),
+            audience: WORKLOAD_CONNECTION_AUDIENCE.to_string(),
+            subject_pattern: format!("worker:{worker_id}"),
+            claim_conditions: BTreeMap::from([(
+                "execution".to_string(),
+                vec!["deployed".to_string()],
+            )]),
         })
     }
 
@@ -273,6 +325,57 @@ mod tests {
         }
         assert!(WorkloadTrust::github("acme/publisher", Some("release/*"))
             .is_err());
+    }
+
+    #[test]
+    fn worker_trust_pins_one_deployed_worker() {
+        let account = "0123456789abcdef0123456789abcdef";
+        let trust = WorkloadTrust::cloudflare_worker(
+            &format!(" {} ", account.to_uppercase()),
+            "fedcba98",
+        )
+        .unwrap();
+        assert_eq!(
+            trust.issuer,
+            "https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(trust.subject_pattern, "worker:fedcba98");
+        assert_eq!(trust.claim_conditions["execution"], ["deployed"]);
+        assert_eq!(trust.audience, WORKLOAD_CONNECTION_AUDIENCE);
+        assert_eq!(trust.github_repository(), None);
+
+        // The same connection from the claims of the Worker's own token.
+        assert_eq!(
+            WorkloadTrust::cloudflare_worker(
+                &trust.issuer,
+                &trust.subject_pattern
+            )
+            .unwrap(),
+            trust
+        );
+    }
+
+    #[test]
+    fn worker_trust_refuses_what_would_not_name_one_deployed_worker() {
+        let account = "0123456789abcdef0123456789abcdef";
+        for (account, worker) in [
+            ("", "fedcba98"),
+            ("my-account", "fedcba98"),
+            (
+                "https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef/federated",
+                "fedcba98",
+            ),
+            (account, ""),
+            (account, "worker:"),
+            (account, "*"),
+            (account, "fedcba98*"),
+            (account, "worker:fedcba98:preview:1234"),
+        ] {
+            assert!(
+                WorkloadTrust::cloudflare_worker(account, worker).is_err(),
+                "{account} {worker}"
+            );
+        }
     }
 
     #[test]

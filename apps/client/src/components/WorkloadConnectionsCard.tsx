@@ -23,15 +23,20 @@ import { isApiKeyPermissionError, type ApiKeyTarget } from '../lib/apiKeysApi'
 import {
   createWorkloadConnection,
   fetchWorkloadConnections,
+  isCloudflareWorker,
   removeWorkloadConnection,
+  WORKER_IDENTITY_SNIPPET,
+  workerCodeSnippet,
+  workerManifestSnippet,
   workloadConnectionName,
   workloadSetupSnippet,
   type WorkloadConnection,
   type WorkloadConnectionRole,
+  type WorkloadTrust,
 } from '../lib/workloadConnectionsApi'
 import { ApiCard, Snippet } from './ApiUsageSection'
 
-type Source = 'github' | 'oidc'
+type Source = 'github' | 'worker' | 'oidc'
 
 const ROLE_LABEL: Record<WorkloadConnectionRole, MessageKey> = {
   READER: 'apiKeys.roleReader',
@@ -47,10 +52,32 @@ const EMPTY_FORM = {
   source: 'github' as Source,
   repository: '',
   branch: 'main',
+  accountId: '',
+  workerId: '',
   issuer: '',
   subject: '',
   audience: '',
   role: 'READER' as WorkloadConnectionRole,
+}
+
+function trustFrom(form: typeof EMPTY_FORM): WorkloadTrust {
+  if (form.source === 'github') {
+    const branch = form.branch.trim()
+    return { github: { repository: form.repository.trim(), ...(branch ? { branch } : {}) } }
+  }
+  if (form.source === 'worker') {
+    return {
+      cloudflareWorker: { accountId: form.accountId.trim(), workerId: form.workerId.trim() },
+    }
+  }
+  const audience = form.audience.trim()
+  return {
+    oidc: {
+      issuer: form.issuer.trim(),
+      subject: form.subject.trim(),
+      ...(audience ? { audience } : {}),
+    },
+  }
 }
 
 /** Connections that need no API key: CI jobs and servers, by WIF. */
@@ -117,24 +144,7 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
     setActionError(null)
     setNotice(null)
     try {
-      const created = await createWorkloadConnection(
-        target,
-        form.role,
-        form.source === 'github'
-          ? {
-              github: {
-                repository: form.repository.trim(),
-                ...(form.branch.trim() ? { branch: form.branch.trim() } : {}),
-              },
-            }
-          : {
-              oidc: {
-                issuer: form.issuer.trim(),
-                subject: form.subject.trim(),
-                ...(form.audience.trim() ? { audience: form.audience.trim() } : {}),
-              },
-            },
-      )
+      const created = await createWorkloadConnection(target, form.role, trustFrom(form))
       setCreateOpen(false)
       // Registering is half of it; the workload still has to be told.
       openSetup(created)
@@ -164,8 +174,10 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
     }
   }
 
+  const setupIsWorker = setup !== null && isCloudflareWorker(setup)
+
   const textField = (
-    field: 'repository' | 'branch' | 'issuer' | 'subject' | 'audience',
+    field: Exclude<keyof typeof EMPTY_FORM, 'source' | 'role'>,
     label: MessageKey,
     options: { placeholder: string; hint?: MessageKey; required?: boolean },
   ) => (
@@ -256,7 +268,9 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
                       <span className="truncate">
                         {connection.githubRepository
                           ? (connection.githubBranch ?? t('workload.anyBranch'))
-                          : connection.issuer}
+                          : isCloudflareWorker(connection)
+                            ? 'Cloudflare Worker'
+                            : connection.issuer}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="shrink-0">{t(ROLE_LABEL[connection.role])}</span>
@@ -316,6 +330,7 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="github">GitHub Actions</SelectItem>
+                    <SelectItem value="worker">Cloudflare Worker</SelectItem>
                     <SelectItem value="oidc">{t('workload.sourceOidc')}</SelectItem>
                   </SelectContent>
                 </Select>
@@ -330,6 +345,36 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
                   {textField('branch', 'workload.branchLabel', {
                     placeholder: 'main',
                     hint: 'workload.branchHint',
+                  })}
+                </>
+              ) : form.source === 'worker' ? (
+                <>
+                  <details className="text-xs">
+                    <summary className="cursor-pointer font-medium">
+                      {t('workload.workerIdsTitle')}
+                    </summary>
+                    <div className="mt-2 flex flex-col gap-2 text-muted-foreground">
+                      <p>{t('workload.workerManifest')}</p>
+                      <Snippet
+                        code={workerManifestSnippet()}
+                        label={t('workload.copyWorkerManifest')}
+                      />
+                      <p>{t('workload.workerIdsLog')}</p>
+                      <Snippet
+                        code={WORKER_IDENTITY_SNIPPET}
+                        label={t('workload.copyWorkerCode')}
+                      />
+                    </div>
+                  </details>
+                  {textField('accountId', 'workload.accountIdLabel', {
+                    placeholder: 'https://oidc.cloudflare.com/accounts/…',
+                    hint: 'workload.accountIdHint',
+                    required: true,
+                  })}
+                  {textField('workerId', 'workload.workerIdLabel', {
+                    placeholder: 'worker:…',
+                    hint: 'workload.workerIdHint',
+                    required: true,
                   })}
                 </>
               ) : (
@@ -392,10 +437,29 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
           <DialogHeader>
             <DialogTitle>{t('workload.setupTitle')}</DialogTitle>
             <DialogDescription>
-              {t(setup?.githubRepository ? 'workload.setupGithub' : 'workload.setupOidc')}
+              {t(
+                setup?.githubRepository
+                  ? 'workload.setupGithub'
+                  : setupIsWorker
+                    ? 'workload.setupWorker'
+                    : 'workload.setupOidc',
+              )}
             </DialogDescription>
           </DialogHeader>
-          {setup ? (
+          {setup && setupIsWorker ? (
+            <div className="flex flex-col gap-2 py-3 text-xs text-muted-foreground">
+              <p>{t('workload.workerManifest')}</p>
+              <Snippet
+                code={workerManifestSnippet(setup.audience ?? undefined)}
+                label={t('workload.copyWorkerManifest')}
+              />
+              <p>{t('workload.workerCode')}</p>
+              <Snippet
+                code={workerCodeSnippet(setup, target.orgUsername)}
+                label={t('workload.copyWorkerCode')}
+              />
+            </div>
+          ) : setup ? (
             <div className="py-3">
               <Snippet
                 code={workloadSetupSnippet(setup, target.orgUsername)}

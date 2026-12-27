@@ -164,6 +164,7 @@ pub struct CreateWorkloadConnectionInput {
 #[derive(OneofObject, Debug, Clone)]
 pub enum WorkloadTrustInput {
     Github(GitHubWorkloadTrustInput),
+    CloudflareWorker(CloudflareWorkerTrustInput),
     Oidc(OidcWorkloadTrustInput),
 }
 
@@ -174,6 +175,16 @@ pub struct GitHubWorkloadTrustInput {
     /// Only jobs running on this branch. Omit for any job of the
     /// repository.
     pub branch: Option<String>,
+}
+
+/// The deployed version of one Worker. Its previews cannot connect.
+#[derive(InputObject, Debug, Clone)]
+pub struct CloudflareWorkerTrustInput {
+    /// Cloudflare account ID, or the `iss` of the Worker's token.
+    pub account_id: String,
+    /// Worker ID, which is not its name, or the `sub` of the Worker's
+    /// token.
+    pub worker_id: String,
 }
 
 #[derive(InputObject, Debug, Clone)]
@@ -193,6 +204,12 @@ impl TryFrom<WorkloadTrustInput> for crate::domain::WorkloadTrust {
         match value {
             WorkloadTrustInput::Github(github) => {
                 Self::github(&github.repository, github.branch.as_deref())
+            }
+            WorkloadTrustInput::CloudflareWorker(worker) => {
+                Self::cloudflare_worker(
+                    &worker.account_id,
+                    &worker.worker_id,
+                )
             }
             WorkloadTrustInput::Oidc(oidc) => Self::oidc(
                 &oidc.issuer,
