@@ -6,6 +6,7 @@ import { useI18n, type MessageKey } from '../../i18n'
 import { RecordApiError, type RepositoryNotebookCommit, type RepositoryNotebookFile } from '../../lib/recordsApi'
 import { cellEdit, clearsResults, hasCellChanges, initialCells, type DraftCell } from './draft'
 import { NotebookCells } from './NotebookCells'
+import { hasShortcutModifier } from '../../lib/ui/platform'
 
 interface Props {
   file: RepositoryNotebookFile & { path: string }
@@ -39,7 +40,7 @@ export default function RepositoryNotebookEditor({ file, onCommit, onCancel }: P
     setDialog('commit')
   }
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return
+    if (event.isComposing || !hasShortcutModifier(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return
     event.preventDefault()
     if (!document.querySelector('[role="dialog"]')) review()
   })

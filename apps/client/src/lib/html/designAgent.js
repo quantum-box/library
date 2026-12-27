@@ -314,13 +314,20 @@
 
   var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
+  // Command on Apple platforms, where Ctrl+letter edits text; Ctrl elsewhere.
+  function hasShortcutModifier(event) {
+    return /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+      ? event.metaKey && !event.ctrlKey
+      : event.metaKey || event.ctrlKey
+  }
+
   function onKeyDown(event) {
     if (!event.isTrusted) return
     event.stopImmediatePropagation()
     if (editing) {
       // Enter that confirms an IME conversion is not the end of the edit.
       if (event.isComposing || event.keyCode === 229) return
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      if (hasShortcutModifier(event) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         save()
         return
@@ -334,6 +341,7 @@
     var key = event.key.toLowerCase()
     var command = null
     if (event.metaKey || event.ctrlKey) {
+      if (!hasShortcutModifier(event)) return
       if (key === 'z') command = event.shiftKey ? 'redo' : 'undo'
       else if (key === 'y') command = 'redo'
       else if (key === 's') command = 'save'
