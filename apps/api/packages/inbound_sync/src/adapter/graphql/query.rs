@@ -242,16 +242,13 @@ impl LibrarySyncQuery {
             .await?;
         Ok(deliveries
             .into_iter()
-            .filter_map(|delivery| {
+            .map(|delivery| {
                 let is_superseded = superseded.contains(delivery.id());
-                if is_superseded && status.is_some() {
-                    return None;
-                }
                 let mut output = GqlOutboundDelivery::from(delivery);
                 if is_superseded {
                     output.status = "superseded".into();
                 }
-                Some(output)
+                output
             })
             .collect())
     }

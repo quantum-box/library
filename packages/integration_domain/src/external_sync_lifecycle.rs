@@ -646,6 +646,8 @@ pub trait OutboundDeliveryRepository: Send + Sync + Debug {
         tenant_id: &TenantId,
         id: &OutboundDeliveryId,
     ) -> errors::Result<Option<OutboundDelivery>>;
+    /// Newest first. A `status` filter leaves out superseded deliveries, so
+    /// they do not use up `limit`. See [`Self::find_superseded`].
     async fn find_by_binding(
         &self,
         tenant_id: &TenantId,

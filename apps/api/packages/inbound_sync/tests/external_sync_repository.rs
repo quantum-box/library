@@ -474,6 +474,28 @@ async fn verify_superseded_deliveries(
     expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     assert_eq!(superseded, expected);
 
+    // Superseded failures are newer than `shown`. Counted toward the limit,
+    // they would hide it.
+    let hidden = delivery("data_hidden", "1", Failed, 30)?;
+    let shown = delivery("data_shown", "1", Failed, 0)?;
+    for saved in [
+        &hidden,
+        &delivery("data_hidden", "2", Delivered, 31)?,
+        &shown,
+    ] {
+        OutboundDeliveryRepository::save(lifecycle, saved).await?;
+    }
+    let failed = OutboundDeliveryRepository::find_by_binding(
+        lifecycle,
+        tenant_id,
+        binding_id,
+        Some(Failed),
+        2,
+    )
+    .await?;
+    let failed: Vec<_> = failed.iter().map(|item| item.id()).collect();
+    assert_eq!(failed, [deliveries[8].id(), shown.id()]);
+
     let other_tenant: value_object::TenantId =
         "tn_01j91h09tpj5ehwbwfwfxpak2c".parse().unwrap();
     assert!(lifecycle
