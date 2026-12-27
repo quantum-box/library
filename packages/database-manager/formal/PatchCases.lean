@@ -31,7 +31,8 @@ def exampleFor (dual : Bool) (base : Nat) (expected : Option Nat) (interrupt : B
   -- Distinguish the old timestamp (0), application (1) and SQL statement clocks.
   let edits : List Edit := [⟨0, 0, some ⟨30, ⟨0, 1, 1, 30⟩⟩, 3⟩,
                             ⟨3, 3, some ⟨33, ⟨0, 1, 1, 33⟩⟩, 4⟩, ⟨1, 1, none, 5⟩]
-  let p : Patch := ⟨key, expected, 21, 1, 2, dual, edits, 4⟩
+  let p : Patch := ⟨key, expected, 21, 1, 2, dual, edits, 4, by
+    intro _; simp [edits] <;> decide⟩
   let clear := (program p).findIdx fun
     | .legacy e => e.value.isNone
     | _ => false

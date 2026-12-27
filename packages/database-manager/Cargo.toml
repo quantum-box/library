@@ -4,74 +4,74 @@ version = "0.1.0"
 edition = "2021"
 license.workspace = true
 
-
 [dependencies]
 database_domain = { path = "./domain" }
 migration-preflight = { path = "../migration_preflight" }
-value_object = { path = "../value_object" }
-util = { path = "../util" }
-persistence = { path = "../persistence" }
+value_object = { path = "../value_object", default-features = false, features = ["sqlx"] }
+persistence = { path = "../persistence", default-features = false }
 errors = { path = "../errors" }
-telemetry = { path = "../telemetry" }
-tachyon-sdk = { path = "../../sdk/rust", features = ["auth"] }
+telemetry = { path = "../telemetry", optional = true }
+tachyon-sdk = { path = "../../sdk/rust", default-features = false, features = ["auth"] }
 
-# essential crates?
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 anyhow = { workspace = true }
+futures-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-derive-new = { workspace = true }
 derive-getters = { workspace = true }
 tokio = { workspace = true, features = [
     "macros",
     "rt",
     "rt-multi-thread",
+    "sync",
 ], default-features = false }
 async-trait = { workspace = true }
-strum = { workspace = true }
+strum = { workspace = true, optional = true }
 chrono = { workspace = true }
 
 sqlx = { workspace = true }
-scraper = "0.20.0"
 
-# grpc
-prost = "0.11.2"
-tonic = { version = "0.8.3", features = [
+# Transport adapters are optional for embedded callers.
+prost = { version = "0.11.2", optional = true }
+tonic = { version = "0.8.3", optional = true, features = [
     "rustls-native-certs",
     "tokio-rustls",
     "async-trait",
 ] }
-async-graphql = { workspace = true }
+async-graphql = { workspace = true, optional = true }
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 mockall.workspace = true
 rstest = { workspace = true }
 dotenvy = { workspace = true }
 
 [build-dependencies]
-tonic-build = { workspace = true }
+tonic-build = { workspace = true, optional = true }
 
 [[bin]]
 name = "database_manager_migrate"
 path = "bin/migrate.rs"
+required-features = ["cli"]
 
 [[bin]]
 name = "database_manager_property_value_backfill"
 path = "bin/property_value_backfill.rs"
+required-features = ["cli"]
 
 [[bin]]
 name = "database_manager_rich_text_migrate"
 path = "bin/rich_text_migrate.rs"
+required-features = ["cli"]
 
 [features]
-default = ["graphql", "grpc"]
+default = ["graphql", "grpc", "cli"]
 integration_tests = []
-graphql = []
-grpc = []
-# async-graphql = ["async-graphql"]
+graphql = ["dep:async-graphql", "dep:strum", "value_object/async-graphql"]
+grpc = ["dep:prost", "dep:tonic", "dep:tonic-build"]
+cli = ["dep:telemetry"]
 
 [[test]]
 name = "relation"

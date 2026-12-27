@@ -1935,15 +1935,14 @@ dependencies = [
  "chrono",
  "database_domain",
  "derive-getters 0.5.0",
- "derive-new 0.7.0",
  "dotenvy",
  "errors",
+ "futures-core",
  "migration-preflight",
  "mockall 0.12.1",
  "persistence",
  "prost",
  "rstest",
- "scraper",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1956,7 +1955,21 @@ dependencies = [
  "tonic-build",
  "tracing",
  "tracing-subscriber",
- "util",
+ "value_object",
+]
+
+[[package]]
+name = "database-manager-sdk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "database-manager",
+ "errors",
+ "persistence",
+ "serde_json",
+ "sqlx",
+ "tachyon-sdk",
+ "tokio",
  "value_object",
 ]
 
@@ -5153,7 +5166,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "util",
  "value_object",
 ]
 

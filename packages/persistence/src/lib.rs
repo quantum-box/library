@@ -1,12 +1,18 @@
 pub mod tests;
 
+#[cfg(feature = "object-storage")]
 pub mod minio;
+#[cfg(feature = "object-storage")]
 pub use minio::*;
 
+#[cfg(feature = "object-storage")]
 mod s3;
+#[cfg(feature = "object-storage")]
 pub use s3::*;
 
+#[cfg(feature = "object-storage")]
 mod cloudflare_r2;
+#[cfg(feature = "object-storage")]
 pub use cloudflare_r2::*;
 
 pub mod test_helper;
@@ -128,6 +134,11 @@ fn parse_non_zero_u64(env_name: &str, value: &str) -> Option<u64> {
 }
 
 impl Db {
+    /// Reuse a host-managed SQLx pool, including its limits and connection hooks.
+    pub fn from_pool(pool: Pool<MySql>) -> Arc<Self> {
+        Arc::new(Self(Arc::new(pool)))
+    }
+
     // TODO: add English comment
     pub async fn from_env() -> Arc<Self> {
         let dsn = if std::env::var("ENVIRONMENT")
@@ -167,7 +178,7 @@ impl Db {
                     "Cannot connect to the database. Please check your configuration: {e:?}"
                 )
             });
-        Arc::new(Self(Arc::new(pool)))
+        Self::from_pool(pool)
     }
 
     /// Build a pool that opens its first connection when a query needs
@@ -209,7 +220,7 @@ impl Db {
                     "Cannot use the database URL. Please check your configuration: {e:?}"
                 )
             });
-        Arc::new(Self(Arc::new(pool)))
+        Self::from_pool(pool)
     }
 
     pub fn pool(&self) -> Arc<Pool<MySql>> {

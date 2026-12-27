@@ -21,6 +21,7 @@ async fn listing_reads_only_selected_columns() -> anyhow::Result<()> {
         PropertyValueStorageMode::LegacyOnly,
         PropertyValueStorageMode::DualWriteLegacyRead,
         PropertyValueStorageMode::DualWriteCanonicalRead,
+        PropertyValueStorageMode::ExtendedCanonicalRead,
     ] {
         let app =
             database_manager::factory_client_with_property_value_mode(
@@ -53,7 +54,27 @@ async fn listing_reads_only_selected_columns() -> anyhow::Result<()> {
             })
         };
         let body = add("body", PropertyType::Markdown).await?;
+        // Cover the first canonical-only column in the same projection as the
+        // existing deployments. The body and all unused slots stay absent.
+        if mode == PropertyValueStorageMode::ExtendedCanonicalRead {
+            for slot in 1..=50 {
+                app.add_property()
+                    .execute(AddPropertyInputData {
+                        executor,
+                        multi_tenancy,
+                        tenant_id: &tenant,
+                        database_id: database.id(),
+                        display_name: None,
+                        name: &format!("p{slot}"),
+                        property_type: PropertyType::Integer,
+                    })
+                    .await?;
+            }
+        }
         let owner = add("owner", PropertyType::Member).await?;
+        if mode == PropertyValueStorageMode::ExtendedCanonicalRead {
+            assert_eq!(*owner.property_num(), 51);
+        }
         let row = app
             .add_data_usecase()
             .execute(AddDataInputData {

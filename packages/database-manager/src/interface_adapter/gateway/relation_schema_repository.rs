@@ -331,10 +331,14 @@ pub(super) async fn lock_endpoints(
         target_database_id.to_string(),
     ];
     endpoint_ids.sort();
+    // ORDER BY alone does not choose the lock order. With a covering
+    // tenant index, InnoDB can lock a secondary entry before the row,
+    // while Database deletion holds the row and needs that entry.
+    // Both paths must acquire the primary records first.
     let locked = sqlx::query_scalar::<_, String>(
         r#"
         SELECT id
-        FROM objects
+        FROM objects FORCE INDEX (PRIMARY)
         WHERE tenant_id = ? AND id IN (?, ?)
         ORDER BY id
         FOR UPDATE
@@ -409,22 +413,11 @@ async fn load_locked_schema(
     let source_property = source_row
         .definition_for_schema_write(repository.definition_mode)?;
 
-    let target_rows = sqlx::query_as::<_, FieldRow>(
-        r#"
-        SELECT id, tenant_id, object_id, field_name,
-               field_display_name, datatype,
-               datatype_meta, is_indexed, field_num, meta_json,
-               type_key, type_version, type_config
-        FROM fields
-        WHERE tenant_id = ? AND object_id = ?
-        ORDER BY field_num, id
-        FOR UPDATE
-        "#,
-    )
-    .bind(tenant_id.to_string())
-    .bind(expected_target_database_id.to_string())
-    .fetch_all(&mut **transaction)
-    .await?;
+    let target_rows = sqlx::query_as::<_, FieldRow>(super::LOCK_FIELDS_SQL)
+        .bind(tenant_id.to_string())
+        .bind(expected_target_database_id.to_string())
+        .fetch_all(&mut **transaction)
+        .await?;
     let target_properties = target_rows
         .iter()
         .map(|row| row.definition(repository.definition_mode))

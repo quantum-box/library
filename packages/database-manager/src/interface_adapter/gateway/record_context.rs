@@ -100,9 +100,8 @@ impl DataRepositoryImpl {
         scan: ReferenceScan,
     ) -> errors::Result<QueryBuilder<'a, MySql>> {
         let column = field.field_num;
-        if column > 50 {
-            return Err(errors::Error::invalid("invalid relation column"));
-        }
+        let has_legacy =
+            self.property_value_mode.has_legacy_column(column)?;
         let canonical = self.property_value_mode.reads_canonical_first();
         let mut query = QueryBuilder::<MySql>::new(match scan {
             ReferenceScan::Children => "SELECT d.* FROM data d ",
@@ -139,13 +138,19 @@ impl DataRepositoryImpl {
         } else {
             query.push(" AND (");
         }
-        query
-            .push(format!("SUBSTRING_INDEX(d.value{column}, ',', 1) = "))
-            .push_bind(target.database_id().as_str())
-            .push(" AND FIND_IN_SET(")
-            .push_bind(target.data_id().as_str())
-            .push(format!(", d.value{column}) > 1) ORDER BY d.id LIMIT "))
-            .push_bind(limit);
+        if has_legacy {
+            query
+                .push(format!(
+                    "SUBSTRING_INDEX(d.value{column}, ',', 1) = "
+                ))
+                .push_bind(target.database_id().as_str())
+                .push(" AND FIND_IN_SET(")
+                .push_bind(target.data_id().as_str())
+                .push(format!(", d.value{column}) > 1"));
+        } else {
+            query.push("FALSE");
+        }
+        query.push(") ORDER BY d.id LIMIT ").push_bind(limit);
         if matches!(scan, ReferenceScan::Children) {
             query.push(" FOR UPDATE");
         }

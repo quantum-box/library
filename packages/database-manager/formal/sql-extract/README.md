@@ -18,6 +18,8 @@ lake env lean -DwarningAsError=true -DautoImplicit=false --run PatchCases.lean |
 
 ## 本番コードとの対応
 
+`Patch` はストレージが受け入れた項目を表す。従来列だけに書く場合は全項目に列があることを要求する。抽出器が設定と消去の両方で `has_legacy_column` の分岐を検査する。[Rust のテスト](../../src/property_value_rollout.rs) で各モードの全 256 枠と範囲外の判定を照合する。
+
 [抽出ツール](src/main.rs) が `syn` で Rust の構文木を読み、SQL のプレースホルダーに実際の `.bind()` を順番に対応させる。`patch_atomically` から `patch_before_parent_validation` を展開し、14 段階の処理列を生成する。エラー伝播の `?`、実行先のトランザクション、更新件数の判定、値の設定・消去の分岐、親の検査、コミット位置も照合する。対象の構文を認識できないときは抽出が失敗する。
 
 [SQL の構文](../LibraryDomain/Sql.lean) と [SQL の意味](../LibraryDomain/PatchSql.lean) は Lean で定義する。抽出対象は更新経路の 7 文、履歴の 4 文、項目削除時の 1 文。ID や値の等値性が DB の照合順序・変換後も保たれ、列の型・一意制約がマイグレーションと一致すると仮定する。例えば [property_values](../../migrations/20260715130300_create_property_values.sql) や [record_version_values](../../migrations/20261212100001_create_record_version_values.sql) に主キー以外の一意制約を追加するなら、[重複時の更新](https://dev.mysql.com/doc/refman/8.0/en/insert-on-duplicate.html) のモデルも見直す。
@@ -27,6 +29,7 @@ lake env lean -DwarningAsError=true -DautoImplicit=false --run PatchCases.lean |
 | [レコードのロックと更新](../LibraryDomain/PatchSql.lean) | `lock_exactly`、`compare_and_swap` | テナント・DB・レコード ID のすべてが一致した行を読み、更新前の版も一致した行だけの名前・時刻・版を更新する。 |
 | [履歴ヘッダー](src/history.rs) | `archived_header` | [QueryBuilder](../../src/interface_adapter/gateway/record_history.rs) に渡す列と `push_bind` を抽出する。更新前のキー、版、名前、時刻、渡された項目数を記録する。 |
 | [履歴の項目と値](../LibraryDomain/HistorySql.lean) | `property_row`、`value_effect`、`join_iff`、`read_back`、`round_trip` | 項目の識別子・表示名・型と値の保存先を検査する。既存の値を上書きしない。指定したレコードと版の項目を取り出し、未入力の項目も残す。値の結合はテナント・DB・レコード・値のキーがすべて一致した場合に限る。 |
+| [拡張項目の更新](../LibraryDomain/Transaction.lean) | `extended_slot`、`extended_writes`、`canonical_only` | 0〜50 番は従来列に対応する。拡張モードの 51〜255 番は正規化テーブルだけを更新し、従来列とその UPDATE による時刻を変更しない。 |
 | [項目値のロック・保存・消去](../LibraryDomain/PatchSql.lean) | `value_lock_exactly`、`value_exactly`、`slot_exactly` | 正規化テーブルでは項目 ID まで含めた 4 列に限定する。挿入と重複更新の両方を扱う。旧形式では解決済みの 1 枠に書き込み、消去は SQL の NULL にする。 |
 | [更新手順](../LibraryDomain/Transaction.lean) | `program_order`、`exactly_one`、`full_effect`、`dual_write` | 履歴を先に保存し、1 行だけの版を進める。任意件数の変更に対して省略した項目を保ち、二重書き込み時は両形式に変更を反映する。 |
 | [失敗と版の判定](../LibraryDomain/Isolation.lean) | `rollback`、`returns_iff`、`atomic`、`no_second_winner` | コミット前の任意の手順で止まっても公開状態は変わらない。版指定があるときはロック時の版と照合する。指定がなくてもその版から 1 増やし、上限では拒否する。同じ版を指定した 2 件は両方成功できない。 |

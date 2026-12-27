@@ -1,3 +1,4 @@
+#[cfg(feature = "email")]
 pub mod email;
 // pub mod error;
 pub mod macros;
@@ -5,6 +6,7 @@ pub mod macros;
 pub mod mysql;
 pub mod traits;
 
+#[cfg(feature = "email")]
 pub use email::*;
 
 #[cfg(feature = "graphql")]

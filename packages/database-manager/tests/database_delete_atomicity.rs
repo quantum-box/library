@@ -643,7 +643,7 @@ async fn deletion_waits_for_endpoint_ordered_relation_writer(
     endpoint_ids.sort();
     let locked = sqlx::query_scalar::<_, String>(
         r#"
-        SELECT id FROM objects
+        SELECT id FROM objects FORCE INDEX (PRIMARY)
         WHERE tenant_id = ? AND id IN (?, ?)
         ORDER BY id
         FOR UPDATE
@@ -693,6 +693,61 @@ async fn deletion_waits_for_endpoint_ordered_relation_writer(
             inbound_relations: 1,
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn relation_writer_waits_for_a_pending_target_delete(
+) -> anyhow::Result<()> {
+    let (db, app, tenant, source) =
+        mysql_fixture("relation-delete-source").await?;
+    let target = create_database(&app, &tenant, "deleting-target").await?;
+    let pool = db.pool();
+    let mut deleting = pool.begin().await?;
+    // Pause the delete after it locked the primary record, before it
+    // removes that record's secondary index entries.
+    sqlx::query(
+        "SELECT id FROM objects FORCE INDEX (PRIMARY) \
+         WHERE tenant_id = ? AND id = ? FOR UPDATE",
+    )
+    .bind(tenant.as_str())
+    .bind(target.id().as_str())
+    .fetch_one(&mut *deleting)
+    .await?;
+
+    let writer = add_property(
+        &app,
+        &tenant,
+        source.id(),
+        "target",
+        PropertyType::Relation(TypeRelation::new(target.id().clone())),
+    );
+    tokio::pin!(writer);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), &mut writer)
+            .await
+            .is_err(),
+        "writer must wait for the target row"
+    );
+
+    // A writer scanning the tenant index first can hold its entry while
+    // waiting for the primary record. DELETE would then deadlock.
+    sqlx::query("DELETE FROM objects WHERE tenant_id = ? AND id = ?")
+        .bind(tenant.as_str())
+        .bind(target.id().as_str())
+        .execute(&mut *deleting)
+        .await?;
+    deleting.commit().await?;
+    let error = tokio::time::timeout(Duration::from_secs(10), writer)
+        .await?
+        .expect_err("a deleted target cannot receive a relation");
+    assert!(error.is_not_found(), "{error}");
+    let counts = scoped_counts(db.as_ref(), &tenant, source.id()).await?;
+    assert_eq!(counts.fields, 0);
+    let counts = scoped_counts(db.as_ref(), &tenant, target.id()).await?;
+    assert_eq!(counts.objects, 0);
+    assert_eq!(counts.inbound_relations, 0);
     Ok(())
 }
 
