@@ -134,6 +134,21 @@ input ChangeRepoUsernameInput {
 }
 
 """
+The deployed version of one Worker. Its previews cannot connect.
+"""
+input CloudflareWorkerTrustInput {
+	"""
+	Cloudflare account ID, or the `iss` of the Worker's token.
+	"""
+	accountId: String!
+	"""
+	Worker ID, which is not its name, or the `sub` of the Worker's
+	token.
+	"""
+	workerId: String!
+}
+
+"""
 Input for connecting to an integration.
 """
 input ConnectIntegrationInput {
@@ -2911,6 +2926,7 @@ Which workload to let in.
 """
 input WorkloadTrustInput @oneOf {
 	github: GitHubWorkloadTrustInput
+	cloudflareWorker: CloudflareWorkerTrustInput
 	oidc: OidcWorkloadTrustInput
 }
 

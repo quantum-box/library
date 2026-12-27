@@ -24,6 +24,7 @@ export interface WorkloadConnection {
 
 export type WorkloadTrust =
   | { github: { repository: string; branch?: string } }
+  | { cloudflareWorker: { accountId: string; workerId: string } }
   | { oidc: { issuer: string; subject: string; audience?: string } }
 
 const FIELDS = `
@@ -98,8 +99,70 @@ export function workloadConnectionName(connection: WorkloadConnection): string {
   return connection.githubRepository ?? connection.subject ?? connection.id
 }
 
+/** Told by the token's claims, which are what the connection was given. */
+export function isCloudflareWorker(connection: WorkloadConnection): boolean {
+  return (
+    /^https:\/\/oidc\.cloudflare\.com\/accounts\/[0-9a-f]{32}$/.test(connection.issuer ?? '')
+    && /^worker:[\w-]+$/.test(connection.subject ?? '')
+  )
+}
+
 const DEFAULT_API_BASE_URL = 'https://library-api.txcloud.app'
 const DEFAULT_AUDIENCE = 'tachyon-api/workload-identity'
+
+const TOKEN_EXCHANGE_URL =
+  'https://api.n1.tachy.one/v1/auth/workload-identities/token/exchange'
+
+/** The part of `tachyon.yaml` that lets a Worker ask for its own token. */
+export function workerManifestSnippet(audience: string = DEFAULT_AUDIENCE): string {
+  return `worker:
+  oidcTokens:
+    - binding: TACHYON_WIF
+      audience: ${JSON.stringify(audience)}
+      alg: RS256`
+}
+
+/**
+ * Prints the two IDs a connection asks for. Tachyon's build log leaves them
+ * out, and the token is the one place every Worker can read them from.
+ */
+export const WORKER_IDENTITY_SNIPPET = `const token = await env.TACHYON_WIF.getToken()
+const claims = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+const { iss, sub } = JSON.parse(atob(claims))
+console.log({ iss, sub })`
+
+/** A `fetch` for the Library API that signs in as the Worker. */
+export function workerCodeSnippet(
+  connection: WorkloadConnection,
+  organization: string,
+): string {
+  return `let session = { token: '', expiresAt: 0 }
+
+async function libraryFetch(env, path, init = {}) {
+  if (Date.now() >= session.expiresAt) {
+    const response = await fetch('${TOKEN_EXCHANGE_URL}', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        appId: '${connection.id}',
+        operatorId: '${connection.tenantId}',
+        environment: '${connection.environment}',
+        subjectToken: await env.TACHYON_WIF.getToken(),
+      }),
+    })
+    if (!response.ok) throw new Error(\`Tachyon returned \${response.status}\`)
+    const { accessToken, expiresIn } = await response.json()
+    session = { token: accessToken, expiresAt: Date.now() + (expiresIn - 30) * 1000 }
+  }
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', \`Bearer \${session.token}\`)
+  headers.set('x-operator-id', '${connection.tenantId}')
+  return fetch('${configuredLibraryApiBaseUrl()}' + path, { ...init, headers, redirect: 'manual' })
+}
+
+// const response = await libraryFetch(env, '/v1beta/orgs/${organization}')`
+}
 
 /** Settings the `library` CLI reads, ready to paste into the workload. */
 export function workloadSetupSnippet(
