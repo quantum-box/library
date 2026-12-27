@@ -12,7 +12,7 @@ const indexablePaths = new Set([
   '/brand/planet-library-share-en.png',
 ])
 // The product lives in the Library client; this site is only the landing page.
-const appOrigin = 'https://planetlibrary.txcloud.app'
+const appOrigin = 'https://app.txlibrary.com'
 const retiredAppRoutes = new Set([
   '/sign_in',
   '/sign_up',

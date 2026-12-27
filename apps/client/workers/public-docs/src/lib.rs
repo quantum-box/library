@@ -11,7 +11,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use worker::*;
 
-const PUBLIC_ORIGIN: &str = "https://planetlibrary.txcloud.app";
+const PUBLIC_ORIGIN: &str = "https://app.txlibrary.com";
+/// The public origin before `app.txlibrary.com`. Its reader URLs move over.
+const FORMER_PUBLIC_ORIGIN: &str = "https://planetlibrary.txcloud.app";
 const LIMIT: usize = 2 * 1024 * 1024;
 /// Per-document 1200×630 card rendered by library-api
 /// (`GET /docs/{org}/{repo}[/{id}]/og.png`). The worker has no fonts or
@@ -620,7 +622,7 @@ pub async fn fetch(
         let headers = Headers::new();
         headers.set("content-type", "text/plain; charset=utf-8")?;
         return response(
-            if origin == PUBLIC_ORIGIN {
+            if origin == PUBLIC_ORIGIN || origin == FORMER_PUBLIC_ORIGIN {
                 "User-agent: *\nAllow: /public/\nDisallow: /\n"
             } else {
                 "User-agent: *\nDisallow: /\n"
@@ -630,6 +632,18 @@ pub async fn fetch(
             head,
             200,
         );
+    }
+    // Only the reader moves: a signed-in session on the former origin stays.
+    if origin == FORMER_PUBLIC_ORIGIN && url.path().starts_with("/public/")
+    {
+        let headers = Headers::new();
+        let query =
+            url.query().map(|q| format!("?{q}")).unwrap_or_default();
+        headers.set(
+            "location",
+            &format!("{PUBLIC_ORIGIN}{}{query}", url.path()),
+        )?;
+        return response(String::new(), headers, true, 301);
     }
     let parts = route(url.path());
     if parts.is_none() && !url.path().starts_with("/public/") {

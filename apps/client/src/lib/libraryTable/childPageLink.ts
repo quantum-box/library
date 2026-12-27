@@ -36,6 +36,9 @@ export interface LibraryPageTarget {
   dataId: string
 }
 
+// Links written before app.txlibrary.com still open inside the app.
+const formerClientOrigin = 'https://planetlibrary.txcloud.app'
+
 const libraryPagePathPattern = /^\/([^/?#\\]+)\/([^/?#\\]+)\/data\/([A-Za-z0-9_-]+)\/?$/
 
 /**
@@ -54,7 +57,7 @@ export function libraryPageTarget(
   } else {
     if (!URL.canParse(href)) return
     url = new URL(href)
-    const origins = [new URL(shareableUrl(currentHref)).origin, new URL(appKitConfig.app.publicOrigin).origin]
+    const origins = [new URL(shareableUrl(currentHref)).origin, new URL(appKitConfig.app.publicOrigin).origin, formerClientOrigin]
     if (url.username || url.password || !origins.includes(url.origin)) return
   }
   const match = url.pathname.match(libraryPagePathPattern)
@@ -75,7 +78,8 @@ export function pastedRepositoryDataId(
   const current = new URL(shareableUrl(currentHref))
   const url = URL.canParse(text, current) ? new URL(text, current) : undefined
   if (!url || url.username || url.password ||
-    (url.origin !== current.origin && url.origin !== new URL(appKitConfig.app.publicOrigin).origin)) return
+    (url.origin !== current.origin && url.origin !== new URL(appKitConfig.app.publicOrigin).origin &&
+      url.origin !== formerClientOrigin)) return
 
   const path = url.pathname.replace(/\/$/, '')
   if (url.searchParams.get('database') === `${target.org}/${target.repo}`) {

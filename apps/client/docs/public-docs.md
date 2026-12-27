@@ -56,7 +56,7 @@ leaving a public page.
 `?page=N` children list public article URLs in API pages of 100. It is linked
 from each page's head and can be submitted to a search engine per repository.
 There is no public inventory of all repositories. `robots.txt` permits only
-`/public/` on `https://planetlibrary.txcloud.app`; previews are blocked and also
+`/public/` on `https://app.txlibrary.com`; previews are blocked and also
 receive `noindex` response headers and metadata. Canonicals omit query strings
 and fragments.
 

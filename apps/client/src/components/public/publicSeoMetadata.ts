@@ -1,4 +1,4 @@
-export const publicDocsOrigin = 'https://planetlibrary.txcloud.app'
+export const publicDocsOrigin = 'https://app.txlibrary.com'
 
 /**
  * Square mark used for link previews, resolved against the page being

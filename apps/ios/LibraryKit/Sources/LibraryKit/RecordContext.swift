@@ -204,14 +204,16 @@ public struct PageAddress: Hashable, Sendable {
     public let repo: String
     public let id: String
 
-    public static let webHost = "planetlibrary.txcloud.app"
+    public static let webHost = "app.txlibrary.com"
+    /// Links written before `webHost` changed still open in the app.
+    public static let formerWebHost = "planetlibrary.txcloud.app"
 
     public init(org: String, repo: String, id: String) {
         (self.org, self.repo, self.id) = (org, repo, id)
     }
 
     public init?(_ url: URL) {
-        guard url.isFileURL || (url.scheme == "https" && url.host() == Self.webHost) else { return nil }
+        guard url.isFileURL || (url.scheme == "https" && [Self.webHost, Self.formerWebHost].contains(url.host())) else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count == 4, parts[2] == "data",
               parts[3].wholeMatch(of: #/[A-Za-z0-9_-]+/#) != nil else { return nil }
