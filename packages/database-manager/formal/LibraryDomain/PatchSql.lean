@@ -26,10 +26,20 @@ structure Encoded where
 
 structure Edit where
   property : Nat
-  slot : Fin 51
+  slot : Fin 256
   value : Option Encoded
   /-- Server time of the legacy UPDATE, at the column's precision. -/
   slotTime : Nat
+
+/-- Slots 0 through 50 have physical columns. Other accepted slots live
+only in property_values and never acquire a legacy slot by truncation. -/
+def Edit.legacySlot (e : Edit) : Option (Fin 51) :=
+  if h : e.slot.val < 51 then some ⟨e.slot.val, h⟩ else none
+
+theorem extended_slot (e : Edit) :
+    e.legacySlot = none ↔ 51 ≤ e.slot.val := by
+  unfold Edit.legacySlot
+  split <;> simp_all <;> omega
 
 abbrev Cells := Column → Option Nat
 abbrev Args := Param → Option Nat

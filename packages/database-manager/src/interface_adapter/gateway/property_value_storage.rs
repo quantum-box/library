@@ -1,7 +1,7 @@
 use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
-use sqlx::{MySql, QueryBuilder};
+use sqlx::{Executor as _, MySql, MySqlConnection, QueryBuilder};
 use std::collections::HashMap;
 
 const CANONICAL_VALUE_DATA_ID_BATCH_SIZE: usize = 1_000;
@@ -40,13 +40,24 @@ pub async fn load_canonical_values(
     database_id: &DatabaseId,
     data_ids: &[String],
 ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
-    load_canonical_columns(db, tenant_id, database_id, data_ids, None).await
+    if data_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut conn = db.pool().acquire().await?;
+    load_canonical_columns(
+        &mut conn,
+        tenant_id,
+        database_id,
+        data_ids,
+        None,
+    )
+    .await
 }
 
 /// `None` reads all values. An empty selection reads no values, even for a
 /// Database that stores large documents in the canonical representation.
-pub(super) async fn load_canonical_columns(
-    db: &Db,
+async fn load_canonical_columns(
+    conn: &mut MySqlConnection,
     tenant_id: &TenantId,
     database_id: &DatabaseId,
     data_ids: &[String],
@@ -86,7 +97,7 @@ pub(super) async fn load_canonical_columns(
 
         for row in query
             .build_query_as::<PropertyValueRow>()
-            .fetch_all(db.pool().as_ref())
+            .fetch_all(&mut *conn)
             .await?
         {
             values.insert(
@@ -96,6 +107,90 @@ pub(super) async fn load_canonical_columns(
         }
     }
     Ok(values)
+}
+
+/// Keep definitions, headers, counts and canonical cells on the same
+/// snapshot. A dedicated lease also works with a single-connection host pool.
+pub(super) struct RecordRead<'a> {
+    tenant: &'a TenantId,
+    database: &'a DatabaseId,
+    mode: PropertyValueStorageMode,
+    connection: sqlx::pool::PoolConnection<MySql>,
+    snapshot_open: bool,
+}
+
+impl Drop for RecordRead<'_> {
+    fn drop(&mut self) {
+        // A cancelled SET or BEGIN must not leave the next pool user
+        // with pending isolation settings or an open transaction.
+        if self.snapshot_open {
+            self.connection.close_on_drop();
+        }
+    }
+}
+
+impl<'a> RecordRead<'a> {
+    pub(super) async fn open(
+        db: &Db,
+        tenant: &'a TenantId,
+        database: &'a DatabaseId,
+        mode: PropertyValueStorageMode,
+    ) -> errors::Result<Self> {
+        let mut read = Self {
+            tenant,
+            database,
+            mode,
+            connection: db.pool().acquire().await?,
+            snapshot_open: mode.reads_canonical_first(),
+        };
+        if read.snapshot_open {
+            // MySQL transaction commands use the text protocol.
+            read.conn()
+                .execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
+            read.conn().execute("START TRANSACTION").await?;
+        }
+        Ok(read)
+    }
+
+    pub(super) fn conn(&mut self) -> &mut MySqlConnection {
+        &mut self.connection
+    }
+
+    pub(super) async fn fields(&mut self) -> errors::Result<Vec<FieldRow>> {
+        Ok(sqlx::query_as::<_, FieldRow>(
+            "SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? ORDER BY field_num"
+        )
+        .bind(self.tenant.as_str())
+        .bind(self.database.as_str())
+        .fetch_all(self.conn())
+        .await?)
+    }
+
+    pub(super) async fn values(
+        mut self,
+        rows: &[DataRow],
+        columns: Option<&[FieldRow]>,
+    ) -> errors::Result<HashMap<(String, String), PropertyValueRow>> {
+        if !uses_canonical_values(self.mode) {
+            return Ok(HashMap::new());
+        }
+        let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        let (tenant, database) = (self.tenant, self.database);
+        let values = load_canonical_columns(
+            self.conn(),
+            tenant,
+            database,
+            &ids,
+            columns,
+        )
+        .await?;
+        if self.snapshot_open {
+            self.conn().execute("COMMIT").await?;
+            self.snapshot_open = false;
+        }
+        Ok(values)
+    }
 }
 
 /// Identity and version of one listed record, used to tell whether two
@@ -427,6 +522,26 @@ fn hydrate_resolved_row(
 
     for resolved in fields {
         let field = resolved.field;
+        if !mode.has_legacy_column(field.field_num)? {
+            let value = match canonical
+                .get(&(data_row.id.clone(), field.id.clone()))
+            {
+                Some(row) => {
+                    canonical_property_data(&resolved.definition, row)?
+                }
+                None => {
+                    let property = resolved.definition.to_property()?;
+                    let raw = project_property_value(
+                        &data_row.id,
+                        property.property_type(),
+                        String::new(),
+                    )?;
+                    PropertyData::from_storage(&property, raw)?
+                }
+            };
+            property_data.push(value);
+            continue;
+        }
         let legacy = match &resolved.legacy {
             Some(property) => {
                 legacy_property_data(&data_row, field, property)

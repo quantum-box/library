@@ -5,8 +5,8 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-value_object = { path = "../../value_object" }
-util = { path = "../../util" }
+value_object = { path = "../../value_object", default-features = false, features = ["sqlx"] }
+util = { path = "../../util", default-features = false }
 errors = { path = "../../errors" }
 
 derive-getters = { workspace = true }

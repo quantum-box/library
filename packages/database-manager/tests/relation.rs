@@ -1,13 +1,13 @@
 use database_manager::{
     domain::PropertyType, AddPropertyInputData, CreateDatabaseInputData,
+    DeleteDatabaseInputData, GetDatabaseDefinitionInputData,
 };
-use persistence::tests::clean_up;
 use tachyon_sdk::auth;
 use value_object::TenantId;
 
 #[tokio::test]
-#[ignore]
-async fn test_create_new_database() {
+#[ignore = "requires a database_test schema on DEV_DATABASE_URL"]
+async fn test_create_new_database() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let dsn = std::env::var("DEV_DATABASE_URL")
         .map(|url| format!("{}/database_test", url))
@@ -22,18 +22,14 @@ async fn test_create_new_database() {
     let multi_tenancy =
         &auth::MultiTenancy::new_operator(tenant_id.clone());
 
-    // TODO: add English comment
-    // TODO: add English comment
-    // TODO: add English comment
-    clean_up(db.pool()).await.expect("clean failed");
-    sqlx::migrate!("./migrations")
-        .run(db.pool().as_ref())
-        .await
-        .expect("migration failed");
-
-    let client = database_manager::factory_client(dsn)
-        .await
-        .expect("failed to create client");
+    // Exercise the same named-schema migration as an embedded caller.
+    // Other tenants and the migration history must survive repeated runs.
+    database_manager::App::migrate(db.clone()).await?;
+    let client = database_manager::factory_client_with_db(
+        db.clone(),
+        Default::default(),
+        Default::default(),
+    )?;
     let database = client
         .create_database()
         .execute(CreateDatabaseInputData {
@@ -43,9 +39,8 @@ async fn test_create_new_database() {
             database_id: None,
             name: "test",
         })
-        .await
-        .expect("failed to create database");
-    client
+        .await?;
+    let property = client
         .add_property()
         .execute(AddPropertyInputData {
             executor,
@@ -56,6 +51,28 @@ async fn test_create_new_database() {
             name: "property1",
             property_type: PropertyType::String,
         })
-        .await
-        .expect("failed to add property");
+        .await?;
+    database_manager::App::migrate(db).await?;
+    let (_, properties) = client
+        .get_database_definition_usecase()
+        .execute(GetDatabaseDefinitionInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: database.id(),
+        })
+        .await?;
+    assert_eq!(properties.len(), 1);
+    assert_eq!(properties[0].id(), property.id());
+
+    client
+        .delete_database_usecase()
+        .execute(&DeleteDatabaseInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: tenant_id.as_str(),
+            database_id: database.id().as_str(),
+        })
+        .await?;
+    Ok(())
 }

@@ -33,7 +33,26 @@ pub mod rich_text {
 pub const ID_PROPERTY_ALREADY_EXISTS: &str = "Id property already exists";
 pub const RELATION_TARGET_DATABASE_IMMUTABLE: &str =
     "Relation target database is immutable after property creation";
+/// Last slot with a corresponding column on the legacy data row.
 pub const MAX_PROPERTY_NUM: u32 = 50;
+
+/// A dedicated deployment can keep additional properties in property_values.
+/// Existing installations stay on the legacy limit until all readers agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropertyCapacity {
+    Legacy,
+    Extended,
+}
+
+impl PropertyCapacity {
+    pub const fn slots(self) -> usize {
+        match self {
+            Self::Legacy => MAX_PROPERTY_NUM as usize + 1,
+            Self::Extended => 256,
+        }
+    }
+}
+
 pub const MAX_PROPERTY_KEY_LENGTH: usize = 64;
 pub const MAX_PROPERTY_DISPLAY_NAME_LENGTH: usize = 255;
 
@@ -217,7 +236,14 @@ pub fn validate_property_definition_addition(
 fn first_free_slot(
     slots: impl Iterator<Item = u32>,
 ) -> errors::Result<u32> {
-    let mut occupied = [false; MAX_PROPERTY_NUM as usize + 1];
+    first_free_with_capacity(slots, PropertyCapacity::Legacy)
+}
+
+fn first_free_with_capacity(
+    slots: impl Iterator<Item = u32>,
+    capacity: PropertyCapacity,
+) -> errors::Result<u32> {
+    let mut occupied = vec![false; capacity.slots()];
     for slot in slots {
         if let Some(used) = occupied.get_mut(slot as usize) {
             *used = true;

@@ -1,3 +1,4 @@
+use super::property_value_storage::RecordRead;
 use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
@@ -122,21 +123,11 @@ impl DataRepositoryImpl {
             return Err(errors::Error::not_found("resource not found"));
         }
 
-        Ok(sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT id, tenant_id, object_id, field_name, field_display_name, datatype,
-                   datatype_meta, is_indexed, field_num, meta_json,
-                   type_key, type_version, type_config
-            FROM fields
-            WHERE tenant_id = ? AND object_id = ?
-            ORDER BY field_num ASC, id ASC
-            FOR UPDATE
-            "#,
-        )
-        .bind(tenant_id.to_string())
-        .bind(database_id.to_string())
-        .fetch_all(&mut **transaction)
-        .await?)
+        Ok(sqlx::query_as::<_, FieldRow>(super::LOCK_FIELDS_SQL)
+            .bind(tenant_id.to_string())
+            .bind(database_id.to_string())
+            .fetch_all(&mut **transaction)
+            .await?)
     }
 
     pub(super) fn persisted_property(
@@ -222,6 +213,9 @@ impl DataRepositoryImpl {
             .execute(&mut **transaction)
             .await?;
         }
+        if !self.property_value_mode.has_legacy_column(field_num)? {
+            return Ok(());
+        }
         sqlx::query(&format!(
             "UPDATE data SET value{field_num} = NULL \
              WHERE tenant_id = ? AND object_id = ? AND id = ?"
@@ -259,8 +253,14 @@ impl DataRepositoryImpl {
         };
         // The caller holds the Database row lock, so simultaneous moves
         // validate against one another's committed ancestry.
+        let column =
+            if self.property_value_mode.has_legacy_column(field_num)? {
+                format!("value{field_num}")
+            } else {
+                "CAST(NULL AS CHAR)".to_owned()
+            };
         let sql = format!(
-            "SELECT value{field_num} FROM data \
+            "SELECT {column} FROM data \
              WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE"
         );
         let mut visited = HashSet::from([data_id.clone()]);
@@ -395,6 +395,9 @@ impl DataRepositoryImpl {
                     .await?;
                 }
 
+                if !self.property_value_mode.has_legacy_column(field_num)? {
+                    return Ok(());
+                }
                 let legacy = LegacyPropertyValueCodec::encode(
                     value.value(),
                     property.property_type(),
@@ -542,6 +545,7 @@ impl DataRepositoryImpl {
         tenant_id: &TenantId,
         database_id: &DatabaseId,
         data_id: &DataId,
+        expected_version: Option<RecordVersion>,
     ) -> errors::Result<bool> {
         let mut transaction = self.db.pool().begin().await?;
         let fields = match self
@@ -556,6 +560,23 @@ impl DataRepositoryImpl {
             Err(error) if error.is_not_found() => return Ok(false),
             Err(error) => return Err(error),
         };
+        if let Some(expected) = expected_version {
+            let actual = sqlx::query_scalar::<_, u64>(
+                "SELECT record_version FROM data
+                 WHERE tenant_id = ? AND object_id = ? AND id = ? FOR UPDATE",
+            )
+            .bind(tenant_id.as_str())
+            .bind(database_id.as_str())
+            .bind(data_id.as_str())
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(|| errors::Error::not_found("resource not found"))?;
+            if actual != expected.get() {
+                return Err(errors::Error::conflict(
+                    "data was modified concurrently",
+                ));
+            }
+        }
         self.guard_referenced_record(
             &mut transaction,
             tenant_id,
@@ -758,6 +779,7 @@ impl RecordUnitOfWork for DataRepositoryImpl {
                 tenant_id,
                 database_id,
                 data_id,
+                None,
             )
             .await?
         {
@@ -768,11 +790,13 @@ impl RecordUnitOfWork for DataRepositoryImpl {
 }
 
 /// Preserve DataRow's shape without selecting the bodies in unused slots.
-/// A property slot is a numeric, schema-owned column in value0..value50.
+/// Read only physical columns here. Extended properties are resolved from
+/// property_values using the same tenant-scoped fields below.
 fn snapshot_sql(
+    mode: PropertyValueStorageMode,
     slots: impl Iterator<Item = u32>,
 ) -> errors::Result<String> {
-    let mut selected = [false; MAX_PROPERTY_NUM as usize + 1];
+    let mut selected = vec![false; mode.capacity().slots()];
     for slot in slots {
         let entry = selected.get_mut(slot as usize).ok_or_else(|| {
             errors::Error::invalid("Invalid property slot")
@@ -785,7 +809,11 @@ fn snapshot_sql(
     let mut sql = String::from(
         "SELECT id, tenant_id, object_id, name, record_version, created_at, updated_at",
     );
-    for (slot, include) in selected.iter().enumerate() {
+    for (slot, include) in selected
+        .iter()
+        .take(MAX_PROPERTY_NUM as usize + 1)
+        .enumerate()
+    {
         sql.push_str(if *include { ", " } else { ", NULL AS " });
         sql.push_str(&format!("value{slot}"));
     }
@@ -800,22 +828,14 @@ impl DataRepositoryImpl {
         tenant_id: &TenantId,
         columns: Option<&[PropertyId]>,
     ) -> errors::Result<DataCollection> {
-        let mut fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT
-                *
-            FROM
-                fields
-            WHERE
-                object_id = ? and tenant_id = ?
-            ORDER BY
-                field_num ASC
-            "#,
+        let mut read = RecordRead::open(
+            &self.db,
+            tenant_id,
+            id,
+            self.property_value_mode,
         )
-        .bind(id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
         .await?;
+        let mut fields = read.fields().await?;
         // Resolve slot numbers from this tenant's schema, then read records.
         // Never interpolate column names or property IDs from a caller.
         let sql = if let Some(ids) = columns {
@@ -830,6 +850,9 @@ impl DataRepositoryImpl {
             }
             // The copy holds the legacy representation.
             if !uses_canonical_values(self.property_value_mode) {
+                // Refreshing the legacy copy borrows the pool. Release the
+                // non-transactional lease first, even on single-connection hosts.
+                drop(read);
                 if let Some(rows) = record_projection::read(
                     self.db.as_ref(),
                     tenant_id,
@@ -847,8 +870,18 @@ impl DataRepositoryImpl {
                         self.property_definition_mode,
                     )?));
                 }
+                read = RecordRead::open(
+                    &self.db,
+                    tenant_id,
+                    id,
+                    self.property_value_mode,
+                )
+                .await?;
             }
-            snapshot_sql(fields.iter().map(|field| field.field_num))?
+            snapshot_sql(
+                self.property_value_mode,
+                fields.iter().map(|field| field.field_num),
+            )?
         } else {
             "SELECT * FROM data WHERE object_id = ? AND tenant_id = ?"
                 .into()
@@ -856,24 +889,11 @@ impl DataRepositoryImpl {
         let data_rows = sqlx::query_as::<_, DataRow>(&sql)
             .bind(id.to_string())
             .bind(tenant_id.to_string())
-            .fetch_all(self.db.pool().as_ref())
+            .fetch_all(read.conn())
             .await?;
-        let data_ids = data_rows
-            .iter()
-            .map(|row| row.id.clone())
-            .collect::<Vec<_>>();
-        let canonical = if uses_canonical_values(self.property_value_mode) {
-            load_canonical_columns(
-                self.db.as_ref(),
-                tenant_id,
-                id,
-                &data_ids,
-                columns.map(|_| fields.as_slice()),
-            )
-            .await?
-        } else {
-            Default::default()
-        };
+        let canonical = read
+            .values(&data_rows, columns.map(|_| fields.as_slice()))
+            .await?;
         let data_vec = hydrate_data_rows(
             data_rows,
             &fields,
@@ -891,17 +911,43 @@ mod projection_tests {
 
     #[test]
     fn only_requested_slots_read_values_and_the_scope_is_bound() {
-        let sql = snapshot_sql([3, 0, 50].into_iter()).unwrap();
+        let snapshot_sql = |slots: &[u32]| {
+            snapshot_sql(
+                PropertyValueStorageMode::LegacyOnly,
+                slots.iter().copied(),
+            )
+        };
+        let sql = snapshot_sql(&[3, 0, 50]).unwrap();
         assert!(!sql.contains('*'));
         assert!(sql.contains("updated_at, value0, NULL AS value1, NULL AS value2, value3, NULL AS value4,"));
         assert!(sql.ends_with(
             ", value50 FROM data WHERE object_id = ? AND tenant_id = ?"
         ));
         assert_eq!(sql.matches("NULL AS value").count(), 48);
-        let names = snapshot_sql(std::iter::empty()).unwrap();
+        let names = snapshot_sql(&[]).unwrap();
         assert_eq!(names.matches("NULL AS value").count(), 51);
-        assert!(snapshot_sql([51].into_iter()).is_err());
-        assert!(snapshot_sql([7, 7].into_iter()).is_err());
+        assert!(snapshot_sql(&[51]).is_err());
+        assert!(snapshot_sql(&[7, 7]).is_err());
+    }
+
+    #[test]
+    fn extended_projection_never_interpolates_a_nonexistent_column() {
+        let mode = PropertyValueStorageMode::ExtendedCanonicalRead;
+        let selected =
+            snapshot_sql(mode, [0, 50, 51, 255].into_iter()).unwrap();
+        assert_eq!(
+            selected,
+            snapshot_sql(mode, [0, 50].into_iter()).unwrap()
+        );
+        assert_eq!(
+            snapshot_sql(mode, [51, 255].into_iter())
+                .unwrap()
+                .matches("NULL AS value")
+                .count(),
+            51
+        );
+        assert!(snapshot_sql(mode, [256].into_iter()).is_err());
+        assert!(snapshot_sql(mode, [51, 51].into_iter()).is_err());
     }
 }
 
@@ -921,8 +967,14 @@ impl DataRepository for DataRepositoryImpl {
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let fields=sqlx::query_as::<_, FieldRow>("SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? ORDER BY field_num")
-            .bind(tenant_id.to_string()).bind(database_id.to_string()).fetch_all(self.db.pool().as_ref()).await?;
+        let mut read = RecordRead::open(
+            &self.db,
+            tenant_id,
+            database_id,
+            self.property_value_mode,
+        )
+        .await?;
+        let fields = read.fields().await?;
         let mut query = sqlx::QueryBuilder::<sqlx::MySql>::new(
             "SELECT * FROM data WHERE tenant_id = ",
         );
@@ -938,18 +990,9 @@ impl DataRepository for DataRepositoryImpl {
         query.push(")");
         let rows = query
             .build_query_as::<DataRow>()
-            .fetch_all(self.db.pool().as_ref())
+            .fetch_all(read.conn())
             .await?;
-        let keys =
-            rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
-        let canonical = load_canonical_values_for_mode(
-            self.db.as_ref(),
-            tenant_id,
-            database_id,
-            &keys,
-            self.property_value_mode,
-        )
-        .await?;
+        let canonical = read.values(&rows, None).await?;
         hydrate_data_rows(
             rows,
             &fields,
@@ -965,37 +1008,24 @@ impl DataRepository for DataRepositoryImpl {
         database_id: &DatabaseId,
         tenant_id: &TenantId,
     ) -> errors::Result<Option<Data>> {
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT
-                *
-            FROM
-                fields
-            WHERE
-                object_id = ? and tenant_id = ?
-            "#,
+        let mut read = RecordRead::open(
+            &self.db,
+            tenant_id,
+            database_id,
+            self.property_value_mode,
         )
-        .bind(database_id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
         .await?;
+        let fields = read.fields().await?;
         let row = sqlx::query_as::<_, DataRow>(FIND_DATA_BY_ID_SQL)
             .bind(tenant_id.to_string())
             .bind(database_id.to_string())
             .bind(id.to_string())
-            .fetch_optional(self.db.pool().as_ref())
+            .fetch_optional(read.conn())
             .await?;
+        let canonical = read.values(row.as_slice(), None).await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let canonical = load_canonical_values_for_mode(
-            self.db.as_ref(),
-            tenant_id,
-            database_id,
-            std::slice::from_ref(&row.id),
-            self.property_value_mode,
-        )
-        .await?;
         Ok(Some(hydrate_data_row(
             row,
             &fields,
@@ -1032,8 +1062,34 @@ impl DataRepository for DataRepositoryImpl {
         database_id: &DatabaseId,
         id: &DataId,
     ) -> errors::Result<()> {
-        self.delete_record_and_clear_parents(tenant_id, database_id, id)
-            .await?;
+        self.delete_record_and_clear_parents(
+            tenant_id,
+            database_id,
+            id,
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn delete_at_version(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        id: &DataId,
+        version: RecordVersion,
+    ) -> errors::Result<()> {
+        if !self
+            .delete_record_and_clear_parents(
+                tenant_id,
+                database_id,
+                id,
+                Some(version),
+            )
+            .await?
+        {
+            return Err(errors::Error::not_found("resource not found"));
+        }
         Ok(())
     }
 
@@ -1064,109 +1120,52 @@ impl DataRepository for DataRepositoryImpl {
         page: OffsetPage,
         order: DataListOrder,
     ) -> errors::Result<(DataCollection, OffsetPaginator)> {
-        // Reads keep the original fields -> page -> COUNT order (see below);
-        // only canonical values overlap them. Every read is still required,
-        // so a failure fails the list exactly as the sequential version did.
-        let pool = self.db.pool();
-        let fields = async {
-            Ok::<_, errors::Error>(
-                sqlx::query_as::<_, FieldRow>(
-                    r#"
-                    SELECT
-                        *
-                    FROM
-                        fields
-                    WHERE
-                        object_id = ? and tenant_id = ?
-                    "#,
-                )
-                .bind(database_id.to_string())
-                .bind(tenant_id.to_string())
-                .fetch_all(pool.as_ref())
-                .await?,
-            )
-        };
-        let data_rows = async {
-            let order_by = data_page_order_by(order);
-            Ok::<_, errors::Error>(
-                sqlx::query_as::<_, DataRow>(&format!(
-                    r#"
-                    SELECT
-                        *
-                    FROM
-                        data
-                    WHERE
-                        object_id = ? and tenant_id = ?
-                    ORDER BY
-                        {order_by}
-                    LIMIT ? OFFSET ?
-                    "#,
-                ))
-                .bind(database_id.to_string())
-                .bind(tenant_id.to_string())
-                .bind(page.items_per_page())
-                .bind(page.offset())
-                .fetch_all(pool.as_ref())
-                .await?,
-            )
-        };
-        // The SQL literal must stay byte-identical to the `.sqlx` cache entry.
-        let total = async {
-            let total: i64 = sqlx::query_scalar!(
-                r#"
-            SELECT
-                COUNT(*)
-            FROM
-                data
-            WHERE
-                object_id = ? and tenant_id = ?
-            "#,
-                database_id.to_string(),
-                tenant_id.to_string(),
-            )
-            .fetch_one(pool.as_ref())
-            .await?;
-            Ok::<_, errors::Error>(total)
-        };
-        // `valueN` slots are interpreted through `fields`. A property can be
-        // deleted and its `field_num` reused by a new one, and nothing in a
-        // data row says which property wrote a slot, so a page older than
-        // the fields would show the old value under the new property. Keep
-        // the original fields-then-page order for these two reads.
         let fields_then_rows = async {
-            let fields = fields.await?;
-            let data_rows = data_rows.await?;
-            Ok::<_, errors::Error>((fields, data_rows))
+            let mut read = RecordRead::open(
+                &self.db,
+                tenant_id,
+                database_id,
+                self.property_value_mode,
+            )
+            .await?;
+            let fields = read.fields().await?;
+            let order_by = data_page_order_by(order);
+            let rows = sqlx::query_as::<_, DataRow>(&format!(
+                "SELECT * FROM data WHERE object_id = ? AND tenant_id = ? \
+                 ORDER BY {order_by} LIMIT ? OFFSET ?"
+            ))
+            .bind(database_id.as_str())
+            .bind(tenant_id.as_str())
+            .bind(page.items_per_page())
+            .bind(page.offset())
+            .fetch_all(read.conn())
+            .await?;
+            Ok::<_, errors::Error>((read, fields, rows))
+        };
+        let count = || {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM data WHERE object_id = ? AND tenant_id = ?",
+            )
+            .bind(database_id.as_str())
+            .bind(tenant_id.as_str())
         };
         let (fields, data_rows, total, canonical) = if self
             .property_value_mode
             .reads_canonical_first()
+            || !uses_canonical_values(self.property_value_mode)
         {
-            // Canonical values decide the response here, so read them
-            // by the ids this page actually returned, after the page and
-            // concurrently with COUNT (which also follows the page).
-            let (fields, data_rows) = fields_then_rows.await?;
-            let canonical = async {
-                let data_ids = data_rows
-                    .iter()
-                    .map(|row| row.id.clone())
-                    .collect::<Vec<_>>();
-                load_canonical_values_for_mode(
-                    self.db.as_ref(),
-                    tenant_id,
-                    database_id,
-                    &data_ids,
-                    self.property_value_mode,
-                )
-                .await
-            };
-            let (total, canonical) = tokio::try_join!(total, canonical)?;
-            (fields, data_rows, total, canonical)
-        } else if !uses_canonical_values(self.property_value_mode) {
-            let ((fields, data_rows), total) =
-                page_then_count(fields_then_rows, total).await?;
-            (fields, data_rows, total, Default::default())
+            let (mut read, fields, rows) = fields_then_rows.await?;
+            let total = count().fetch_one(read.conn()).await?;
+            let canonical = read.values(&rows, None).await?;
+            (fields, rows, total, canonical)
         } else {
+            let page_rows = async {
+                let (_, fields, rows) = fields_then_rows.await?;
+                Ok((fields, rows))
+            };
+            let total = async {
+                Ok(count().fetch_one(self.db.pool().as_ref()).await?)
+            };
             // Legacy-first reads only shadow canonical values for the
             // parity log, so they may select the page again concurrently.
             let canonical = load_canonical_values_for_page(
@@ -1178,7 +1177,7 @@ impl DataRepository for DataRepositoryImpl {
                 self.property_value_mode,
             );
             let (((fields, data_rows), total), canonical) = tokio::try_join!(
-                page_then_count(fields_then_rows, total),
+                page_then_count(page_rows, total),
                 canonical
             )?;
             let page_records =

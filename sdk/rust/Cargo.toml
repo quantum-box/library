@@ -26,7 +26,7 @@ async-graphql = { version = ">=7.0.11, <8.0.0", default-features = false, option
 # When used inside a workspace with local value_object/errors,
 # these paths are resolved. For standalone use, override with
 # git or registry deps.
-value_object = { path = "../../packages/value_object", optional = true }
+value_object = { path = "../../packages/value_object", default-features = false, optional = true }
 errors = { path = "../../packages/errors", default-features = false, optional = true }
 
 [features]
@@ -35,7 +35,7 @@ native-tls = ["reqwest/native-tls"]
 rustls = ["reqwest/rustls-tls"]
 auth = ["async-trait", "chrono", "value_object", "errors"]
 workload-identity = ["async-trait", "dep:base64", "dep:tokio", "dep:thiserror"]
-graphql = ["auth", "async-graphql"]
+graphql = ["auth", "async-graphql", "value_object/async-graphql"]
 test = ["auth", "mockall"]
 
 [dev-dependencies]

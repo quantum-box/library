@@ -1,4 +1,6 @@
 fn main() {
+    println!("cargo:rerun-if-changed=migrations");
+    #[cfg(feature = "grpc")]
     tonic_build::configure()
         .build_server(true)
         .compile(

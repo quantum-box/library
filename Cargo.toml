@@ -6,6 +6,7 @@ members = [
     "packages/database-manager",
     "packages/database-manager/domain",
     "packages/database-manager/formal/sql-extract",
+    "packages/database-manager/sdk",
     "packages/errors",
     "packages/migration_preflight",
     "packages/preview_migrate",

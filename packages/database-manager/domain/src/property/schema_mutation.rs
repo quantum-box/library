@@ -330,6 +330,18 @@ impl PropertySchema {
         existing_definitions: &[PropertyDefinition],
         command: &AddPropertyCommand,
     ) -> errors::Result<PropertySchemaMutation> {
+        Self::plan_addition_with_capacity(
+            existing_definitions,
+            command,
+            PropertyCapacity::Legacy,
+        )
+    }
+
+    pub fn plan_addition_with_capacity(
+        existing_definitions: &[PropertyDefinition],
+        command: &AddPropertyCommand,
+        capacity: PropertyCapacity,
+    ) -> errors::Result<PropertySchemaMutation> {
         Self::validate_scope(
             existing_definitions,
             command.tenant_id(),
@@ -346,8 +358,12 @@ impl PropertySchema {
             existing_definitions,
             command.property_type(),
         )?;
-        let property_num =
-            next_property_definition_num(existing_definitions)?;
+        let property_num = first_free_with_capacity(
+            existing_definitions
+                .iter()
+                .map(PropertyDefinition::property_num),
+            capacity,
+        )?;
         let property = Property::new_with_display_name(
             &PropertyId::default(),
             command.tenant_id(),

@@ -6,7 +6,9 @@ open Sql
 private theorem no_early_commit (p : Patch) :
     Op.phase .commit ∉ (program p).dropLast := by
   rw [program_order, ← List.append_assoc, ← List.append_assoc, List.dropLast_append_cons]
-  cases p.dual <;> simp [List.mem_flatMap, writes]
+  have noCommit (e : Edit) : Op.phase .commit ∉ writes p.dual e := by
+    cases p.dual <;> cases col : e.legacySlot <;> simp [writes, col]
+  simp [List.mem_flatMap, noCommit]
 
 private theorem unpublished (p : Patch) (base : Nat) (k : Key) (t : Tx) (ops : List Op)
     (h : Op.phase .commit ∉ ops) : (ops.foldl (step p base k) t).visible = t.visible := by
