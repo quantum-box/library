@@ -127,7 +127,7 @@ describe('public landing SEO', () => {
   ])('sends the retired app URL %s to the client', async (path, to) => {
     const response = await worker.fetch(request(path), env)
     expect(response.status).toBe(302)
-    expect(response.headers.get('Location')).toBe(`https://planetlibrary.txcloud.app${to}`)
+    expect(response.headers.get('Location')).toBe(`https://app.txlibrary.com${to}`)
   })
 
   it.each(['/missing', '/app', '/app.html'])('returns a non-indexable 404 at %s', async path => {

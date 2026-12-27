@@ -55,7 +55,7 @@ mod oauth_resource;
 pub(crate) use oauth_resource::Scopes as OAuthScopes;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
-const MCP_WEBSITE_URL: &str = "https://planetlibrary.txcloud.app";
+const MCP_WEBSITE_URL: &str = "https://app.txlibrary.com";
 /// Sent to every client on `initialize`, including anonymous ones on
 /// `/mcp/public`, so it must not promise tools that need a sign-in.
 const MCP_INSTRUCTIONS: &str = "Library stores a team's documents and structured records. \
@@ -6125,7 +6125,7 @@ mod tests {
         assert_eq!(result["serverInfo"]["title"], "Library");
         assert_eq!(
             result["serverInfo"]["icons"][0]["src"],
-            "https://planetlibrary.txcloud.app/apple-touch-icon.png"
+            "https://app.txlibrary.com/apple-touch-icon.png"
         );
         assert!(!result["instructions"]
             .as_str()

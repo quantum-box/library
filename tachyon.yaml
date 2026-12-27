@@ -237,11 +237,11 @@ spec:
           value: "2026-12-26T15:00:00Z"
         # Origin the public API reports as a document's home, so callers
         # such as corporate-site-v3 can link back without hard-coding a
-        # route. This is library-client (planetlibrary), not the older
+        # route. This is library-client (app.txlibrary.com), not the older
         # planet-library web app: integrators that follow the API's `url`
         # land on the client and are carried off v1 for free.
         - name: LIBRARY_CLIENT_BASE_URL
-          value: "https://planetlibrary.txcloud.app"
+          value: "https://app.txlibrary.com"
         - name: LIBRARY_TENANT_ID
           value: "tn_01j91h09tpj5ehwbwfwfxpak2b"
         # Applied id of the library:OrgCreator custom policy
@@ -603,7 +603,7 @@ spec:
             - name: PHOTON_LIVE_ENABLED
               value: "true"
             - name: PHOTON_LIVE_ALLOWED_ORIGINS
-              value: "https://planetlibrary.txcloud.app,https://library-client.txcloud.app,tauri://localhost,http://tauri.localhost,library-ios://localhost"
+              value: "https://app.txlibrary.com,https://planetlibrary.txcloud.app,https://library-client.txcloud.app,tauri://localhost,http://tauri.localhost,library-ios://localhost"
             - name: PHOTON_LIVE_API_BASE_URL
               value: "https://library-api.txcloud.app"
             - name: EXTERNAL_SYNC_SCANNER_ENABLED
