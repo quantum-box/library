@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import worker from '../public/_worker.js'
 import { renderLanding, renderLlmsTxt, renderSitemap } from './landing-prerender'
 
-const publicOrigin = 'https://planet-library.txcloud.app'
+const publicOrigin = 'https://txlibrary.com'
 const pagesOrigin = 'https://deployment.planet-library.pages.dev'
 
-function request(path, host = 'planet-library.txcloud.app') {
+function request(path, host = 'txlibrary.com') {
   return new Request(pagesOrigin + path, { headers: { 'X-Forwarded-Host': host } })
 }
 
@@ -80,6 +80,14 @@ describe('public landing SEO', () => {
     expect(response.headers.get('X-Robots-Tag')).toBe('index, follow, max-image-preview:large')
   })
 
+  it('redirects plain http on the public host to https', async () => {
+    const insecure = request('/en/?utm_source=x')
+    insecure.headers.set('X-Forwarded-Proto', 'http')
+    const response = await worker.fetch(insecure, env)
+    expect(response.status).toBe(301)
+    expect(response.headers.get('Location')).toBe(`${publicOrigin}/en/?utm_source=x`)
+  })
+
   it('keeps previews out of search and omits sitemap discovery on their robots.txt', async () => {
     const preview = 'pr123--planet-library.txcloud.app'
     const response = await worker.fetch(request('/', preview), env)
@@ -88,6 +96,15 @@ describe('public landing SEO', () => {
     expect(robots.headers.get('Content-Type')).toMatch(/^text\/plain/)
     expect(await robots.text()).not.toContain('Sitemap')
   })
+
+  it.each(['/', '/en/?utm_source=x', '/sitemap.xml'])(
+    'moves %s on the former host to txlibrary.com',
+    async path => {
+      const response = await worker.fetch(request(path, 'planet-library.txcloud.app'), env)
+      expect(response.status).toBe(301)
+      expect(response.headers.get('Location')).toBe(publicOrigin + path)
+    }
+  )
 
   it.each([
     ['/?lang=en&utm_source=newsletter', '/en/?utm_source=newsletter'],

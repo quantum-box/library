@@ -1,4 +1,6 @@
-const publicHost = 'planet-library.txcloud.app'
+const publicHost = 'txlibrary.com'
+// The public host before txlibrary.com; kept links move to the new one.
+const formerHost = 'planet-library.txcloud.app'
 const indexablePaths = new Set([
   '/',
   '/en/',
@@ -47,6 +49,11 @@ export default {
     const isPublicHost = host === publicHost
     const path = url.pathname
 
+    // The proxy in front serves plain http too; search engines see one scheme.
+    if (isPublicHost && request.headers.get('X-Forwarded-Proto') === 'http') {
+      return Response.redirect(`https://${publicHost}${path}${url.search}`, 301)
+    }
+
     if (path === '/robots.txt' && !isPublicHost) {
       return new Response('User-agent: *\nAllow: /\n', {
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' },
@@ -73,6 +80,10 @@ export default {
     if (target) {
       // Sign-in callbacks carry codes in the query; only record links keep it.
       return Response.redirect(target, 302)
+    }
+
+    if (host === formerHost) {
+      return Response.redirect(`https://${publicHost}${path}${url.search}`, 301)
     }
 
     const response = await env.ASSETS.fetch(request)
