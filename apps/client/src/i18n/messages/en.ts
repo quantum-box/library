@@ -611,6 +611,7 @@ export const en = {
   'viewSettings.timelineStart.createdAt': 'Created',
   'viewSettings.timelineStart.updatedAt': 'Updated',
   'viewSettings.properties': 'Properties',
+  'viewSettings.compactProperties': 'Properties when collapsed',
 
   // -------------------------------------------------------------- view tabs
   'viewTabs.navLabel': 'Library data views',
@@ -1797,6 +1798,7 @@ export const en = {
   'libraryTable.linkedCount.one': '{count} linked',
   'libraryTable.linkedCount.other': '{count} linked',
   'relationPicker.title': 'Edit {property}',
+  'relationPicker.unlink': 'Unlink {name}',
   'relationPicker.targetLoading': 'Loading the related repository…',
   'relationPicker.search': 'Search loaded records by name or ID',
   'relationPicker.loadFailed': 'Related records could not be loaded.',

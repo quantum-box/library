@@ -97,7 +97,7 @@ import {
 } from '../lib/libraryTable/libraryPropertyFormat'
 import { LibraryPropertyCell } from '../lib/libraryTable/libraryPropertyCells'
 import { libraryRowSearchText } from '../lib/libraryTable/libraryRowSearchText'
-import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
+import { createLibraryRelationRecordLoader, type LibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
 import {
   LibraryNameEditableCell,
   LibraryPropertyEditableCell,
@@ -279,6 +279,7 @@ const MOBILE_CARD_PROPERTY_LIMIT = 5
 function LibraryDataCard({
   item,
   properties,
+  relationLoader,
   selected,
   disabled,
   canDelete,
@@ -291,6 +292,7 @@ function LibraryDataCard({
 }: {
   item: LibraryDataItem
   properties: LibraryProperty[]
+  relationLoader: LibraryRelationRecordLoader
   selected: boolean
   disabled: boolean
   canDelete: boolean
@@ -357,7 +359,11 @@ function LibraryDataCard({
             <div key={property.id} className="flex min-w-0 items-center justify-between gap-3 text-xs">
               <dt className="max-w-1/2 shrink-0 truncate text-muted-foreground">{property.displayName ?? property.name}</dt>
               <dd className="min-w-0 truncate text-right text-foreground">
-                {property.typ === 'Member' || property.typ === 'Select' || property.typ === 'MultiSelect' || property.typ === 'Id'
+                {property.typ === 'Relation' || property.typ === 'Parent' ? (
+                  <div className="relative z-20">
+                    <LibraryPropertyCell property={property} item={item} compact relationLoader={relationLoader} />
+                  </div>
+                ) : property.typ === 'Member' || property.typ === 'Select' || property.typ === 'MultiSelect' || property.typ === 'Id'
                   ? <LibraryPropertyCell property={property} item={item} compact />
                   : text}
               </dd>
@@ -2129,6 +2135,7 @@ function RepositoryTable({
                   <LibraryDataCard
                     item={row.original}
                     properties={resultIdentifier ? [resultIdentifier, ...shownProperties] : shownProperties}
+                    relationLoader={relationLoader}
                     selected={row.original.id === selectedDataId}
                     showUpdatedAt={showUpdatedAt}
                     disabled={Boolean(pending.get(row.original.id)?.error) || isPendingLibraryDataId(row.original.id)}
