@@ -1,6 +1,6 @@
 import { getRepositoryDatabaseId } from './repositoryDatabaseId'
 import {
-  fetchLibraryDataDetail,
+  fetchLibraryDataName,
   fetchLibraryRepositories,
   fetchLibraryRepoTableData,
   fetchLibraryRepoProperties,
@@ -12,6 +12,8 @@ import { t } from '../../i18n'
 export interface RelationRecordOption {
   id: string
   name: string
+  /** The routable org/repo of a readable record, distinct from its db_ id. */
+  repository?: string
   unavailable?: boolean
 }
 
@@ -34,6 +36,10 @@ interface RelationTarget {
   operatorId?: string
   databaseId: string
   repoName: string
+}
+
+function recordOption(target: RelationTarget, id: string, name: string): RelationRecordOption {
+  return { id, name, repository: `${target.org}/${target.repo}` }
 }
 
 function relationTarget(
@@ -95,9 +101,10 @@ export function createLibraryRelationRecordLoader(): LibraryRelationRecordLoader
     const inFlight = recordPromises.get(key)
     if (inFlight) return inFlight
 
-    const request = fetchLibraryDataDetail(dataId, resolved)
-      .then((detail) => {
-        const item = { id: detail.item.id, name: detail.item.name }
+    const request = fetchLibraryDataName(dataId, resolved)
+      .then((name) => {
+        if (name === undefined) return { id: dataId, name: dataId, unavailable: true }
+        const item = recordOption(resolved, dataId, name)
         remember(databaseId, [item])
         return item
       })
@@ -126,7 +133,7 @@ export function createLibraryRelationRecordLoader(): LibraryRelationRecordLoader
     async loadPage(databaseId, page = 1) {
       const resolved = await target(databaseId)
       const result = await fetchLibraryRepoTableData(resolved, page)
-      const items = result.items.map((item) => ({ id: item.id, name: item.name }))
+      const items = result.items.map((item) => recordOption(resolved, item.id, item.name))
       remember(databaseId, items)
       return {
         items,

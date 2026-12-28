@@ -1,6 +1,52 @@
 import { expect, test } from './test-fixtures'
 import { addView, api, data, id } from './repository-view-helpers'
 
+test('opens a relation from a card and from its details without editing the source', async ({ page }) => {
+  const repo = { orgUsername: 'quantum-box', repoUsername: 'photon-core' }
+  const added = await page.request.post(api, { data: {
+    query: 'mutation LibraryClientAddRepositoryProperty { addProperty { id } }',
+    variables: { input: { ...repo, propertyName: 'Reviewers', propertyType: 'RELATION', meta: { relation: 'db_people' } } },
+  } })
+  const propertyId = (await added.json()).data.addProperty.id
+  await page.request.post(api, { data: {
+    query: 'mutation LibraryClientUpdateData { updateData { id } }',
+    variables: { input: { ...repo, dataId: id, propertyData: [
+      { propertyId, value: { relation: ['person-aoi', 'person-ren'] } },
+    ] } },
+  } })
+
+  await page.goto(data)
+  const card = page.getByTestId('library-table-card').filter({ hasText: 'Prepare release notes' })
+  await expect(card.getByRole('link', { name: 'Aoi Tanaka' })).toBeVisible()
+  await card.getByRole('button', { name: '1 more' }).tap()
+  await page.getByRole('link', { name: 'Ren Sato' }).tap()
+  await expect(page).toHaveURL('/quantum-box/people/data/person-ren')
+  await expect(page.getByTestId('data-editor-title')).toHaveText('Ren Sato')
+
+  await page.goBack()
+  await card.getByRole('button', { name: 'Open Prepare release notes' }).tap()
+  const summary = page.getByTestId('data-page-summary')
+  await expect(summary.getByRole('link', { name: 'Aoi Tanaka' })).toBeVisible()
+  expect(await summary.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await expect(summary.getByRole('link', { name: 'Ren Sato' })).toHaveCount(0)
+  await summary.getByRole('button', { name: '1 more' }).tap()
+  await expect(page.getByRole('link', { name: 'Ren Sato' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await summary.getByRole('button', { name: 'Edit Reviewers' }).tap()
+  const picker = page.getByRole('dialog', { name: 'Edit Reviewers' })
+  await expect(picker.getByRole('combobox')).toBeVisible()
+  await expect(picker).toBeInViewport({ ratio: 1 })
+  await picker.getByRole('button', { name: 'Unlink Aoi Tanaka' }).tap()
+  await picker.getByRole('button', { name: 'Cancel' }).tap()
+  await expect(summary.getByRole('link', { name: 'Aoi Tanaka' })).toBeVisible()
+  await page.getByTestId('data-page-toggle-properties').tap()
+  const detail = page.getByTestId('data-editor-page')
+  await expect(detail.getByRole('button', { name: 'Edit Reviewers' })).toBeVisible()
+  await detail.getByRole('link', { name: 'Aoi Tanaka' }).tap()
+  await expect(page).toHaveURL('/quantum-box/people/data/person-aoi')
+  await expect(page.getByTestId('data-editor-title')).toHaveText('Aoi Tanaka')
+})
+
 test('lets a reader tap a value or a title independently with no horizontal scrolling', async ({ page }) => {
   const repo = { orgUsername: 'quantum-box', repoUsername: 'photon-core' }
   const name = 'chapter-' + 'x'.repeat(160)

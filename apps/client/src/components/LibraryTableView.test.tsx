@@ -773,7 +773,14 @@ describe('LibraryTableView', () => {
     expect(await screen.findByText('Owner')).toBeVisible()
   })
 
-  it('keeps an unsaved relation selection when the surrounding view re-renders', async () => {
+  it('keeps an unsaved relation selection when the surrounding view re-renders', async ({ onTestFinished }) => {
+    const scroll = HTMLElement.prototype.scrollIntoView
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+    onTestFinished(() => {
+      HTMLElement.prototype.scrollIntoView = scroll
+      vi.unstubAllGlobals()
+    })
     mocks.fetchLibraryRepositories.mockResolvedValue([
       { id: 'rp_people', orgUsername: 'quantum-box', username: 'people', databases: ['db_people'] },
     ])
@@ -788,10 +795,10 @@ describe('LibraryTableView', () => {
     const table = () => <LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />
     const { rerender } = render(table())
     fireEvent.click(await screen.findByTestId('library-relation-cell-prop-owner'))
-    fireEvent.click(await screen.findByRole('button', { name: /Aoi Tanaka/ }))
-    expect(screen.getByRole('button', { name: /Aoi Tanaka/ })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(await screen.findByRole('option', { name: /Aoi Tanaka/ }))
+    expect(screen.getByRole('option', { name: /Aoi Tanaka/ })).toHaveAttribute('aria-checked', 'true')
     rerender(table())
-    expect(screen.getByRole('button', { name: /Aoi Tanaka/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('option', { name: /Aoi Tanaka/ })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeEnabled()
   })
 

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { retainNewFocus } from '../../lib/ui/retainNewFocus'
 
 export interface CellPopoverProps {
-  anchor: HTMLDivElement
+  anchor: HTMLElement
   label: string
   onCancel: () => void
 }
