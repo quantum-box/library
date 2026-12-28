@@ -1325,6 +1325,7 @@ export const es: LocaleMessages = {
   'linkedRecords.openList': 'Abrir como tabla',
   'linkedRecords.more': '{count} más',
   'linkedRecords.dependsOn': 'Depende de',
+  'linkedRecords.dependencyCount': 'Dependencias ({count})',
   'linkedRecords.dependents': 'Bloquea',
   'linkedRecords.status': 'Estado',
   'linkedRecords.allStatuses': 'Todos los estados',

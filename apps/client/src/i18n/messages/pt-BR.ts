@@ -1325,6 +1325,7 @@ export const ptBR: LocaleMessages = {
   'linkedRecords.openList': 'Abrir como tabela',
   'linkedRecords.more': 'mais {count}',
   'linkedRecords.dependsOn': 'Depende de',
+  'linkedRecords.dependencyCount': 'Dependências ({count})',
   'linkedRecords.dependents': 'Bloqueia',
   'linkedRecords.status': 'Status',
   'linkedRecords.allStatuses': 'Todos os status',
