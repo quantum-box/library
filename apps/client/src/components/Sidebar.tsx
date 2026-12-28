@@ -59,6 +59,7 @@ import {
   RefreshCw,
   Search,
   Sun,
+  SunMoon,
   WifiOff,
   UserRound,
   X,
@@ -87,6 +88,7 @@ import { fetchLibraryAccessibleTenants } from '../lib/recordsApi'
 import { countRecordsByRepository } from '../lib/repositoryRecordCounts'
 import { listAuthAccounts, loadAuthTokens, loadStoredAuthIdentity } from '../lib/auth'
 import { signOutActiveAccount, switchToAccount } from '../lib/accountSwitching'
+import { AccountSubmenu } from './AccountSubmenu'
 import { AccountSwitchItems, AddAccountDialog } from './AccountSwitcher'
 import { AddPasskeyDialog } from './AddPasskeyDialog'
 import { inAppPasskeyEnabled } from '../lib/passkey'
@@ -161,6 +163,7 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
   const { mode, setMode } = useTheme()
   const { t } = useI18n()
   const safeArea = useSafeAreaInsets()
+  const submenuLayout = { safeArea, mobile }
 
   useEffect(() => {
     const reload = () => {
@@ -193,12 +196,8 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
           )}
         </DropdownMenuTrigger>
         {/*
-          Three themes and eleven languages make this the tallest menu in the
-          app, and on a small phone it does not fit. Capping it at the room Radix
-          measured turns the overflow into a scroll instead of a menu that runs
-          off the screen. The collision padding is the other half: the notch and
-          the home indicator are inside the viewport, and Radix places from
-          JavaScript, so it cannot read `env()` for itself.
+          Allow long account lists to scroll and keep menus clear of
+          the phone's notch and home indicator.
         */}
         <DropdownMenuContent
           side={mobile ? 'bottom' : 'right'}
@@ -227,20 +226,20 @@ function AccountMenu({ mobile = false }: { mobile?: boolean }) {
           <DropdownMenuSeparator />
           <SidebarGuideLinks />
           <DropdownMenuSeparator />
-          <DropdownMenuLabel>{t('account.appearance')}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={mode}
-            onValueChange={(value) => setMode(value as ThemeMode)}
-          >
-            {themeOptions.map(({ mode: optionMode, labelKey, icon: Icon }) => (
-              <DropdownMenuRadioItem key={optionMode} value={optionMode}>
-                <Icon aria-hidden="true" />
-                {t(labelKey)}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <LanguageMenuSection />
+          <AccountSubmenu icon={SunMoon} label={t('account.appearance')} {...submenuLayout}>
+            <DropdownMenuRadioGroup
+              value={mode}
+              onValueChange={(value) => setMode(value as ThemeMode)}
+            >
+              {themeOptions.map(({ mode: optionMode, labelKey, icon: Icon }) => (
+                <DropdownMenuRadioItem key={optionMode} value={optionMode}>
+                  <Icon aria-hidden="true" />
+                  {t(labelKey)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </AccountSubmenu>
+          <LanguageMenuSection {...submenuLayout} />
           <DropdownMenuSeparator />
           {supportsJupyter() && (
             <DropdownMenuItem onSelect={openPreviewFeatures}>

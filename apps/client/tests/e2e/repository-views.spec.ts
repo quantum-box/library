@@ -165,6 +165,7 @@ test.describe('Japanese inline editing', () => {
   test('keeps the option picker open during IME confirmation', async ({ page }, testInfo) => {
     await page.goto(data)
     await page.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    await page.getByRole('menuitem', { name: '外観' }).click()
     await page.getByRole('menuitemradio', { name: 'ダーク' }).click()
     const row = page.getByTestId(`library-table-row-${id}`)
     const status = row.getByRole('button', { name: 'Status を編集' })
@@ -184,6 +185,7 @@ test.describe('Japanese inline editing', () => {
   test('adds and renames a Japanese option across rows without changing the selected IDs', async ({ page }, testInfo) => {
     await page.goto(data)
     await page.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    await page.getByRole('menuitem', { name: '外観' }).click()
     await page.getByRole('menuitemradio', { name: 'ダーク' }).click()
     const row = page.getByTestId(`library-table-row-${id}`)
     const status = row.getByRole('button', { name: 'Status を編集' })
