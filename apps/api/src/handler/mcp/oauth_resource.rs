@@ -102,11 +102,26 @@ impl Config {
         Ok(config)
     }
 
+    /// The advertised resource and the one accepted as JWT audience must
+    /// be identical. Do not extend the audiences of internal tokens.
+    pub fn for_request(
+        headers: &axum::http::HeaderMap,
+    ) -> Result<Self, &'static str> {
+        let mut config = Self::from_env()?;
+        if let Some(alias) = super::request_alias(headers) {
+            config.resource = alias;
+        }
+        Ok(config)
+    }
+
     pub fn for_workflow_context() -> Result<Self, &'static str> {
         let mut config = Self::from_env()?;
         let resource = std::env::var("LIBRARY_WORKFLOW_CONTEXT_RESOURCE")
             .map_err(|_| "Workflow context is not configured")?;
-        if resource == config.resource {
+        if resource == config.resource
+            || super::mcp_resource_alias()
+                .is_some_and(|alias| alias.as_str() == resource)
+        {
             return Err(
                 "Workflow context needs a dedicated OAuth audience",
             );

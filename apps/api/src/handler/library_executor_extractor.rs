@@ -654,6 +654,7 @@ where
                 if crate::sdk_auth::is_resource_bound_token(&token) {
                     let scopes =
                         crate::handler::mcp::verify_library_resource_token(
+                            &parts.headers,
                             &token,
                         )
                         .await
