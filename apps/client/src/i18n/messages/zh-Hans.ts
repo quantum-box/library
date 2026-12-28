@@ -1325,6 +1325,7 @@ export const zhHans: LocaleMessages = {
   'linkedRecords.openList': '以表格打开',
   'linkedRecords.more': '另外 {count} 条',
   'linkedRecords.dependsOn': '依赖于',
+  'linkedRecords.dependencyCount': '依赖项（{count}）',
   'linkedRecords.dependents': '被依赖',
   'linkedRecords.status': '状态',
   'linkedRecords.allStatuses': '全部状态',

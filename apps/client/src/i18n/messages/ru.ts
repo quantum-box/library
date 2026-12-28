@@ -1344,6 +1344,7 @@ export const ru: LocaleMessages = {
   'linkedRecords.openList': 'Открыть таблицей',
   'linkedRecords.more': 'ещё {count}',
   'linkedRecords.dependsOn': 'Зависит от',
+  'linkedRecords.dependencyCount': 'Зависимости ({count})',
   'linkedRecords.dependents': 'Блокирует',
   'linkedRecords.status': 'Статус',
   'linkedRecords.allStatuses': 'Все статусы',

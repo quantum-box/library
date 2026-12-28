@@ -1325,6 +1325,7 @@ export const zhHant: LocaleMessages = {
   'linkedRecords.openList': '以表格開啟',
   'linkedRecords.more': '另外 {count} 筆',
   'linkedRecords.dependsOn': '依賴於',
+  'linkedRecords.dependencyCount': '相依項目（{count}）',
   'linkedRecords.dependents': '被依賴',
   'linkedRecords.status': '狀態',
   'linkedRecords.allStatuses': '全部狀態',
