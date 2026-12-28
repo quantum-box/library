@@ -1325,6 +1325,7 @@ export const ko: LocaleMessages = {
   'linkedRecords.openList': '표로 열기',
   'linkedRecords.more': '외 {count}개',
   'linkedRecords.dependsOn': '의존하는 항목',
+  'linkedRecords.dependencyCount': '의존하는 항목 {count}개',
   'linkedRecords.dependents': '의존받는 항목',
   'linkedRecords.status': '상태',
   'linkedRecords.allStatuses': '모든 상태',

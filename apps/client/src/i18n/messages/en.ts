@@ -1407,6 +1407,7 @@ export const en = {
   'linkedRecords.openList': 'Open as table',
   'linkedRecords.more': '{count} more',
   'linkedRecords.dependsOn': 'Depends on',
+  'linkedRecords.dependencyCount': 'Dependencies ({count})',
   'linkedRecords.dependents': 'Blocking',
   'linkedRecords.status': 'Status',
   'linkedRecords.allStatuses': 'All statuses',

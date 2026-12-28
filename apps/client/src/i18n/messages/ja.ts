@@ -1332,6 +1332,7 @@ export const ja: LocaleMessages = {
   'linkedRecords.openList': '一覧で開く',
   'linkedRecords.more': 'ほか{count}件',
   'linkedRecords.dependsOn': '依存している',
+  'linkedRecords.dependencyCount': '依存先 {count}件',
   'linkedRecords.dependents': '依存されている',
   'linkedRecords.status': '状態',
   'linkedRecords.allStatuses': 'すべての状態',
