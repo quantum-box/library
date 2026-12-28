@@ -91,7 +91,7 @@ function recordBelongsToOrganization(
 export function LibraryHome() {
   const navigate = useNavigate()
   const i18n = useI18n()
-  const { t, tPlural } = i18n
+  const { t } = i18n
   const [sidebarPinned] = useSidebarPinned(loadStoredAuthIdentity()?.userId)
   const todayLabel = i18n.formatDate(new Date(), {
     weekday: 'long',
@@ -102,7 +102,6 @@ export function LibraryHome() {
   const { open: createModalOpen, setOpen: setCreateModalOpen } = useCreateModal()
   const {
     databases,
-    organizations,
     selectedOrganizationId,
     repositoriesError,
     repositoriesLoading,
@@ -193,10 +192,6 @@ export function LibraryHome() {
             {isMacPlatform() && <Kbd className="ml-auto">⌘ K</Kbd>}
           </Button>
         )}
-
-        <Badge variant="outline" className={`hidden sm:inline-flex ${sidebarPinned ? 'ml-auto' : ''}`}>
-          {tPlural('home.organizationCount', organizations.length)}
-        </Badge>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface">
