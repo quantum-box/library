@@ -10,6 +10,8 @@ import { isEmptyPropertyValue } from './libraryPropertyInput'
 import { handleExternalLinkClick } from '../desktop/openExternalUrl'
 import { t, tPlural, useI18n } from '../../i18n'
 import { formatPropertyDate } from '../propertyDateFormat'
+import { LibraryRelationLinks } from '../../components/libraryTable/LibraryRelationLinks'
+import type { LibraryRelationRecordLoader } from './relationRecords'
 
 /**
  * One checkbox look for the whole table.
@@ -122,6 +124,7 @@ function renderByTyp(
   property: LibraryProperty,
   value: LibraryPropertyDataValue | undefined,
   compact: boolean,
+  relationLoader?: LibraryRelationRecordLoader,
 ) {
   const typ = property.typ
   if (typ === 'Boolean') {
@@ -164,6 +167,11 @@ function renderByTyp(
   }
 
   if (typ === 'Parent' || typ === 'Relation') {
+    const databaseId = property.meta?.databaseId ?? value.databaseId
+    if (databaseId && relationLoader && value.dataIds?.length) {
+      return <LibraryRelationLinks databaseId={databaseId} loader={relationLoader} value={value.dataIds}
+        label={property.displayName ?? property.name} compact={compact} />
+    }
     const count = value.dataIds?.length ?? 0
     return (
       <PlainTextCell
@@ -200,15 +208,17 @@ export function LibraryPropertyCell({
   item,
   property,
   compact = false,
+  relationLoader,
 }: {
   item: LibraryDataItem
   property: LibraryProperty
   compact?: boolean
+  relationLoader?: LibraryRelationRecordLoader
 }) {
   const value = getLibraryDataPropertyValue(item, property.id)
   return (
     <div data-testid={`library-cell-${property.id}`} className="min-w-0">
-      {renderByTyp(property, value, compact)}
+      {renderByTyp(property, value, compact, relationLoader)}
     </div>
   )
 }

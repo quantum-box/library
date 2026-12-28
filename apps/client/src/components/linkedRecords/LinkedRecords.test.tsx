@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { LibraryPropertyCell } from '../../lib/libraryTable/libraryPropertyCells'
 import { resetLinkedRecordsReleaseForTests } from '../../lib/linkedRecords/useLinkedRecords'
 import type { LibraryDataItem, RecordLink, RecordLinkDetails } from '../../lib/recordsApi'
 import { MOBILE_VIEWPORT_QUERY } from '../../lib/ui/useIsMobileViewport'
@@ -52,6 +53,52 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('linked records on a page', () => {
+  it('uses the stored target when metadata is missing and resolves each distinct link independently', async () => {
+    const loadSelected = vi.fn(async (_db: string, [id]: readonly string[]) => {
+      if (id === 'hidden') throw new Error('No access')
+      return [{ id, name: 'Design', repository: 'acme/projects' }]
+    })
+    render(<LibraryPropertyCell property={{ id: 'project', name: 'Project', typ: 'Relation' }}
+      item={{ id: 'task', name: 'Prepare the assets', propertyData: [
+        { propertyId: 'project', value: { databaseId: 'db_projects', dataIds: ['hidden', 'design', 'design'] } },
+      ] }}
+      relationLoader={{ loadSelected, loadPage: vi.fn() }} />)
+
+    expect(await screen.findByRole('link')).toHaveAttribute('href', '/acme/projects/data/design')
+    expect(screen.getByText('Relation target unavailable')).toBeVisible()
+    expect(screen.queryByText('hidden')).toBeNull()
+    expect(loadSelected).toHaveBeenCalledWith('db_projects', ['design'])
+    expect(loadSelected).toHaveBeenCalledTimes(2)
+  })
+
+  it('links the current outgoing selection in order, keeping deleted targets and backlinks separate', async () => {
+    const outgoing = links.map((link) => ({ ...link, incoming: false }))
+    const removed = { ...outgoing[0], dataId: 'removed', name: null }
+    fetchMock.mockImplementation(async (input) => String(input).endsWith('/features')
+      ? Response.json({ linkedRecords: true })
+      : Response.json({ recordVersion: '1', items: [...outgoing, removed, { ...links[0], name: 'Backlink' }], nextCursor: null }))
+    render(<PageProperties repository="acme/projects" target={{ org: 'acme', repo: 'projects' }}
+      item={{ id: 'bot', name: 'AIP Bot', recordVersion: '1', propertyData: [
+        { propertyId: 'prop_project', value: { dataIds: ['two', 'one', 'removed'] } },
+      ] }}
+      properties={[{ id: 'prop_project', name: 'Tasks', typ: 'Relation', meta: { databaseId: 'db_issues' } }]}
+      attachments={[]} confirmed={false} compact={false} onSave={vi.fn()} onAttach={vi.fn()} onPreview={vi.fn()} />)
+
+    expect(await screen.findByRole('link', { name: /Friends/ })).toHaveAttribute('href', '/acme/issues/data/two')
+    const [first, second] = screen.getAllByRole('link')
+    expect(first).toHaveTextContent('Friends')
+    expect(second).toHaveTextContent('Notify once')
+    expect(second).toHaveAttribute('href', '/acme/issues/data/one')
+    expect(within(screen.getByTestId('linked-record-row')).getByRole('link')).toHaveTextContent('Backlink')
+    expect(screen.getByRole('button', { name: 'Edit Tasks' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /Open as table/ }))
+    const panel = within(await screen.findByTestId('linked-records-panel'))
+    expect(panel.getByRole('heading', { name: 'Tasks · 3' })).toBeVisible()
+    expect(panel.getByText('Relation target unavailable')).toBeVisible()
+    expect(panel.getAllByRole('link')).toHaveLength(2)
+    expect(panel.queryByText('Voice')).toBeNull()
+  })
+
   it('names two records and opens the rest as a table', async () => {
     page()
     const row = await screen.findByTestId('linked-record-row')
@@ -68,6 +115,33 @@ describe('linked records on a page', () => {
     await choose('Status', 'All statuses')
     expect(names()).toEqual(['Friends', 'Notify once', 'Voice'])
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/relations?details=true'))).toBe(true)
+  })
+
+  it('keeps the first selected record and the remaining count in a collapsed page', async () => {
+    const outgoing = links.map((link) => ({ ...link, incoming: false }))
+    fetchMock.mockImplementation(async (input) => String(input).endsWith('/features')
+      ? Response.json({ linkedRecords: true })
+      : Response.json({ recordVersion: '1', items: outgoing, nextCursor: null }))
+    render(<PageProperties repository="acme/summary" target={{ org: 'acme', repo: 'summary' }}
+      item={{ id: 'bot', name: 'AIP Bot', recordVersion: '1', propertyData: [
+        { propertyId: 'prop_project', value: { dataIds: ['two', 'three', 'one'] } },
+      ] }}
+      properties={[
+        { id: 'prop_project', name: 'Tasks', typ: 'Relation', meta: { databaseId: 'db_issues' } },
+        { id: 'empty', name: 'Other tasks', typ: 'Relation', meta: { databaseId: 'db_issues' } },
+      ]}
+      attachments={[]} confirmed compact onSave={vi.fn()} onAttach={vi.fn()} onPreview={vi.fn()} />)
+
+    const summary = within(screen.getByTestId('data-page-summary'))
+    expect(await summary.findByRole('link', { name: 'Friends' })).toHaveAttribute('href', '/acme/issues/data/two')
+    expect(summary.getAllByRole('link')).toHaveLength(1)
+    expect(summary.queryByText('Other tasks')).toBeNull()
+    const more = summary.getByRole('button', { name: '2 more' })
+    expect(more).toHaveTextContent('+2')
+    fireEvent.click(more)
+    const panel = within(await screen.findByTestId('linked-records-panel'))
+    expect(panel.getByRole('link', { name: /Voice/ })).toHaveAttribute('href', '/acme/issues/data/three')
+    expect(panel.getAllByRole('link')).toHaveLength(3)
   })
 
   it('shows a phone list with expandable dependencies and the same grouping and filters', async () => {
