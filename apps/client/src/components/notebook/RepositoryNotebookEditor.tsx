@@ -78,16 +78,18 @@ export default function RepositoryNotebookEditor({ file, onCommit, onCancel }: P
 
   return (
     <>
-      <NotebookCells notebook={file.notebook} editor={{ cells, update: setCells, locked: saving }} actions={(
+      <NotebookCells hasFileHeader notebook={file.notebook} editor={{ cells, update: setCells, locked: saving }} actions={(
         <>
-          <Button type="button" variant="ghost" size="sm" disabled={saving}
-            onClick={() => dirty ? setDialog('discard') : onCancel(conflict)}>
-            {t(conflict ? 'repoBackend.reload' : 'common.cancel')}
-          </Button>
-          <Button type="button" variant={dirty ? 'primary' : 'secondary'} size="sm"
-            aria-keyshortcuts="Meta+S Control+S" disabled={!canCommit} onClick={review}>
-            <GitCommitHorizontal aria-hidden="true" />{t(saving ? 'common.saving' : 'repoBackend.commit')}
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+            <Button type="button" variant="ghost" size="sm" disabled={saving}
+              onClick={() => dirty ? setDialog('discard') : onCancel(conflict)}>
+              {t(conflict ? 'repoBackend.reload' : 'common.cancel')}
+            </Button>
+            <Button type="button" variant={dirty ? 'primary' : 'secondary'} size="sm"
+              aria-keyshortcuts="Meta+S Control+S" disabled={!canCommit} onClick={review}>
+              <GitCommitHorizontal aria-hidden="true" />{t(saving ? 'common.saving' : 'repoBackend.commit')}
+            </Button>
+          </div>
           {conflict && <p role="alert" className="w-full py-1 text-sm text-destructive">{t('repoBackend.commitConflict')}</p>}
         </>
       )} />

@@ -126,6 +126,8 @@ export const es: LocaleMessages = {
   "repoBackend.dataset": "ID del conjunto de datos",
   "repoBackend.version": "ID de la versión del conjunto",
   "repoBackend.files": "Archivos Markdown",
+  "repoBackend.showFiles": "Mostrar archivos",
+  "repoBackend.hideFiles": "Ocultar archivos",
   "repoBackend.documents": "Archivos",
   "repoBackend.noDocuments": "Aún no hay archivos Markdown ni cuadernos.",
   "repoBackend.invalidNotebook": "Elige un cuaderno válido en formato nbformat 4 (.ipynb) de hasta 4 MiB.",

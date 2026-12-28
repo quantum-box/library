@@ -126,6 +126,8 @@ export const ptBR: LocaleMessages = {
   "repoBackend.dataset": "ID do conjunto de dados",
   "repoBackend.version": "ID da versão do conjunto de dados",
   "repoBackend.files": "Arquivos Markdown",
+  "repoBackend.showFiles": "Mostrar arquivos",
+  "repoBackend.hideFiles": "Ocultar arquivos",
   "repoBackend.documents": "Arquivos",
   "repoBackend.noDocuments": "Ainda não há arquivos Markdown nem notebooks.",
   "repoBackend.invalidNotebook": "Escolha um notebook válido no formato nbformat 4 (.ipynb) de até 4 MiB.",

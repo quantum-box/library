@@ -1,7 +1,7 @@
 import { Button, Input, Label } from '@tachyon-sdk/native-ui'
-import { FileText, NotebookText, Pencil } from 'lucide-react'
+import { ArrowLeft, ChevronRight, FileText, FolderGit2, NotebookText, PanelLeftClose, PanelLeftOpen, Pencil } from 'lucide-react'
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { collator, useI18n } from '../i18n'
+import { useI18n } from '../i18n'
 import {
   describeRepositoryDataset,
   listRepositoryMarkdown,
@@ -19,6 +19,7 @@ import {
   type RepositoryNotebookFile,
 } from '../lib/recordsApi'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
+import { RepositoryFileTree } from './RepositoryFileTree'
 import { RepositoryHeader } from './RepositoryHeader'
 
 const NotebookPreview = lazy(() => import('./notebook/NotebookPreview'))
@@ -36,6 +37,25 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
 }) {
   const { t } = useI18n()
   const target = useMemo(() => ({ org: organization, repo: repository, operatorId, anonymous }), [organization, repository, operatorId, anonymous])
+  if (kind === 'CLOUDFLARE_ARTIFACTS') {
+    return (
+      <main className="@container/repository flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        {anonymous ? (
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
+            <FolderGit2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate text-muted-foreground">{organization}</span>
+            <span className="text-subtle-foreground">/</span>
+            <h1 className="truncate font-semibold">{repository}</h1>
+          </header>
+        ) : (
+          <RepositoryHeader organization={organization} repository={repository} active="overview" externalRepository>
+            <span className="hidden text-xs text-muted-foreground @min-[48rem]/repository:inline">{t('repoBackend.CLOUDFLARE_ARTIFACTS')}</span>
+          </RepositoryHeader>
+        )}
+        <GitRepository key={JSON.stringify([organization, repository, operatorId, anonymous])} target={target} />
+      </main>
+    )
+  }
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
       {!anonymous ? (
@@ -50,9 +70,7 @@ export function ExternalRepositoryView({ organization, repository, operatorId, k
               <p className="mt-1 text-sm text-muted-foreground">{t(`repoBackend.${kind}`)}</p>
             </div>
           </header>
-          {kind === 'CLOUDFLARE_ARTIFACTS'
-            ? <GitRepository key={JSON.stringify([organization, repository, operatorId, anonymous])} target={target} />
-            : <DatasetRepository target={target} />}
+          <DatasetRepository target={target} />
         </div>
       </div>
     </main>
@@ -69,7 +87,7 @@ interface MarkdownDraft {
 type GitFile = MarkdownDraft | (RepositoryNotebookFile & { path: string })
 
 function GitRepository({ target }: { target: Target }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [listing, setListing] = useState<RepositoryMarkdownTree | null>(null)
   const [selected, setSelected] = useState<GitFile | null>(null)
   const fileRequest = useRef<AbortController | null>(null)
@@ -77,7 +95,9 @@ function GitRepository({ target }: { target: Target }) {
   const [editingNotebook, setEditingNotebook] = useState(false)
   const editing = !!draft || editingNotebook
   const [loading, setLoading] = useState(true)
-  const [opening, setOpening] = useState(false)
+  const [openingPath, setOpeningPath] = useState<string>()
+  const opening = !!openingPath
+  const [pane, setPane] = useState<'both' | 'files' | 'content'>('both')
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
@@ -88,8 +108,8 @@ function GitRepository({ target }: { target: Target }) {
     if (!listing) return []
     const markdown = listing.paths.filter((path) => /\.md$/i.test(path))
     if (target.anonymous || !listing.notebooks?.length) return markdown
-    return [...markdown, ...listing.notebooks.filter(isNotebook)].sort(collator(locale).compare)
-  }, [listing, target.anonymous, locale])
+    return [...markdown, ...listing.notebooks.filter(isNotebook)]
+  }, [listing, target.anonymous])
 
   useEffect(() => () => fileRequest.current?.abort(), [])
 
@@ -123,7 +143,7 @@ function GitRepository({ target }: { target: Target }) {
     fileRequest.current?.abort()
     const request = new AbortController()
     fileRequest.current = request
-    setOpening(true)
+    setOpeningPath(path)
     setFailure(null)
     setSelected(null)
     setSaved(false)
@@ -137,7 +157,7 @@ function GitRepository({ target }: { target: Target }) {
       if (error instanceof RecordApiError && (error.status === 401 || error.status === 403)) setListing(null)
       setFailure(notebook && error instanceof RecordApiError && error.status === 400 ? 'invalidNotebook' : error)
     } finally {
-      if (!request.signal.aborted) setOpening(false)
+      if (!request.signal.aborted) setOpeningPath(undefined)
     }
   }
 
@@ -191,101 +211,123 @@ function GitRepository({ target }: { target: Target }) {
     }
   }
 
+  const current = draft?.create ? undefined : openingPath ?? selected?.path
+  const hasDocument = !!(current || draft)
+  const showing = hasDocument && pane !== 'files'
+  const path = current ?? t('repoBackend.newFile')
+  const divider = path.lastIndexOf('/') + 1
+  const notebook = selected && 'notebook' in selected ? selected : null
+  const canEdit = !target.anonymous && !!selected && (!notebook || notebook.can_edit === true)
+  const error = failure != null && (
+    <p role="alert" className="px-4 py-2 text-sm text-destructive">
+      {failure === 'invalidNotebook' ? t('repoBackend.invalidNotebook') : backendError(failure, t, editing)}
+    </p>
+  )
+
   return (
-    <section className="grid min-w-0 gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
-      <div className="min-w-0 rounded-lg border border-border">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3">
-          <h2 className="font-medium">{t(target.anonymous ? 'repoBackend.files' : 'repoBackend.documents')}</h2>
-          <Button type="button" size="sm" onClick={reload} disabled={loading || opening || editing}>
-            {t('repoBackend.reload')}
-          </Button>
-        </div>
-        <div className="p-2">
-          {!target.anonymous ? <Button type="button" size="sm" className="w-full" disabled={!listing || loading || opening || editing} onClick={() => {
+    <section className="@container/git flex min-h-0 min-w-0 flex-1">
+      <aside className={`@container/files min-h-0 min-w-0 flex-col ${!showing ? 'flex flex-1'
+        : pane === 'content' ? 'hidden' : 'hidden w-[clamp(13rem,26cqw,18rem)] shrink-0 border-r border-border @min-[40rem]/git:flex'}`}>
+        {!hasDocument && error}
+        <RepositoryFileTree paths={paths} selected={current} loading={loading} opening={opening}
+          editing={editing} anonymous={target.anonymous} onReload={reload}
+          onOpen={(path) => { setPane('both'); void open(path) }}
+          onCreate={listing ? () => {
+            setPane('both')
             setSaved(false)
             setFailure(null)
-            setDraft({ path: '', markdown: '', head: listing?.head ?? null, create: true })
-          }}>
-            {t('repoBackend.newFile')}
-          </Button> : null}
-          {loading ? <p role="status" className="p-2 text-sm text-muted-foreground">{t('common.loading')}</p> : null}
-          {listing && paths.length === 0 && !loading ? <p className="p-2 text-sm text-muted-foreground">{t(target.anonymous ? 'repoBackend.noFiles' : 'repoBackend.noDocuments')}</p> : null}
-          <ul className="mt-1 max-h-80 space-y-1 overflow-auto md:max-h-[60vh]">
-            {paths.map((path) => (
-              <li key={path}>
-                <Button type="button" variant="ghost" disabled={opening || loading || editing}
-                  aria-current={selected?.path === path ? 'true' : undefined}
-                  className="h-auto w-full justify-start whitespace-normal break-all px-2 py-1.5 text-left aria-current:bg-muted"
-                  onClick={() => void open(path)}>
-                  {isNotebook(path) ? <NotebookText className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                    : <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-                  <span className="min-w-0">{path}</span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-      <div className="min-w-0 rounded-lg border border-border p-4 sm:p-6">
-        {failure != null ? <p role="alert" className="mb-4 text-sm text-destructive">{failure === 'invalidNotebook' ? t('repoBackend.invalidNotebook') : backendError(failure, t, editing)}</p> : null}
-        {saved && (
-          <p role="status" className="mb-3 text-sm text-muted-foreground">
-            {selected && 'notebook' in selected
-              ? t('repoBackend.committed', { sha: selected.head.slice(0, 8) }) : t('repoBackend.saved')}
-          </p>
+            setDraft({ path: '', markdown: '', head: listing.head, create: true })
+          } : undefined} />
+        {listing && paths.length === 0 && !loading && (
+          <p className="p-3 text-sm text-muted-foreground">{t(target.anonymous ? 'repoBackend.noFiles' : 'repoBackend.noDocuments')}</p>
         )}
-        {opening ? <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p> : null}
-        {draft ? (
-          <form className="space-y-4" onSubmit={(event) => void save(event)}>
-            {draft.create ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
-                <Input id="repo-markdown-path" value={draft.path} placeholder="docs/guide.md"
-                  onChange={(event) => setDraft({ ...draft, path: event.target.value })} disabled={saving} required />
-              </div>
-            ) : <h2 className="break-words font-mono text-sm font-medium">{draft.path}</h2>}
-            <div className="space-y-1.5">
-              <Label htmlFor="repo-markdown-content">{t('repoBackend.markdown')}</Label>
-              <textarea id="repo-markdown-content" value={draft.markdown}
-                onChange={(event) => setDraft({ ...draft, markdown: event.target.value })}
-                spellCheck={false} disabled={saving}
-                className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
+      </aside>
+      {hasDocument && (
+        <div className={`@container/document min-h-0 min-w-0 flex-1 flex-col ${showing ? 'flex' : 'hidden'}`}>
+          <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-2 pointer-coarse:h-12">
+            <Button type="button" size="icon" variant="ghost" className="hidden shrink-0 @min-[40rem]/git:inline-flex pointer-coarse:size-11"
+              title={t(pane === 'content' ? 'repoBackend.showFiles' : 'repoBackend.hideFiles')}
+              aria-label={t(pane === 'content' ? 'repoBackend.showFiles' : 'repoBackend.hideFiles')}
+              aria-expanded={pane !== 'content'} onClick={() => setPane(pane === 'content' ? 'both' : 'content')}>
+              {pane === 'content' ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
+            </Button>
+            {!editing && <Button type="button" size="icon" variant="ghost" className="shrink-0 @min-[40rem]/git:hidden pointer-coarse:size-11"
+              aria-label={t('repoBackend.showFiles')} onClick={() => setPane('files')}>
+              <ArrowLeft aria-hidden="true" />
+            </Button>}
+            <h1 dir="ltr" title={path} aria-label={path} className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+              {isNotebook(path) ? <NotebookText className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                : <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+              {divider > 0 && <span className="hidden max-w-[35%] shrink truncate text-muted-foreground @min-[28rem]/document:block">
+                {path.slice(0, divider - 1)}
+              </span>}
+              {divider > 0 && <ChevronRight className="hidden size-3.5 shrink-0 text-subtle-foreground @min-[28rem]/document:block" aria-hidden="true" />}
+              <span className="truncate font-medium">{path.slice(divider)}</span>
+            </h1>
+            {notebook?.notebook.language && (
+              <span dir="auto" className="hidden max-w-24 truncate text-xs text-muted-foreground @min-[34rem]/document:block">
+                {notebook.notebook.language}
+              </span>
+            )}
+            {!editing && canEdit && (
+              <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0 text-foreground pointer-coarse:h-11"
+                onClick={() => {
+                  setSaved(false)
+                  setFailure(null)
+                  if (selected && 'notebook' in selected) setEditingNotebook(true)
+                  else if (selected) setDraft(selected)
+                }}>
+                <Pencil aria-hidden="true" />{t('common.edit')}
+              </Button>
+            )}
+            {!editing && notebook && !canEdit && <span className="shrink-0 px-1 text-xs text-muted-foreground">{t('public.readOnly')}</span>}
+          </header>
+          {error}
+          {saved && (
+            <p role="status" className="px-4 pt-2 text-xs text-muted-foreground">
+              {notebook ? t('repoBackend.committed', { sha: notebook.head.slice(0, 8) }) : t('repoBackend.saved')}
+            </p>
+          )}
+          <div key={path} className="min-h-0 flex-1 overflow-auto overscroll-contain">
+            <div className="mx-auto min-w-0 max-w-[58rem] px-4 pt-4 pb-8 [overflow-wrap:anywhere] [&_h1:first-child]:mt-0 [&_h2:first-child]:mt-0 @min-[36rem]/document:px-6 @min-[50rem]/document:px-8">
+              {opening ? <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p> : null}
+              {draft ? (
+                <form className="space-y-4" onSubmit={(event) => void save(event)}>
+                  {draft.create && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
+                      <Input id="repo-markdown-path" value={draft.path} placeholder="docs/guide.md"
+                        onChange={(event) => setDraft({ ...draft, path: event.target.value })} disabled={saving} required />
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="repo-markdown-content">{t('repoBackend.markdown')}</Label>
+                    <textarea id="repo-markdown-content" value={draft.markdown}
+                      onChange={(event) => setDraft({ ...draft, markdown: event.target.value })}
+                      spellCheck={false} disabled={saving}
+                      className="min-h-72 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm" />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" onClick={() => { setDraft(null); setFailure(null) }} disabled={saving}>{t('common.cancel')}</Button>
+                    <Button type="submit" variant="primary" disabled={saving || !draft.path.trim()}>{t(saving ? 'common.saving' : 'common.save')}</Button>
+                  </div>
+                </form>
+              ) : notebook ? (
+                !target.anonymous && paths.includes(notebook.path) && !loading && (
+                  <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+                    {editingNotebook && notebook.can_edit === true ? (
+                      <RepositoryNotebookEditor key={notebook.head} file={notebook} onCommit={commitNotebook}
+                        onCancel={(refresh) => { setEditingNotebook(false); if (refresh) reload() }} />
+                    ) : (
+                      <NotebookPreview notebook={notebook.notebook} />
+                    )}
+                  </Suspense>
+                )
+              ) : selected && 'markdown' in selected ? <MarkdownRenderer content={selected.markdown} /> : null}
             </div>
-            <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => { setDraft(null); setFailure(null) }} disabled={saving}>{t('common.cancel')}</Button>
-              <Button type="submit" variant="primary" disabled={saving || !draft.path.trim()}>{t(saving ? 'common.saving' : 'common.save')}</Button>
-            </div>
-          </form>
-        ) : selected && 'notebook' in selected ? (
-          !target.anonymous && paths.includes(selected.path) && !loading && (
-            <>
-              <h2 className="mb-3 break-all font-mono text-sm font-medium">{selected.path}</h2>
-              <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-                {editingNotebook && selected.can_edit === true ? (
-                  <RepositoryNotebookEditor key={selected.head} file={selected} onCommit={commitNotebook}
-                    onCancel={(refresh) => { setEditingNotebook(false); if (refresh) reload() }} />
-                ) : (
-                  <NotebookPreview key={selected.path} notebook={selected.notebook} action={selected.can_edit === true ? (
-                    <Button type="button" size="sm" onClick={() => { setEditingNotebook(true); setSaved(false) }}>
-                      <Pencil aria-hidden="true" />{t('common.edit')}
-                    </Button>
-                  ) : undefined} />
-                )}
-              </Suspense>
-            </>
-          )
-        ) : selected && !opening ? (
-          <>
-            <div className="mb-4 flex justify-between gap-2">
-              <h2 className="break-all font-mono text-sm font-medium">{selected.path}</h2>
-              {!target.anonymous ? <Button type="button" size="sm" onClick={() => { setDraft(selected); setSaved(false); setFailure(null) }}>
-                {t('common.edit')}
-              </Button> : null}
-            </div>
-            <MarkdownRenderer content={selected.markdown} />
-          </>
-        ) : null}
-      </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }
