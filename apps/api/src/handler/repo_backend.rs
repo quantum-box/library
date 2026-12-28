@@ -15,8 +15,8 @@ use crate::{
     handler::library_executor_extractor::LibraryExecutor,
     repo_backend::{
         artifacts::{
-            Artifacts, MarkdownFile, MarkdownTree, NotebookFile,
-            SaveMarkdown, SaveNotebook,
+            Artifacts, ImportNotebooks, ImportedNotebooks, MarkdownFile,
+            MarkdownTree, NotebookFile, SaveMarkdown, SaveNotebook,
         },
         data_platform::{DataPlatform, Dataset, DatasetRows},
     },
@@ -177,6 +177,50 @@ pub(crate) async fn read_notebook(
         file: file?,
         can_edit: permission.is_ok(),
     }))
+}
+
+/// Add a batch of new notebook files to a private Git repository in one commit.
+#[utoipa::path(post, path = "/v1beta/repos/{org}/{repo}/notebooks/import",
+    params(("org" = String, Path), ("repo" = String, Path)), request_body = ImportNotebooks,
+    responses((status = 200, body = ImportedNotebooks),
+        (status = 400, description = "Invalid notebook, path, batch or revision"),
+        (status = 401, description = "A signed-in user is required"),
+        (status = 403, description = "Private repository with update access required"),
+        (status = 404, description = "Git repository not found"),
+        (status = 409, description = "Destination or branch changed, or path already occupied"),
+        (status = 413, description = "Request exceeds 5 MiB")))]
+pub(crate) async fn import_notebooks(
+    Path(target): Path<(String, String)>,
+    Extension(app): Extension<Arc<LibraryApp>>,
+    Extension(sdk): Extension<Arc<SdkAuthApp>>,
+    executor: LibraryExecutor,
+    scope: LibraryOrg,
+    Json(change): Json<ImportNotebooks>,
+) -> Result<NoStore<ImportedNotebooks>> {
+    require_notebook_user(&executor)?;
+    let repo = view(&app, &executor, &scope, target).await?;
+    check_import(&sdk, &executor, &scope, &repo, &change.expected_repo_id)
+        .await?;
+    let git = artifacts(&repo)?;
+    Ok(no_store(git.import_notebooks(repo.id(), change).await?))
+}
+
+async fn check_import(
+    sdk: &SdkAuthApp,
+    executor: &LibraryExecutor,
+    scope: &LibraryOrg,
+    repo: &Repo,
+    expected_repo_id: &str,
+) -> Result<()> {
+    if !repo.is_private() {
+        return Err(Error::forbidden(
+            "Notebook imports require a private repository",
+        ));
+    }
+    if repo.id().as_str() != expected_repo_id {
+        return Err(Error::conflict("The destination repository changed"));
+    }
+    check_update(sdk, executor, scope, repo).await
 }
 
 /// Commit source edits to an existing notebook on main.
@@ -344,9 +388,21 @@ mod tests {
             inner: user(),
             original_token: Some("editor-test-token".into()),
         };
-        assert!(check_update(&sdk, &executor, &scope, &repo).await.is_ok());
+        let private = repo.update(None, None, Some(false), None);
         assert!(matches!(
-            check_update(&sdk, &executor, &scope, &repo).await,
+            check_import(&sdk, &executor, &scope, &repo, REPO).await,
+            Err(Error::Forbidden { .. })
+        ));
+        assert!(matches!(
+            check_import(&sdk, &executor, &scope, &private, "different")
+                .await,
+            Err(Error::Conflict { .. })
+        ));
+        assert!(check_import(&sdk, &executor, &scope, &private, REPO)
+            .await
+            .is_ok());
+        assert!(matches!(
+            check_import(&sdk, &executor, &scope, &private, REPO).await,
             Err(Error::Forbidden { .. })
         ));
         let other = LibraryOrg::library_native(

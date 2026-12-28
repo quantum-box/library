@@ -89,6 +89,7 @@ Repo の作成時に `backend.kind` を指定する。値は `database`、`cloud
 | GET | `/markdown?include_notebooks=true` | サインイン済みで閲覧権限のあるユーザーには `notebooks` にノートブックのパスも返す |
 | GET | `/markdown/file?path=...` | UTF-8 の Markdown と編集の基点となる commit SHA |
 | GET | `/notebook?path=...` | `notebook`（`language` と `cells`）、commit SHA `head`、編集可否 `can_edit` |
+| POST | `/notebooks/import` | 非公開の Git リポジトリに新規のノートブックをまとめて追加 |
 | PUT | `/notebook` | `path`、`expected_head`、`message`、`cells` を受け取り、既存ノートブックの更新を `main` にコミット |
 | PUT | `/markdown/file` | `path`、`markdown`、`expected_head`、`create` で Markdown を保存 |
 | GET | `/dataset` | 固定した DatasetVersion の説明、列定義、参照可能な行数 |
@@ -138,6 +139,52 @@ Git 接続はタグを除いて現在の `main` を取得する。
 Data Platform の作成時に `dataset_id` と `version_id` を指定する。Library が
 Repo の閲覧を許可したあと、Data Platform が閲覧者の Bearer token と組織を検証し、
 `tenant_operations` の用途で認めた版と列を返す。Data Platform が有効な組織が対象。
+
+#### 非公開リポジトリへのノートブックの取り込み
+
+Library Git Server を使う非公開リポジトリを用意します。取り込みにはログイン中のユーザーの閲覧権限と
+`library:UpdateRepo` が必要です。匿名アクセスとサービスアカウントでは取り込めません。
+
+[取り込みスクリプト](../../../scripts/import-notebooks.mjs) は Git の指定コミットにある通常ファイルの
+`.ipynb` をすべて読みます。最初に Library のチェックアウトから次のコマンドを実行し、
+対象のコミットとファイル一覧を確認します。この段階ではネットワークに接続しません。
+
+```sh
+node scripts/import-notebooks.mjs --source /path/to/study --ref origin/main
+```
+
+出力やメタデータも Git 履歴に残るため、取り込み前に内容と閲覧者を確認してください。
+本番の Library に取り込むには、上で表示した40桁のコミット SHA、取り込み先の組織とリポジトリの
+ユーザー名、組織 ID を指定します。サインイン済みの Tachyon CLI からユーザートークンをパイプで渡します。
+
+```sh
+tachyon auth token | node scripts/import-notebooks.mjs --source /path/to/study \
+  --ref "$COMMIT_SHA" --target "$ORG/$REPO" --operator "$ORGANIZATION_ID" --apply
+```
+
+取り込み元の Git 履歴や作業中の変更は送りません。全ファイルを取り込み先の `main` に1コミットで追加し、
+返された各 Git blob ID を原本と照合します。取り込み後に Cloud の「ファイル」を再読み込みしてください。
+取り込みは一度限りです。元のリポジトリと自動同期されません。
+
+`POST /v1beta/repos/{org}/{repo}/notebooks/import` のリクエスト例を示します。
+
+```json
+{
+  "expected_repo_id": "rp_01hkz3700yt46snfewzpakeyj4",
+  "expected_head": null,
+  "message": "Import study notes",
+  "files": [
+    {"path":"notes/start.ipynb","content":"{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[]}"}
+  ]
+}
+```
+
+- `expected_repo_id` は取得した Repo の `id`、`expected_head` は一覧の `head`（初回は `null`）。
+  `message` は空白だけを除く1行、前後の空白を除いて最大256文字。
+- 1回に1〜64冊。各 `content` は nbformat 4 の UTF-8 文字列で最大4 MiB、リクエスト全体は JSON で最大5 MiB。
+  コードは実行しません。元ファイルをそのまま保存し、閲覧時は `GET /notebook` と同じ表示制限が適用されます。
+- 成功時は新しいコミットの `head` と、相対パスを Git blob ID に対応付けた `files` を返します。
+  パスの重複や不正なノートブックは 400、保存先の変更、ブランチの更新、既存パスとの競合は 409 で全件中止します。
 
 ### 4.4 Data
 
