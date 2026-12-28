@@ -129,6 +129,8 @@ export const ja: LocaleMessages = {
   "repoBackend.dataset": "データセット ID",
   "repoBackend.version": "データセットの版 ID",
   "repoBackend.files": "Markdown ファイル",
+  "repoBackend.showFiles": "ファイル一覧を表示",
+  "repoBackend.hideFiles": "ファイル一覧を隠す",
   "repoBackend.documents": "ファイル",
   "repoBackend.noDocuments": "Markdown ファイルとノートブックはまだありません。",
   "repoBackend.invalidNotebook": "4 MiB 以下の nbformat 4 形式のノートブック（.ipynb）を選んでください。",

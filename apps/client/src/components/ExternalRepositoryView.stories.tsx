@@ -41,6 +41,7 @@ const markdownFiles = [
     '3. 次回のリリースに向けたチェック項目を読む',
   ].join('\n')],
   ['docs/getting-started.md', '# 開発環境のセットアップ\n\n依存関係をインストールし、テストを実行します。'],
+  ['docs/reviews/2026-04-01-team-review-checklist.md', '# レビューの進め方\n\n今週の確認事項を整理します。'],
   ['docs/release-checklist.md', '# リリースチェックリスト\n\n- [ ] 動作確認\n- [ ] リリースノート\n- [ ] チームへの共有'],
 ] as const
 
@@ -149,7 +150,7 @@ function RoutedPreview(props: Props) {
   const [router] = useState(() => {
     const root = createRootRoute({
       component: () => (
-        <div className="flex min-h-[min(42rem,80vh)] overflow-hidden rounded-lg border border-border">
+        <div className="flex h-dvh min-w-0 overflow-hidden">
           <ExternalRepositoryView {...props} />
         </div>
       ),
@@ -184,7 +185,7 @@ type Story = StoryObj<typeof meta>
 
 async function openMarkdown(canvasElement: HTMLElement) {
   const page = within(canvasElement)
-  await userEvent.click(await page.findByRole('button', { name: 'README.md' }))
+  await userEvent.click(await page.findByRole('treeitem', { name: 'README.md' }))
   await expect(await page.findByRole('heading', { name: 'チームハンドブック' })).toBeVisible()
   return page
 }
@@ -196,11 +197,28 @@ export const ArtifactsReading: Story = {
   },
 }
 
+export const ArtifactsTree: Story = {
+  name: 'Library Git Server のフォルダと検索',
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    const folder = await page.findByRole('treeitem', { name: 'reviews' })
+    await expect(folder).toHaveAttribute('aria-expanded', 'false')
+    const search = page.getByRole('textbox', { name: ja['local.searchFiles'] })
+    await userEvent.type(search, 'review-checklist')
+    await expect(folder).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('treeitem', { name: /team-review-checklist/ })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect(folder).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(folder)
+    await expect(page.getByRole('treeitem', { name: /team-review-checklist/ })).toHaveAttribute('aria-level', '3')
+  },
+}
+
 export const ArtifactsNotebook: Story = {
   name: 'Library Git Server のノートブック閲覧',
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
-    await userEvent.click(await page.findByRole('button', { name: notebookPath }))
+    await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
     // The read-only viewer is loaded on the first notebook selection.
     await expect(await page.findByText(ja['notebook.savedOutput'], {}, { timeout: 15000 })).toBeVisible()
     await expect(page.getByText('35')).toBeVisible()
@@ -210,7 +228,7 @@ export const ArtifactsNotebook: Story = {
 
 async function editNotebook(canvasElement: HTMLElement) {
   const page = within(canvasElement)
-  await userEvent.click(await page.findByRole('button', { name: notebookPath }))
+  await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
   await userEvent.click(await page.findByRole('button', { name: ja['common.edit'] }, { timeout: 15000 }))
   const name = ja['notebook.editCell'].replace('{number}', '2')
   await userEvent.click(await page.findByRole('button', { name }, { timeout: 15000 }))
@@ -253,7 +271,7 @@ export const ArtifactsNotebookConflict: Story = {
     const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog'))
     await userEvent.click(dialog.getByRole('button', { name: ja['repoBackend.commitMain'] }))
     await expect(await page.findByRole('alert')).toHaveTextContent(ja['repoBackend.commitConflict'])
-    await expect(page.getByRole('textbox')).toHaveValue('sum(range(10))')
+    await expect(page.getByRole('textbox', { name: ja['notebook.editCell'].replace('{number}', '2') })).toHaveValue('sum(range(10))')
   },
 }
 
@@ -262,7 +280,7 @@ export const ArtifactsPublic: Story = {
   args: { anonymous: true },
   play: async ({ canvasElement }) => {
     const page = await openMarkdown(canvasElement)
-    await expect(page.queryByText(notebookPath)).toBeNull()
+    await expect(page.queryByRole('treeitem', { name: notebookPath })).toBeNull()
     await expect(page.queryByRole('button', { name: ja['common.edit'] })).toBeNull()
   },
 }

@@ -13,7 +13,7 @@ test('creates a Library Git Server repo, saves a Markdown file, and edits it aft
   await page.getByRole('button', { name: 'Create repository' }).click()
   await expect(page.getByRole('dialog')).toBeHidden()
   const repositoryHeader = page.locator('main header').filter({
-    has: page.getByRole('heading', { name: 'git-handbook', exact: true }),
+    has: page.getByText('git-handbook', { exact: true }),
   })
   await expect(repositoryHeader.getByText('Library Git Server (Beta)', { exact: true })).toBeVisible()
   const tabs = page.getByTestId('repository-tabs').locator(':scope > a, :scope > span')
@@ -29,12 +29,73 @@ test('creates a Library Git Server repo, saves a Markdown file, and edits it aft
   await expect(page.getByRole('heading', { name: 'Original guide' })).toBeVisible()
 
   await page.reload()
-  await page.getByRole('button', { name: 'docs/guide.md' }).click()
+  const folder = page.getByRole('treeitem', { name: 'docs', exact: true })
+  const guide = page.getByRole('treeitem', { name: 'docs/guide.md' })
+  await folder.click()
+  await expect(guide).toBeHidden()
+  await folder.press('ArrowRight')
+  await folder.press('ArrowRight')
+  await expect(guide).toBeFocused()
+  await guide.press('Enter')
   await expect(page.getByRole('heading', { name: 'Original guide' })).toBeVisible()
+  await expect(guide).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Hide files' }).click()
+  await expect(page.getByRole('tree')).toBeHidden()
+  await page.getByRole('button', { name: 'Show files' }).click()
+  await expect(guide).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByLabel('Markdown', { exact: true }).fill('# Updated guide')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Updated guide' })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('tree')).toBeHidden()
+  await page.getByRole('button', { name: 'Show files' }).click()
+  await expect(guide).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Updated guide' })).toBeHidden()
+  await guide.click()
+  await expect(page.getByRole('heading', { name: 'Updated guide' })).toBeVisible()
+  await expect(page.getByRole('tree')).toBeHidden()
+})
+
+test('browses nested notebooks beside the reader and switches to a single pane on small screens', async ({ page }) => {
+  const head = '1'.repeat(40)
+  const path = 'reports/weekly/2026-01-20-review-times-across-multiple-teams.ipynb'
+  await page.route('**/v1beta/repos/quantum-box/team-reports/markdown?*', (route) =>
+    route.fulfill({ json: { paths: [], head, notebooks: [path, 'reports/daily.ipynb'] } }))
+  await page.route('**/v1beta/repos/quantum-box/team-reports/notebook?*', (route) =>
+    route.fulfill({ json: {
+      head, can_edit: true,
+      notebook: { language: 'python', cells: [{ cell_type: 'markdown', source: '# Weekly report' }] },
+    } }))
+  await createRepository(page, 'Team reports', 'Library Git Server (Beta)')
+  await page.getByRole('button', { name: 'Create repository' }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.setViewportSize({ width: 910, height: 932 })
+  const file = page.getByRole('treeitem', { name: path })
+  const search = page.getByRole('textbox', { name: 'Find by name or path' })
+  await expect(page.getByRole('treeitem', { name: 'weekly' })).toHaveAttribute('aria-expanded', 'false')
+  await search.fill('review-times')
+  await expect(file).toBeVisible()
+  await search.press('Enter')
+  const reader = page.getByRole('article', { name: 'Jupyter Notebook' })
+  await expect(reader.getByRole('heading', { name: 'Weekly report' })).toBeVisible()
+  await expect(file).toHaveAttribute('aria-selected', 'true')
+  await expect(file).toBeVisible()
+  const width = await reader.evaluate((element) => element.clientWidth)
+  expect(width).toBeGreaterThan(380)
+  await page.getByRole('button', { name: 'Hide files' }).click()
+  await expect(reader).toBeVisible()
+  expect(await reader.evaluate((element) => element.clientWidth)).toBeGreaterThan(width + 100)
+  await page.setViewportSize({ width: 320, height: 655 })
+  await page.getByRole('button', { name: 'Show files' }).click()
+  await expect(search).toHaveValue('review-times')
+  await file.click()
+  await expect(page.getByRole('tree')).toBeHidden()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(reader.getByRole('button', { name: 'Commit…' })).toBeInViewport({ ratio: 1 })
+  await expect(reader.getByRole('button', { name: 'Code', exact: true })).toBeInViewport({ ratio: 1 })
+  await reader.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(reader.getByRole('heading', { name: 'Weekly report' })).toBeVisible()
 })
 
 test('creates a Data Platform repo with a pinned version and previews rows', async ({ page }) => {

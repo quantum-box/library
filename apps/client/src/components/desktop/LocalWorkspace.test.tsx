@@ -512,7 +512,10 @@ it('edits Markdown offline, inserts both cell types, and saves only deltas to th
   expect(second.cells[3]).toEqual({ kind: 'existing', index: 3, source: 'Raw **text**' })
   expect(JSON.stringify(second)).not.toContain('iVBOR')
   expect(calls('document_dirty').map(([, { request }]) => request.dirty)).toContain(true)
-  expect(calls('document_dirty').at(-1)![1].request.dirty).toBe(false)
+  // The native close guard is updated by an effect after "Saved" renders.
+  await waitFor(() => expect(calls('document_dirty').at(-1)?.[1].request).toMatchObject({
+    handle: 'selected-book', dirty: false,
+  }))
 })
 
 it('opens Markdown files in BlockNote and saves the same file after switching to source and back', async () => {

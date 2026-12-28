@@ -126,6 +126,8 @@ export const zhHans: LocaleMessages = {
   "repoBackend.dataset": "数据集 ID",
   "repoBackend.version": "数据集版本 ID",
   "repoBackend.files": "Markdown 文件",
+  "repoBackend.showFiles": "显示文件列表",
+  "repoBackend.hideFiles": "隐藏文件列表",
   "repoBackend.documents": "文件",
   "repoBackend.noDocuments": "还没有 Markdown 文件或笔记本。",
   "repoBackend.invalidNotebook": "请选择不超过 4 MiB 的有效 nbformat 4 笔记本 (.ipynb)。",

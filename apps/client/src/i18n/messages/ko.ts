@@ -126,6 +126,8 @@ export const ko: LocaleMessages = {
   "repoBackend.dataset": "데이터 세트 ID",
   "repoBackend.version": "데이터 세트 버전 ID",
   "repoBackend.files": "Markdown 파일",
+  "repoBackend.showFiles": "파일 목록 표시",
+  "repoBackend.hideFiles": "파일 목록 숨기기",
   "repoBackend.documents": "파일",
   "repoBackend.noDocuments": "아직 Markdown 파일이나 노트북이 없습니다.",
   "repoBackend.invalidNotebook": "4 MiB 이하의 올바른 nbformat 4 노트북(.ipynb)을 선택하세요.",

@@ -129,6 +129,8 @@ export const ru: LocaleMessages = {
   "repoBackend.dataset": "Идентификатор набора данных",
   "repoBackend.version": "Идентификатор версии набора данных",
   "repoBackend.files": "Файлы Markdown",
+  "repoBackend.showFiles": "Показать файлы",
+  "repoBackend.hideFiles": "Скрыть файлы",
   "repoBackend.documents": "Файлы",
   "repoBackend.noDocuments": "Файлов Markdown и блокнотов пока нет.",
   "repoBackend.invalidNotebook": "Выберите корректный блокнот в формате nbformat 4 (.ipynb) размером до 4 МиБ.",

@@ -137,6 +137,8 @@ export const en = {
   "repoBackend.dataset": "Dataset ID",
   "repoBackend.version": "Dataset version ID",
   "repoBackend.files": "Markdown files",
+  "repoBackend.showFiles": "Show files",
+  "repoBackend.hideFiles": "Hide files",
   "repoBackend.documents": "Files",
   "repoBackend.noDocuments": "No Markdown files or notebooks yet.",
   "repoBackend.invalidNotebook": "Choose a valid nbformat 4 notebook (.ipynb) up to 4 MiB.",

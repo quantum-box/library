@@ -126,6 +126,8 @@ export const fr: LocaleMessages = {
   "repoBackend.dataset": "ID du jeu de données",
   "repoBackend.version": "ID de la version du jeu de données",
   "repoBackend.files": "Fichiers Markdown",
+  "repoBackend.showFiles": "Afficher les fichiers",
+  "repoBackend.hideFiles": "Masquer les fichiers",
   "repoBackend.documents": "Fichiers",
   "repoBackend.noDocuments": "Aucun fichier Markdown ni notebook pour le moment.",
   "repoBackend.invalidNotebook": "Choisissez un notebook valide au format nbformat 4 (.ipynb) de 4 Mio maximum.",

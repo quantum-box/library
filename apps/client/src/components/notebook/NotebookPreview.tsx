@@ -1,6 +1,5 @@
 import { Button } from '@tachyon-sdk/native-ui'
-import { NotebookText } from 'lucide-react'
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useState } from 'react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { useTheme } from '../../contexts/ThemeContext'
@@ -24,27 +23,21 @@ export function ExecutionCount({ value }: { value: number | null }) {
 
 // This viewer never registers a kernel document or mounts an editor. It is
 // also used when a signed-in desktop user opens a Cloud repository.
-export default function NotebookPreview({ notebook, action }: { notebook: NotebookContents; action?: ReactNode }) {
+export default function NotebookPreview({ notebook }: { notebook: NotebookContents }) {
   const { t } = useI18n()
   const [limit, setLimit] = useState(pageSize)
   const { cells, language } = notebook
   const syntax = !language || isPython(language) ? 'python' : language.trim().toLowerCase()
 
   return (
-    <article aria-label={t('notebook.title')} className="min-w-0 select-text space-y-5">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-xs text-muted-foreground">
-        <NotebookText className="size-4 text-primary" aria-hidden="true" />
-        <span className="font-medium text-foreground">{t('notebook.title')}</span>
-        {language && <span className="max-w-36 truncate" dir="auto">{language}</span>}
-        <span className="ml-auto">{action ?? t('public.readOnly')}</span>
-      </div>
+    <article aria-label={t('notebook.title')} className="min-w-0 select-text space-y-4">
       {!cells.length && <p className="text-sm text-muted-foreground">{t('notebook.empty')}</p>}
       {cells.slice(0, limit).map((cell, index) => {
         const preview = cell.source ? <CellPreview cell={cell} source={cell.source} syntax={syntax} />
           : <p className="text-sm text-muted-foreground">{t('notebook.emptyCell')}</p>
         if (cell.cell_type !== 'code') return <section key={index}>{preview}</section>
         return (
-          <section key={index} className="min-w-0 overflow-hidden rounded-lg border border-border bg-code">
+          <section key={index} className="min-w-0 overflow-hidden bg-code">
             <div className="flex items-center gap-2 bg-surface px-3 py-0.5">
               <ExecutionCount value={cell.execution_count} />
               <LocalCopyButton value={cell.source} />
