@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { ReactNode } from 'react'
 import { appKitConfig } from '../app/kitConfig'
 import { LanguageMenuSection } from '../components/LanguageMenuSection'
-import { detectLocale, resolveLocale } from './locales'
+import { detectLocale, resolveLocale, type Locale } from './locales'
 import { loadCatalog, translate, translatePlural } from './translate'
 import { I18nProvider, readStoredLocale, useI18n } from './I18nContext'
 
@@ -144,16 +144,33 @@ describe('LanguageMenuSection', () => {
     window.localStorage.clear()
   })
 
-  it('pins a locale and remembers it', async () => {
-    await loadCatalog('ja')
+  function renderAccountMenu(initial: Locale) {
     render(
-      <I18nProvider initial="en">
+      <I18nProvider initial={initial}>
         <OpenMenu>
           <LanguageMenuSection />
         </OpenMenu>
         <CurrentLocale />
       </I18nProvider>,
     )
+    return screen.getByRole('menuitem')
+  }
+
+  function openLanguageMenu(initial: Locale) {
+    fireEvent.click(renderAccountMenu(initial))
+  }
+
+  it('keeps the language choices out of the account menu until opened', () => {
+    const trigger = renderAccountMenu('en')
+    expect(trigger).toHaveAccessibleName('Language')
+    expect(screen.queryByRole('menuitemradio')).not.toBeInTheDocument()
+    fireEvent.keyDown(trigger, { key: 'ArrowRight' })
+    expect(screen.getByRole('menuitemradio', { name: '日本語' })).toBeVisible()
+  })
+
+  it('pins a locale and remembers it', async () => {
+    await loadCatalog('ja')
+    openLanguageMenu('en')
 
     fireEvent.click(screen.getByTestId('language-option-ja'))
 
@@ -164,14 +181,7 @@ describe('LanguageMenuSection', () => {
 
   it('drops the preference when the reader goes back to the device language', () => {
     window.localStorage.setItem(STORAGE_KEY, 'de')
-    render(
-      <I18nProvider initial="de">
-        <OpenMenu>
-          <LanguageMenuSection />
-        </OpenMenu>
-        <CurrentLocale />
-      </I18nProvider>,
-    )
+    openLanguageMenu('de')
 
     fireEvent.click(screen.getByTestId('language-option-system'))
 
@@ -179,13 +189,7 @@ describe('LanguageMenuSection', () => {
   })
 
   it('shows "follow device" when nothing was ever pinned', () => {
-    render(
-      <I18nProvider initial="ja">
-        <OpenMenu>
-          <LanguageMenuSection />
-        </OpenMenu>
-      </I18nProvider>,
-    )
+    openLanguageMenu('ja')
 
     // Bootstrap detected Japanese, but the reader never chose it, so the
     // switcher must not present it as a pinned choice.
@@ -195,26 +199,14 @@ describe('LanguageMenuSection', () => {
 
   it('marks the stored locale as pinned', () => {
     window.localStorage.setItem(STORAGE_KEY, 'ja')
-    render(
-      <I18nProvider initial="ja">
-        <OpenMenu>
-          <LanguageMenuSection />
-        </OpenMenu>
-      </I18nProvider>,
-    )
+    openLanguageMenu('ja')
 
     expect(screen.getByTestId('language-option-ja')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('language-option-system')).toHaveAttribute('aria-checked', 'false')
   })
 
   it('names every language in its own script', () => {
-    render(
-      <I18nProvider initial="en">
-        <OpenMenu>
-          <LanguageMenuSection />
-        </OpenMenu>
-      </I18nProvider>,
-    )
+    openLanguageMenu('en')
 
     expect(screen.getByTestId('language-option-ja')).toHaveTextContent('日本語')
     expect(screen.getByTestId('language-option-ru')).toHaveTextContent('Русский')
