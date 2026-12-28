@@ -186,7 +186,7 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
         .await?;
     assert_eq!(
         session.source_databases(assets.id()).await?,
-        [inspections.id().clone()]
+        std::slice::from_ref(inspections.id())
     );
     assert!(session.source_databases(inspections.id()).await?.is_empty());
     let date_type = PropertyType::Date(Default::default());
@@ -523,7 +523,10 @@ async fn extended_properties_preserve_legacy_values_history_and_links(
         )
         .await?;
     assert_eq!(*relation.property_num(), 51);
-    assert_eq!(session.source_databases(assets.id()).await?, [id.clone()]);
+    assert_eq!(
+        session.source_databases(assets.id()).await?,
+        std::slice::from_ref(id)
+    );
     let saved = session.get_record(id, old.id()).await?;
     assert_eq!(cell(&saved, &fields[50]), Some(&Value::Integer(7)));
     assert_eq!(cell(&saved, &relation), None);
