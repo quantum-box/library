@@ -64,6 +64,8 @@ route は `/sse` と `/mcp/sse`、`/messages` と `/mcp/messages` の両方を�
 
 ## 2. OAuth / Protected Resource Metadata
 
+本番では `https://api.txlibrary.com/mcp` と `https://library-api.txcloud.app/mcp` を別々の OAuth2Resource として登録する。各 URL の metadata とトークンの `aud` は接続先に一致させる。接続先を切り替えたときは再認証する。会社ごとのトークン交換先はどちらも `https://library-api.txcloud.app`。新しいドメインの登録は API の切り替え前に済ませる。
+
 MCP client が認証へ進めるように、次の discovery endpoint を公開する。
 
 - `GET /.well-known/oauth-protected-resource`
@@ -93,6 +95,7 @@ Lambda Function URL は `WWW-Authenticate` を `x-amzn-remapped-www-authenticate
 | --- | --- |
 | `MCP_AUTH_REQUIRED` | `true` / `1` の場合、`initialize` / `tools/list` を含む MCP endpoint 全体で認証を要求する |
 | `MCP_RESOURCE_URL` | protected resource metadata の `resource`。未指定時は `{LIBRARY_API_BASE_URL}/mcp` |
+| `MCP_RESOURCE_ALIAS_URL` | 本番の独自ドメイン用の `https://{host}/mcp`。プロキシが上書きする `X-Forwarded-Host`（なければ `Host`）がこのホストに一致するときだけ使う。認証案内は同じホストの `/.well-known/oauth-protected-resource/mcp` を指す |
 | `MCP_RESOURCE_METADATA_URL` | `WWW-Authenticate` に載せる metadata URL。未指定時は `{LIBRARY_API_BASE_URL}/.well-known/oauth-protected-resource` |
 | `MCP_AUTHORIZATION_SERVER` | 設定するとTachyon OAuth検証を有効化する。信頼するHTTPS issuerを一つ指定。未設定時、従来のLibrary OAuth facade は `LIBRARY_LEGACY_MCP_OAUTH_SERVER=true` のときだけ動き、それ以外は410を返す |
 | `LIBRARY_LEGACY_MCP_OAUTH_SERVER` | `true` のときだけ従来の `/mcp/oauth/*` facade を有効にする（ローカル開発用）。外部モード中は無視する。既定 off |

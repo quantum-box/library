@@ -75,7 +75,7 @@ pub async fn mcp_sse_handler(
         || headers.get_all(AUTHORIZATION).iter().count() > 1
         || headers.get_all("x-operator-id").iter().count() > 1
     {
-        return Err(unauthorized_response());
+        return Err(unauthorized_response(&headers));
     }
 
     let session_id = Uuid::new_v4().to_string();
