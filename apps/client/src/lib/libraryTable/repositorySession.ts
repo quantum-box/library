@@ -1,4 +1,5 @@
 import type { DatabaseRecord } from '../../data/mock'
+import type { TimelinePosition } from '../databaseViews/timelineLayout'
 import { RowEdits } from './rowEdits'
 
 export type RepositoryPosition = { top: number; left: number; opened: Set<string> }
@@ -7,7 +8,7 @@ export class RepositorySession {
   readonly edits = new RowEdits()
   readonly positions = new Map<string, RepositoryPosition>()
   readonly boards = new Map<string, number>()
-  readonly timelines = new Map<string, { day: number; top: number }>()
+  readonly timelines = new Map<string, TimelinePosition>()
   private drafts = new Map<string, string>()
   private listeners = new Set<() => void>()
 

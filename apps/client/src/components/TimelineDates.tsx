@@ -1,11 +1,11 @@
-import { useRef, useState, type ComponentProps } from 'react'
+import { memo, useRef, useState, type ComponentProps } from 'react'
 import { Button, Input, Popover, PopoverContent, PopoverTrigger } from '@tachyon-sdk/native-ui'
 import { CalendarDays, CalendarRange, ChevronDown, Plus } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { retainNewFocus } from '../lib/ui/retainNewFocus'
 import { validPropertyKey, validPropertyLabel } from '../lib/libraryTable/propertyDrafts'
 import { dateLabel, shortRangeLabel } from '../lib/databaseViews/presentation'
-import { clampDay, DAY_MS, type TimelineLayout, type TimelineRange } from '../lib/databaseViews/timelineLayout'
+import { clampDay, DAY_MS, timelineRangeStyle, type TimelineLayout, type TimelineRange } from '../lib/databaseViews/timelineLayout'
 import type { DatabaseViewTimelineSettings } from '../lib/databaseViews/types'
 import type { TimelinePointer } from '../lib/databaseViews/useTimelinePointer'
 import {
@@ -255,7 +255,7 @@ function ScheduleForm({ item, fields, selection, adding, onSave, onClose }: {
   )
 }
 
-export function EditSchedule({ item, fields, onEdit, showLabel = false }: {
+export const EditSchedule = memo(function EditSchedule({ item, fields, onEdit, showLabel = false }: {
   item: LibraryDataItem
   fields: ScheduleFields
   onEdit: NonNullable<RepositorySchedule['onEdit']>
@@ -282,7 +282,7 @@ export function EditSchedule({ item, fields, onEdit, showLabel = false }: {
       </DateContent>
     </Popover>
   )
-}
+})
 
 export function AddSchedule({ fields, layout, defaultDay, labelWidth, pointer, onAdd, adding }: {
   adding?: boolean
@@ -300,7 +300,6 @@ export function AddSchedule({ fields, layout, defaultDay, labelWidth, pointer, o
   // A late creation must not close the next range being drafted.
   const closeSelection = () => setSelection((current) => current === selection ? null : current)
   const preview = selection ?? hover
-  const { rangeStart, pxPerDay } = layout
   const wholeDay = (day: number) => clampDay(Math.floor(day) * DAY_MS)
   function range(day: number): TimelineRange {
     const origin = fields.end ? drag.current?.start ?? day : day
@@ -312,7 +311,7 @@ export function AddSchedule({ fields, layout, defaultDay, labelWidth, pointer, o
     setHover(null)
   }
   return (
-    <div className="flex h-11 min-w-full border-b border-border/70" style={{ width: labelWidth + layout.width }}>
+    <div className="flex h-11 min-w-full border-b border-border/70">
       <Popover open={selection !== null} onOpenChange={(open) => setSelection(open ? range(defaultDay) : null)}>
         <PopoverTrigger asChild>
           <button type="button" data-testid="timeline-add" style={{ width: labelWidth }}
@@ -339,12 +338,12 @@ export function AddSchedule({ fields, layout, defaultDay, labelWidth, pointer, o
             if (event.button !== 0 || !event.isPrimary) return
             const start = wholeDay(pointer.point(event.clientX).day)
             drag.current = { id: event.pointerId, start }
-            event.currentTarget.setPointerCapture(event.pointerId)
+            pointer.capture(event, cancelDrag)
             event.currentTarget.focus({ preventScroll: true })
             setHover(range(start))
           }}
           onPointerMove={(event) => {
-            if (!event.isPrimary) return
+            if (!event.isPrimary || (event.pointerType === 'touch' && !drag.current)) return
             if (drag.current?.id === event.pointerId) {
               pointer.follow(event.currentTarget, event.clientX, (day) => setHover(range(wholeDay(day))))
             } else {
@@ -363,10 +362,7 @@ export function AddSchedule({ fields, layout, defaultDay, labelWidth, pointer, o
           onClick={(event) => { if (event.detail === 0) setSelection(range(defaultDay)) }}>
           {preview && (
             <span className="pointer-events-none absolute inset-y-2 flex items-center gap-1 whitespace-nowrap rounded border border-dashed border-primary/60 bg-selected text-xs"
-              style={{
-                left: (preview.start - rangeStart) / DAY_MS * pxPerDay,
-                width: Math.max(8, ((preview.end - preview.start) / DAY_MS + 1) * pxPerDay),
-              }}>
+              style={timelineRangeStyle(preview, layout)}>
               <span className="flex shrink-0 items-center gap-1 rounded bg-selected px-1.5 py-0.5">
                 <Plus className="size-3.5" aria-hidden />{shortRangeLabel(locale, preview.start, preview.end)}
               </span>
