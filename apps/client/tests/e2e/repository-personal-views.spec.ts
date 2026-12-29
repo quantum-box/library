@@ -93,9 +93,60 @@ test.describe('views on a shared device', () => {
     await expect(row).not.toContainText('High')
     await expect(page.getByTestId('save-view')).toBeVisible()
     await expect(otherRow).toHaveCount(0)
+    // Filters and columns go back together.
     await page.getByTestId('discard-view-changes').click()
     await expect(otherRow).toBeVisible()
+    await expect(row).toContainText('High')
+    await expect(page.getByTestId('save-view')).toHaveCount(0)
   })
+})
+
+test('sorts and hides columns for now, and keeps them only once saved', async ({ page, context }) => {
+  await page.goto(data)
+  const rows = (target: Page) => target.getByTestId(/^library-table-row-/)
+  const save = page.getByTestId('save-view')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(save).toHaveCount(0)
+  const sortByName = async (desc: boolean) => {
+    await page.getByTestId('repository-filter').click()
+    await page.getByRole('combobox', { name: 'Sort', exact: true }).click()
+    await page.getByRole('option', { name: 'Name' }).click()
+    if (desc) await page.getByRole('button', { name: 'Sort descending' }).click()
+    await page.keyboard.press('Escape')
+  }
+  await sortByName(true)
+  await togglePriority(page)
+  await expect(rows(page)).toContainText(['Review content schema', 'Prepare release notes'])
+  await expect(rows(page).first()).not.toContainText('Medium')
+  await expect(save).toBeVisible()
+
+  // The saved view is unchanged: a new tab opens it as it was.
+  const other = await context.newPage()
+  await other.goto(data)
+  await expect(rows(other)).toContainText(['Prepare release notes', 'Review content schema'])
+  await expect(rows(other).first()).toContainText('High')
+  await expect(other.getByTestId('save-view')).toHaveCount(0)
+
+  await page.getByTestId('discard-view-changes').click()
+  await expect(rows(page)).toContainText(['Prepare release notes', 'Review content schema'])
+  await expect(rows(page).first()).toContainText('High')
+  await expect(save).toHaveCount(0)
+
+  // Showing the column again by hand leaves nothing to save.
+  await togglePriority(page)
+  await expect(save).toBeVisible()
+  await togglePriority(page)
+  await expect(save).toHaveCount(0)
+
+  await sortByName(true)
+  await togglePriority(page)
+  await save.click()
+  await expect(save).toHaveCount(0)
+  await expect(rows(page)).toContainText(['Review content schema', 'Prepare release notes'])
+  await other.reload()
+  await expect(rows(other)).toContainText(['Review content schema', 'Prepare release notes'])
+  await expect(rows(other).first()).not.toContainText('Medium')
+  await other.close()
 })
 
 test('cancels an unfinished name and creates a view from the keyboard using the current layout', async ({ page }) => {

@@ -4,8 +4,9 @@ import type { LibraryProperty } from '../recordsApi'
 import { getBodyProperty } from './bodyProperty'
 
 /**
- * Personal views keep the arrangement on the reader's device. Shared
+ * Personal views keep the saved arrangement on the reader's device. Shared
  * views include the same settings in their repository view definition.
+ * Changes to either stay in the tab's draft until the reader saves the view.
  */
 export interface LibraryTableLayout {
   summary?: SummaryColumn
@@ -97,31 +98,72 @@ export function readPinnedColumns(raw: string | null, legacyNamePin: string | nu
   return new Set(legacyNamePin === 'false' ? [] : [NAME_COLUMN_ID])
 }
 
+export function parseTableLayout(value: unknown): LibraryTableLayout {
+  if (!value || typeof value !== 'object') return emptyTableLayout
+  const parsed = value as Partial<LibraryTableLayout>
+  return {
+    order: Array.isArray(parsed.order) ? parsed.order.filter((id) => typeof id === 'string') : [],
+    hidden: Array.isArray(parsed.hidden)
+      ? parsed.hidden.filter((id) => typeof id === 'string')
+      : [],
+    widths:
+      parsed.widths && typeof parsed.widths === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.widths).filter(
+              (entry): entry is [string, number] => typeof entry[1] === 'number',
+            ),
+          )
+        : {},
+    ...(parsed.summary ? { summary: summaryColumn(parsed.summary) } : {}),
+    ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
+    ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
+    ...(typeof parsed.sort?.id === 'string'
+      ? { sort: { id: parsed.sort.id, desc: parsed.sort.desc === true } } : {}),
+  }
+}
+
+/** What a column is worth before anyone drags its edge. */
+function defaultColumnWidth(property: LibraryProperty): number {
+  if (property.typ === 'Markdown' || property.typ === 'Html' || property.typ === 'RichText') return 260
+  if (property.typ === 'Boolean') return 96
+  if (property.typ === 'Id') return 128
+  if (property.typ === 'Date') return property.meta?.includeTime ? 196 : 144
+  if (property.typ === 'Select') return 136
+  if (property.typ === 'Member') return 176
+  return 140
+}
+
+/** `name` and `updatedAt` are columns of every table rather than Properties. */
+export function columnWidth(layout: LibraryTableLayout, column: LibraryProperty | 'name' | 'updatedAt'): number {
+  if (column === 'name') return layout.widths.name ?? 300
+  if (column === 'updatedAt') return layout.widths.updatedAt ?? 104
+  return layout.widths[column.id] ?? defaultColumnWidth(column)
+}
+
+/**
+ * Whether two arrangements look the same, so undoing a change by hand leaves
+ * nothing to save. Moving a column records the order of every property, and
+ * toggling the updated date or resizing a column can record a value equal to
+ * the default, so these are compared as shown rather than as stored.
+ */
+export function sameTableLayout(
+  properties: LibraryProperty[], list: boolean, a: LibraryTableLayout, b: LibraryTableLayout,
+): boolean {
+  const key = (value: LibraryTableLayout) => {
+    const { hidden, summary, hierarchy, sort } = parseTableLayout(value)
+    const ordered = orderedProperties(properties, value)
+    const order = ordered.map((property) => property.id)
+    const widths = (['name', 'updatedAt', ...ordered] as const).map((column) => columnWidth(value, column))
+    return JSON.stringify([order, [...hidden].sort(), widths,
+      summary, hierarchy, showsUpdatedAt(visibleProperties(properties, value), value, list), sort])
+  }
+  return key(a) === key(b)
+}
+
 function readStoredLayout(key: string): LibraryTableLayout {
   try {
     const raw = window.localStorage.getItem(key)
-    if (!raw) return emptyTableLayout
-    const parsed = JSON.parse(raw) as Partial<LibraryTableLayout> | null
-    if (!parsed || typeof parsed !== 'object') return emptyTableLayout
-    return {
-      order: Array.isArray(parsed.order) ? parsed.order.filter((id) => typeof id === 'string') : [],
-      hidden: Array.isArray(parsed.hidden)
-        ? parsed.hidden.filter((id) => typeof id === 'string')
-        : [],
-      widths:
-        parsed.widths && typeof parsed.widths === 'object'
-          ? Object.fromEntries(
-              Object.entries(parsed.widths).filter(
-                (entry): entry is [string, number] => typeof entry[1] === 'number',
-              ),
-            )
-          : {},
-      ...(parsed.summary ? { summary: summaryColumn(parsed.summary) } : {}),
-      ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
-      ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
-      ...(typeof parsed.sort?.id === 'string'
-        ? { sort: { id: parsed.sort.id, desc: parsed.sort.desc === true } } : {}),
-    }
+    return raw ? parseTableLayout(JSON.parse(raw)) : emptyTableLayout
   } catch {
     // A private window, cleared site data, or a half-written entry: the table
     // opens in the repository's own order rather than refusing to open.
@@ -206,6 +248,14 @@ export function visibleProperties(
 ): LibraryProperty[] {
   const hidden = new Set(layout.hidden)
   return orderedProperties(properties, layout).filter((property) => !hidden.has(property.id))
+}
+
+/**
+ * An unlabeled second date in a list is easy to mistake for a property's
+ * value. Keep it for documents and let an explicit choice take priority.
+ */
+export function showsUpdatedAt(shown: LibraryProperty[], layout: LibraryTableLayout, list: boolean): boolean {
+  return layout.showUpdatedAt ?? (!list || !shown.some((property) => property.typ === 'Date'))
 }
 
 /**
