@@ -1,6 +1,5 @@
 import { Button } from '@tachyon-sdk/native-ui'
-import { NotebookText } from 'lucide-react'
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { useTheme } from '../../contexts/ThemeContext'
@@ -11,6 +10,7 @@ import { LocalCopyButton } from '../desktop/LocalCopyButton'
 import { NotebookOutput } from './NotebookOutput'
 
 export const pageSize = 40
+export type NotebookRange = { before: number; after: number }
 const grammars = new Set(['python', 'r', 'julia', 'javascript', 'typescript', 'ruby', 'sql', 'scala', 'bash', 'rust', 'java'])
 
 export function ExecutionCount({ value }: { value: number | null }) {
@@ -24,27 +24,44 @@ export function ExecutionCount({ value }: { value: number | null }) {
 
 // This viewer never registers a kernel document or mounts an editor. It is
 // also used when a signed-in desktop user opens a Cloud repository.
-export default function NotebookPreview({ notebook, action }: { notebook: NotebookContents; action?: ReactNode }) {
+export default function NotebookPreview({ notebook, cellId, range, onRangeChange, onReady }: {
+  notebook: NotebookContents
+  cellId?: string
+  range?: NotebookRange
+  onRangeChange: (range: NotebookRange) => void
+  onReady?: (cell: HTMLElement | null) => void
+}) {
   const { t } = useI18n()
-  const [limit, setLimit] = useState(pageSize)
+  const { before = 0, after = pageSize } = range ?? {}
   const { cells, language } = notebook
+  const target = cellId ? cells.findIndex(cell => cell.id === cellId) : -1
+  // Jump to the page that contains the target without eagerly rendering
+  // every preceding cell in a large notebook.
+  const page = Math.max(0, Math.floor(target / pageSize)) * pageSize
+  const start = Math.max(0, page - before)
+  const end = page + after
+  const anchor = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    onReady?.(anchor.current)
+  }, [onReady, target])
   const syntax = !language || isPython(language) ? 'python' : language.trim().toLowerCase()
 
   return (
-    <article aria-label={t('notebook.title')} className="min-w-0 select-text space-y-5">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-xs text-muted-foreground">
-        <NotebookText className="size-4 text-primary" aria-hidden="true" />
-        <span className="font-medium text-foreground">{t('notebook.title')}</span>
-        {language && <span className="max-w-36 truncate" dir="auto">{language}</span>}
-        <span className="ml-auto">{action ?? t('public.readOnly')}</span>
-      </div>
+    <article aria-label={t('notebook.title')} className="min-w-0 select-text space-y-4">
       {!cells.length && <p className="text-sm text-muted-foreground">{t('notebook.empty')}</p>}
-      {cells.slice(0, limit).map((cell, index) => {
+      {start > 0 && (
+        <Button type="button" variant="secondary" className="w-full" onClick={() => onRangeChange({ before: before + pageSize, after })}>
+          {t('common.previous')}
+        </Button>
+      )}
+      {cells.slice(start, end).map((cell, offset) => {
+        const index = start + offset
+        const destination = index === target ? { ref: anchor, tabIndex: -1 } : {}
         const preview = cell.source ? <CellPreview cell={cell} source={cell.source} syntax={syntax} />
           : <p className="text-sm text-muted-foreground">{t('notebook.emptyCell')}</p>
-        if (cell.cell_type !== 'code') return <section key={index}>{preview}</section>
+        if (cell.cell_type !== 'code') return <section key={index} {...destination} className="scroll-mt-4">{preview}</section>
         return (
-          <section key={index} className="min-w-0 overflow-hidden rounded-lg border border-border bg-code">
+          <section key={index} {...destination} className="min-w-0 scroll-mt-4 overflow-hidden bg-code">
             <div className="flex items-center gap-2 bg-surface px-3 py-0.5">
               <ExecutionCount value={cell.execution_count} />
               <LocalCopyButton value={cell.source} />
@@ -54,8 +71,8 @@ export default function NotebookPreview({ notebook, action }: { notebook: Notebo
           </section>
         )
       })}
-      {cells.length > limit && (
-        <Button type="button" variant="secondary" className="w-full" onClick={() => setLimit(limit + pageSize)}>
+      {cells.length > end && (
+        <Button type="button" variant="secondary" className="w-full" onClick={() => onRangeChange({ before, after: after + pageSize })}>
           {t('libraryTable.loadMore')}
         </Button>
       )}

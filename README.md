@@ -74,6 +74,8 @@ CI やサービスからは [Tachyon WIF](docs/specs/integrations/workload-ident
 
 Cloud 版では、サインイン済みで対象リポジトリの閲覧権限があるユーザーが [Library Git Server のノートブック](apps/client/docs/jupyter-preview.md#cloud-版でノートブックを読む) と保存済みの出力を読めます。更新権限があれば、セルを編集・追加して [`main` にコミット](apps/client/docs/jupyter-preview.md#cloud-版でセルを編集して-git-にコミットする) できます。
 
+手元の Git リポジトリからは、[指定したコミットのノートブックを非公開の Library Git Server に取り込めます](docs/specs/apis/rest-api.md#非公開リポジトリへのノートブックの取り込み)。元の相対パスと保存済みの出力を保ち、既存ファイルは上書きしません。
+
 リポジトリの `library.yaml` で Markdown のルートを指定できます。このリポジトリの設定は `root: docs` です。リポジトリ内で `ly list` や `ly read specs/index.md` を実行するか、`ly mcp serve` で MCP クライアントにつなぎます。デスクトップ版の「ノート」でも同じ設定が適用されます。
 
 CLI コマンドと MCP の設定例は [ローカルワークスペースの使い方](apps/cli/README.md#ローカルワークスペース) を参照してください。

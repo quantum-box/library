@@ -216,6 +216,8 @@ pub struct Repo {
     pub is_public: bool,
     pub databases: Vec<String>,
     pub backend_kind: domain::RepoBackendKind,
+    #[graphql(skip)]
+    pub org_grants_only: bool,
     pub public_docs_navigation_property_id: Option<String>,
     pub sidebar_page_order: Option<String>,
     pub tags: Vec<String>,
@@ -910,6 +912,7 @@ impl From<domain::Repo> for Repo {
                 .map(|d| d.to_string())
                 .collect(),
             backend_kind: value.backend().kind(),
+            org_grants_only: *value.org_grants_only(),
             public_docs_navigation_property_id: value
                 .public_docs_navigation_property_id()
                 .as_ref()

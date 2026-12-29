@@ -234,6 +234,50 @@ async fn concurrent_string_properties_receive_distinct_legacy_slots(
 
 #[tokio::test]
 #[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn simultaneous_first_fields_in_distinct_databases_all_survive(
+) -> anyhow::Result<()> {
+    // Independent installs lock different objects but the same index gap
+    // for their first fields. None is a duplicate of another.
+    let (db, app, tenant, first) =
+        mysql_fixture("initial-fields-a").await?;
+    let scope = auth::MultiTenancy::new_operator(tenant.clone());
+    let mut databases = vec![first];
+    for name in ["initial-fields-b", "initial-fields-c"] {
+        databases.push(
+            app.create_database()
+                .execute(CreateDatabaseInputData {
+                    executor: &auth::Executor::SystemUser,
+                    multi_tenancy: &scope,
+                    database_id: None,
+                    tenant_id: &tenant,
+                    name,
+                })
+                .await?,
+        );
+    }
+    let barrier = Arc::new(Barrier::new(databases.len()));
+    let add = |index: usize| {
+        add_after_barrier(
+            app.clone(),
+            barrier.clone(),
+            tenant.clone(),
+            databases[index].id().clone(),
+            "title",
+            PropertyType::String,
+        )
+    };
+    tokio::try_join!(add(0), add(1), add(2))?;
+    for database in &databases {
+        assert_eq!(
+            scoped_counts(&db, &tenant, database.id()).await?,
+            (1, 1, 0)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
 async fn concurrent_id_properties_have_one_winner_and_no_residue(
 ) -> anyhow::Result<()> {
     let (db, app, tenant_id, database) =

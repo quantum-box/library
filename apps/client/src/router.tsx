@@ -1043,7 +1043,7 @@ const repositorySettingsRoute = createRoute({
 
 function RepositorySettingsPage() {
   const { organization, repository } = repositorySettingsRoute.useParams()
-  const { databases, deleteRepository } = useWorkspaceDatabases()
+  const { databases, organizations, deleteRepository, applyGitTransfer } = useWorkspaceDatabases()
   const navigate = useNavigate()
   const workspace = databases.find(
     (database) =>
@@ -1057,6 +1057,20 @@ function RepositorySettingsPage() {
       repository={repository}
       operatorId={workspace?.operatorId}
       externalRepository={isExternalRepository(workspace)}
+      gitTransfer={workspace?.backendKind === 'CLOUDFLARE_ARTIFACTS' ? {
+        organizations: organizations.map((org) => ({
+          ...org,
+          label: databases.find((item) => item.operatorId === org.id && item.orgUsername)?.orgUsername ?? org.label,
+        })),
+        onTransferred: (repo, operation) => {
+          applyGitTransfer(repo)
+          void navigate({
+            to: '/$organization/$repository',
+            params: { organization: repo.orgUsername, repository: repo.username },
+            replace: operation === 'move',
+          })
+        },
+      } : undefined}
       onDeleteRepository={async () => {
         await deleteRepository(organization, repository, workspace?.operatorId)
         await navigate({ to: '/repositories', replace: true })

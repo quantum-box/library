@@ -113,6 +113,7 @@ export function LibraryPropertyEditableCell({
   activation = 'double',
   surface,
   relationLoader,
+  relationPreview,
   onSaveOption,
   onCommit,
 }: {
@@ -124,8 +125,9 @@ export function LibraryPropertyEditableCell({
    * Keep double-click activation for surfaces that reserve a click for navigation.
    */
   activation?: 'single' | 'double'
-  surface?: 'table' | 'list'
+  surface?: 'table' | 'list' | 'summary'
   relationLoader?: LibraryRelationRecordLoader
+  relationPreview?: ReactNode
   onSaveOption?: SavePropertyOption
   onCommit: (item: LibraryDataItem, baseVersion?: string) => void
 }) {
@@ -138,25 +140,32 @@ export function LibraryPropertyEditableCell({
   const currentValue = getLibraryDataPropertyValue(item, property.id)
 
   if (property.typ === 'Parent' || property.typ === 'Relation') {
-    const databaseId = property.meta?.databaseId
+    const databaseId = property.meta?.databaseId ?? currentValue?.databaseId
     if (!databaseId || !relationLoader) {
-      return <LibraryPropertyCell item={item} property={property} />
+      return relationPreview ?? <LibraryPropertyCell item={item} property={property} />
     }
+    const hasLinks = Boolean(currentValue?.dataIds?.length)
     return (
-      <LibraryRelationEditor
-        propertyName={property.displayName ?? property.name}
-        propertyId={property.id}
-        recordVersion={item.recordVersion}
-        databaseId={databaseId}
-        value={currentValue?.dataIds ?? []}
-        childPageId={property.typ === 'Parent' ? item.id : undefined}
-        disabled={disabled}
-        activation={activation}
-        loader={relationLoader}
-        onCommit={(dataIds) => {
-          onCommit(mergeLibraryDataProperty(item, property.id, { dataIds }))
-        }}
-      />
+      <div className="flex min-w-0 items-center gap-1">
+        {hasLinks && (relationPreview ?? (
+          <LibraryPropertyCell item={item} property={property} compact={Boolean(surface)} relationLoader={relationLoader} />
+        ))}
+        <LibraryRelationEditor
+          propertyName={property.displayName ?? property.name}
+          propertyId={property.id}
+          recordVersion={item.recordVersion}
+          databaseId={databaseId}
+          value={currentValue?.dataIds ?? []}
+          childPageId={property.typ === 'Parent' ? item.id : undefined}
+          disabled={disabled}
+          activation={activation}
+          loader={relationLoader}
+          iconOnly={hasLinks}
+          onCommit={(dataIds) => {
+            onCommit(mergeLibraryDataProperty(item, property.id, { dataIds }))
+          }}
+        />
+      </div>
     )
   }
 

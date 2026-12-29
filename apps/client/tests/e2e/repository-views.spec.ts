@@ -165,6 +165,7 @@ test.describe('Japanese inline editing', () => {
   test('keeps the option picker open during IME confirmation', async ({ page }, testInfo) => {
     await page.goto(data)
     await page.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    await page.getByRole('menuitem', { name: '外観' }).click()
     await page.getByRole('menuitemradio', { name: 'ダーク' }).click()
     const row = page.getByTestId(`library-table-row-${id}`)
     const status = row.getByRole('button', { name: 'Status を編集' })
@@ -184,6 +185,7 @@ test.describe('Japanese inline editing', () => {
   test('adds and renames a Japanese option across rows without changing the selected IDs', async ({ page }, testInfo) => {
     await page.goto(data)
     await page.getByRole('button', { name: /library-e2e@local.test/ }).click()
+    await page.getByRole('menuitem', { name: '外観' }).click()
     await page.getByRole('menuitemradio', { name: 'ダーク' }).click()
     const row = page.getByTestId(`library-table-row-${id}`)
     const status = row.getByRole('button', { name: 'Status を編集' })
@@ -315,6 +317,40 @@ test('sets a schedule, moves and resizes it by day, and restores it on reload', 
   await expect(page.getByText('Saving…', { exact: true })).toHaveCount(0)
   await page.reload()
   await expect(undated).toContainText('1')
+})
+
+test('zooms a scrolled timeline around the cursor and saves the chosen scale', async ({ page }) => {
+  await openSchedule(page)
+  await page.getByTestId('timeline-scale-month').click()
+  const scroller = page.getByTestId('timeline-scroller')
+  const add = page.getByTestId('timeline-add-track')
+  const rect = (await scroller.boundingBox())!
+  const x = Math.floor(rect.x + rect.width * 0.82)
+  const y = (await add.boundingBox())!.y + 15
+  // Pan beyond the extent of a week-scale axis before zooming in.
+  const before = await scroller.evaluate((element) => element.scrollLeft)
+  await page.mouse.move(x, y)
+  await page.mouse.wheel(3000, 0)
+  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(before + 2500)
+  const dateAtCursor = async () => {
+    await page.mouse.click(x, y)
+    const dialog = page.getByRole('dialog')
+    const date = await dialog.getByLabel('Start date').inputValue()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    return date
+  }
+  const date = await dateAtCursor()
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -60)
+  await page.keyboard.up('Control')
+  await expect(page.getByTestId('timeline-scale-week')).toHaveAttribute('aria-pressed', 'true')
+  expect(await dateAtCursor()).toBe(date)
+  await page.getByTestId('save-view').click()
+  await expect(page.getByTestId('save-view')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('timeline-scale-week')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId(`timeline-bar-${id}`)).toHaveAccessibleName(/Dec 10, 2026.*Dec 14, 2026/)
 })
 
 test('adds a named schedule on the time axis, keeping its dates across reloads', async ({ page }) => {

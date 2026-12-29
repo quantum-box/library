@@ -14,9 +14,10 @@ use utoipa_swagger_ui::SwaggerUi;
 use crate::handler::{
     auth::*, branches::*, data::*, data_search::*, docs::*,
     global_id_mapping::*, image::*, ingredient_catalog::*, live::*,
-    organization::*, property::*, record_context::*, repo_backend::*,
-    repo_templates::*, repository::*, repository_views::*, share_link::*,
-    source::*, translation::*,
+    organization::*, property::*, record_context::*,
+    repo_backend::transfer::*, repo_backend::*, repo_templates::*,
+    repository::*, repository_views::*, share_link::*, source::*,
+    translation::*,
 };
 
 // TODO: add English comment
@@ -35,9 +36,12 @@ use crate::handler::{
         delete_repo,
         change_repo_username,
         search_repo,
+        preview_git_transfer,
+        transfer_git_repository,
         list_markdown,
         read_markdown,
         read_notebook,
+        import_notebooks,
         save_notebook,
         save_markdown,
         describe_dataset,
@@ -240,9 +244,15 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(delete_repo))
         .routes(routes!(change_repo_username))
         .routes(routes!(search_repo))
+        .routes(routes!(preview_git_transfer))
+        .routes(routes!(transfer_git_repository))
         .routes(routes!(list_markdown))
         .routes(routes!(read_markdown))
         .routes(routes!(read_notebook))
+        .routes(
+            routes!(import_notebooks)
+                .layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
+        )
         .routes(
             routes!(save_notebook)
                 .layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
@@ -441,6 +451,19 @@ mod tests {
         // Building the axum router panics on a conflicting route pattern, so
         // this also proves `/data/:data_id/upsert` and the `/md` sibling can
         // coexist.
+        let _ = create_router();
+    }
+
+    #[test]
+    fn private_notebook_import_is_a_separate_post_route() {
+        let router = create_openapi_router();
+        let path = &router.get_openapi().paths.paths
+            ["/v1beta/repos/{org}/{repo}/notebooks/import"];
+        let import = path.post.as_ref().unwrap();
+        assert!(import.request_body.is_some());
+        for status in ["200", "400", "401", "403", "404", "409", "413"] {
+            assert!(import.responses.responses.contains_key(status));
+        }
         let _ = create_router();
     }
 

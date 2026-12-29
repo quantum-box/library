@@ -357,6 +357,10 @@ components:
             enum:
             - markdown
             type: string
+          id:
+            type:
+            - string
+            - 'null'
           source:
             type: string
         required:
@@ -374,6 +378,10 @@ components:
             type:
             - integer
             - 'null'
+          id:
+            type:
+            - string
+            - 'null'
           outputs:
             $ref: '#/components/schemas/Execution'
           source:
@@ -387,6 +395,10 @@ components:
             enum:
             - raw
             type: string
+          id:
+            type:
+            - string
+            - 'null'
           source:
             type: string
         required:
@@ -457,6 +469,20 @@ components:
         - code
         - status
         type: object
+    ConfirmGitTransfer:
+      additionalProperties: false
+      properties:
+        expected_head:
+          description: Explicit null confirms an empty repository. Omission is never consent.
+          type:
+          - string
+          - 'null'
+        transfer:
+          $ref: '#/components/schemas/GitTransferRequest'
+      required:
+      - transfer
+      - expected_head
+      type: object
     ConflictChoice:
       enum:
       - main
@@ -931,6 +957,46 @@ components:
       - truncated
       - unsupported
       type: object
+    GitRevision:
+      properties:
+        head:
+          type:
+          - string
+          - 'null'
+        markdown_count:
+          minimum: 0
+          type: integer
+        notebook_count:
+          minimum: 0
+          type: integer
+      required:
+      - head
+      - markdown_count
+      - notebook_count
+      type: object
+    GitTransferRequest:
+      additionalProperties: false
+      properties:
+        destination_org:
+          type: string
+        destination_org_id:
+          type: string
+        expected_org_id:
+          type: string
+        expected_repo_id:
+          type: string
+        operation:
+          $ref: '#/components/schemas/Operation'
+        username:
+          type: string
+      required:
+      - operation
+      - expected_repo_id
+      - expected_org_id
+      - destination_org
+      - destination_org_id
+      - username
+      type: object
     GlobalIdMappingResponse:
       properties:
         created_at:
@@ -996,6 +1062,43 @@ components:
       required:
       - id
       - url
+      type: object
+    ImportNotebooks:
+      additionalProperties: false
+      properties:
+        expected_head:
+          description: The main revision the caller saw, or null for an empty branch.
+          type:
+          - string
+          - 'null'
+        expected_repo_id:
+          description: The immutable Library repository ID, even when the branch is empty.
+          type: string
+        files:
+          items:
+            $ref: '#/components/schemas/NotebookUpload'
+          type: array
+        message:
+          type: string
+      required:
+      - expected_repo_id
+      - message
+      - files
+      type: object
+    ImportedNotebooks:
+      properties:
+        files:
+          additionalProperties:
+            type: string
+          description: Git blob IDs keyed by their new repository-relative paths.
+          propertyNames:
+            type: string
+          type: object
+        head:
+          type: string
+      required:
+      - head
+      - files
       type: object
     IngredientCatalogResponse:
       properties:
@@ -1538,6 +1641,18 @@ components:
         required:
         - can_edit
         type: object
+    NotebookUpload:
+      additionalProperties: false
+      properties:
+        content:
+          description: Complete UTF-8 .ipynb text. Do not reserialize it on import.
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - content
+      type: object
     NutrientResponse:
       properties:
         basis:
@@ -1621,6 +1736,11 @@ components:
       - total_items
       - total_pages
       type: object
+    Operation:
+      enum:
+      - move
+      - fork
+      type: string
     OrganizationResponse:
       properties:
         description:
@@ -5544,6 +5664,78 @@ paths:
                 $ref: '#/components/schemas/RepoFeatures'
           description: Features released to this organization
       tags: []
+  /v1beta/repos/{org}/{repo}/git/transfer:
+    post:
+      operationId: transfer_git_repository
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmGitTransfer'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoResponse'
+          description: ''
+        '400':
+          description: Invalid transfer
+        '401':
+          description: Sign in required
+        '403':
+          description: Transfer not permitted
+        '404':
+          description: Repository or organization not found
+        '409':
+          description: Destination occupied or repository changed
+      summary: Move a private Git repository in place or fork main with its history.
+      tags: []
+  /v1beta/repos/{org}/{repo}/git/transfer/preview:
+    post:
+      operationId: preview_git_transfer
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitTransferRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitRevision'
+          description: ''
+        '403':
+          description: Private Git repository management and destination creation required
+        '409':
+          description: Destination occupied or repository changed
+      summary: Check access and name availability and return the current main revision.
+      tags: []
   /v1beta/repos/{org}/{repo}/glossary:
     get:
       operationId: get_glossary
@@ -5932,6 +6124,47 @@ paths:
         '413':
           description: The request body is too large
       summary: Commit source edits to an existing notebook on main.
+      tags: []
+  /v1beta/repos/{org}/{repo}/notebooks/import:
+    post:
+      operationId: import_notebooks
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportNotebooks'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportedNotebooks'
+          description: ''
+        '400':
+          description: Invalid notebook, path, batch or revision
+        '401':
+          description: A signed-in user is required
+        '403':
+          description: Private repository with update access required
+        '404':
+          description: Git repository not found
+        '409':
+          description: Destination or branch changed, or path already occupied
+        '413':
+          description: Request exceeds 5 MiB
+      summary: Add a batch of new notebook files to a private Git repository in one commit.
       tags: []
   /v1beta/repos/{org}/{repo}/properties:
     get:

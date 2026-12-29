@@ -1,0 +1,20 @@
+[package]
+name = "database-manager-sdk"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Embedded, tenant-scoped Rust client for Library's database manager"
+publish = false
+
+[dependencies]
+database-manager = { path = "..", default-features = false }
+errors = { path = "../../errors" }
+persistence = { path = "../../persistence", default-features = false }
+tachyon-sdk = { path = "../../../sdk/rust", default-features = false, features = ["auth"] }
+value_object = { path = "../../value_object", default-features = false, features = ["sqlx"] }
+serde_json.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

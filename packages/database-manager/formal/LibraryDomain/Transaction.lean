@@ -18,6 +18,8 @@ structure Patch where
   dual : Bool
   edits : List Edit
   archiveCount : Nat
+  /-- The storage guard aborts unsupported slots before a successful commit. -/
+  supported : dual = false → ∀ e ∈ edits, e.slot.val < 51
 
 structure Values where
   legacy : Fin 51 → Option Nat
@@ -35,16 +37,22 @@ abbrev Store := Key → Option Record
 
 /-- Declarative postcondition, independent of the SQL evaluator. -/
 def edit (dual : Bool) (before : Values) (e : Edit) : Values where
-  legacy i := if i = e.slot then e.value.map Encoded.legacy else before.legacy i
+  legacy i := if e.legacySlot = some i then e.value.map Encoded.legacy else before.legacy i
   canonical p := if dual ∧ p = e.property then e.value.map Encoded.canonical
                  else before.canonical p
+
+/-- A canonical-only edit issues no UPDATE on the data table. -/
+def editTime (time : Nat) (v : Values) (e : Edit) : Nat :=
+  match e.legacySlot with
+  | some i => slotTimestamp time (v.legacy i) e
+  | none => time
 
 /- The last legacy write that changes a value supplies the timestamp.
 With no such write, the explicitly bound application time survives. -/
 def finalTime (dual : Bool) : List Edit → Values → Nat → Nat
   | [], _, time => time
   | e :: es, v, time =>
-    finalTime dual es (edit dual v e) (slotTimestamp time (v.legacy e.slot) e)
+    finalTime dual es (edit dual v e) (editTime time v e)
 
 def revised (p : Patch) (old : Record) : Record where
   live := ⟨⟨old.live.header.version + 1, p.name, finalTime p.dual p.edits old.live.values p.time⟩,
@@ -52,7 +60,7 @@ def revised (p : Patch) (old : Record) : Record where
   history := old.live :: old.history
 
 theorem omitted (before : Values) (dual : Bool) (es : List Edit) (slot : Fin 51) (id : Nat)
-    (absent : ∀ e ∈ es, slot ≠ e.slot ∧ id ≠ e.property) :
+    (absent : ∀ e ∈ es, e.legacySlot ≠ some slot ∧ id ≠ e.property) :
     (es.foldl (edit dual) before).legacy slot = before.legacy slot ∧
     (es.foldl (edit dual) before).canonical id = before.canonical id := by
   induction es generalizing before with
@@ -65,13 +73,22 @@ theorem omitted (before : Values) (dual : Bool) (es : List Edit) (slot : Fin 51)
 /-- At the last write to a property and its assigned slot both encodings
 reflect that edit, including deletion. No assumption about previous values. -/
 theorem dual_write (before : Values) (xs ys : List Edit) (e : Edit)
-    (last : ∀ later ∈ ys, e.slot ≠ later.slot ∧ e.property ≠ later.property) :
+    (slot : Fin 51) (column : e.legacySlot = some slot)
+    (last : ∀ later ∈ ys, later.legacySlot ≠ some slot ∧ e.property ≠ later.property) :
     let after := (xs ++ e :: ys).foldl (edit true) before
-    after.legacy e.slot = e.value.map Encoded.legacy ∧
+    after.legacy slot = e.value.map Encoded.legacy ∧
     after.canonical e.property = e.value.map Encoded.canonical := by
   simp only [List.foldl_append, List.foldl_cons]
   rw [(omitted _ true ys _ _ last).1, (omitted _ true ys _ _ last).2]
-  simp [edit]
+  simp [edit, column]
+
+/-- Both Set and Clear of an extended property change the canonical value
+without touching any physical slot or the timestamp of the last data UPDATE. -/
+theorem canonical_only (before : Values) (e : Edit) (time : Nat) (ext : 51 ≤ e.slot.val) :
+    let after := edit true before e
+    after.legacy = before.legacy ∧ after.canonical e.property = e.value.map Encoded.canonical ∧
+      editTime time before e = time := by
+  simp [edit, editTime, (extended_slot e).mpr ext]
 
 theorem legacy_only (before : Values) (es : List Edit) :
     (es.foldl (edit false) before).canonical = before.canonical := by
@@ -91,7 +108,12 @@ inductive Op where
   | parent (e : Edit)
 
 def writes (dual : Bool) (e : Edit) : List Op :=
-  if dual then [.lockValue e, .canonical e, .legacy e] else [.legacy e]
+  (if dual then [.lockValue e, .canonical e] else []) ++
+    (if e.legacySlot.isSome then [.legacy e] else [])
+
+theorem extended_writes (e : Edit) (ext : 51 ≤ e.slot.val) :
+    writes true e = [.lockValue e, .canonical e] := by
+  simp [writes, (extended_slot e).mpr ext]
 
 def expand (p : Patch) : Stage → List Op
   | .changes => p.edits.flatMap (writes p.dual)
@@ -144,9 +166,12 @@ def setCanonical (target k : Key) (e : Edit) (v : Values) : Values :=
 
 def setLegacy (target k : Key) (e : Edit) (live : Image) : Image :=
   let v := live.values
-  let old := dataRow k live.header (v.legacy e.slot)
-  let row := (update (slotStmt e) (editArgs target e) old e.slotTime).getD old
-  ⟨headerOf row, {v with legacy := fun i => if i = e.slot then row .slot else v.legacy i}⟩
+  match e.legacySlot with
+  | none => live
+  | some slot =>
+    let old := dataRow k live.header (v.legacy slot)
+    let row := (update (slotStmt e) (editArgs target e) old e.slotTime).getD old
+    ⟨headerOf row, {v with legacy := fun i => if slot = i then row .slot else v.legacy i}⟩
 
 def step (p : Patch) (base : Nat) (k : Key) (t : Tx) (op : Op) : Tx :=
   let r := t.pending
@@ -188,7 +213,7 @@ private theorem write_one (p : Patch) (base : Nat) (k : Key) (t : Tx) (e : Edit)
       if k = p.key then
         { t with pending.live.values := edit p.dual t.pending.live.values e
                  pending.live.header.time :=
-                   slotTimestamp t.pending.live.header.time (t.pending.live.values.legacy e.slot) e }
+                   editTime t.pending.live.header.time t.pending.live.values e }
       else t := by
   have canon (k : Key) (prop : Nat) (old : Option Envelope) :
       (changeValue (valueStmt e) (editArgs p.key e) k prop (old.map (valueRow k prop))).map
@@ -196,13 +221,12 @@ private theorem write_one (p : Patch) (base : Nat) (k : Key) (t : Tx) (e : Edit)
     rw [value_exactly]
     generalize (if k = p.key ∧ prop = e.property then e.value.map Encoded.canonical else old) = a
     cases a <;> rfl
-  cases mode : p.dual <;> by_cases hit : k = p.key <;>
-    simp [writes, step, setLegacy, setCanonical, edit, hit, slot_exactly, canon, dataRow, headerOf]
-  all_goals
-    have unchanged (f : Fin 51 → Option Nat) :
-        (fun i => if i = e.slot then f e.slot else f i) = f := by
-      funext i; split <;> simp_all
-    rw [unchanged]
+  have unchanged (slot : Fin 51) (f : Fin 51 → Option Nat) :
+      (fun i => if slot = i then f slot else f i) = f := by
+    funext i; split <;> simp_all
+  cases col : e.legacySlot <;> cases mode : p.dual <;> by_cases hit : k = p.key <;>
+    simp [writes, step, setLegacy, setCanonical, edit, editTime, col, hit, slot_exactly, canon,
+      dataRow, headerOf, unchanged]
 
 private theorem write_all (p : Patch) (base : Nat) (k : Key) (t : Tx) (es : List Edit) :
     (es.flatMap (writes p.dual)).foldl (step p base k) t =

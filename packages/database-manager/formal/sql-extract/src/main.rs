@@ -409,6 +409,12 @@ fn extract_with_history(source: &str, archive: &str) -> String {
                             .execute(&mut **transaction)
                             .await?;
                     }
+                    if !self
+                        .property_value_mode
+                        .has_legacy_column(field_num)?
+                    {
+                        return Ok(());
+                    }
                     let legacy = LegacyPropertyValueCodec::encode(
                         value.value(),
                         property.property_type(),
@@ -438,6 +444,9 @@ fn extract_with_history(source: &str, archive: &str) -> String {
                 sqlx::query("clearValue")
                     .execute(&mut **transaction)
                     .await?;
+            }
+            if !self.property_value_mode.has_legacy_column(field_num)? {
+                return Ok(());
             }
             sqlx::query("clearSlot").execute(&mut **transaction).await?;
             Ok(())
@@ -585,6 +594,20 @@ mod tests {
                 .is_err(),
                 "{from}"
             );
+        }
+    }
+
+    #[test]
+    fn both_slot_writes_require_the_physical_column_guard() {
+        let guard =
+            "!self.property_value_mode.has_legacy_column(field_num)?";
+        let offsets: Vec<_> =
+            ADAPTER.match_indices(guard).map(|(at, _)| at).collect();
+        assert_eq!(offsets.len(), 2);
+        for at in offsets {
+            let mut source = ADAPTER.to_owned();
+            source.replace_range(at..at + guard.len(), "false");
+            assert!(std::panic::catch_unwind(|| extract(&source)).is_err());
         }
     }
 

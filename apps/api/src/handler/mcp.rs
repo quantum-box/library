@@ -629,7 +629,9 @@ pub async fn mcp_public_handler(
             "id": request.id,
             "result": public_tools_list(),
         })
-    } else if let Some(refusal) = public_endpoint_refusal(&request) {
+    } else if let Some(refusal) =
+        public_endpoint_refusal(&headers, &request)
+    {
         refusal
     } else {
         crate::sdk_auth::caller_token_scope(
@@ -669,7 +671,10 @@ fn public_tools_list() -> Value {
 
 /// The answer for a tool `/mcp/public` does not offer. A JSON-RPC error, not
 /// a `401`: signing in here would change nothing.
-fn public_endpoint_refusal(request: &JsonRpcRequest) -> Option<Value> {
+fn public_endpoint_refusal(
+    headers: &HeaderMap,
+    request: &JsonRpcRequest,
+) -> Option<Value> {
     if request.method != "tools/call" {
         return None;
     }
@@ -685,7 +690,7 @@ fn public_endpoint_refusal(request: &JsonRpcRequest) -> Option<Value> {
             format!(
                 "{name} is not available on this read-only endpoint. \
                  Connect to {} and sign in.",
-                mcp_resource_url()
+                request_alias(headers).unwrap_or_else(mcp_resource_url)
             ),
         ),
     }))
@@ -716,7 +721,7 @@ pub(crate) async fn dispatch_rpc(
     request: JsonRpcRequest,
 ) -> Result<Option<Value>, Response> {
     if should_challenge(headers, &request) {
-        return Err(auth_challenge_response());
+        return Err(auth_challenge_response(headers));
     }
 
     let org_hint = request_org_hint(&request);
@@ -730,14 +735,14 @@ pub(crate) async fn dispatch_rpc(
     if (bearer_token(headers).is_some() || mcp_auth_required())
         && !auth.is_authenticated()
     {
-        return Err(auth_challenge_response());
+        return Err(auth_challenge_response(headers));
     }
     if request_requires_auth(&request) && auth.executor.is_none() {
-        return Err(auth_challenge_response());
+        return Err(auth_challenge_response(headers));
     }
 
     if let Some(scope) = missing_oauth_scope(&auth, &request) {
-        return Err(insufficient_scope_response(scope));
+        return Err(insufficient_scope_response(headers, scope));
     }
 
     let is_notification = request.id.is_none();
@@ -768,7 +773,7 @@ pub(crate) async fn dispatch_rpc(
     // Public tools can also address private resources. Let a client begin
     // OAuth when an anonymous read reaches a protected resource.
     if !was_authenticated && response["error"]["code"] == -32001 {
-        return Err(auth_challenge_response());
+        return Err(auth_challenge_response(headers));
     }
     if is_notification {
         return Ok(None);
@@ -783,8 +788,8 @@ pub(crate) fn sse_requires_auth(headers: &HeaderMap) -> bool {
     mcp_auth_required() && bearer_token(headers).is_none()
 }
 
-pub(crate) fn unauthorized_response() -> Response {
-    auth_challenge_response()
+pub(crate) fn unauthorized_response(headers: &HeaderMap) -> Response {
+    auth_challenge_response(headers)
 }
 
 /// Where `upload_image` puts bytes, and the origin its URLs name.
@@ -3818,12 +3823,15 @@ fn missing_oauth_scope(
     }
 }
 
-fn insufficient_scope_response(scope: &str) -> Response {
+fn insufficient_scope_response(
+    headers: &HeaderMap,
+    scope: &str,
+) -> Response {
     let mut response =
         (StatusCode::FORBIDDEN, "Insufficient OAuth scope").into_response();
     if let Ok(header) = HeaderValue::from_str(&format!(
         "Bearer error=\"insufficient_scope\", scope=\"{scope}\", resource_metadata=\"{}\"",
-        mcp_resource_metadata_url()
+        mcp_resource_metadata_url(headers)
     )) {
         response.headers_mut().insert(WWW_AUTHENTICATE, header);
     }
@@ -4215,7 +4223,7 @@ async fn resolve_auth_context(
     }
 
     let oauth_token = if oauth_resource::enabled() {
-        let config = match oauth_resource::Config::from_env() {
+        let config = match oauth_resource::Config::for_request(headers) {
             Ok(config) => config,
             Err(error) => {
                 tracing::warn!(error, "Invalid MCP OAuth configuration");
@@ -4275,12 +4283,13 @@ async fn resolve_auth_context(
 /// configured Library names no resource, so every such token is refused
 /// rather than trusted by default.
 pub(crate) async fn verify_library_resource_token(
+    headers: &HeaderMap,
     token: &str,
 ) -> Result<(String, OAuthScopes), &'static str> {
     if !oauth_resource::enabled() {
         return Err("resource-bound tokens need external OAuth configured");
     }
-    let config = oauth_resource::Config::from_env()?;
+    let config = oauth_resource::Config::for_request(headers)?;
     let verified = config.verify(token).await?;
     Ok((verified.subject, verified.scopes))
 }
@@ -4427,7 +4436,7 @@ fn mcp_auth_required() -> bool {
         .unwrap_or(false)
 }
 
-fn mcp_resource_url() -> String {
+pub(crate) fn mcp_resource_url() -> String {
     std::env::var("MCP_RESOURCE_URL").unwrap_or_else(|_| {
         let base_url = std::env::var("LIBRARY_API_BASE_URL")
             .unwrap_or_else(|_| "http://localhost:50053".to_string());
@@ -4435,7 +4444,35 @@ fn mcp_resource_url() -> String {
     })
 }
 
-fn mcp_resource_metadata_url() -> String {
+/// Only a pre-registered HTTPS origin may be selected by a request.
+/// txcloud-proxy overwrites X-Forwarded-Host before forwarding to Lambda.
+fn request_alias(headers: &HeaderMap) -> Option<String> {
+    if !oauth_resource::enabled() {
+        return None;
+    }
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get("host"))?
+        .to_str()
+        .ok()?;
+    let alias = mcp_resource_alias()?;
+    host.eq_ignore_ascii_case(alias.host_str()?)
+        .then(|| alias.into())
+}
+
+pub(crate) fn mcp_resource_alias() -> Option<url::Url> {
+    let alias = std::env::var("MCP_RESOURCE_ALIAS_URL").ok()?;
+    let url = url::Url::parse(&alias).ok()?;
+    (alias == format!("https://{}/mcp", url.host_str()?)).then_some(url)
+}
+
+fn mcp_resource_metadata_url(headers: &HeaderMap) -> String {
+    if let Some(alias) = request_alias(headers) {
+        return format!(
+            "{}/.well-known/oauth-protected-resource/mcp",
+            alias.trim_end_matches("/mcp")
+        );
+    }
     std::env::var("MCP_RESOURCE_METADATA_URL").unwrap_or_else(|_| {
         let base_url = std::env::var("LIBRARY_API_BASE_URL")
             .unwrap_or_else(|_| "http://localhost:50053".to_string());
@@ -4446,10 +4483,10 @@ fn mcp_resource_metadata_url() -> String {
     })
 }
 
-fn auth_challenge_response() -> Response {
+fn auth_challenge_response(headers: &HeaderMap) -> Response {
     let challenge = format!(
         "Bearer resource_metadata=\"{}\"",
-        mcp_resource_metadata_url()
+        mcp_resource_metadata_url(headers)
     );
     (
         StatusCode::UNAUTHORIZED,
@@ -4459,9 +4496,9 @@ fn auth_challenge_response() -> Response {
         .into_response()
 }
 
-pub async fn protected_resource_metadata() -> Response {
+pub async fn protected_resource_metadata(headers: HeaderMap) -> Response {
     let (resource, authorization_servers) = if oauth_resource::enabled() {
-        match oauth_resource::Config::from_env() {
+        match oauth_resource::Config::for_request(&headers) {
             Ok(config) => (config.resource, vec![config.issuer]),
             Err(error) => {
                 tracing::warn!(error, "Invalid MCP OAuth configuration");
@@ -4501,20 +4538,22 @@ fn legacy_oauth_server_enabled() -> bool {
             .is_ok_and(|value| value == "true")
 }
 
-fn retired_oauth_response() -> Response {
+fn retired_oauth_response(headers: &HeaderMap) -> Response {
     (
         StatusCode::GONE,
         Json(json!({
             "error": "authorization_server_moved",
-            "resource_metadata": mcp_resource_metadata_url()
+            "resource_metadata": mcp_resource_metadata_url(headers)
         })),
     )
         .into_response()
 }
 
-pub async fn mcp_oauth_authorization_server_metadata() -> Response {
+pub async fn mcp_oauth_authorization_server_metadata(
+    headers: HeaderMap,
+) -> Response {
     if !legacy_oauth_server_enabled() {
-        return retired_oauth_response();
+        return retired_oauth_response(&headers);
     }
     let issuer = mcp_oauth_issuer();
     let scopes_supported = mcp_scopes_supported();
@@ -4534,10 +4573,11 @@ pub async fn mcp_oauth_authorization_server_metadata() -> Response {
 }
 
 pub async fn mcp_oauth_register(
+    headers: HeaderMap,
     Json(request): Json<McpOAuthClientRegistrationRequest>,
 ) -> Response {
     if !legacy_oauth_server_enabled() {
-        return retired_oauth_response();
+        return retired_oauth_response(&headers);
     }
     if request.redirect_uris.is_empty() {
         return oauth_error_response(
@@ -4596,10 +4636,11 @@ pub async fn mcp_oauth_register(
 }
 
 pub async fn mcp_oauth_authorize(
+    headers: HeaderMap,
     Query(query): Query<McpOAuthAuthorizeQuery>,
 ) -> Response {
     if !legacy_oauth_server_enabled() {
-        return retired_oauth_response();
+        return retired_oauth_response(&headers);
     }
     if let Err(message) = validate_authorize_request(&query).await {
         return Html(render_login_page(&query, Some(&message)))
@@ -4610,10 +4651,11 @@ pub async fn mcp_oauth_authorize(
 }
 
 pub async fn mcp_oauth_authorize_submit(
+    headers: HeaderMap,
     Form(form): Form<McpOAuthAuthorizeForm>,
 ) -> Response {
     if !legacy_oauth_server_enabled() {
-        return retired_oauth_response();
+        return retired_oauth_response(&headers);
     }
     let query = McpOAuthAuthorizeQuery {
         response_type: form.response_type.clone(),
@@ -4699,10 +4741,11 @@ pub async fn mcp_oauth_authorize_submit(
 }
 
 pub async fn mcp_oauth_token(
+    headers: HeaderMap,
     Form(request): Form<McpOAuthTokenRequest>,
 ) -> Response {
     if !legacy_oauth_server_enabled() {
-        return retired_oauth_response();
+        return retired_oauth_response(&headers);
     }
     if request.grant_type != "authorization_code" {
         return oauth_error_response(
@@ -5358,7 +5401,8 @@ mod tests {
                 "{name}"
             );
         }
-        let response = insufficient_scope_response("mcp:write");
+        let response =
+            insufficient_scope_response(&HeaderMap::new(), "mcp:write");
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert!(response.headers()[WWW_AUTHENTICATE]
             .to_str()
@@ -5909,6 +5953,10 @@ mod tests {
                     "https://issuer.example.test/oauth2/jwks",
                 )
                 .env("MCP_RESOURCE_URL", "https://library.example.test/mcp")
+                .env(
+                    "MCP_RESOURCE_ALIAS_URL",
+                    "https://api.example.test/mcp",
+                )
                 .env("MCP_AUTH_REQUIRED", "true")
                 .output()
                 .unwrap();
@@ -5994,6 +6042,60 @@ mod tests {
             metadata["scopes_supported"],
             json!(["openid", "profile", "email", "mcp:read", "mcp:write"])
         );
+        let alias = "https://api.example.test/mcp";
+        let primary = "https://library.example.test/mcp";
+        for (host, expected) in [
+            ("api.example.test", alias),
+            ("API.EXAMPLE.TEST", alias),
+            ("library.example.test", primary),
+            ("api.example.test.attacker.test", primary),
+            ("api.example.test, other.example.test", primary),
+        ] {
+            let request = Request::builder()
+                .uri("/metadata")
+                .header("host", "origin.example.test")
+                .header("x-forwarded-host", host)
+                .body(Body::empty())
+                .unwrap();
+            let headers = request.headers();
+            assert_eq!(
+                oauth_resource::Config::for_request(headers)
+                    .unwrap()
+                    .resource,
+                expected
+            );
+            if expected == alias {
+                for response in [
+                    auth_challenge_response(headers),
+                    insufficient_scope_response(headers, "mcp:write"),
+                ] {
+                    assert!(response.headers()[WWW_AUTHENTICATE].to_str().unwrap()
+                        .contains("https://api.example.test/.well-known/oauth-protected-resource/mcp"));
+                }
+            }
+            let response = router.clone().oneshot(request).await.unwrap();
+            let body = to_bytes(response.into_body(), 8192).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["resource"],
+                expected
+            );
+        }
+        assert_eq!(
+            oauth_resource::Config::for_exchanged_token()
+                .unwrap()
+                .resource,
+            "https://library.example.test"
+        );
+        let mut direct = HeaderMap::new();
+        direct.insert("host", "api.example.test".parse().unwrap());
+        assert_eq!(request_alias(&direct).as_deref(), Some(alias));
+        std::env::set_var(
+            "MCP_RESOURCE_ALIAS_URL",
+            "https://user@api.example.test/mcp",
+        );
+        assert!(request_alias(&direct).is_none());
+        std::env::remove_var("MCP_RESOURCE_ALIAS_URL");
+        assert!(request_alias(&direct).is_none());
         let query = "response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&code_challenge=test&code_challenge_method=S256";
         for (method, uri, content_type, body) in [
             ("GET", "/discovery".to_string(), "application/json", String::new()),

@@ -52,6 +52,7 @@ interface DatabasesContextValue {
   repositoriesError: string | null
   setSelectedOrganizationId: (organizationId: string | null) => void
   refreshRepositories: () => Promise<void>
+  applyGitTransfer: (repo: LibraryRepository) => void
   createOrganization: (name: string, username: string) => Promise<WorkspaceOrganization>
   createPersonalSpace: () => Promise<WorkspaceOrganization>
   importOrganization: (tenantId: string) => Promise<WorkspaceOrganization>
@@ -442,6 +443,36 @@ export function DatabasesProvider({
     }
   }, [databases, organizations, refreshRepositories, rememberCreated, setSelectedOrganizationId])
 
+  const applyGitTransfer = useCallback((repo: LibraryRepository) => {
+    const next = repoToDatabase(repo)
+    const replace = (item: WorkspaceDatabase) => item.databaseId === repo.id || item.id === next.id
+    for (const [key, item] of optimisticDatabases.current) {
+      if (replace(item)) optimisticDatabases.current.delete(key)
+    }
+    optimisticDatabases.current.set(next.id, next)
+    setDatabases((current) => [...current.filter((item) => !replace(item)), next])
+    setSelectedOrganizationId(repo.operatorId ?? null)
+
+    // A move changes the URL of the existing ID. A fork has a fresh ID, so
+    // the source survives. Update both cached indexes even when offline on
+    // the next launch, without overwriting a newer server response.
+    const viewer = currentViewer()
+    const generation = repositoriesRequestGeneration.current + 1
+    void readWorkspace().then((cached) => {
+      if (!cached || currentViewer() !== viewer || generation !== repositoriesRequestGeneration.current
+        || !optimisticDatabases.current.has(next.id)) return
+      const without = (list: LibraryRepository[]) => list.filter((item) => item.id !== repo.id)
+      rememberWorkspace({
+        repositories: [...without(cached.repositories), repo],
+        organizations: cached.organizations.map((item) => ({
+          ...item,
+          repos: item.id === repo.operatorId ? [...without(item.repos), repo] : without(item.repos),
+        })),
+      })
+    })
+    void refreshRepositories()
+  }, [refreshRepositories, setSelectedOrganizationId])
+
   const deleteRepository = useCallback(async (
     orgUsername: string,
     repoUsername: string,
@@ -561,6 +592,7 @@ export function DatabasesProvider({
       repositoriesError,
       setSelectedOrganizationId,
       refreshRepositories,
+      applyGitTransfer,
       createOrganization,
       createPersonalSpace,
       importOrganization,
@@ -573,6 +605,7 @@ export function DatabasesProvider({
     }),
     [
       addDatabase,
+      applyGitTransfer,
       canRemoveDatabase,
       databases,
       createOrganization,

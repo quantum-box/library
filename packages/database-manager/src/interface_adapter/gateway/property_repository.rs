@@ -1,6 +1,7 @@
 use super::relation_schema_repository::lock_endpoints;
 use super::*;
 use sqlx::{MySql, Transaction};
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct PropertyRepositoryImpl {
@@ -85,7 +86,7 @@ impl PropertyRepositoryImpl {
         )
         .await?;
         let definitions = sqlx::query_as::<_, FieldRow>(
-            "SELECT * FROM fields WHERE tenant_id = ? AND object_id = ? FOR UPDATE",
+            super::LOCK_FIELDS_SQL,
         )
         .bind(tenant_id.as_str())
         .bind(database_id.as_str())
@@ -93,6 +94,7 @@ impl PropertyRepositoryImpl {
         .await?
         .into_iter()
         .map(|row| {
+            self.value_mode.has_legacy_column(row.field_num)?;
             let edited = editing.is_some_and(|id| id.as_str() == row.id);
             let relation = matches!(requested, Some(PropertyType::Rollup(config))
                 if config.relation_property_id == row.id);
@@ -147,15 +149,21 @@ impl PropertyRepositoryImpl {
         for definition in removed {
             if definition.tenant_id() != tenant_id
                 || definition.database_id() != database_id
-                || definition.property_num() > MAX_PROPERTY_NUM
             {
                 return Err(errors::Error::conflict(
                     "invalid Property deletion scope or slot",
                 ));
             }
             ids.push(definition.id().clone());
-            assignments
-                .push(format!("value{} = NULL", definition.property_num()));
+            if self
+                .value_mode
+                .has_legacy_column(definition.property_num())?
+            {
+                assignments.push(format!(
+                    "value{} = NULL",
+                    definition.property_num()
+                ));
+            }
         }
         let dependents = sqlx::query_as::<_, FieldRow>(
             r#"
@@ -206,8 +214,9 @@ impl PropertyRepositoryImpl {
                 None,
             )
             .await?;
+        assignments.push("record_version = record_version + 1".to_string());
         sqlx::query(&format!(
-            "UPDATE data SET {}, record_version = record_version + 1
+            "UPDATE data SET {}
              WHERE tenant_id = ? AND object_id = ?",
             assignments.join(", ")
         ))
@@ -275,12 +284,13 @@ pub(super) fn map_schema_insert_error(
     error.into()
 }
 
-#[async_trait::async_trait]
-impl PropertySchemaMutationPort for PropertyRepositoryImpl {
-    async fn add_property_atomically(
+impl PropertyRepositoryImpl {
+    /// None means InnoDB has rolled back the entire attempt. Never retry
+    /// a transport failure or commit with an unknown result.
+    async fn try_add_property(
         &self,
         command: &AddPropertyCommand,
-    ) -> errors::Result<Property> {
+    ) -> errors::Result<Option<Property>> {
         let (mut transaction, existing_properties) = self
             .lock_schema(
                 command.tenant_id(),
@@ -313,8 +323,11 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
             )));
         }
 
-        let mutation =
-            PropertySchema::plan_addition(&existing_properties, command)?;
+        let mutation = PropertySchema::plan_addition_with_capacity(
+            &existing_properties,
+            command,
+            self.value_mode.capacity(),
+        )?;
         let (definition, relation_definition) = mutation.into_parts();
         let (property, type_key, type_version, type_config) =
             encoded_definition(&definition)?;
@@ -346,6 +359,18 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         .execute(&mut *transaction)
         .await;
         if let Err(error) = field_insert {
+            // Even distinct tenant ranges can share the same gap when the
+            // table is empty. Both writers may try to insert there at once.
+            if error
+                .as_database_error()
+                .and_then(|e| {
+                    e.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                })
+                .is_some_and(|e| e.number() == 1213)
+            {
+                transaction.rollback().await?;
+                return Ok(None);
+            }
             return Err(map_schema_insert_error(
                 error,
                 property.property_type(),
@@ -387,7 +412,30 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         }
 
         transaction.commit().await?;
-        Ok(property)
+        Ok(Some(property))
+    }
+}
+
+#[async_trait::async_trait]
+impl PropertySchemaMutationPort for PropertyRepositoryImpl {
+    async fn add_property_atomically(
+        &self,
+        command: &AddPropertyCommand,
+    ) -> errors::Result<Property> {
+        // After a confirmed rollback, let the other writer advance past
+        // the shared index gap. Immediate retries can deadlock on the same
+        // insert repeatedly. Errors with an unknown outcome still propagate.
+        for delay_ms in [0, 10, 25, 50, 100, 200, 400] {
+            if delay_ms != 0 {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
+            if let Some(property) = self.try_add_property(command).await? {
+                return Ok(property);
+            }
+        }
+        Err(errors::Error::service_unavailable(
+            "concurrent schema writes, retry later",
+        ))
     }
 
     async fn update_property_atomically(
@@ -624,7 +672,7 @@ impl PropertyRepository for PropertyRepositoryImpl {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        if ids.len() > MAX_PROPERTY_NUM as usize + 1 {
+        if ids.len() > self.value_mode.capacity().slots() {
             return Err(errors::Error::invalid(
                 "too many Properties in record patch",
             ));

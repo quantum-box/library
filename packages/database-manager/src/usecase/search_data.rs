@@ -18,6 +18,14 @@ pub trait DataQuery: Debug + Send + Sync + 'static {
         name: &str,
         page: OffsetPage,
     ) -> anyhow::Result<(Vec<Data>, OffsetPaginator)>;
+
+    async fn search_by_name_fragment(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        name: &str,
+        page: OffsetPage,
+    ) -> anyhow::Result<(Vec<Data>, OffsetPaginator)>;
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +51,29 @@ impl SearchData {
 
 #[async_trait::async_trait]
 impl SearchDataInputPort for SearchData {
-    #[tracing::instrument(skip(self))]
+    async fn execute_with_name_fragment(
+        &self,
+        input: &SearchDataInputData,
+    ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
+        if input.query.is_empty() {
+            return self
+                .execute_with_list_order(input, DataListOrder::NewestFirst)
+                .await;
+        }
+        let page = OffsetPage::from_options(input.page, input.page_size)?;
+        let id = input.database_id.as_ref().ok_or_else(|| {
+            errors::Error::bad_request("database is required")
+        })?;
+        DatabaseScope::new(input.tenant_id, id)
+            .require_database(self.database_repo.as_ref())
+            .await?;
+        Ok(self
+            .data_query
+            .search_by_name_fragment(input.tenant_id, id, input.query, page)
+            .await?)
+    }
+
+    #[tracing::instrument(skip_all)]
     async fn execute_with_list_order(
         &self,
         input: &SearchDataInputData,

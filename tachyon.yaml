@@ -61,6 +61,10 @@ spec:
       environments:
         production:
           envVars:
+            # txcloud-proxy が上書きする X-Forwarded-Host に応じて、
+            # 登録済みの二つの MCP resource を使い分ける。交換先は共通。
+            - name: MCP_RESOURCE_ALIAS_URL
+              value: "https://api.txlibrary.com/mcp"
             # Only the internal candidate migration event reads this account.
             # HTTP pools continue to use the DML-only DATABASE_URL identity.
             - name: MIGRATOR_DATABASE_URL
@@ -662,6 +666,33 @@ metadata:
   tenantId: tn_01j91h09tpj5ehwbwfwfxpak2b
 spec:
   resource: https://library-api.txcloud.app/mcp
+  displayName: Library MCP
+  scopes:
+    - openid
+    - profile
+    - email
+    - mcp:read
+    - mcp:write
+  clients:
+    allowDynamicRegistration: true
+  exchange:
+    target: https://library-api.txcloud.app
+    # library-api の本番の Lambda だけが交換できる (.tachyon/library-wif.json)。
+    actor:
+      appId: app_01kshpeg8ppzemk6cypbws3q3j
+      environment: production
+    # サインインで選べる会社。tachyon の下にあり (何階層下でも)、本人が所属する会社。
+    operatorParents:
+      - tn_01hjjn348rn3t49zz6hvmfq67p # tachyon
+---
+# 独自ドメイン用。既存の接続を維持し、同じ Library API に交換する。
+apiVersion: apps.tachy.one/v1alpha
+kind: OAuth2Resource
+metadata:
+  name: library-mcp-custom-domain
+  tenantId: tn_01j91h09tpj5ehwbwfwfxpak2b
+spec:
+  resource: https://api.txlibrary.com/mcp
   displayName: Library MCP
   scopes:
     - openid

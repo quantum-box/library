@@ -107,8 +107,8 @@ export function sinceParam(cursor: RoomCursor): string {
 }
 
 /**
- * Local changes the room may not have: made while no socket was open, or too
- * large for the relay to take as they were sent. Only a full join compares
+ * Local changes the room may not have: made offline, sent before relay
+ * replay completed, or too large for the relay. Only a full join compares
  * the whole document with the room and uploads what it lacks, so while this
  * is set the next join does not resume. Shared by every tab, as their
  * IndexedDB is.

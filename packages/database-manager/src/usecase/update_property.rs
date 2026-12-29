@@ -29,7 +29,7 @@ impl UpdatePropertyInteractorImpl {
 
 #[async_trait::async_trait]
 impl UpdatePropertyInputPort for UpdatePropertyInteractorImpl {
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     async fn execute(
         &self,
         input: UpdatePropertyInputData<'_>,

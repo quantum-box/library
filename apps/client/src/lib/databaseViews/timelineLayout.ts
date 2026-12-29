@@ -10,13 +10,25 @@ export function clampDay(day: number) {
 }
 
 /**
- * How wide one day is at each zoom level. Days get a readable column, weeks
- * and months trade that for reach so a quarter still fits on one screen.
+ * Widths for the three preset buttons. Pinching can stop between presets.
  */
 export const PX_PER_DAY: Record<TimelineScale, number> = {
   day: 64,
   week: 17,
   month: 5,
+}
+
+/** Overlap adjacent intervals slightly so finger jitter doesn't flicker the
+ * labels back and forth. The bars always use the exact continuous width. */
+export function scaleForWidth(pxPerDay: number, current: TimelineScale): TimelineScale {
+  if (pxPerDay >= (current === 'day' ? 39 : 41)) return 'day'
+  return pxPerDay >= (current === 'month' ? 9 : 8.5) ? 'week' : 'month'
+}
+
+export interface TimelinePosition {
+  day: number
+  top: number
+  pxPerDay: number
 }
 
 /** Narrowest a bar may draw, so a same-day record stays clickable at any zoom. */
@@ -191,6 +203,16 @@ export function barOffset(row: TimelineRow, layout: TimelineLayout): number {
 export function barWidth(row: TimelineRow, layout: TimelineLayout): number {
   const days = (row.end - row.start) / DAY_MS + 1
   return Math.max(MIN_BAR_WIDTH, days * layout.pxPerDay)
+}
+
+/** Relative geometry lets every range follow one change of canvas width. */
+export function timelineRangeStyle(range: TimelineRange, layout: TimelineLayout) {
+  const span = layout.rangeEnd - layout.rangeStart
+  return {
+    left: `${(range.start - layout.rangeStart) / span * 100}%`,
+    width: `${(range.end - range.start + DAY_MS) / span * 100}%`,
+    minWidth: MIN_BAR_WIDTH,
+  }
 }
 
 /**

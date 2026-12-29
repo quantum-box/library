@@ -928,20 +928,7 @@ const libraryDataDetailQuery = `
       }
     }
     properties(orgUsername: $org, repoUsername: $repo) {
-      id
-      name
-      displayName
-      typ
-      meta {
-        ... on JsonType { json }
-        ... on DateType { includeTime dateFormat timeFormat }
-        ... on SelectType {
-          options { id key name }
-        }
-        ... on MultiSelectType {
-          options { id key name }
-        }
-      }
+      ${libraryListingPropertyFields}
     }
   }
 `

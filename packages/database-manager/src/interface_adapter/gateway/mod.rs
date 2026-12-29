@@ -37,6 +37,16 @@ pub use std::sync::Arc;
 
 use value_object::*;
 
+// All schema and record writers already hold the object lock. InnoDB
+// otherwise sometimes scans PRIMARY for small tables, locking unrelated
+// tenants' rows in a different order from a field_num range scan.
+pub(super) const LOCK_FIELDS_SQL: &str = r#"
+    SELECT * FROM fields FORCE INDEX (uq_fields_tenant_object_field_num)
+    WHERE tenant_id = ? AND object_id = ?
+    ORDER BY field_num, id
+    FOR UPDATE
+"#;
+
 fn data_page_order_by(order: DataListOrder) -> &'static str {
     match order {
         DataListOrder::Id => "id ASC",

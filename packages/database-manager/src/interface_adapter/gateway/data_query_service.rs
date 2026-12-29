@@ -1,3 +1,4 @@
+use super::property_value_storage::RecordRead;
 use super::*;
 use crate::property_definition_rollout::PropertyDefinitionStorageMode;
 use crate::property_value_rollout::PropertyValueStorageMode;
@@ -15,6 +16,18 @@ const SEARCH_DATA_BY_NAME_SQL: &str = r#"
         created_at ASC, id ASC
     LIMIT ? OFFSET ?
 "#;
+
+// LOCATE treats % and _ as literals. Both paths bind the complete user input.
+const SEARCH_DATA_BY_FRAGMENT_SQL: &str = r#"
+    SELECT * FROM data
+    WHERE tenant_id = ? AND object_id = ? AND LOCATE(?, name) > 0
+    ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
+"#;
+
+const COUNT_BY_NAME: &str =
+    "SELECT COUNT(*) FROM data WHERE tenant_id = ? AND object_id = ? AND name = ?";
+const COUNT_BY_FRAGMENT: &str =
+    "SELECT COUNT(*) FROM data WHERE tenant_id = ? AND object_id = ? AND LOCATE(?, name) > 0";
 
 /// One aggregate over the Database's records; see `DataRevision` for what
 /// each column is there to catch. Reads only the record header columns, so
@@ -88,80 +101,76 @@ impl DataQuery for DataQueryService {
         name: &str,
         page: OffsetPage,
     ) -> anyhow::Result<(Vec<Data>, OffsetPaginator)> {
-        // TODO: add English comment
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT
-                id,
-                tenant_id,
-                object_id,
-                field_name,
-                field_display_name,
-                datatype,
-                datatype_meta,
-                is_indexed,
-                field_num,
-                meta_json,
-                type_key,
-                type_version,
-                type_config
-            FROM
-                fields
-            WHERE
-                object_id = ? and tenant_id = ?
-            ORDER BY
-                field_num ASC
-            "#,
+        self.search_names(
+            tenant_id,
+            database_id,
+            name,
+            page,
+            SEARCH_DATA_BY_NAME_SQL,
+            COUNT_BY_NAME,
         )
-        .bind(database_id.to_string())
-        .bind(tenant_id.to_string())
-        .fetch_all(self.db.pool().as_ref())
-        .await?;
+        .await
+    }
 
-        let data_rows =
-            sqlx::query_as::<_, DataRow>(SEARCH_DATA_BY_NAME_SQL)
-                .bind(tenant_id.to_string())
-                .bind(database_id.to_string())
-                .bind(name)
-                .bind(page.items_per_page())
-                .bind(page.offset())
-                .fetch_all(self.db.pool().as_ref())
-                .await?;
-
-        let total = sqlx::query_scalar!(
-            r#"
-            SELECT
-                COUNT(*)
-            FROM
-                data
-            WHERE
-                tenant_id = ? and object_id = ? and name = ?    
-            "#,
-            tenant_id.to_string(),
-            database_id.to_string(),
-            name
+    async fn search_by_name_fragment(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        name: &str,
+        page: OffsetPage,
+    ) -> anyhow::Result<(Vec<Data>, OffsetPaginator)> {
+        self.search_names(
+            tenant_id,
+            database_id,
+            name,
+            page,
+            SEARCH_DATA_BY_FRAGMENT_SQL,
+            COUNT_BY_FRAGMENT,
         )
-        .fetch_one(self.db.pool().as_ref())
+        .await
+    }
+}
+
+impl DataQueryService {
+    async fn search_names(
+        &self,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        name: &str,
+        page: OffsetPage,
+        rows_sql: &'static str,
+        count_sql: &'static str,
+    ) -> anyhow::Result<(Vec<Data>, OffsetPaginator)> {
+        let mut read = RecordRead::open(
+            &self.db,
+            tenant_id,
+            database_id,
+            self.property_value_mode,
+        )
         .await?;
+        let fields = read.fields().await?;
+        let data_rows = sqlx::query_as::<_, DataRow>(rows_sql)
+            .bind(tenant_id.to_string())
+            .bind(database_id.to_string())
+            .bind(name)
+            .bind(page.items_per_page())
+            .bind(page.offset())
+            .fetch_all(read.conn())
+            .await?;
+
+        let total: i64 = sqlx::query_scalar(count_sql)
+            .bind(tenant_id.as_str())
+            .bind(database_id.as_str())
+            .bind(name)
+            .fetch_one(read.conn())
+            .await?;
 
         let total = u32::try_from(total).map_err(|_| {
             anyhow::anyhow!(
                 "data count exceeds the supported pagination range"
             )
         })?;
-        let data_ids = data_rows
-            .iter()
-            .map(|row| row.id.clone())
-            .collect::<Vec<_>>();
-        let canonical = load_canonical_values_for_mode(
-            self.db.as_ref(),
-            tenant_id,
-            database_id,
-            &data_ids,
-            self.property_value_mode,
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
+        let canonical = read.values(&data_rows, None).await?;
         let data_vec = hydrate_data_rows(
             data_rows,
             &fields,

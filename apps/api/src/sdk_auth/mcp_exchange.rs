@@ -123,7 +123,24 @@ fn exchange_target(token: &str) -> Option<String> {
         aud: String,
     }
     let aud = unverified_claims::<Claims>(token)?.aud;
-    aud.strip_suffix(MCP_PATH).map(str::to_string)
+    // Both MCP registrations exchange for the same internal API audience.
+    let alias = crate::handler::mcp::mcp_resource_alias();
+    let primary = crate::handler::mcp::mcp_resource_url();
+    target_for_audience(
+        &aud,
+        &primary,
+        alias.as_ref().map(url::Url::as_str),
+    )
+    .map(str::to_string)
+}
+
+fn target_for_audience<'a>(
+    aud: &'a str,
+    primary: &'a str,
+    alias: Option<&str>,
+) -> Option<&'a str> {
+    let resource = if Some(aud) == alias { primary } else { aud };
+    resource.strip_suffix(MCP_PATH)
 }
 
 fn now() -> i64 {

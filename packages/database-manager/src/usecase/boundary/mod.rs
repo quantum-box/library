@@ -308,6 +308,18 @@ pub trait DeleteDatabaseInputPort: Debug + Send + Sync + 'static {
     ) -> errors::Result<Database>;
 }
 
+/// Update only an existing database in the supplied tenant. An upsert
+/// here could silently recreate a database deleted by another request.
+#[async_trait::async_trait]
+pub trait DatabaseNameWriter: Debug + Send + Sync + 'static {
+    async fn rename(
+        &self,
+        tenant: &TenantId,
+        id: &DatabaseId,
+        name: &Text,
+    ) -> errors::Result<Database>;
+}
+
 /// Output port for deleting one tenant-scoped Database aggregate.
 ///
 /// Implementations must keep the RelationDefinition preflight and every
@@ -360,6 +372,14 @@ pub trait DeleteDataInputPort: Debug + Send + Sync + 'static {
     async fn execute(
         &self,
         input: &DeleteDataInputData<'_>,
+    ) -> errors::Result<Data> {
+        self.execute_with_version(input, None).await
+    }
+
+    async fn execute_with_version(
+        &self,
+        input: &DeleteDataInputData<'_>,
+        version: Option<RecordVersion>,
     ) -> errors::Result<Data>;
 }
 
@@ -448,6 +468,12 @@ pub trait SearchDataInputPort: Debug + Send + Sync + 'static {
     ) -> errors::Result<(Vec<Data>, OffsetPaginator)> {
         self.execute_with_list_order(input, DataListOrder::Id).await
     }
+
+    /// Literal substring search in newest-first order, including blank lists.
+    async fn execute_with_name_fragment(
+        &self,
+        input: &SearchDataInputData,
+    ) -> errors::Result<(Vec<Data>, OffsetPaginator)>;
 
     /// Set the page order when the search query is empty.
     async fn execute_with_list_order(

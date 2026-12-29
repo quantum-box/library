@@ -640,21 +640,11 @@ impl DataRepositoryImpl {
             ));
         }
 
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT id, tenant_id, object_id, field_name, field_display_name, datatype,
-                   datatype_meta, is_indexed, field_num, meta_json,
-                   type_key, type_version, type_config
-            FROM fields
-            WHERE tenant_id = ? AND object_id = ?
-            ORDER BY field_num ASC, id ASC
-            FOR UPDATE
-            "#,
-        )
-        .bind(command.tenant_id().to_string())
-        .bind(command.database_id().to_string())
-        .fetch_all(&mut **transaction)
-        .await?;
+        let fields = sqlx::query_as::<_, FieldRow>(super::LOCK_FIELDS_SQL)
+            .bind(command.tenant_id().to_string())
+            .bind(command.database_id().to_string())
+            .fetch_all(&mut **transaction)
+            .await?;
 
         let changed = command
             .create()
@@ -754,21 +744,11 @@ impl DataRepositoryImpl {
             ));
         }
 
-        let fields = sqlx::query_as::<_, FieldRow>(
-            r#"
-            SELECT id, tenant_id, object_id, field_name, field_display_name, datatype,
-                   datatype_meta, is_indexed, field_num, meta_json,
-                   type_key, type_version, type_config
-            FROM fields
-            WHERE tenant_id = ? AND object_id = ?
-            ORDER BY field_num ASC, id ASC
-            FOR UPDATE
-            "#,
-        )
-        .bind(command.tenant_id().to_string())
-        .bind(command.database_id().to_string())
-        .fetch_all(&mut **transaction)
-        .await?;
+        let fields = sqlx::query_as::<_, FieldRow>(super::LOCK_FIELDS_SQL)
+            .bind(command.tenant_id().to_string())
+            .bind(command.database_id().to_string())
+            .fetch_all(&mut **transaction)
+            .await?;
 
         let changed = command
             .patch()
@@ -857,21 +837,12 @@ impl DataRepositoryImpl {
 
         let mut fields_by_database = BTreeMap::new();
         for endpoint_id in &endpoint_ids {
-            let fields = sqlx::query_as::<_, FieldRow>(
-                r#"
-                SELECT id, tenant_id, object_id, field_name, field_display_name, datatype,
-                       datatype_meta, is_indexed, field_num, meta_json,
-                       type_key, type_version, type_config
-                FROM fields
-                WHERE tenant_id = ? AND object_id = ?
-                ORDER BY field_num, id
-                FOR UPDATE
-                "#,
-            )
-            .bind(command.tenant_id().to_string())
-            .bind(endpoint_id)
-            .fetch_all(&mut **transaction)
-            .await?;
+            let fields =
+                sqlx::query_as::<_, FieldRow>(super::LOCK_FIELDS_SQL)
+                    .bind(command.tenant_id().to_string())
+                    .bind(endpoint_id)
+                    .fetch_all(&mut **transaction)
+                    .await?;
             fields_by_database.insert(endpoint_id.clone(), fields);
         }
 

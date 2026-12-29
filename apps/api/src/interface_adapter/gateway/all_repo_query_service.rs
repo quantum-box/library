@@ -1,3 +1,4 @@
+use super::repo_repository::StoredBackend;
 use crate::{
     domain::Repo,
     usecase::{AllRepoQuery, AllRepoQuerySearchInOrganizationQueryData},
@@ -16,7 +17,7 @@ pub struct RepoRowOnQuery {
     org_username: String,
     description: Option<String>,
     is_public: i8,
-    backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
+    backend: Option<sqlx::types::Json<StoredBackend>>,
     public_docs_navigation_property_id: Option<String>,
     sidebar_page_order: Option<String>,
 }
@@ -66,6 +67,7 @@ impl AllRepoQueryServiceImpl {
             .map(|d| d.database_id.parse().map_err(Error::from))
             .collect::<Result<Vec<_>>>()?;
 
+        let backend = r.backend.map(|value| value.0).unwrap_or_default();
         Ok(Repo::new(
             &r.id.parse()?,
             &r.org_id.parse()?,
@@ -80,7 +82,8 @@ impl AllRepoQueryServiceImpl {
             database_ids,
             vec![], // tags
         )
-        .with_backend(r.backend.map(|value| value.0).unwrap_or_default())
+        .with_backend(backend.config)
+        .with_org_grants_only(backend.org_grants_only)
         .with_public_docs_navigation_property(
             r.public_docs_navigation_property_id
                 .map(|id| id.parse())

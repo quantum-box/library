@@ -15,7 +15,7 @@ Tauri workspaces so their native dependencies do not enter the Wasm build.
 
 ## Build and verify
 
-From `apps/client`, with Rust `nightly-2026-06-04` and Node 22 installed:
+From `apps/client`, with Rust `nightly-2026-06-04` and Node 24.22.1 installed:
 
 ```sh
 rustup target add wasm32-unknown-unknown --toolchain nightly-2026-06-04
@@ -24,6 +24,7 @@ npm ci
 npm run build:worker
 npm run build:public-docs
 npm run test:worker
+node --test scripts/test-sync-memory.mjs scripts/test-sync-queue.mjs
 npm run type-check:worker
 cargo +nightly-2026-06-04 fmt --manifest-path workers/Cargo.toml --all --check
 cargo +nightly-2026-06-04 clippy --manifest-path workers/Cargo.toml --target wasm32-unknown-unknown --workspace --locked -- -D warnings
@@ -116,16 +117,48 @@ the Live ticket store (`sync:ticket:` rows) and are consumed on connect. The
 workspace-wide room every account used to share can no longer be named; its
 removal is in `docs/legacy-records-room-removal.md`.
 
-Snapshot replay works in batches of 64 rows, folds at most 512 rows per pass,
-and continues on the next request or alarm. The generic relay (`/ws`) never
-builds its document to serve a request: a join is sent the stored snapshot and
-logged updates as they are, a client update is validated, logged and relayed,
-and only an alarm -- scheduled once more than 50 updates wait -- folds the log.
-Building the document on every join had grown past the Durable Object's time
-limit for a large workspace room, so no one could join it. Snapshots use 96 KiB chunks;
-checkpoint bodies use 64 KiB chunks. Replay results are capped at 128 entries
-and 15 minutes, except a result pinned by a pending operation. Ticket and
-session cleanup scans at most 128 keys per prefix per alarm.
+The records relay (`/ws`) accepts the socket before replaying stored state.
+It sends the base snapshot followed by update rows read eight at a time.
+Only `synced` acknowledges the cursor. A failed replay sends `sync-error`
+and closes with 1011. The client discards incomplete frames and keeps
+backing off until a complete join. A local edit sent before `synced` stays
+marked for comparison with the room on the next full join. If replay
+fails after that edit, the retry requests the full room and uploads any
+missing changes. Existing snapshots larger than 512 KiB remain one frame,
+assembled directly in JavaScript.
+
+The room runs one initial replay at a time and reschedules compaction
+while it is busy. Peers can still send edits. The relay checks for
+disconnects as it reads and paces large sends at approximately 8 MiB/s,
+including a pause after a legacy single-frame snapshot. This reduces
+buffering across simultaneous joins. A slower link can still accumulate
+data because send completion does not confirm receipt.
+
+More than 50 unprocessed updates schedule an alarm. Each alarm merges Yjs
+v1 updates in up to eight 512 KiB batches, at most 512 rows in total. A
+small base can grow to 512 KiB. Beyond that, consecutive updates are packed
+into ordinary update frames at the last sequence number of each range.
+The transaction stores the new frames and `yjs:relay:packedThrough`
+together before discarding the source rows. This separate key survives an
+older worker rewriting the update metadata during a rollback. A resume
+cursor inside a range receives the whole frame. Yjs ignores the known
+prefix. Incompressible rows stay in place and do not keep alarms
+running. This bounds work per batch, while
+the total log, network transfer and client memory can still grow.
+
+Live room replay uses batches of 64 rows and folds at most 512 per pass.
+Snapshots use 96 KiB chunks and checkpoint bodies use 64 KiB chunks. Live
+checkpoint results are capped at 128 entries and 15 minutes, except a
+result pinned by a pending operation. Ticket and session cleanup scans
+at most 128 keys per prefix per alarm.
+
+The optional memory suite seeds a local workerd instance with synthetic
+records and checks the allocated Wasm linear memory against a 32 MiB
+regression budget. It covers wide updates, dense edits and a join larger
+than 128 MiB. The measurement excludes JS, storage and network buffers. The separate
+queue suite runs the same Wasm with a simulated slow receiver. It checks
+four simultaneous joins, alarm deferral, delivered frames, cursor
+acknowledgements and disconnects.
 
 The integration suites execute the compiled Wasm in Miniflare/workerd, with
 JavaScript Yjs clients and a fixture API. They exercise multiple sockets,

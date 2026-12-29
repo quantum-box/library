@@ -65,7 +65,7 @@ fn ensure_creation_tenant(
 /// decisions but cannot be forwarded to the upstream policy-write endpoint.
 ///
 /// Returns whether a grant was attached.
-pub(super) async fn ensure_creator_owner_access(
+pub(crate) async fn ensure_creator_owner_access(
     auth: &dyn AuthApp,
     executor: &dyn ExecutorAction,
     multi_tenancy: &dyn MultiTenancyAction,
@@ -113,7 +113,7 @@ pub(super) async fn ensure_creator_owner_access(
 }
 
 /// Undo a grant that [`ensure_creator_owner_access`] attached.
-pub(super) async fn revoke_creator_owner_access(
+pub(crate) async fn revoke_creator_owner_access(
     auth: &dyn AuthApp,
     executor: &dyn ExecutorAction,
     multi_tenancy: &dyn MultiTenancyAction,

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryPropertyEditableCell } from './libraryPropertyEditableCell'
 import { libraryPropertyValueToGraphqlInput } from './libraryPropertyInput'
 import type { LibraryDataItem, LibraryProperty } from '../recordsApi'
@@ -24,20 +24,21 @@ const item: LibraryDataItem = {
   propertyData: [{ propertyId: 'prop-date', value: { date: '2026-08-30' } }],
 }
 
+beforeEach(() => {
+  const originalScroll = HTMLElement.prototype.scrollIntoView
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  return () => {
+    vi.unstubAllGlobals()
+    HTMLElement.prototype.scrollIntoView = originalScroll
+  }
+})
+
 describe('inline option picker', () => {
   const property: LibraryProperty = {
     id: 'status', name: 'Status', typ: 'Select',
     meta: { options: [{ id: 'a', name: 'Draft' }, { id: 'b', name: 'In review, QA' }, { id: 'c', key: 'done' }] },
   }
-  const originalScroll = HTMLElement.prototype.scrollIntoView
-  beforeEach(() => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-    HTMLElement.prototype.scrollIntoView = vi.fn()
-  })
-  afterEach(() => {
-    vi.unstubAllGlobals()
-    HTMLElement.prototype.scrollIntoView = originalScroll
-  })
 
   function setup(multiple = false, disabled = false, onSaveOption?: SavePropertyOption) {
     const onCommit = vi.fn()
@@ -379,10 +380,10 @@ describe('LibraryPropertyEditableCell', () => {
     />
     const { rerender } = render(editor('9007199254740992'))
     fireEvent.click(screen.getByTestId('library-relation-cell-owner'))
-    fireEvent.click(await screen.findByRole('button', { name: /Aoi/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Aoi/ }))
     rerender(editor('9007199254740993'))
     expect(screen.getByRole('alert')).toHaveTextContent('The record changed')
-    expect(screen.getByRole('button', { name: /Aoi/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('option', { name: /Aoi/ })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('button', { name: /Save 1 link/ })).toBeDisabled()
     expect(onCommit).not.toHaveBeenCalled()
   })
@@ -415,7 +416,7 @@ describe('LibraryPropertyEditableCell', () => {
     const options = within(await screen.findByTestId('library-relation-options'))
     fireEvent.click(await options.findByText('New parent'))
     expect(options.queryByText('Current page')).not.toBeInTheDocument()
-    expect(options.getByRole('button', { name: /Old parent/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(options.getByRole('option', { name: /Old parent/ })).toHaveAttribute('aria-checked', 'false')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(onCommit.mock.calls[0][0].propertyData).toEqual([{ propertyId: 'parent', value: { dataIds: ['new'] } }])
   })

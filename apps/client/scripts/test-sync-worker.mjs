@@ -74,6 +74,9 @@ async function scenario(t, overrides = {}) {
   let mf
   const start = () => new Miniflare({
     name: 'sync',
+    handleRuntimeStdio: overrides.captureLogs ? (stdout, stderr) => {
+      for (const stream of [stdout, stderr]) stream.setEncoding('utf8').on('data', (chunk) => { state.output += chunk })
+    } : undefined,
     modules: true,
     scriptPath: resolve('workers/tests/runtime.mjs'),
     modulesRoot: resolve('workers'),
@@ -410,6 +413,122 @@ test('generic Yjs relay serves its stored log to joiners and compacts it only in
   a.edit('after')
   await until(async () => (await room())['yjs:update:000000000061'], 'post-compaction update persisted')
   await s.restart(); const c = await s.sync(); await until(() => c.doc.getText('body').toString() === `${expected}after`)
+})
+test('large records rooms fold bounded batches and resume inside a packed range', async (t) => {
+  const s = await scenario(t)
+  const binding = 'PHOTON_SYNC_ROOMS', room = roomOf('packed')
+  const source = new Y.Doc(), updates = []
+  source.on('update', (u) => updates.push(u))
+  for (let i = 0; i < 80; i++) source.getMap('records').set(String(i), 'x'.repeat(16 * 1024))
+  source.getMap('records').delete('0')
+  const row = (seq) => 'yjs:update:' + String(seq).padStart(12, '0')
+  await s.seed({
+    ...Object.fromEntries(updates.map((u, i) => [row(i + 1), asBytes(u)])),
+    'yjs:update:meta': { oldestSeq: 1, nextSeq: updates.length + 1 },
+  }, binding, room)
+  const initial = await s.sync('packed')
+  const { epoch, seq } = await initial.take('synced')
+  assert.equal(seq, updates.length)
+  const fold = async () => {
+    const response = await (await s.stub(binding, room)).fetch('https://fixture/__test/alarm')
+    assert.equal(response.status, 200)
+    return s.storage(binding, room)
+  }
+  let state = await fold()
+  assert.ok(state['yjs:snapshot:meta'].byteLength <= 512 * 1024)
+  for (let pass = 0; pass < 4 && state['yjs:relay:packedThrough'] !== seq; pass++) state = await fold()
+  assert.equal(state['yjs:relay:packedThrough'], seq)
+  assert.equal(state['yjs:update:meta'].nextSeq, seq + 1)
+  assert.ok(Object.keys(state).filter((k) => k.startsWith('yjs:update:0')).length < 30)
+  await s.restart()
+  const fresh = await s.sync('packed')
+  assert.deepEqual(fresh.doc.getMap('records').toJSON(), source.getMap('records').toJSON())
+  // The last row of each packed range represents the whole range. A cursor
+  // inside one must receive the rest, and prior edits must not reappear.
+  const since = state['yjs:snapshot:meta'].seq + 1
+  assert.equal(state[row(since)], undefined)
+  const { ticket } = await (await s.ticketFor(room)).json()
+  const resumed = socket(await s.fetch('/ws?ticket=' + ticket + '&since=' + epoch + ':' + since,
+    { headers: { upgrade: 'websocket' } }))
+  t.after(() => resumed.close())
+  for (const update of updates.slice(0, since)) Y.applyUpdate(resumed.doc, update)
+  assert.deepEqual(await resumed.take('synced'), { type: 'synced', epoch, seq, resumed: true })
+  assert.deepEqual(resumed.doc.getMap('records').toJSON(), source.getMap('records').toJSON())
+  fresh.edit('later')
+  await until(() => resumed.doc.getText('body').toString() === 'later', 'later edit relayed')
+  await until(async () => (await s.storage(binding, room))[row(seq + 1)], 'sequence retained')
+  // An older worker writes only nextSeq and oldestSeq on append. Returning
+  // to the new worker must still recognize the gaps as packed ranges.
+  source.getMap('records').set('rollback', 'kept')
+  await s.seed({
+    [row(seq + 2)]: asBytes(updates.at(-1)),
+    'yjs:update:meta': { oldestSeq: state['yjs:update:meta'].oldestSeq, nextSeq: seq + 3 },
+  }, binding, room)
+  await s.restart()
+  const restored = await s.sync('packed')
+  assert.equal((await restored.take('synced')).seq, seq + 2)
+  assert.equal(restored.doc.getText('body').toString(), 'later')
+  assert.deepEqual(restored.doc.getMap('records').toJSON(), source.getMap('records').toJSON())
+  assert.equal((await fold())['yjs:relay:packedThrough'], seq + 2)
+  source.destroy()
+})
+test('a large legacy base survives packing, late dependencies, deletes and restart', async (t) => {
+  const s = await scenario(t)
+  const binding = 'PHOTON_SYNC_ROOMS', room = roomOf('existing')
+  const source = new Y.Doc(), records = source.getMap('records')
+  records.set('wide', 'x'.repeat(700 * 1024))
+  records.set('removed', 'old')
+  const base = Y.encodeStateAsUpdate(source)
+  const chunks = {}
+  const size = 96 * 1024
+  for (let i = 0; i * size < base.length; i++) {
+    chunks['yjs:snapshot:chunk:' + String(i).padStart(6, '0')] = asBytes(base.slice(i * size, (i + 1) * size))
+  }
+  const meta = { seq: 10, chunks: Object.keys(chunks).length, byteLength: base.length, updatedAt: new Date().toISOString() }
+  const updates = []
+  source.on('update', (u) => updates.push(u))
+  for (let i = 0; i < 64; i++) records.set('item-' + i, 'y'.repeat(4096))
+  records.delete('removed')
+  // The first dependency arrives in the last packed group.
+  await s.seed({
+    ...chunks,
+    'yjs:snapshot:meta': meta,
+    ...Object.fromEntries(updates.reverse().map((u, i) => ['yjs:update:' + String(i + 11).padStart(12, '0'), asBytes(u)])),
+    'yjs:update:meta': { oldestSeq: 11, nextSeq: 11 + updates.length },
+  }, binding, room)
+  const response = await (await s.stub(binding, room)).fetch('https://fixture/__test/alarm')
+  assert.equal(response.status, 200)
+  const stored = await s.storage(binding, room)
+  assert.deepEqual(stored['yjs:snapshot:meta'], meta)
+  for (const [key, chunk] of Object.entries(chunks)) assert.deepEqual(stored[key], chunk)
+  assert.equal(stored['yjs:relay:packedThrough'], 10 + updates.length)
+  await s.restart()
+  const client = await s.sync('existing')
+  assert.equal((await client.take('synced')).seq, 10 + updates.length)
+  assert.deepEqual(client.doc.getMap('records').toJSON(), records.toJSON())
+  source.destroy()
+})
+test('a missing snapshot or unprocessed log row cannot acknowledge a partial join', async (t) => {
+  const s = await scenario(t, { captureLogs: true, output: '' })
+  const binding = 'PHOTON_SYNC_ROOMS'
+  for (const [name, values] of Object.entries({
+    chunk: { 'yjs:snapshot:meta': { seq: 2, byteLength: 2, chunks: 1, updatedAt: new Date().toISOString() } },
+    legacy: { 'yjs:snapshot:meta': { seq: 2, byteLength: 2, updatedAt: new Date().toISOString() } },
+    missing: { 'yjs:update:meta': { oldestSeq: 1, nextSeq: 3 }, 'yjs:update:000000000002': asBytes([0, 0]) },
+  })) {
+    const room = roomOf(name)
+    await s.seed(values, binding, room)
+    const client = socket(await s.openRoom(room))
+    t.after(() => client.close())
+    assert.deepEqual(await client.take('sync-error'), { type: 'sync-error' })
+    const connections = await (await (await s.stub(binding, room)).fetch('https://fixture/__test/alarm-state')).json()
+    assert.deepEqual(connections.sockets, [])
+    assert.equal(client.messages.some((m) => m.type === 'synced'), false)
+    const stored = await s.storage(binding, room)
+    for (const key of Object.keys(values)) assert.deepEqual(stored[key], values[key])
+  }
+  await until(() => s.state.output.match(/sync_room_replay_failed/g)?.length === 3, 'replay diagnostics')
+  assert.doesNotMatch(s.state.output, /tenant:test|ticket=|us_test/)
 })
 test('clients joining while another edits receive every edit', async (t) => {
   const s = await scenario(t); const a = await s.sync()

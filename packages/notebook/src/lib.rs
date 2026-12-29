@@ -54,6 +54,12 @@ impl Metadata {
 #[serde(tag = "cell_type", rename_all = "snake_case")]
 enum Cell {
     Markdown {
+        #[serde(
+            default,
+            deserialize_with = "cell_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        id: Option<String>,
         #[serde(deserialize_with = "source")]
         source: String,
         #[serde(
@@ -64,6 +70,12 @@ enum Cell {
         attachments: HashMap<String, Output>,
     },
     Code {
+        #[serde(
+            default,
+            deserialize_with = "cell_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        id: Option<String>,
         #[serde(deserialize_with = "source")]
         source: String,
         execution_count: Option<u64>,
@@ -71,9 +83,33 @@ enum Cell {
         outputs: Execution,
     },
     Raw {
+        #[serde(
+            default,
+            deserialize_with = "cell_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        id: Option<String>,
         #[serde(deserialize_with = "source")]
         source: String,
     },
+}
+
+// Jupyter uses these identifiers for #cell-id= links. Files predating
+// nbformat 4.5 and files with malformed IDs must still be readable.
+fn cell_id<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(id)
+            if (1..=64).contains(&id.len())
+                && id.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
+                }) =>
+        {
+            Some(id)
+        }
+        _ => None,
+    })
 }
 
 fn source<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -137,4 +173,38 @@ pub fn parse(bytes: &[u8]) -> Option<Contents> {
         language: file.metadata.language(),
         cells: file.cells,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn returns_only_valid_cell_ids_and_keeps_legacy_cells_readable() {
+        let file = json!({
+            "nbformat": 4,
+            "cells": [
+                {"cell_type": "markdown", "source": "# Intro", "id": "a-1_B", "metadata": {"id": "private"}},
+                {"cell_type": "code", "source": "1", "id": "x".repeat(64)},
+                {"cell_type": "raw", "source": "", "id": "raw"},
+                {"cell_type": "markdown", "source": ""},
+                {"cell_type": "markdown", "source": "", "id": "x".repeat(65)},
+                {"cell_type": "markdown", "source": "", "id": {"secret": true}},
+                {"cell_type": "markdown", "source": "", "id": "a/b"},
+                {"cell_type": "markdown", "source": "", "id": ""}
+            ]
+        });
+        let contents = parse(file.to_string().as_bytes()).unwrap();
+        let view = serde_json::to_value(contents).unwrap();
+        let cells = view["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 8);
+        assert_eq!(
+            cells[0],
+            json!({"cell_type": "markdown", "source": "# Intro", "id": "a-1_B"})
+        );
+        assert_eq!(cells[1]["id"], "x".repeat(64));
+        assert_eq!(cells[2]["id"], "raw");
+        assert!(cells[3..].iter().all(|cell| cell.get("id").is_none()));
+    }
 }
