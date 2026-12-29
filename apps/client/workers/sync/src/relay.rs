@@ -1,10 +1,7 @@
-use crate::{
-    document::{self, Document},
-    maintenance,
-    model::INTERNAL,
-};
+use crate::{document, maintenance, model::INTERNAL};
 use library_worker_common::{header, now};
 use serde_json::{json, Value};
+use std::rc::Rc;
 use worker::*;
 
 pub fn send(ws: &WebSocket, value: &Value) {
@@ -80,34 +77,30 @@ fn parse_since(since: &str, epoch: &str) -> Option<u64> {
     (asked == epoch).then(|| seq.parse().ok()).flatten()
 }
 
-/// Logged updates a room lets build up before an alarm folds them into its
-/// snapshot.
+/// Unprocessed updates a room lets build up before scheduling compaction.
 const COMPACT_AFTER: u64 = 50;
 
-/// A relay for workspace-wide Yjs state (records, views, presence).
+/// A relay for a user's workspace Yjs state (records, views, presence).
 ///
-/// It never builds the document to serve a request. A joining client is sent
-/// the stored snapshot and logged updates as they are, and an update from a
-/// client is validated, logged and relayed. Building the document -- decoding
-/// the snapshot, applying the log, encoding it again -- grows with the room,
-/// and done on every join it outlasted the request for a large one, so no
-/// one could join at all. It happens only when an alarm compacts the log.
+/// Joins stream stored frames after the upgrade. Alarms merge bounded
+/// batches in binary form. Neither operation materializes the whole room.
 #[durable_object]
 pub struct PhotonSyncRoom {
-    state: State,
+    state: Rc<State>,
 }
 impl PhotonSyncRoom {
-    async fn compact_later(&self, waiting: u64) -> Result<()> {
+    async fn compact_later(storage: &Storage, waiting: u64) -> Result<()> {
         if waiting > COMPACT_AFTER {
-            crate::tickets::schedule(&self.state.storage(), now() + 1000)
-                .await?;
+            crate::tickets::schedule(storage, now() + 1000).await?;
         }
         Ok(())
     }
 }
 impl DurableObject for PhotonSyncRoom {
     fn new(state: State, _env: Env) -> Self {
-        Self { state }
+        Self {
+            state: Rc::new(state),
+        }
     }
     async fn fetch(&self, request: Request) -> Result<Response> {
         if header(&request, INTERNAL).as_deref() == Some("1") {
@@ -135,54 +128,45 @@ impl DurableObject for PhotonSyncRoom {
         // Otherwise it could be logged after the reads and relayed before
         // the accept, reaching this client by neither path. An update that
         // arrives both ways is applied twice, which Yjs ignores.
+        let storage = self.state.storage();
+        let epoch = document::epoch(&storage).await?;
+        let after = resume_point(&request, &epoch);
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
-        let storage = self.state.storage();
-        let read = async {
-            let epoch = document::epoch(&storage).await?;
-            let after = resume_point(&request, &epoch);
-            Ok::<_, Error>((
-                epoch,
-                document::stored(&storage, after).await?,
-            ))
-        };
-        let (epoch, stored) = match read.await {
-            Ok(read) => read,
-            Err(error) => {
-                let _ =
-                    pair.server.close(Some(1011), Some("Room unavailable"));
-                return Err(error);
+        let state = Rc::clone(&self.state);
+        // Return the upgrade before replay. Otherwise workerd queues every
+        // outgoing frame until the response, even with paged storage reads.
+        self.state.wait_until(async move {
+            let server = pair.server;
+            let replay = async {
+                let stored =
+                    document::replay(&storage, &server, after).await?;
+                Self::compact_later(&storage, stored.waiting).await?;
+                // Only this frame, never a peer's edit or presence, tells
+                // the client it may record a cursor and upload its delta.
+                server.send_with_str(
+                    json!({
+                        "type": "synced",
+                        "epoch": epoch,
+                        "seq": stored.cursor,
+                        "resumed": stored.resumed,
+                    })
+                    .to_string(),
+                )?;
+                presence(&state, None);
+                Ok::<_, Error>(())
             }
-        };
-        if !stored.resumed {
-            // The client treats its first binary frame as the room's state,
-            // so an empty room still sends one.
-            if stored.snapshot.is_empty() {
-                pair.server.send_with_bytes(document::EMPTY_UPDATE)?;
-            } else {
-                pair.server.send_with_bytes(&stored.snapshot)?;
+            .await;
+            if replay.is_err()
+                && server.as_ref().ready_state() == web_sys::WebSocket::OPEN
+            {
+                console_error!("{{\"event\":\"sync_room_replay_failed\"}}");
+                // A proxy can delay the closing handshake. Let a client
+                // discard the partial replay and back off immediately.
+                send(&server, &json!({"type": "sync-error"}));
+                let _ = server.close(Some(1011), Some("Room unavailable"));
             }
-        }
-        for update in &stored.updates {
-            pair.server.send_with_bytes(update)?;
-        }
-        // Tells this socket alone that the stored state is complete. A client
-        // uploads what the room lacks only then: an update relayed from another
-        // client, or presence from a peer leaving, can arrive while the reads
-        // above are still in flight, so neither marks the end. `epoch` and
-        // `seq` are where it may resume from next time; `resumed` says the
-        // snapshot was left out because it already has it.
-        send(
-            &pair.server,
-            &json!({
-                "type": "synced",
-                "epoch": epoch,
-                "seq": stored.cursor,
-                "resumed": stored.resumed,
-            }),
-        );
-        self.compact_later(stored.updates.len() as u64).await?;
-        presence(&self.state, None);
+        });
         Response::from_websocket(pair.client)
     }
     async fn websocket_message(
@@ -205,7 +189,8 @@ impl DurableObject for PhotonSyncRoom {
                         .await?
                 {
                     binary(&self.state, &bytes, Some(&sender));
-                    self.compact_later(waiting).await?;
+                    Self::compact_later(&self.state.storage(), waiting)
+                        .await?;
                 }
             }
         }
@@ -230,12 +215,10 @@ impl DurableObject for PhotonSyncRoom {
         Ok(())
     }
     async fn alarm(&self) -> Result<Response> {
-        // Built for this compaction only, and dropped with it: clients
-        // already have every update, which was relayed as it arrived. A log
-        // too long for one pass leaves the document behind and schedules the
-        // next alarm itself.
-        let mut doc = Document::default();
-        doc.advance(&self.state.storage()).await?;
+        let storage = self.state.storage();
+        if document::compact_relay(&storage).await? > 0 {
+            crate::tickets::schedule(&storage, now() + 1000).await?;
+        }
         Response::empty()
     }
 }
