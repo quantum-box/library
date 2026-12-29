@@ -110,6 +110,7 @@ import {
   type SavePropertyOption,
 } from '../lib/libraryTable/propertyDrafts'
 import {
+  columnWidth,
   defaultListLayout,
   orderedProperties,
   reorderProperties,
@@ -154,21 +155,10 @@ import { useI18n, t as translate, collator } from '../i18n'
 
 const ROW_HEIGHT = 42
 const ACTIONS_COLUMN_WIDTH = 40
-const NAME_COLUMN_WIDTH = 300
 const SUMMARY_COLUMN_WIDTH = 158
 const ADD_COLUMN_WIDTH = 40
 const MIN_COLUMN_WIDTH = 80
 
-/** What a column is worth before anyone drags its edge. */
-function defaultColumnWidth(property: LibraryProperty): number {
-  if (property.typ === 'Markdown' || property.typ === 'Html' || property.typ === 'RichText') return 260
-  if (property.typ === 'Boolean') return 96
-  if (property.typ === 'Id') return 128
-  if (property.typ === 'Date') return property.meta?.includeTime ? 196 : 144
-  if (property.typ === 'Select') return 136
-  if (property.typ === 'Member') return 176
-  return 140
-}
 /* A card is taller than a table row and its height varies with how many
    properties carry a value, so this is only the first guess the virtualizer
    corrects by measuring. */
@@ -1216,11 +1206,6 @@ function RepositoryTable({
   const resultIdentifier = globalFilter.trim()
     ? properties.find((p) => p.typ === 'Id' && layout.hidden.includes(p.id)) : undefined
 
-  const columnWidth = useCallback(
-    (columnId: string, fallback: number) => layout.widths[columnId] ?? fallback,
-    [layout.widths]
-  )
-
   const handleCreateProperty = useCallback(
     async (draft: RepositoryPropertyDraft) => {
       setPropertyBusy(true)
@@ -1521,7 +1506,7 @@ function RepositoryTable({
       columnHelper.accessor('name', {
         id: 'name',
         header: t('apiKeys.nameLabel'),
-        size: columnWidth('name', NAME_COLUMN_WIDTH),
+        size: columnWidth(layout, 'name'),
         cell: ({ row }) => (
           <div className="flex min-w-0 items-center gap-1" style={row.depth ? { paddingInlineStart: Math.min(row.depth, 6) * 16 } : undefined}>
             {renderCheckbox(row.original)}
@@ -1584,7 +1569,7 @@ function RepositoryTable({
           {
             id: `property:${property.id}`,
             header: property.displayName ?? property.name,
-            size: columnWidth(property.id, defaultColumnWidth(property)),
+            size: columnWidth(layout, property),
             cell: ({ row }) => renderProperty(row.original, property),
             sortUndefined: 'last',
             sortingFn: options ? 'basic' : (a, b, id) => compare(String(a.getValue(id)), String(b.getValue(id))),
@@ -1594,7 +1579,7 @@ function RepositoryTable({
       columnHelper.accessor('updatedAt', {
         id: 'updatedAt',
         header: t('table.column.updated'),
-        size: columnWidth('updatedAt', 104),
+        size: columnWidth(layout, 'updatedAt'),
         cell: (info) => {
           const value = info.getValue()
           if (!value) return <span className="text-xs text-subtle-foreground">—</span>
@@ -1619,7 +1604,7 @@ function RepositoryTable({
     [
       branchControl,
       canDeleteData,
-      columnWidth,
+      layout,
       formatDate,
       compareText,
       handleNameCommit,
@@ -1793,15 +1778,15 @@ function RepositoryTable({
   const tableMinWidth = useMemo(
     () =>
       (canDeleteData ? ACTIONS_COLUMN_WIDTH : 0) +
-      columnWidth('name', NAME_COLUMN_WIDTH) +
+      columnWidth(layout, 'name') +
       (summary ? SUMMARY_COLUMN_WIDTH : 0) +
       shownProperties.reduce(
-        (total, property) => total + columnWidth(property.id, defaultColumnWidth(property)),
+        (total, property) => total + columnWidth(layout, property),
         0
       ) +
-      (showUpdatedAt ? columnWidth('updatedAt', 104) : 0) +
+      (showUpdatedAt ? columnWidth(layout, 'updatedAt') : 0) +
       ADD_COLUMN_WIDTH,
-    [canDeleteData, columnWidth, shownProperties, showUpdatedAt, summary]
+    [canDeleteData, layout, shownProperties, showUpdatedAt, summary]
   )
 
   /**

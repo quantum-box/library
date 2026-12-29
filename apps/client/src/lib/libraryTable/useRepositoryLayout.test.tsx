@@ -5,7 +5,7 @@ import { normalizeDatabaseView } from '../databaseViews/databaseViews'
 import { clearDatabaseViewDraft, loadDatabaseViewDraft, saveDatabaseViewDraft } from '../databaseViews/drafts'
 import type { DatabaseViewDefinition } from '../databaseViews/types'
 import type { LibraryProperty } from '../recordsApi'
-import { emptyTableLayout, loadTableLayout, reorderProperties, saveTableLayout, togglePropertyHidden } from './tableLayout'
+import { emptyTableLayout, loadTableLayout, reorderProperties, saveTableLayout, setColumnWidth, togglePropertyHidden } from './tableLayout'
 import { useRepositoryLayout } from './useRepositoryLayout'
 
 const properties: LibraryProperty[] = [
@@ -73,6 +73,15 @@ describe('sort and columns of a personal view', () => {
     act(() => result.current.updateLayout({ ...result.current.layout, showUpdatedAt: initial }))
     expect(result.current.view.layout).toBeUndefined()
   })
+
+  it.each([['name', 300], ['updatedAt', 104], ['status', 136]])(
+    'has nothing to save once the %s column is back to its default width', (column, width) => {
+      const { result } = mount()
+      act(() => result.current.updateLayout(setColumnWidth(result.current.layout, column, width + 40)))
+      expect(result.current.view.layout?.widths).toEqual({ [column]: width + 40 })
+      act(() => result.current.updateLayout(setColumnWidth(result.current.layout, column, width)))
+      expect(result.current.view.layout).toBeUndefined()
+    })
 
   it('keeps a filter changed in the same step as the sort', () => {
     const { result } = mount()

@@ -122,19 +122,39 @@ export function parseTableLayout(value: unknown): LibraryTableLayout {
   }
 }
 
+/** What a column is worth before anyone drags its edge. */
+function defaultColumnWidth(property: LibraryProperty): number {
+  if (property.typ === 'Markdown' || property.typ === 'Html' || property.typ === 'RichText') return 260
+  if (property.typ === 'Boolean') return 96
+  if (property.typ === 'Id') return 128
+  if (property.typ === 'Date') return property.meta?.includeTime ? 196 : 144
+  if (property.typ === 'Select') return 136
+  if (property.typ === 'Member') return 176
+  return 140
+}
+
+/** `name` and `updatedAt` are columns of every table rather than Properties. */
+export function columnWidth(layout: LibraryTableLayout, column: LibraryProperty | 'name' | 'updatedAt'): number {
+  if (column === 'name') return layout.widths.name ?? 300
+  if (column === 'updatedAt') return layout.widths.updatedAt ?? 104
+  return layout.widths[column.id] ?? defaultColumnWidth(column)
+}
+
 /**
  * Whether two arrangements look the same, so undoing a change by hand leaves
  * nothing to save. Moving a column records the order of every property, and
- * toggling the updated date records a choice equal to the default, so both
- * are compared as shown rather than as stored.
+ * toggling the updated date or resizing a column can record a value equal to
+ * the default, so these are compared as shown rather than as stored.
  */
 export function sameTableLayout(
   properties: LibraryProperty[], list: boolean, a: LibraryTableLayout, b: LibraryTableLayout,
 ): boolean {
   const key = (value: LibraryTableLayout) => {
-    const { hidden, widths, summary, hierarchy, sort } = parseTableLayout(value)
-    const order = orderedProperties(properties, value).map((property) => property.id)
-    return JSON.stringify([order, [...hidden].sort(), Object.entries(widths).sort(([x], [y]) => x < y ? -1 : 1),
+    const { hidden, summary, hierarchy, sort } = parseTableLayout(value)
+    const ordered = orderedProperties(properties, value)
+    const order = ordered.map((property) => property.id)
+    const widths = (['name', 'updatedAt', ...ordered] as const).map((column) => columnWidth(value, column))
+    return JSON.stringify([order, [...hidden].sort(), widths,
       summary, hierarchy, showsUpdatedAt(visibleProperties(properties, value), value, list), sort])
   }
   return key(a) === key(b)
