@@ -1,6 +1,6 @@
 # Quantum Box Library connector: tool documentation
 
-Endpoint: `https://library-api.txcloud.app/mcp` (MCP over streamable HTTP, production). 39 tools: 16 read, 15 write, 8 sensitive write.
+Endpoint: `https://library-api.txcloud.app/mcp` (MCP over streamable HTTP, production). 38 tools: 16 read, 14 write, 8 sensitive write. Organizations are created in the Library app, not through this connector.
 
 ## Setup
 
@@ -52,7 +52,6 @@ The server also checks the user's role on every call. A tool being listed does n
 | `create_data` | `org`, `repo`, name, `property_data` or `markdown` | Adds a record. With a Parent relation, also adds a link to the parent's body. In a public repository anyone can read it. |
 | `update_data` | `org`, `repo`, `data_id`, changed values, `expected_record_version` | Changes a record. With `restore_version`, brings an earlier version back as a new one. |
 | `upsert_data` | `org`, `repo`, `data_id`, values | Creates the record, or overwrites the one with that ID |
-| `create_org` | `name`, `username` | Creates an organization |
 | `update_org` | `org`, changed fields | Changes an organization's details |
 | `rename_repo` | `org`, `repo`, `new_username` | Changes the repository's slug and its URLs |
 | `create_property` | `org`, `repo`, `name`, `property_type` | Adds a property |

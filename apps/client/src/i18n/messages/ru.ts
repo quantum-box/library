@@ -1540,6 +1540,7 @@ export const ru: LocaleMessages = {
   'externalSync.noOutboundAttention': 'Исходящие доставки не требуют внимания.',
   'externalSync.reject': 'Отклонить',
   'externalSync.accept': 'Принять',
+  'externalSync.acceptReplacesEdit': 'Есть правка в Library, которая не дошла до GitHub. Если принять изменение, её заменит версия из GitHub.',
   'externalSync.conflict': 'Конфликт',
   'externalSync.attempts': '{count} попыток',
   'externalSync.loadFailed': 'Не удалось загрузить внешнюю синхронизацию',
