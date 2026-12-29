@@ -1,8 +1,6 @@
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import {
-  Badge,
   Button,
-  Combobox,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -46,7 +44,6 @@ import {
   FolderOpen,
   Home,
   LayoutTemplate,
-  Loader2,
   LogOut,
   Menu,
   Monitor,
@@ -61,7 +58,6 @@ import {
   Sun,
   SunMoon,
   WifiOff,
-  UserRound,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -80,6 +76,7 @@ import { useTheme, type ThemeMode } from '../contexts/ThemeContext'
 import type { Status } from '../data/mock'
 import type { DatabaseViewType } from '../lib/databaseViews/types'
 import { navigateToData } from '../lib/ui/dataLocation'
+import { organizationSlug } from '../lib/ui/organizationLocation'
 import { collisionPaddingFor, useSafeAreaInsets } from '../lib/ui/safeAreaInsets'
 import { isMacPlatform } from '../lib/ui/platform'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
@@ -107,6 +104,7 @@ import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n'
 import { LanguageMenuSection } from './LanguageMenuSection'
 import { LibraryMark } from './LibraryMark'
+import { OrganizationPicker } from './OrganizationPicker'
 import { SidebarGuideLinks } from './SidebarGuideLinks'
 import { SidebarRepositoryTree } from './SidebarPageTree'
 import { SidebarRepositoryItem, SidebarRepositoryList } from './SidebarRepositoryList'
@@ -311,7 +309,6 @@ export function Sidebar() {
   const { records } = useDatabaseRecords()
   const [viewer, setViewer] = useState(loadStoredAuthIdentity)
   const viewerId = viewer?.userId
-  const username = viewer?.username?.trim()
   const {
     databases,
     organizations,
@@ -325,7 +322,6 @@ export function Sidebar() {
     importOrganization,
     createRepository,
   } = useWorkspaceDatabases()
-  const personalOrganization = organizations.find((organization) => organization.isPersonalSpace)
   const navigate = useNavigate()
   const { t } = useI18n()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
@@ -386,22 +382,6 @@ export function Sidebar() {
     [records, databases],
   )
 
-  const organizationOptions = useMemo(
-    () => [
-      { value: 'all', label: t('sidebar.organizations.all') },
-      ...organizations.map((organization) => ({
-        value: organization.id,
-        label: organization.isPersonalSpace
-          ? username
-            ? t('sidebar.personalSpace.option', { username })
-            : t('sidebar.personalSpace.open')
-          : organization.label,
-        description: organization.platformTenantId,
-      })),
-    ],
-    [organizations, t, username],
-  )
-
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), [])
 
   useEffect(() => {
@@ -450,8 +430,8 @@ export function Sidebar() {
     handleDatabaseSelect(database.id)
   }
 
-  const handleOrganizationSelect = (organizationId: string) => {
-    if (organizationId === 'all') {
+  const handleOrganizationSelect = (organizationId: string | null) => {
+    if (organizationId === null) {
       setSelectedOrganizationId(null)
       void navigate({
         to: '/repositories',
@@ -463,30 +443,21 @@ export function Sidebar() {
     if (!organization) return
 
     setSelectedOrganizationId(organization.id)
-    const organizationPath =
-      databases.find(
-        (database) => database.operatorId === organization.id && database.orgUsername,
-      )?.orgUsername ?? organization.label
     void navigate({
       to: '/organizations/$organization',
-      params: { organization: organizationPath },
+      params: { organization: organizationSlug(organization, databases) },
     })
   }
 
-  const openPersonalSpace = async (closeMobile = false) => {
+  const handleCreatePersonalSpace = async (closeMobile = false) => {
     if (personalSpaceBusy) return
     setPersonalSpaceError(null)
     setPersonalSpaceBusy(true)
     try {
-      const organization = organizations.find((item) => item.isPersonalSpace)
-        ?? await createPersonalSpace()
-      setSelectedOrganizationId(organization.id)
-      const organizationPath = databases.find(
-        (database) => database.operatorId === organization.id && database.orgUsername,
-      )?.orgUsername ?? organization.label
+      const organization = await createPersonalSpace()
       await navigate({
         to: '/organizations/$organization',
-        params: { organization: organizationPath },
+        params: { organization: organizationSlug(organization, databases) },
       })
       if (closeMobile) closeMobileNav()
     } catch (error) {
@@ -660,65 +631,23 @@ export function Sidebar() {
                 <span className="truncate">{t('palette.title')}</span>
               </button>
 
-              {/* Only the picker is conditional. An account with no
-                  organizations yet still needs the control that creates its
-                  first one, and the desktop sidebar it would fall back to is
-                  hidden below `md`. */}
-              <div className="flex gap-1 pb-2">
-                {organizations.length > 0 && (
-                  <div className="min-w-0 flex-1">
-                    <Combobox
-                      options={organizationOptions}
-                      value={selectedOrganizationId ?? 'all'}
-                      onValueChange={(organizationId) => {
-                        handleOrganizationSelect(organizationId)
-                        closeMobileNav()
-                      }}
-                      placeholder={t('sidebar.organizations.all')}
-                      searchPlaceholder={t('sidebar.organizations.searchPlaceholder')}
-                    />
-                  </div>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className={organizations.length > 0 ? 'size-9 shrink-0 p-0' : 'flex-1'}
-                  aria-label={t('sidebar.organizations.add')}
-                  onClick={() => {
+              <div className="pb-2">
+                <OrganizationPicker
+                  organizations={organizations}
+                  selectedOrganizationId={selectedOrganizationId}
+                  loading={repositoriesLoading}
+                  creatingPersonalSpace={personalSpaceBusy}
+                  personalSpaceError={personalSpaceError}
+                  onSelect={(organizationId) => {
+                    handleOrganizationSelect(organizationId)
+                    closeMobileNav()
+                  }}
+                  onCreatePersonalSpace={() => void handleCreatePersonalSpace(true)}
+                  onAddOrganization={() => {
                     closeMobileNav()
                     setCreateOrganizationOpen(true)
                   }}
-                >
-                  <Plus aria-hidden="true" />
-                  {organizations.length === 0 && t('sidebar.organizations.add')}
-                </Button>
-              </div>
-              <div className="pb-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start"
-                  data-testid="open-personal-space-mobile"
-                  disabled={personalSpaceBusy}
-                  onClick={() => void openPersonalSpace(true)}
-                >
-                  {personalSpaceBusy
-                    ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    : <UserRound aria-hidden="true" />}
-                  <span>{t(personalOrganization ? 'sidebar.personalSpace.open' : 'sidebar.personalSpace.create')}</span>
-                  {personalOrganization && username && (
-                    <span className="ml-auto truncate text-xs text-muted-foreground">
-                      {username}
-                    </span>
-                  )}
-                </Button>
-                {personalSpaceError && (
-                  <p role="alert" className="px-2 pt-1 text-2xs text-destructive">
-                    {t('sidebar.personalSpace.error', { message: personalSpaceError })}
-                  </p>
-                )}
+                />
               </div>
 
               <nav className="flex flex-col gap-0.5" aria-label={t('sidebar.navigationLabel')}>
@@ -757,18 +686,6 @@ export function Sidebar() {
               <div className="mt-3 flex items-center gap-1 px-2 text-2xs font-medium uppercase tracking-wide text-subtle-foreground">
                 <span>{t('sidebar.repositories.heading')}</span>
                 <span className="ml-auto">{visibleDatabases.length}</span>
-                <button
-                  type="button"
-                  className="ml-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                  aria-label={t('sidebar.repositories.create')}
-                  onClick={() => {
-                    closeMobileNav()
-                    setCreateRepositoryOrganizationId(selectedOrganizationId)
-                    setCreateRepositoryOpen(true)
-                  }}
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                </button>
               </div>
 
               <div className="mt-1 flex flex-col gap-0.5">
@@ -787,7 +704,6 @@ export function Sidebar() {
                 >
                   <FolderGit2 className="size-4 shrink-0" aria-hidden="true" />
                   <span className="truncate">{t('sidebar.repositories.viewAll')}</span>
-                  <Badge variant="neutral" className="ml-auto">{databases.length}</Badge>
                 </button>
 
                 {repositoriesLoading && visibleDatabases.length === 0 && (
@@ -1020,84 +936,18 @@ export function Sidebar() {
           <TenantWorkspaceSwitcher />
 
           {expanded && (
-            <div className="flex gap-1 px-1.5 pt-1.5">
-              {organizations.length > 0 && (
-                <div className="min-w-0 flex-1">
-                  <Combobox
-                    options={organizationOptions}
-                    value={selectedOrganizationId ?? 'all'}
-                    onValueChange={handleOrganizationSelect}
-                    placeholder={t('sidebar.organizations.all')}
-                    searchPlaceholder={t('sidebar.organizations.searchPlaceholder')}
-                    className="bg-surface"
-                  />
-                </div>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="shrink-0"
-                    aria-label={t('sidebar.organizations.add')}
-                    onClick={() => setCreateOrganizationOpen(true)}
-                  >
-                    <Plus aria-hidden="true" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="right">{t('sidebar.organizations.add')}</TooltipContent>
-              </Tooltip>
+            <div className="px-1.5 pt-1.5">
+              <OrganizationPicker
+                organizations={organizations}
+                selectedOrganizationId={selectedOrganizationId}
+                loading={repositoriesLoading}
+                creatingPersonalSpace={personalSpaceBusy}
+                personalSpaceError={personalSpaceError}
+                onSelect={handleOrganizationSelect}
+                onCreatePersonalSpace={() => void handleCreatePersonalSpace()}
+                onAddOrganization={() => setCreateOrganizationOpen(true)}
+              />
             </div>
-          )}
-
-          {expanded ? (
-            <div className="px-1.5 pt-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="w-full justify-start px-1"
-                data-testid="open-personal-space"
-                disabled={personalSpaceBusy}
-                onClick={() => void openPersonalSpace()}
-              >
-                {personalSpaceBusy
-                  ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                  : <UserRound aria-hidden="true" />}
-                <span>{t(personalOrganization ? 'sidebar.personalSpace.open' : 'sidebar.personalSpace.create')}</span>
-                {personalOrganization && username && (
-                  <span title={username} className="ml-auto truncate text-2xs text-muted-foreground">
-                    {username}
-                  </span>
-                )}
-              </Button>
-              {personalSpaceError && (
-                <p role="alert" className="px-2 pt-1 text-2xs text-destructive">
-                  {t('sidebar.personalSpace.error', { message: personalSpaceError })}
-                </p>
-              )}
-            </div>
-          ) : (
-            <SidebarSection className="gap-0 [&:not(:first-child)]:mt-1">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <SidebarItem
-                    data-testid="open-personal-space-collapsed"
-                    onClick={() => void openPersonalSpace()}
-                    aria-label={t(personalOrganization ? 'sidebar.personalSpace.open' : 'sidebar.personalSpace.create')}
-                    aria-disabled={personalSpaceBusy}
-                  >
-                    {personalSpaceBusy
-                      ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      : <UserRound aria-hidden="true" />}
-                  </SidebarItem>
-                </TooltipTrigger>
-                <TooltipContent side="right">
-                  {t(personalOrganization ? 'sidebar.personalSpace.open' : 'sidebar.personalSpace.create')}
-                </TooltipContent>
-              </Tooltip>
-            </SidebarSection>
           )}
 
           <SidebarSection className="gap-0 [&:not(:first-child)]:mt-2">
@@ -1153,7 +1003,6 @@ export function Sidebar() {
                 >
                   <FolderGit2 aria-hidden="true" />
                   <SidebarItemLabel>{t('sidebar.repositories.viewAll')}</SidebarItemLabel>
-                  <Badge variant="neutral">{databases.length}</Badge>
                 </SidebarItem>
               </TooltipTrigger>
               {!expanded && (

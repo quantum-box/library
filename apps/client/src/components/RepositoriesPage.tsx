@@ -8,6 +8,7 @@ import {
 } from '../contexts/DatabasesContext'
 import { useDatabaseRecords } from '../contexts/RecordsContext'
 import type { DatabaseRecord } from '../data/mock'
+import { useOrganizationName } from '../lib/ui/useOrganizationName'
 import { openCreateRepository } from '../lib/ui/workspaceEvents'
 import { useI18n } from '../i18n'
 import { DataLink } from './DataLink'
@@ -74,14 +75,25 @@ function RepositoryRow({
 
 export function RepositoriesPage() {
   const { t } = useI18n()
+  const nameOf = useOrganizationName()
   const { records } = useDatabaseRecords()
   const {
     databases,
     organizations,
+    selectedOrganizationId,
+    setSelectedOrganizationId,
     repositoriesLoading,
     repositoriesError,
     refreshRepositories,
   } = useWorkspaceDatabases()
+
+  const scope = organizations.find((organization) => organization.id === selectedOrganizationId)
+  const visibleDatabases = useMemo(
+    () => selectedOrganizationId
+      ? databases.filter((database) => database.operatorId === selectedOrganizationId)
+      : databases,
+    [databases, selectedOrganizationId],
+  )
 
   const recordCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -98,13 +110,13 @@ export function RepositoriesPage() {
     const grouped = organizations
       .map((organization) => ({
         key: organization.id,
-        label: organization.label,
-        repositories: databases.filter(
+        label: nameOf(organization),
+        repositories: visibleDatabases.filter(
           (database) => database.operatorId === organization.id,
         ),
       }))
       .filter((group) => group.repositories.length > 0)
-    const ungrouped = databases.filter(
+    const ungrouped = visibleDatabases.filter(
       (database) =>
         !organizations.some((organization) => organization.id === database.operatorId),
     )
@@ -112,14 +124,14 @@ export function RepositoriesPage() {
       grouped.push({ key: 'ungrouped', label: t('repositories.otherGroup'), repositories: ungrouped })
     }
     return grouped
-  }, [databases, organizations, t])
+  }, [nameOf, organizations, t, visibleDatabases])
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
         <FolderGit2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
         <h1 className="truncate text-sm font-semibold">{t('sidebar.repositories.heading')}</h1>
-        <Badge variant="neutral">{databases.length}</Badge>
+        <Badge variant="neutral">{visibleDatabases.length}</Badge>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <Button
             variant="ghost"
@@ -138,6 +150,17 @@ export function RepositoriesPage() {
         </div>
       </header>
 
+      {scope && (
+        <div data-testid="repositories-scope" className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface/60 px-4 md:px-5">
+          <h2 className="min-w-0 truncate text-sm font-semibold">{nameOf(scope)}</h2>
+          {organizations.length > 1 && (
+            <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={() => setSelectedOrganizationId(null)}>
+              {t('repositories.showAllOrganizations')}
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-y-auto">
         {repositoriesError ? (
           <div className="px-4 py-6 md:px-5">
@@ -151,10 +174,12 @@ export function RepositoriesPage() {
         ) : groups.length > 0 ? (
           groups.map((group) => (
             <section key={group.key} aria-label={group.label} className="border-b border-border">
-              <div className="flex h-10 items-center gap-2 bg-surface/60 px-4 md:px-5">
-                <h2 className="text-sm font-semibold">{group.label}</h2>
-                <Badge variant="neutral">{group.repositories.length}</Badge>
-              </div>
+              {!scope && (
+                <div className="flex h-10 items-center gap-2 bg-surface/60 px-4 md:px-5">
+                  <h2 className="text-sm font-semibold">{group.label}</h2>
+                  <Badge variant="neutral">{group.repositories.length}</Badge>
+                </div>
+              )}
               {group.repositories.map((database) => (
                 <RepositoryRow
                   key={database.id}

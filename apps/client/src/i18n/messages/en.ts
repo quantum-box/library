@@ -402,7 +402,7 @@ export const en = {
   'sidebar.organizations.searchPlaceholder': 'Find an organization…',
   'sidebar.organizations.add': 'Add organization',
   'sidebar.personalSpace.create': 'Create personal space',
-  'sidebar.personalSpace.open': 'My personal space',
+  'sidebar.personalSpace.open': 'Personal space',
   'sidebar.personalSpace.option': 'Personal space · {username}',
   'sidebar.personalSpace.error': 'Could not open your personal space: {message}',
   'sidebar.repositories.heading': 'Repositories',
@@ -495,6 +495,7 @@ export const en = {
 
   // ---------------------------------------------------------- repositories
   'repositories.otherGroup': 'Other',
+  'repositories.showAllOrganizations': 'Show all organizations',
   'repositories.empty': 'No repositories yet',
   'repositories.emptyHint': 'Create a repository to start adding data, documents, and node views.',
 

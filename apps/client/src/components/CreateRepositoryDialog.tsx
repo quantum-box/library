@@ -24,6 +24,7 @@ import type {
 import { useI18n } from '../i18n'
 import type { LibraryRepoBackendInput, LibraryRepoBackendKind } from '../lib/recordsApi'
 import { normalizeRepositorySlug } from '../lib/repositorySlug'
+import { useOrganizationName } from '../lib/ui/useOrganizationName'
 
 interface CreateRepositoryDialogProps {
   open: boolean
@@ -48,6 +49,7 @@ export function CreateRepositoryDialog({
   onCreate,
 }: CreateRepositoryDialogProps) {
   const { t } = useI18n()
+  const nameOf = useOrganizationName()
   const [organizationId, setOrganizationId] = useState('')
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
@@ -148,7 +150,7 @@ export function CreateRepositoryDialog({
               <SelectContent>
                 {organizations.map((organization) => (
                   <SelectItem key={organization.id} value={organization.id}>
-                    {organization.label}
+                    {nameOf(organization)}
                   </SelectItem>
                 ))}
               </SelectContent>

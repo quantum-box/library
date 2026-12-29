@@ -10,6 +10,7 @@ import {
   LayoutTemplate,
   Plus,
   RefreshCw,
+  UserRound,
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import {
@@ -19,6 +20,7 @@ import {
 import { useDatabaseRecords } from '../contexts/RecordsContext'
 import { statusConfig, type DatabaseRecord, type Status } from '../data/mock'
 import { organizationSlug } from '../lib/ui/organizationLocation'
+import { useOrganizationName } from '../lib/ui/useOrganizationName'
 import { openCreateRepository } from '../lib/ui/workspaceEvents'
 import { useI18n, type I18nContextValue } from '../i18n'
 import { DataLink } from './DataLink'
@@ -85,6 +87,7 @@ function OrganizationState({
 export function OrganizationOverview({ organization: organizationPath }: { organization: string }) {
   const i18n = useI18n()
   const { t, tPlural } = i18n
+  const nameOf = useOrganizationName()
   const navigate = useNavigate()
   const [publishing, setPublishing] = useState(false)
   const { records } = useDatabaseRecords()
@@ -199,6 +202,9 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
   }
 
   const slug = organizationSlug(organization, databases)
+  const personal = Boolean(organization.isPersonalSpace)
+  const name = personal ? nameOf(organization) : slug
+  const OrganizationIcon = personal ? UserRound : Building2
   const openCount = repositoryStats.reduce((total, entry) => total + entry.open, 0)
 
   return (
@@ -207,11 +213,13 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:px-4">
-        <Building2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <span className="truncate text-sm font-semibold">{slug}</span>
-        <Badge variant="outline" className="hidden sm:inline-flex">
-          {t('createRepo.organizationLabel')}
-        </Badge>
+        <OrganizationIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+        <span className="truncate text-sm font-semibold">{name}</span>
+        {!personal && (
+          <Badge variant="outline" className="hidden sm:inline-flex">
+            {t('createRepo.organizationLabel')}
+          </Badge>
+        )}
         <Button className="ml-auto" variant="ghost" size="sm" asChild>
           <a href="#members">{t('orgMembers.title')}</a>
         </Button>
@@ -228,18 +236,20 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
       <div className="min-h-0 flex-1 overflow-y-auto bg-background">
         <section className="flex items-start gap-3 border-b border-border px-4 py-4 md:px-5">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-selected text-primary">
-            <Building2 className="size-5" aria-hidden="true" />
+            <OrganizationIcon className="size-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-semibold tracking-tight">{slug}</h1>
+              <h1 className="truncate text-xl font-semibold tracking-tight">{name}</h1>
               <Badge variant="neutral">
                 {tPlural('organization.repositoryCount', repositories.length)}
               </Badge>
             </div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t('organization.subtitle')}
-            </p>
+            {!personal && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t('organization.subtitle')}
+              </p>
+            )}
           </div>
         </section>
 
@@ -314,7 +324,7 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
                 <div className="border-t border-border px-5 py-9 text-center">
                   <FolderGit2 className="mx-auto size-5 text-subtle-foreground" aria-hidden="true" />
                   <p className="mt-3 text-sm font-medium">{t('organization.noRepositories')}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{t('organization.noRepositoriesHint')}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t(personal ? 'repositories.emptyHint' : 'organization.noRepositoriesHint')}</p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     <Button
                       variant="primary"
@@ -387,9 +397,9 @@ export function OrganizationOverview({ organization: organizationPath }: { organ
           <aside className="border-t border-border bg-surface/40 xl:border-l xl:border-t-0">
             <section className="border-b border-border" aria-labelledby="organization-details-heading">
               <div className="flex h-10 items-center gap-2 border-b border-border px-3.5">
-                <Building2 className="size-4 text-muted-foreground" aria-hidden="true" />
+                <OrganizationIcon className="size-4 text-muted-foreground" aria-hidden="true" />
                 <h2 id="organization-details-heading" className="text-sm font-semibold">
-                  {t('createRepo.organizationLabel')}
+                  {t(personal ? 'sidebar.personalSpace.open' : 'createRepo.organizationLabel')}
                 </h2>
               </div>
               <dl className="space-y-3 p-3.5 text-xs">
