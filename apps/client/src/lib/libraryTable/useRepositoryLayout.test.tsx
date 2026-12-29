@@ -5,7 +5,7 @@ import { normalizeDatabaseView } from '../databaseViews/databaseViews'
 import { clearDatabaseViewDraft, loadDatabaseViewDraft, saveDatabaseViewDraft } from '../databaseViews/drafts'
 import type { DatabaseViewDefinition } from '../databaseViews/types'
 import type { LibraryProperty } from '../recordsApi'
-import { emptyTableLayout, loadTableLayout, saveTableLayout, togglePropertyHidden } from './tableLayout'
+import { emptyTableLayout, loadTableLayout, reorderProperties, saveTableLayout, togglePropertyHidden } from './tableLayout'
 import { useRepositoryLayout } from './useRepositoryLayout'
 
 const properties: LibraryProperty[] = [
@@ -50,6 +50,16 @@ describe('sort and columns of a personal view', () => {
     act(() => result.current.updateLayout(togglePropertyHidden(result.current.layout, 'status')))
     expect(result.current.view.layout?.hidden).toEqual(['status'])
     act(() => result.current.updateLayout(togglePropertyHidden(result.current.layout, 'status')))
+    expect(result.current.view.layout).toBeUndefined()
+  })
+
+  it('has nothing to save once a moved column is back in its place', () => {
+    const { result } = mount()
+    const move = (id: string, over: string) => act(() =>
+      result.current.updateLayout(reorderProperties(properties, result.current.layout, id, over)))
+    move('owner', 'status')
+    expect(result.current.view.layout?.order).toEqual(['owner', 'status'])
+    move('owner', 'status')
     expect(result.current.view.layout).toBeUndefined()
   })
 

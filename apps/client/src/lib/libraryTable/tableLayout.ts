@@ -122,10 +122,15 @@ export function parseTableLayout(value: unknown): LibraryTableLayout {
   }
 }
 
-/** Whether two arrangements look the same, so undoing a change by hand leaves nothing to save. */
-export function sameTableLayout(a: LibraryTableLayout, b: LibraryTableLayout): boolean {
+/**
+ * Whether two arrangements look the same, so undoing a change by hand leaves
+ * nothing to save. Moving a column records the order of every property, so
+ * the order is compared as shown rather than as stored.
+ */
+export function sameTableLayout(properties: LibraryProperty[], a: LibraryTableLayout, b: LibraryTableLayout): boolean {
   const key = (value: LibraryTableLayout) => {
-    const { order, hidden, widths, summary, hierarchy, showUpdatedAt, sort } = parseTableLayout(value)
+    const { hidden, widths, summary, hierarchy, showUpdatedAt, sort } = parseTableLayout(value)
+    const order = orderedProperties(properties, value).map((property) => property.id)
     return JSON.stringify([order, [...hidden].sort(), Object.entries(widths).sort(([x], [y]) => x < y ? -1 : 1),
       summary, hierarchy, showUpdatedAt, sort])
   }

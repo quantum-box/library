@@ -71,7 +71,7 @@ export function useRepositoryLayout(
       })
       if (view.shared) onChangeView({ ...view, shared: { ...view.shared, layout: next } })
       else {
-        const unchanged = sameTableLayout(next, arrange(loadTableLayout(org, repo, viewId)))
+        const unchanged = sameTableLayout(properties, next, arrange(loadTableLayout(org, repo, viewId)))
         // An updater, so a filter changed in the same step is kept.
         onChangeView((current) => ({ ...current, layout: unchanged ? undefined : next }))
       }
@@ -79,7 +79,7 @@ export function useRepositoryLayout(
     }
     setLayout(next)
     saveTableLayout(org, repo, next, viewId)
-  }, [arrange, key, onChangeView, org, repo, setLayout, view, viewId])
+  }, [arrange, key, onChangeView, org, properties, repo, setLayout, view, viewId])
 
   const sorting = useMemo<SortingState>(() => layout.sort ? [layout.sort] : [], [layout.sort])
   const setSorting = useCallback((next: SetStateAction<SortingState>) => {
