@@ -24,7 +24,7 @@ npm ci
 npm run build:worker
 npm run build:public-docs
 npm run test:worker
-node --test scripts/test-sync-memory.mjs
+node --test scripts/test-sync-memory.mjs scripts/test-sync-queue.mjs
 npm run type-check:worker
 cargo +nightly-2026-06-04 fmt --manifest-path workers/Cargo.toml --all --check
 cargo +nightly-2026-06-04 clippy --manifest-path workers/Cargo.toml --target wasm32-unknown-unknown --workspace --locked -- -D warnings
@@ -127,6 +127,13 @@ fails after that edit, the retry requests the full room and uploads any
 missing changes. Existing snapshots larger than 512 KiB remain one frame,
 assembled directly in JavaScript.
 
+The room runs one initial replay at a time and reschedules compaction
+while it is busy. Peers can still send edits. The relay checks for
+disconnects as it reads and paces large sends at approximately 8 MiB/s,
+including a pause after a legacy single-frame snapshot. This reduces
+buffering across simultaneous joins. A slower link can still accumulate
+data because send completion does not confirm receipt.
+
 More than 50 unprocessed updates schedule an alarm. Each alarm merges Yjs
 v1 updates in up to eight 512 KiB batches, at most 512 rows in total. A
 small base can grow to 512 KiB. Beyond that, consecutive updates are packed
@@ -135,8 +142,8 @@ The transaction stores the new frames and `yjs:relay:packedThrough`
 together before discarding the source rows. This separate key survives an
 older worker rewriting the update metadata during a rollback. A resume
 cursor inside a range receives the whole frame. Yjs ignores the known
-prefix. Incompressible rows stay in
-place and do not keep alarms running. This bounds work per batch, while
+prefix. Incompressible rows stay in place and do not keep alarms
+running. This bounds work per batch, while
 the total log, network transfer and client memory can still grow.
 
 Live room replay uses batches of 64 rows and folds at most 512 per pass.
@@ -148,7 +155,10 @@ at most 128 keys per prefix per alarm.
 The optional memory suite seeds a local workerd instance with synthetic
 records and checks the allocated Wasm linear memory against a 32 MiB
 regression budget. It covers wide updates, dense edits and a join larger
-than 128 MiB. The measurement excludes JS, storage and network buffers.
+than 128 MiB. The measurement excludes JS, storage and network buffers. The separate
+queue suite runs the same Wasm with a simulated slow receiver. It checks
+four simultaneous joins, alarm deferral, delivered frames, cursor
+acknowledgements and disconnects.
 
 The integration suites execute the compiled Wasm in Miniflare/workerd, with
 JavaScript Yjs clients and a fixture API. They exercise multiple sockets,
