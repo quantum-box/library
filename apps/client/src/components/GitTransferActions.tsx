@@ -11,6 +11,7 @@ import {
 } from '../lib/gitTransferApi'
 import { RecordApiError } from '../lib/recordsApi'
 import { isLibraryIdentifier } from '../lib/repositorySlug'
+import { useOrganizationName } from '../lib/ui/useOrganizationName'
 
 export interface GitTransferOptions {
   organizations: WorkspaceOrganization[]
@@ -55,6 +56,7 @@ interface DialogProps extends GitTransferOptions {
 
 function TransferDialog({ source, organizations, operation, onClose, onTransferred }: DialogProps) {
   const { t, formatCount } = useI18n()
+  const nameOf = useOrganizationName()
   const move = operation === 'move'
   const Icon = move ? FolderInput : GitFork
   const [orgId, setOrgId] = useState('')
@@ -157,7 +159,7 @@ function TransferDialog({ source, organizations, operation, onClose, onTransferr
                   <SelectContent position="item-aligned">
                     {options.map((option) => (
                       <SelectItem key={option.id} value={option.id}>
-                        {option.isPersonalSpace ? t('sidebar.personalSpace.option', { username: option.label }) : option.label}
+                        {nameOf(option)}
                       </SelectItem>
                     ))}
                   </SelectContent>

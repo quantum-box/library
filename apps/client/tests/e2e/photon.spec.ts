@@ -631,8 +631,7 @@ test.describe('Library shell', () => {
     })
     await page.goto('/home')
     const sidebar = page.getByTestId('side-nav')
-    const personal = sidebar.getByTestId('open-personal-space')
-    await expect(personal).toHaveAccessibleName('My personal space library-e2e')
+    const picker = sidebar.getByTestId('organization-picker')
     await expect(sidebar.getByText(/Ask Library|Sync status|Library User Guide|MCP Setup Guide/)).toHaveCount(0)
     const status = sidebar.getByTestId('sync-presence-status')
     await expect(status).toHaveText('Synced')
@@ -646,9 +645,43 @@ test.describe('Library shell', () => {
       await expect(guide).toHaveAttribute('target', '_blank')
     }
     await page.keyboard.press('Escape')
-    await personal.click()
+    // Closing returns focus to its button, which would dismiss a picker opened before that.
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await picker.click()
+    await expect(page.getByRole('option', { name: 'Create personal space' })).toHaveCount(0)
+    await page.getByRole('option', { name: 'Personal space · library-e2e' }).click()
     await expect(page).toHaveURL('/organizations/us_123')
-    await expect(sidebar.getByRole('combobox')).toContainText('Personal space · library-e2e')
+    await expect(picker).toContainText('Personal space · library-e2e')
+    const overview = page.getByTestId('organization-page')
+    await expect(overview.getByRole('heading', { name: 'Personal space · library-e2e', exact: true })).toBeVisible()
+    await expect(overview.getByText('us_123', { exact: true })).toHaveCount(0)
+  })
+
+  test('keeps the sidebar and the repositories page on the chosen organization', async ({ page }) => {
+    await page.goto('/home')
+    const sidebar = page.getByTestId('side-nav')
+    const picker = sidebar.getByTestId('organization-picker')
+    const allRepositories = sidebar.getByRole('button', { name: 'All repositories' })
+    const scope = page.getByTestId('repositories-scope')
+    const row = page.getByTestId('repositories-page-quantum-box/photon-core')
+
+    await picker.click()
+    await page.getByRole('option', { name: 'aurora' }).click()
+    await expect(page).toHaveURL('/organizations/aurora')
+    await allRepositories.click()
+    await expect(scope).toContainText('aurora')
+    await expect(row).toHaveCount(0)
+    await expect(sidebar.getByTestId('database-quantum-box/photon-core')).toHaveCount(0)
+
+    await scope.getByRole('button', { name: 'Show all organizations' }).click()
+    await expect(scope).toHaveCount(0)
+    await expect(row).toBeVisible()
+    await expect(picker).toContainText('All organizations')
+    await expect(sidebar.getByTestId('database-quantum-box/photon-core')).toBeVisible()
+
+    await picker.click()
+    await page.getByRole('option', { name: 'Add organization' }).click()
+    await expect(page.getByRole('dialog', { name: 'Add organization' })).toBeVisible()
   })
 
   test('scopes the sidebar to the organization named by the URL', async ({ page }) => {
