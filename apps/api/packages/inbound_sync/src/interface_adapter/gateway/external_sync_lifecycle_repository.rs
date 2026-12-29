@@ -431,6 +431,71 @@ const DELIVERY_IS_SUPERSEDED: &str = r#"
     ))
 "#;
 
+async fn save_delivery(
+    connection: &mut sqlx::MySqlConnection,
+    delivery: &OutboundDelivery,
+) -> errors::Result<()> {
+    let existing_id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM outbound_deliveries WHERE binding_id = ? AND idempotency_key = ? FOR UPDATE",
+    )
+    .bind(delivery.binding_id().as_str())
+    .bind(delivery.idempotency_key())
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    if existing_id
+        .as_deref()
+        .is_some_and(|id| id != delivery.id().as_str())
+    {
+        return Ok(());
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO outbound_deliveries (
+            id, tenant_id, binding_id, data_id, external_object_id,
+            external_object_id_hash, library_revision,
+            base_external_revision, payload, idempotency_key, status,
+            attempt_count, next_attempt_at, last_error_category,
+            remote_revision, delivery_url, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+            external_object_id = VALUES(external_object_id),
+            external_object_id_hash = VALUES(external_object_id_hash),
+            base_external_revision = VALUES(base_external_revision),
+            status = VALUES(status),
+            attempt_count = VALUES(attempt_count),
+            next_attempt_at = VALUES(next_attempt_at),
+            last_error_category = VALUES(last_error_category),
+            remote_revision = VALUES(remote_revision),
+            delivery_url = VALUES(delivery_url),
+            updated_at = VALUES(updated_at)
+        "#,
+    )
+    .bind(delivery.id().as_str())
+    .bind(delivery.tenant_id().to_string())
+    .bind(delivery.binding_id().as_str())
+    .bind(delivery.data_id().as_str())
+    .bind(delivery.external_object_id())
+    .bind(sha256(delivery.external_object_id()))
+    .bind(delivery.library_revision())
+    .bind(delivery.base_external_revision())
+    .bind(delivery.payload())
+    .bind(delivery.idempotency_key())
+    .bind(delivery.status().as_str())
+    .bind(delivery.attempt_count())
+    .bind(delivery.next_attempt_at())
+    .bind(delivery.last_error_category())
+    .bind(delivery.remote_revision())
+    .bind(delivery.delivery_url())
+    .bind(delivery.created_at())
+    .bind(delivery.updated_at())
+    .execute(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    Ok(())
+}
+
 #[async_trait]
 impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
     async fn save(
@@ -439,67 +504,22 @@ impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
     ) -> errors::Result<()> {
         let mut transaction =
             self.pool.begin().await.map_err(persistence_error)?;
-        let existing_id: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM outbound_deliveries WHERE binding_id = ? AND idempotency_key = ? FOR UPDATE",
-        )
-        .bind(delivery.binding_id().as_str())
-        .bind(delivery.idempotency_key())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-        if existing_id
-            .as_deref()
-            .is_some_and(|id| id != delivery.id().as_str())
-        {
-            transaction.commit().await.map_err(persistence_error)?;
-            return Ok(());
-        }
+        save_delivery(&mut transaction, delivery).await?;
+        transaction.commit().await.map_err(persistence_error)
+    }
 
-        sqlx::query(
-            r#"
-            INSERT INTO outbound_deliveries (
-                id, tenant_id, binding_id, data_id, external_object_id,
-                external_object_id_hash, library_revision,
-                base_external_revision, payload, idempotency_key, status,
-                attempt_count, next_attempt_at, last_error_category,
-                remote_revision, delivery_url, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE
-                external_object_id = VALUES(external_object_id),
-                external_object_id_hash = VALUES(external_object_id_hash),
-                base_external_revision = VALUES(base_external_revision),
-                status = VALUES(status),
-                attempt_count = VALUES(attempt_count),
-                next_attempt_at = VALUES(next_attempt_at),
-                last_error_category = VALUES(last_error_category),
-                remote_revision = VALUES(remote_revision),
-                delivery_url = VALUES(delivery_url),
-                updated_at = VALUES(updated_at)
-            "#,
-        )
-        .bind(delivery.id().as_str())
-        .bind(delivery.tenant_id().to_string())
-        .bind(delivery.binding_id().as_str())
-        .bind(delivery.data_id().as_str())
-        .bind(delivery.external_object_id())
-        .bind(sha256(delivery.external_object_id()))
-        .bind(delivery.library_revision())
-        .bind(delivery.base_external_revision())
-        .bind(delivery.payload())
-        .bind(delivery.idempotency_key())
-        .bind(delivery.status().as_str())
-        .bind(delivery.attempt_count())
-        .bind(delivery.next_attempt_at())
-        .bind(delivery.last_error_category())
-        .bind(delivery.remote_revision())
-        .bind(delivery.delivery_url())
-        .bind(delivery.created_at())
-        .bind(delivery.updated_at())
-        .execute(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-        transaction.commit().await.map_err(persistence_error)?;
-        Ok(())
+    async fn save_delivered(
+        &self,
+        delivery: &OutboundDelivery,
+        link: ExternalObjectLink,
+    ) -> errors::Result<()> {
+        let mut transaction =
+            self.pool.begin().await.map_err(persistence_error)?;
+        // The link goes first: it takes the binding lock that decisions wait
+        // for.
+        save_link(&mut transaction, delivery.tenant_id(), &link).await?;
+        save_delivery(&mut transaction, delivery).await?;
+        transaction.commit().await.map_err(persistence_error)
     }
 
     async fn find_by_id(

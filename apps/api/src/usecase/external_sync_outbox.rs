@@ -1217,9 +1217,10 @@ impl ExternalSyncOutboxDispatch {
                     Some(delivery.library_revision().into()),
                     Some(content_hash),
                 )?;
-                self.links
-                    .save(delivery.tenant_id(), &updated_link)
-                    .await?;
+                return self
+                    .deliveries
+                    .save_delivered(delivery, updated_link)
+                    .await;
             }
             Err(errors::Error::Conflict { .. }) => {
                 delivery.mark_conflict(None, chrono::Utc::now());

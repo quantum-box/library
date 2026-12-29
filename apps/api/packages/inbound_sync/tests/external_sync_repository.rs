@@ -584,6 +584,7 @@ async fn verify_rejections(
         ("data_taken", "taken-before.md"),
         ("data_owner", "taken-after.md"),
         ("data_sent", "sent.md"),
+        ("data_sending", "sending.md"),
         ("data_race", "race.md"),
     ] {
         links
@@ -660,6 +661,52 @@ async fn verify_rejections(
             .last_accepted_external_revision(),
         Some("start")
     );
+
+    // A send that completes while a change is being rejected keeps its version.
+    for round in 0..20 {
+        let mut pending = change(
+            "data_sending",
+            "sending.md",
+            &format!("pending-{round}"),
+            json!("remote"),
+        )?;
+        InboundChangeSetRepository::save(lifecycle, &pending).await?;
+        pending.reject(None)?;
+        let revision = format!("sent-{round}");
+        let mut delivery = OutboundDelivery::create(
+            tenant_id.clone(),
+            binding_id.clone(),
+            LibraryDataId::parse("data_sending")?,
+            "sending.md",
+            format!("{round}"),
+            None,
+            json!({"content": "library"}),
+        )?;
+        OutboundDeliveryRepository::save(lifecycle, &delivery).await?;
+        delivery.mark_delivered(&revision, None, Utc::now());
+        let sent =
+            link("data_sending", "sending.md", &revision, "b".repeat(64))?;
+        let (rejected, delivered) = if round % 2 == 0 {
+            tokio::join!(
+                lifecycle.save_rejection(&pending),
+                lifecycle.save_delivered(&delivery, sent)
+            )
+        } else {
+            let (delivered, rejected) = tokio::join!(
+                lifecycle.save_delivered(&delivery, sent),
+                lifecycle.save_rejection(&pending)
+            );
+            (rejected, delivered)
+        };
+        rejected?;
+        delivered?;
+        assert_eq!(
+            current("data_sending")
+                .await?
+                .last_accepted_external_revision(),
+            Some(revision.as_str())
+        );
+    }
 
     // Whichever of two decisions runs first, the newer change wins.
     for round in 0..40 {

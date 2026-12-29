@@ -665,6 +665,14 @@ pub trait InboundChangeSetRepository: Send + Sync + Debug {
 pub trait OutboundDeliveryRepository: Send + Sync + Debug {
     async fn save(&self, delivery: &OutboundDelivery)
         -> errors::Result<()>;
+    /// Save a completed delivery together with the link it produced, as one
+    /// step. Between two saves, a concurrent rejection would not see the
+    /// delivery and would move the link back.
+    async fn save_delivered(
+        &self,
+        delivery: &OutboundDelivery,
+        link: ExternalObjectLink,
+    ) -> errors::Result<()>;
     async fn find_by_id(
         &self,
         tenant_id: &TenantId,
