@@ -10,7 +10,7 @@ export const MarkdownLinkContext = createContext<RenderLink | undefined>(undefin
 // standalone code spans, never fenced samples or the label of another link.
 export function linkNotebookNames() {
   function visit(node: Root | RootContent) {
-    if (!('children' in node) || node.type === 'link' || node.type === 'linkReference') return
+    if (!('children' in node) || node.type === 'link' || node.type === 'linkReference' || node.data?.hName === 'summary') return
     node.children.forEach((child, i) => {
       if (child.type === 'inlineCode' && /^(?!\/)[^:\\?#\n]+\.ipynb$/i.test(child.value)) {
         node.children[i] = { type: 'link', url: child.value, children: [child] }
