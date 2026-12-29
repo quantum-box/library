@@ -1,4 +1,4 @@
-import type { Blockquote, Paragraph, PhrasingContent, Root } from 'mdast'
+import type { Blockquote, Paragraph, PhrasingContent, Root, RootContent } from 'mdast'
 import type { Plugin } from 'unified'
 
 // Only the disclosure syntax is markup. In particular, never forward raw
@@ -26,20 +26,30 @@ function summary(label: string): Paragraph {
 
 type Blocks = Blockquote['children']
 
+// CommonMark only parses a reference as a link/image when its definition is
+// known. Supply just the labels to the fragment parser, then discard these
+// placeholders so the original document still provides every URL and title.
+function referenceLabels(node: Root | RootContent): string {
+  switch (node.type) {
+    case 'definition': return `[${node.identifier}]: #\n`
+    case 'root': case 'blockquote': case 'list': case 'listItem': case 'footnoteDefinition':
+      return node.children.map(referenceLabels).join('')
+    default: return ''
+  }
+}
+
 // Work on Markdown blocks so that examples in code, escaped tags and unrelated
 // HTML remain literal. Pair tags only within the same cell and block container.
 export const markdownDetails: Plugin<[], Root> = function () {
-  const parse = (value: string) => (this.parse(value) as Root).children as Blocks
-
-  function group(blocks: Blocks, budget: { remaining: number }): Blocks {
+  function group(blocks: Blocks, parse: (value: string) => Blocks): Blocks {
     const result: Blocks = []
     const stack: { index: number; label: string; open: boolean }[] = []
     const pending = blocks.slice().reverse()
     while (pending.length) {
       const node = pending.pop()!
-      if (node.type === 'blockquote') node.children = group(node.children, budget)
+      if (node.type === 'blockquote') node.children = group(node.children, parse)
       if (node.type === 'list') {
-        for (const item of node.children) item.children = group(item.children, budget)
+        for (const item of node.children) item.children = group(item.children, parse)
       }
 
       // For "text</details>" the Markdown parser leaves the closing tag
@@ -111,18 +121,21 @@ export const markdownDetails: Plugin<[], Root> = function () {
         pending.push({ type: 'html', value: rest.slice(boundary) })
         rest = rest.slice(0, boundary)
       }
-      if (rest.length > budget.remaining) result.push({ type: 'html', value: rest })
-      else {
-        budget.remaining -= rest.length
-        const children = parse(rest)
-        for (let i = children.length - 1; i >= 0; i--) pending.push(children[i])
-      }
+      const children = parse(rest)
+      for (let i = children.length - 1; i >= 0; i--) pending.push(children[i])
     }
     return result
   }
   return tree => {
     // Bound reparsing for long chains of ambiguous HTML blocks.
-    const length = tree.position?.end.offset ?? 0
-    tree.children = group(tree.children as Blocks, { remaining: 4 * length + 64 * 1024 })
+    let remaining = 4 * (tree.position?.end.offset ?? 0) + 64 * 1024
+    const labels = referenceLabels(tree)
+    tree.children = group(tree.children as Blocks, value => {
+      const prefix = labels && value.includes('[') ? labels + '\n' : ''
+      remaining -= prefix.length + value.length
+      if (remaining < 0) return [{ type: 'html', value }]
+      const children = (this.parse(prefix + value) as Root).children as Blocks
+      return prefix ? children.filter(child => (child.position?.start.offset ?? 0) >= prefix.length) : children
+    })
   }
 }

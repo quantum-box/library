@@ -44,6 +44,27 @@ it('keeps adjacent compact blocks separate, including inside quotes', () => {
   expect(answer.open).toBe(true)
 })
 
+it('resolves references outside a compact disclosure and preserves the cell attachment policy', () => {
+  const content = [
+    '[plot]: attachment:plot.png', '',
+    '<details open><summary>See also</summary>',
+    'Read [lesson][Target]. ![Chart][plot] ![Remote][other]',
+    '</details>', '',
+    '[target]: lesson.ipynb#cell-id=example',
+    '[other]: https://example.org/pixel',
+  ].join('\n')
+  const { container } = render(
+    <ThemeProvider>
+      <MarkdownRenderer content={content} allowDetails allowImages={{ 'plot.png': { kind: 'png', value: 'AA==' } }} />
+    </ThemeProvider>,
+  )
+  const details = container.querySelector('details')!
+  expect(within(details).getByRole('link', { name: 'lesson' })).toHaveAttribute('href', 'lesson.ipynb#cell-id=example')
+  expect(within(details).getByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'data:image/png;base64,AA==')
+  expect(container.querySelectorAll('img')).toHaveLength(1)
+  expect(container).not.toHaveTextContent('[target]')
+})
+
 it('keeps HTML, attributes, remote images and unsafe URLs inert inside disclosures', () => {
   const root = preview([
     '<details><summary><img src="bad"> Title</summary>',
