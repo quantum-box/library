@@ -88,6 +88,9 @@ export interface DatabaseViewDefinition {
     layout?: LibraryTableLayout
     canvas?: SharedViewCanvas
   }
+  /** Unsaved sort and columns of a personal view. The saved ones stay on the
+   * reader's device, see `tableLayout.ts`. */
+  layout?: LibraryTableLayout
   id: string
   databaseId: string
   name: string
