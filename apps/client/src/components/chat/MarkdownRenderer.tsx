@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -9,13 +9,15 @@ import { useI18n } from '../../i18n'
 import { handleExternalLinkClick } from '../../lib/desktop/openExternalUrl'
 import { isPython, type NotebookImage } from '../../lib/notebook'
 import { JupyterCell } from '../desktop/JupyterCell'
+import { linkNotebookNames, MarkdownLinkContext } from './markdownLinks'
 
-function useMarkdownComponents(jupyterDocument?: object): Components {
+function useMarkdownComponents(jupyterDocument?: object) {
+  const renderLink = useContext(MarkdownLinkContext)
   const { resolved } = useTheme()
   const { t } = useI18n()
   const syntaxTheme = resolved === 'dark' ? oneDark : oneLight
 
-  return useMemo<Components>(() => ({
+  const components = useMemo<Components>(() => ({
     code({ className, children, ...props }) {
       const match = /(?:^|\s)language-(\S+)/.exec(className || '')
       const codeString = String(children).replace(/\n$/, '')
@@ -111,13 +113,16 @@ function useMarkdownComponents(jupyterDocument?: object): Components {
     )
   },
   a({ href, children }) {
+    const className = 'underline underline-offset-2 hover:opacity-80 transition-opacity text-primary'
+    const link = href && renderLink?.(href, children, className)
+    if (link) return <>{link}</>
     return (
       <a
         href={href}
         target="_blank"
         rel="noopener noreferrer"
         onClick={handleExternalLinkClick}
-        className="underline underline-offset-2 hover:opacity-80 transition-opacity text-primary"
+        className={className}
       >
         {children}
       </a>
@@ -126,7 +131,8 @@ function useMarkdownComponents(jupyterDocument?: object): Components {
     hr() {
       return <hr className="my-4 border-border" />
     },
-  }), [syntaxTheme, jupyterDocument, t])
+  }), [syntaxTheme, jupyterDocument, t, renderLink])
+  return { components, renderLink }
 }
 
 // Notebook attachments belong to a single Markdown cell. Resolve exactly
@@ -149,12 +155,12 @@ export function MarkdownRenderer({ content, allowImages = true, jupyterDocument 
   allowImages?: boolean | Record<string, NotebookImage>
   jupyterDocument?: object
 }) {
-  const components = useMarkdownComponents(jupyterDocument)
+  const { components, renderLink } = useMarkdownComponents(jupyterDocument)
   const attachments = typeof allowImages === 'object' ? allowImages : undefined
   return (
     <div className="text-sm text-foreground">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={renderLink ? [remarkGfm, linkNotebookNames] : [remarkGfm]}
         components={components}
         disallowedElements={allowImages ? undefined : ['img']}
         urlTransform={attachments ? (url, key) => key === 'src'

@@ -19,11 +19,23 @@ const organization = 'demo'
 const artifactsRepo = 'team-handbook'
 const dataRepo = 'product-catalogue'
 const notebookPath = 'notebooks/team.ipynb'
+const contentsPath = 'guides/reviews/index.ipynb'
+const contents: NotebookContents = {
+  language: 'python',
+  cells: [
+    { cell_type: 'markdown', id: 'start', source: [
+      '# コードレビューの記録',
+      '今週のレビュー件数を集計し、結果をチームで振り返ります。',
+      '## 目次',
+      '1. [週別のレビュー件数](../../notebooks/team.ipynb)\n2. [集計結果を見る](../../notebooks/team.ipynb#cell-id=total)',
+    ].join('\n\n') },
+  ],
+}
 const notebook: NotebookContents = {
   language: 'python',
   cells: [
     { cell_type: 'markdown', source: '## 週別のレビュー件数\n\n3週間の合計を集計します。' },
-    { cell_type: 'code', source: 'reviews = [8, 12, 15]\nsum(reviews)', execution_count: 1,
+    { cell_type: 'code', id: 'total', source: 'reviews = [8, 12, 15]\nsum(reviews)', execution_count: 1,
       outputs: { outputs: [{ kind: 'text', value: '35' }], failed: false, truncated: false, unsupported: false } },
   ],
 }
@@ -77,11 +89,13 @@ const datasetPreview = {
   truncated: false,
 } satisfies RepositoryDatasetPreview
 
-function stubBackend({ empty = false, conflict = false, editable = false } = {}) {
+function stubBackend({ empty = false, conflict = false, editable = false, linked = false } = {}) {
   return () => {
     const original = window.fetch
     const files = new Map<string, string>(empty ? [] : markdownFiles)
-    let current = notebook
+    let current: NotebookContents = linked ? { ...notebook, cells: [
+      ...notebook.cells, { cell_type: 'markdown', source: '[目次に戻る](../guides/reviews/index.ipynb)' },
+    ] } : notebook
     let revision = 1
     const head = () => files.size === 0 ? null : revision.toString(16).padEnd(40, '0')
     const gitPath = `/v1beta/repos/${organization}/${artifactsRepo}/markdown`
@@ -93,9 +107,13 @@ function stubBackend({ empty = false, conflict = false, editable = false } = {})
       init?.signal?.throwIfAborted()
       if (url.pathname === gitPath && method === 'GET') {
         const notebooks = !empty && url.searchParams.has('include_notebooks') ? [notebookPath] : undefined
+        if (linked) notebooks?.push(contentsPath)
         return Response.json({ head: head(), paths: [...files.keys()].sort(), notebooks })
       }
       if (url.pathname === gitPath.replace(/markdown$/, 'notebook')) {
+        if (linked && method === 'GET' && url.searchParams.get('path') === contentsPath) {
+          return Response.json({ head: head(), notebook: contents })
+        }
         if (method === 'PUT') {
           if (!editable) return Response.json({}, { status: 403 })
           const change = JSON.parse(String(init?.body)) as RepositoryNotebookCommit
@@ -223,6 +241,21 @@ export const ArtifactsNotebook: Story = {
     await expect(await page.findByText(ja['notebook.savedOutput'], {}, { timeout: 15000 })).toBeVisible()
     await expect(page.getByText('35')).toBeVisible()
     await expect(page.queryByRole('button', { name: ja['common.edit'] })).toBeNull()
+  },
+}
+
+export const NotebookLinks: Story = {
+  name: '別のノートブックと指定セルに移動',
+  beforeEach: stubBackend({ linked: true }),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
+    await userEvent.click(await page.findByRole('link', { name: '目次に戻る' }, { timeout: 15000 }))
+    await expect(await page.findByRole('treeitem', { name: contentsPath })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(await page.findByRole('link', { name: '集計結果を見る' }))
+    await expect((await page.findByText('35')).closest('section')).toHaveFocus()
+    await userEvent.click(page.getByRole('link', { name: '目次に戻る' }))
+    await expect(await page.findByRole('heading', { name: '目次' })).toBeVisible()
   },
 }
 
