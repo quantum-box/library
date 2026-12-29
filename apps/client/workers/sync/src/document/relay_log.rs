@@ -87,10 +87,39 @@ fn ensure_open(socket: &WebSocket) -> Result<()> {
     Ok(())
 }
 
-// workerd retains the ArrayBuffer until the asynchronous send completes.
-// Its WebSocket API has no drain notification. Pace each half MiB at
-// 8 MiB/s and charge a legacy single-frame snapshot its entire length
-// before reading further or letting the next join start.
+// workerd charges queued sends to the isolate. Limit the bytes one
+// replay can leave behind when releasing the room's replay lock.
+const REPLAY_HIGH_WATER: u32 = 1024 * 1024;
+const REPLAY_LOW_WATER: u32 = 512 * 1024;
+const REPLAY_TAIL: u32 = 64 * 1024;
+const POLL_MS: u64 = 50;
+const STALL_POLLS: u64 = 30_000 / POLL_MS;
+
+async fn drain(socket: &WebSocket, target: u32) -> Result<()> {
+    let mut lowest = socket.as_ref().buffered_amount();
+    let mut stalled = 0;
+    while lowest > target {
+        ensure_open(socket)?;
+        Delay::from(Duration::from_millis(POLL_MS)).await;
+        ensure_open(socket)?;
+        // Peers can still edit. Draining just those newer writes must
+        // not reset the timeout while the original backlog remains.
+        let queued = socket.as_ref().buffered_amount();
+        if queued < lowest {
+            lowest = queued;
+            stalled = 0;
+        } else {
+            stalled += 1;
+            if stalled >= STALL_POLLS {
+                return Err("Room client stalled during replay".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+// Keep the rate limit for older runtimes without bufferedAmount. A
+// legacy snapshot must still be sent as one complete Yjs frame.
 #[derive(Default)]
 struct SendPace {
     bytes: u64,
@@ -104,6 +133,9 @@ impl SendPace {
             self.bytes = 0;
             Delay::from(Duration::from_millis(millis)).await;
             ensure_open(socket)?;
+            if socket.as_ref().buffered_amount() > REPLAY_HIGH_WATER {
+                drain(socket, REPLAY_LOW_WATER).await?;
+            }
         }
         Ok(())
     }
@@ -239,6 +271,9 @@ pub async fn replay(
                 cursor = row + 1;
             }
         }
+        // Check the tail even when a small delta never hit the pacing
+        // threshold. Do not acknowledge an incomplete, stalled replay.
+        drain(socket, REPLAY_TAIL).await?;
         let current = read_meta(storage).await?;
         if snapshot_seq(storage).await? != version
             || current
