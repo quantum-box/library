@@ -1,0 +1,73 @@
+import { useState } from 'react'
+import { act, renderHook } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { normalizeDatabaseView } from '../databaseViews/databaseViews'
+import { clearDatabaseViewDraft, loadDatabaseViewDraft, saveDatabaseViewDraft } from '../databaseViews/drafts'
+import type { DatabaseViewDefinition } from '../databaseViews/types'
+import type { LibraryProperty } from '../recordsApi'
+import { emptyTableLayout, loadTableLayout, saveTableLayout, togglePropertyHidden } from './tableLayout'
+import { useRepositoryLayout } from './useRepositoryLayout'
+
+const properties: LibraryProperty[] = [
+  { id: 'status', name: 'status', typ: 'Select' },
+  { id: 'owner', name: 'owner', typ: 'Member' },
+]
+const saved = normalizeDatabaseView({ id: 'acme/docs:list:mine', databaseId: 'acme/docs', type: 'list' })
+const stored = () => loadTableLayout('acme', 'docs', saved.id)
+
+function mount() {
+  return renderHook(() => {
+    const [view, setView] = useState<DatabaseViewDefinition>(saved)
+    return { view, setView, ...useRepositoryLayout('acme', 'docs', view, properties, true, setView) }
+  })
+}
+
+describe('sort and columns of a personal view', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  it('keeps changes in the draft and leaves the saved arrangement alone', () => {
+    saveTableLayout('acme', 'docs', { ...emptyTableLayout, hidden: ['owner'] }, saved.id)
+    const { result } = mount()
+    // What earlier versions stored on the device counts as saved.
+    expect(result.current.layout.hidden).toEqual(['owner'])
+    expect(result.current.view.layout).toBeUndefined()
+
+    act(() => result.current.setSorting([{ id: 'name', desc: true }]))
+    expect(result.current.sorting).toEqual([{ id: 'name', desc: true }])
+    expect(result.current.view.layout?.sort).toEqual({ id: 'name', desc: true })
+    expect(stored()).toEqual({ ...emptyTableLayout, hidden: ['owner'] })
+
+    act(() => result.current.setView(saved))
+    expect(result.current.sorting).toEqual([])
+    expect(result.current.layout.hidden).toEqual(['owner'])
+  })
+
+  it('has nothing to save once a change is undone by hand', () => {
+    const { result } = mount()
+    act(() => result.current.updateLayout(togglePropertyHidden(result.current.layout, 'status')))
+    expect(result.current.view.layout?.hidden).toEqual(['status'])
+    act(() => result.current.updateLayout(togglePropertyHidden(result.current.layout, 'status')))
+    expect(result.current.view.layout).toBeUndefined()
+  })
+
+  it('keeps a filter changed in the same step as the sort', () => {
+    const { result } = mount()
+    act(() => {
+      result.current.setView((view) => ({ ...view, filters: { ...view.filters, options: { status: 'todo' } } }))
+      result.current.setSorting([{ id: 'name', desc: false }])
+    })
+    expect(result.current.view.filters.options).toEqual({ status: 'todo' })
+    expect(result.current.view.layout?.sort).toEqual({ id: 'name', desc: false })
+  })
+
+  it('restores an unsaved arrangement after a reload of the same tab', () => {
+    const layout = { ...emptyTableLayout, sort: { id: 'name', desc: true } }
+    saveDatabaseViewDraft({ ...saved, layout })
+    expect(loadDatabaseViewDraft(saved)?.layout).toEqual(layout)
+    clearDatabaseViewDraft(saved)
+    expect(loadDatabaseViewDraft(saved)).toBeNull()
+  })
+})

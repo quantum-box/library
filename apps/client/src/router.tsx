@@ -1491,6 +1491,12 @@ function DataWorkspace({
       ? { ...current, shared: { ...current.shared, canvas } } : current)
   }, [updateDraftView])
 
+  const savePersonalView = useCallback((view: DatabaseViewDefinition) => {
+    const repo = splitRepoDatabaseId(view.databaseId)
+    if (repo && view.layout) saveTableLayout(repo.organization, repo.repository, view.layout, view.id)
+    updateDatabaseView({ ...view, layout: undefined })
+  }, [updateDatabaseView])
+
   const handleSaveView = useCallback(async () => {
     if (effectiveView.shared) {
       const saved = await writeSharedView('PUT', effectiveView)
@@ -1507,7 +1513,7 @@ function DataWorkspace({
         return
       }
     } else {
-      updateDatabaseView(effectiveView)
+      savePersonalView(effectiveView)
     }
     clearDatabaseViewDraft(savedSelectedView)
     setDraftView(null)
@@ -1516,8 +1522,8 @@ function DataWorkspace({
     canonicalViewParam,
     effectiveView,
     navigateWithinDatabase,
+    savePersonalView,
     savedSelectedView,
-    updateDatabaseView,
     writeSharedView,
   ])
 
@@ -1564,14 +1570,14 @@ function DataWorkspace({
           setDraftView(next)
         }
       } else if (renameViewTarget.id === preview?.id) {
-        updateDatabaseView({ ...effectiveView, name })
+        savePersonalView({ ...effectiveView, name })
         clearDatabaseViewDraft(renameViewTarget)
         setDraftView(null)
       } else {
         renameDatabaseView(renameViewTarget.id, name)
       }
     },
-    [dirty, effectiveView, preview, renameDatabaseView, renameViewTarget, updateDatabaseView, writeSharedView]
+    [dirty, effectiveView, preview, renameDatabaseView, renameViewTarget, savePersonalView, writeSharedView]
   )
 
   const handleDuplicateView = useCallback(
@@ -1580,7 +1586,7 @@ function DataWorkspace({
       let nextView: DatabaseViewDefinition | undefined
       if (shared && repo) {
         const layout = effectiveView.shared ? effectiveView.shared.layout
-          : loadTableLayout(repo.organization, repo.repository, effectiveView.id)
+          : effectiveView.layout ?? loadTableLayout(repo.organization, repo.repository, effectiveView.id)
         const canvas = effectiveView.type === 'workflow' && !effectiveView.shared
           ? getSyncedWorkflowCanvas(effectiveView.workflowCanvasKey) : effectiveView.shared?.canvas
         const definition = repositoryViewDefinition({ ...effectiveView, name }, {
@@ -1589,11 +1595,12 @@ function DataWorkspace({
         })
         nextView = await writeSharedView('POST', effectiveView, definition)
       } else if (!shared) {
-        nextView = duplicateDatabaseView(effectiveView, name)
+        nextView = duplicateDatabaseView({ ...effectiveView, layout: undefined }, name)
         if (repo && effectiveView.shared?.layout) {
           saveTableLayout(repo.organization, repo.repository, effectiveView.shared.layout, nextView.id)
         } else if (repo && !effectiveView.shared) {
           copyTableLayout(repo.organization, repo.repository, effectiveView.id, nextView.id)
+          if (effectiveView.layout) saveTableLayout(repo.organization, repo.repository, effectiveView.layout, nextView.id)
         }
       }
       if (!nextView || latestView.current.id !== effectiveView.id) return

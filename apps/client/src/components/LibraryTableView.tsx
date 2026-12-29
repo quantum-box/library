@@ -1,5 +1,5 @@
 import { compareDecimal, compareQuantity } from '../lib/numericPropertyConfig'
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from 'react'
 import { BranchDialog } from './branches/BranchDialog'
 import { retainNewFocus } from '../lib/ui/retainNewFocus'
 import {
@@ -226,7 +226,7 @@ function LibraryTableBranchControls({ name, open, loading, failed, more, mobile,
 interface LibraryTableViewProps {
   view?: DatabaseViewDefinition
   viewTabs?: ReactNode
-  onChangeView?: (next: DatabaseViewDefinition) => void
+  onChangeView?: (next: SetStateAction<DatabaseViewDefinition>) => void
   onRecordSaved?: (record: DatabaseRecord) => void
   renderSidePage?: RenderSidePage
   session?: RepositorySession
@@ -1344,7 +1344,9 @@ function RepositoryTable({
       try {
         await deleteRepositoryProperty(propertyTarget, property.id)
         setProperties((current) => current.filter((entry) => entry.id !== property.id))
-        updateLayout({
+        // A personal arrangement ignores ids it no longer knows. Leaving them
+        // keeps the deletion from showing up as an unsaved change.
+        if (!view || view.shared) updateLayout({
           ...layout,
           order: layout.order.filter((id) => id !== property.id),
           hidden: layout.hidden.filter((id) => id !== property.id),
@@ -1371,7 +1373,7 @@ function RepositoryTable({
         setPropertyBusy(false)
       }
     },
-    [layout, propertyTarget, updateLayout]
+    [layout, propertyTarget, updateLayout, view]
   )
 
   const handleColumnDragEnd = useCallback(

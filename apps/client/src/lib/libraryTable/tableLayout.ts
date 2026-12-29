@@ -4,8 +4,9 @@ import type { LibraryProperty } from '../recordsApi'
 import { getBodyProperty } from './bodyProperty'
 
 /**
- * Personal views keep the arrangement on the reader's device. Shared
+ * Personal views keep the saved arrangement on the reader's device. Shared
  * views include the same settings in their repository view definition.
+ * Changes to either stay in the tab's draft until the reader saves the view.
  */
 export interface LibraryTableLayout {
   summary?: SummaryColumn
@@ -97,31 +98,44 @@ export function readPinnedColumns(raw: string | null, legacyNamePin: string | nu
   return new Set(legacyNamePin === 'false' ? [] : [NAME_COLUMN_ID])
 }
 
+export function parseTableLayout(value: unknown): LibraryTableLayout {
+  if (!value || typeof value !== 'object') return emptyTableLayout
+  const parsed = value as Partial<LibraryTableLayout>
+  return {
+    order: Array.isArray(parsed.order) ? parsed.order.filter((id) => typeof id === 'string') : [],
+    hidden: Array.isArray(parsed.hidden)
+      ? parsed.hidden.filter((id) => typeof id === 'string')
+      : [],
+    widths:
+      parsed.widths && typeof parsed.widths === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.widths).filter(
+              (entry): entry is [string, number] => typeof entry[1] === 'number',
+            ),
+          )
+        : {},
+    ...(parsed.summary ? { summary: summaryColumn(parsed.summary) } : {}),
+    ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
+    ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
+    ...(typeof parsed.sort?.id === 'string'
+      ? { sort: { id: parsed.sort.id, desc: parsed.sort.desc === true } } : {}),
+  }
+}
+
+/** Whether two arrangements look the same, so undoing a change by hand leaves nothing to save. */
+export function sameTableLayout(a: LibraryTableLayout, b: LibraryTableLayout): boolean {
+  const key = (value: LibraryTableLayout) => {
+    const { order, hidden, widths, summary, hierarchy, showUpdatedAt, sort } = parseTableLayout(value)
+    return JSON.stringify([order, [...hidden].sort(), Object.entries(widths).sort(([x], [y]) => x < y ? -1 : 1),
+      summary, hierarchy, showUpdatedAt, sort])
+  }
+  return key(a) === key(b)
+}
+
 function readStoredLayout(key: string): LibraryTableLayout {
   try {
     const raw = window.localStorage.getItem(key)
-    if (!raw) return emptyTableLayout
-    const parsed = JSON.parse(raw) as Partial<LibraryTableLayout> | null
-    if (!parsed || typeof parsed !== 'object') return emptyTableLayout
-    return {
-      order: Array.isArray(parsed.order) ? parsed.order.filter((id) => typeof id === 'string') : [],
-      hidden: Array.isArray(parsed.hidden)
-        ? parsed.hidden.filter((id) => typeof id === 'string')
-        : [],
-      widths:
-        parsed.widths && typeof parsed.widths === 'object'
-          ? Object.fromEntries(
-              Object.entries(parsed.widths).filter(
-                (entry): entry is [string, number] => typeof entry[1] === 'number',
-              ),
-            )
-          : {},
-      ...(parsed.summary ? { summary: summaryColumn(parsed.summary) } : {}),
-      ...(parsed.hierarchy === true ? { hierarchy: true } : {}),
-      ...(typeof parsed.showUpdatedAt === 'boolean' ? { showUpdatedAt: parsed.showUpdatedAt } : {}),
-      ...(typeof parsed.sort?.id === 'string'
-        ? { sort: { id: parsed.sort.id, desc: parsed.sort.desc === true } } : {}),
-    }
+    return raw ? parseTableLayout(JSON.parse(raw)) : emptyTableLayout
   } catch {
     // A private window, cleared site data, or a half-written entry: the table
     // opens in the repository's own order rather than refusing to open.

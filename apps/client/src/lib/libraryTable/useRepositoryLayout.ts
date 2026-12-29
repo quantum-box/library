@@ -4,14 +4,18 @@ import type { DatabaseViewDefinition } from '../databaseViews/types'
 import type { LibraryProperty } from '../recordsApi'
 import { useLocalPreference } from '../ui/useLocalPreference'
 import { getBodyProperty } from './bodyProperty'
-import { boardLayout, defaultListLayout, emptyTableLayout, loadTableLayout, NAME_COLUMN_ID, readPinnedColumns, saveTableLayout, tableLayoutStorageKey, type LibraryTableLayout } from './tableLayout'
+import {
+  boardLayout, defaultListLayout, emptyTableLayout, loadTableLayout, NAME_COLUMN_ID, readPinnedColumns,
+  sameTableLayout, saveTableLayout, tableLayoutStorageKey, type LibraryTableLayout,
+} from './tableLayout'
 
 export function useRepositoryLayout(
   org: string, repo: string, view: DatabaseViewDefinition | undefined, properties: LibraryProperty[],
-  list: boolean, onChangeView?: (view: DatabaseViewDefinition) => void,
+  list: boolean, onChangeView?: (view: SetStateAction<DatabaseViewDefinition>) => void,
 ) {
   const viewId = view?.id
   const shared = view?.shared
+  const draft = view?.layout
   const board = view?.type === 'board'
   const boardOwner = Boolean(view?.visibleProperties.includes('assignee'))
   const key = tableLayoutStorageKey(org, repo, viewId)
@@ -29,9 +33,9 @@ export function useRepositoryLayout(
   const [local, setLocal] = useState<Record<string, LibraryTableLayout>>({})
   const initial = useMemo(() => shared
     ? shared.layout ?? emptyTableLayout
-    : loadTableLayout(org, repo, viewId), [org, repo, shared, viewId])
+    : draft ?? loadTableLayout(org, repo, viewId), [draft, org, repo, shared, viewId])
   const saved = local[key] ?? initial
-  const layout = useMemo(() => {
+  const arrange = useCallback((saved: LibraryTableLayout) => {
     // Hiding a property keeps its sort. Deleting the property drops it.
     const sortId = saved.sort?.id.startsWith('property:') && saved.sort.id.slice('property:'.length)
     const stored = sortId && !properties.some((p) => p.id === sortId) ? { ...saved, sort: undefined } : saved
@@ -45,7 +49,8 @@ export function useRepositoryLayout(
     // tables keep it in search results without displacing the date columns.
     if (properties.length - hidden.length > 5) hidden.push(...properties.filter((p) => p.typ === 'Id'))
     return { ...stored, hidden: hidden.map((p) => p.id) }
-  }, [board, boardOwner, list, properties, saved])
+  }, [board, boardOwner, list, properties])
+  const layout = useMemo(() => arrange(saved), [arrange, saved])
 
   const setLayout = useCallback((next: SetStateAction<LibraryTableLayout>) => {
     setLocal((current) => ({
@@ -55,21 +60,26 @@ export function useRepositoryLayout(
   }, [key, layout])
 
   const updateLayout = useCallback((next: LibraryTableLayout) => {
-    if (view?.shared) {
+    if (view && onChangeView) {
       // Only a transient width preview lives here. Save/Discard controls
-      // the whole shared arrangement together with its filters.
+      // the whole arrangement together with the view's filters.
       setLocal((current) => {
         if (!(key in current)) return current
         const copy = { ...current }
         delete copy[key]
         return copy
       })
-      onChangeView?.({ ...view, shared: { ...view.shared, layout: next } })
+      if (view.shared) onChangeView({ ...view, shared: { ...view.shared, layout: next } })
+      else {
+        const unchanged = sameTableLayout(next, arrange(loadTableLayout(org, repo, viewId)))
+        // An updater, so a filter changed in the same step is kept.
+        onChangeView((current) => ({ ...current, layout: unchanged ? undefined : next }))
+      }
       return
     }
     setLayout(next)
     saveTableLayout(org, repo, next, viewId)
-  }, [key, onChangeView, org, repo, setLayout, view, viewId])
+  }, [arrange, key, onChangeView, org, repo, setLayout, view, viewId])
 
   const sorting = useMemo<SortingState>(() => layout.sort ? [layout.sort] : [], [layout.sort])
   const setSorting = useCallback((next: SetStateAction<SortingState>) => {
