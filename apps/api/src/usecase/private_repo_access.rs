@@ -1,3 +1,4 @@
+use crate::domain::RepoGrantTarget;
 use tachyon_sdk::auth::{
     AuthApp, CheckPolicyForResourceInput, CheckPolicyInput, ExecutorAction,
     MultiTenancyAction,
@@ -13,14 +14,19 @@ use tachyon_sdk::auth::{
 /// platform tenant may also pass with `library:ViewRepo` on this
 /// repository there. `LibraryUserPolicy`, which everyone holds in the
 /// platform tenant, does not carry `library:ViewRepo`, so only such a
-/// repository grant satisfies it.
+/// repository grant satisfies it. A move permanently opts out of this
+/// fallback because the old grant refers only to the retained ID.
 pub async fn authorize_private_repo_read(
     auth_app: &dyn AuthApp,
     executor: &dyn ExecutorAction,
     multi_tenancy: &dyn MultiTenancyAction,
-    organization_id: &value_object::TenantId,
-    repo_id: &str,
+    target: RepoGrantTarget<'_>,
 ) -> errors::Result<()> {
+    let RepoGrantTarget {
+        organization_id,
+        repo_id,
+        org_grants_only,
+    } = target;
     // The legacy platform grant below must not widen a workload's tenant.
     if executor
         .workload_identity()
@@ -54,7 +60,8 @@ pub async fn authorize_private_repo_read(
     match org_wide {
         Ok(()) => Ok(()),
         Err(error)
-            if super::header_names_platform_tenant(multi_tenancy) =>
+            if !org_grants_only
+                && super::header_names_platform_tenant(multi_tenancy) =>
         {
             auth_app
                 .check_policy_for_resource(&CheckPolicyForResourceInput {
@@ -81,22 +88,15 @@ pub async fn authorize_repo_member_listing(
     auth_app: &dyn AuthApp,
     executor: &dyn ExecutorAction,
     multi_tenancy: &dyn MultiTenancyAction,
-    organization_id: &value_object::TenantId,
-    repo_id: &str,
+    target: RepoGrantTarget<'_>,
 ) -> errors::Result<()> {
     if executor.is_none() {
         return Err(errors::Error::forbidden(
             "Listing repository members needs a signed-in caller",
         ));
     }
-    authorize_private_repo_read(
-        auth_app,
-        executor,
-        multi_tenancy,
-        organization_id,
-        repo_id,
-    )
-    .await
+    authorize_private_repo_read(auth_app, executor, multi_tenancy, target)
+        .await
 }
 
 /// Authorize listing the policies held on a repository
@@ -110,8 +110,7 @@ pub async fn authorize_repo_policy_listing(
     auth_app: &dyn AuthApp,
     executor: &dyn ExecutorAction,
     multi_tenancy: &dyn MultiTenancyAction,
-    organization_id: &value_object::TenantId,
-    repo_id: &str,
+    target: RepoGrantTarget<'_>,
     is_public: bool,
 ) -> errors::Result<()> {
     if is_public {
@@ -122,14 +121,17 @@ pub async fn authorize_repo_policy_listing(
             "A private repository's policies need a signed-in caller",
         ));
     }
-    authorize_private_repo_read(
-        auth_app,
-        executor,
-        multi_tenancy,
-        organization_id,
-        repo_id,
-    )
-    .await
+    authorize_private_repo_read(auth_app, executor, multi_tenancy, target)
+        .await
+}
+
+#[cfg(test)]
+fn legacy_target(org: &value_object::TenantId) -> RepoGrantTarget<'_> {
+    RepoGrantTarget {
+        organization_id: org,
+        repo_id: "rp_01test",
+        org_grants_only: false,
+    }
 }
 
 #[cfg(test)]
@@ -185,8 +187,7 @@ mod listing_tests {
             &auth,
             &create_test_executor(),
             &multi_tenancy,
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
         )
         .await
         .unwrap_err();
@@ -207,8 +208,7 @@ mod listing_tests {
             &auth,
             &Executor::None,
             &create_test_multi_tenancy(),
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
         )
         .await
         .unwrap_err();
@@ -226,8 +226,7 @@ mod listing_tests {
             &auth,
             &Executor::None,
             &create_test_multi_tenancy(),
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
             true,
         )
         .await
@@ -245,8 +244,7 @@ mod listing_tests {
                 &auth,
                 &executor,
                 &create_test_multi_tenancy(),
-                &org(),
-                "rp_01test",
+                legacy_target(&org()),
                 false,
             )
             .await
@@ -337,8 +335,7 @@ mod tests {
             &auth,
             &executor,
             &multi_tenancy,
-            &multi_tenancy.get_operator_id().unwrap(),
-            "rp_01test",
+            legacy_target(&multi_tenancy.get_operator_id().unwrap()),
         )
         .await
         .unwrap_err();
@@ -364,8 +361,7 @@ mod tests {
             &auth,
             &executor,
             &multi_tenancy,
-            &multi_tenancy.get_operator_id().unwrap(),
-            "rp_01test",
+            legacy_target(&multi_tenancy.get_operator_id().unwrap()),
         )
         .await
         .unwrap();
@@ -387,8 +383,7 @@ mod tests {
             &auth,
             &executor,
             &multi_tenancy,
-            &multi_tenancy.get_operator_id().unwrap(),
-            "rp_01test",
+            legacy_target(&multi_tenancy.get_operator_id().unwrap()),
         )
         .await
         .unwrap();
@@ -451,8 +446,7 @@ mod tests {
             &auth,
             &create_test_executor(),
             &platform_header(),
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
         )
         .await
         .unwrap_err();
@@ -483,8 +477,7 @@ mod tests {
             &auth,
             &executor,
             &platform_header(),
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
         )
         .await;
         assert!(matches!(result, Err(errors::Error::Forbidden { .. })));
@@ -501,8 +494,7 @@ mod tests {
             &auth,
             &create_test_executor(),
             &platform_header(),
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
         )
         .await
         .unwrap();
@@ -518,6 +510,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn moving_preserves_the_id_but_disables_all_platform_fallbacks() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let legacy =
+            mock_auth_with_platform_grant(calls.clone(), true, true, true);
+        let user = create_test_executor();
+        let scope = platform_header();
+        let tenant = org();
+        let moved = RepoGrantTarget {
+            org_grants_only: true,
+            ..legacy_target(&tenant)
+        };
+        for result in [
+            authorize_private_repo_read(&legacy, &user, &scope, moved)
+                .await,
+            authorize_repo_member_listing(&legacy, &user, &scope, moved)
+                .await,
+            authorize_repo_policy_listing(
+                &legacy, &user, &scope, moved, false,
+            )
+            .await,
+        ] {
+            assert!(matches!(result, Err(errors::Error::Forbidden { .. })));
+        }
+        assert_eq!(calls.lock().unwrap().len(), 6);
+        // Destination grants and organization-wide access both still work.
+        for (deny_repo, deny_org) in [(false, true), (true, false)] {
+            let auth = mock_auth(calls.clone(), deny_repo, deny_org);
+            authorize_private_repo_read(&auth, &user, &scope, moved)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn organization_header_has_no_platform_fallback() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let auth =
@@ -527,8 +553,7 @@ mod tests {
             &auth,
             &create_test_executor(),
             &MultiTenancy::new(None, Some(org())),
-            &org(),
-            "rp_01test",
+            legacy_target(&org()),
         )
         .await
         .unwrap_err();

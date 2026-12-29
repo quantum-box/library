@@ -332,6 +332,45 @@ async fn private_git_transfer_binds_both_organizations_before_touching_git(
         .await?["id"],
         dest
     );
+
+    // An outsider names the v1 platform tenant in GraphQL. It is a
+    // possible grant source for the untouched repo only. The destination
+    // fixture has the same stored grant boundary as a committed move.
+    sqlx::query(
+        "UPDATE repos SET backend = JSON_SET(backend, '$.org_grants_only', CAST('true' AS JSON)) WHERE id = ?",
+    )
+    .bind(&dest)
+    .execute(&pool)
+    .await?;
+    for (org, expect_legacy) in [(&from, true), (&to, false)] {
+        auth.policy_checks.lock().unwrap().clear();
+        let body: serde_json::Value = client
+            .post(format!("{server}/v1/graphql"))
+            .bearer_auth(ga_server::OUTSIDER_TOKEN)
+            .header("x-platform-id", LIBRARY_TENANT_ID)
+            .header("x-operator-id", LIBRARY_TENANT_ID)
+            .header("x-user-id", ga_server::USER_ID)
+            .json(&json!({
+                "query": r#"query($org:String!){repo(orgUsername:$org,repoUsername:"notes"){id}}"#,
+                "variables": {"org":org["username"]},
+            }))
+            .send()
+            .await?
+            .json()
+            .await?;
+        assert!(
+            body["data"]["repo"].is_null() && body["errors"].is_array()
+        );
+        let checks = auth.policy_checks.lock().unwrap();
+        let checked = |tenant: &str| {
+            checks.iter().any(|c| {
+                c.operator_id.as_deref() == Some(tenant)
+                    && c.actions.iter().any(|a| a == "library:ViewRepo")
+            })
+        };
+        assert!(checked(org["id"].as_str().unwrap()), "{checks:?}");
+        assert_eq!(checked(LIBRARY_TENANT_ID), expect_legacy);
+    }
     let _ = shutdown.send(());
     Ok(())
 }

@@ -12,6 +12,16 @@ use value_object::TenantId;
 
 mod git_transfer;
 
+// The grant boundary is written only by a move, never by an API client.
+// Old rows have just the tagged backend and keep v1 compatibility.
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+pub(super) struct StoredBackend {
+    #[serde(flatten)]
+    pub(super) config: crate::domain::RepoBackend,
+    #[serde(default)]
+    pub(super) org_grants_only: bool,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RepoRow {
     id: String,
@@ -21,7 +31,7 @@ pub struct RepoRow {
     username: String,
     description: Option<String>,
     is_public: i8,
-    backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
+    backend: Option<sqlx::types::Json<StoredBackend>>,
     public_docs_navigation_property_id: Option<String>,
     sidebar_page_order: Option<String>,
 }
@@ -70,6 +80,7 @@ fn repo_from_stored(
         .map(|tag| parse_stored("repo_tag", "tag", &tag))
         .collect::<errors::Result<_>>()?;
 
+    let backend = row.backend.map(|value| value.0).unwrap_or_default();
     Ok(Repo::new(
         &id,
         &org_id,
@@ -81,7 +92,8 @@ fn repo_from_stored(
         databases,
         tags,
     )
-    .with_backend(row.backend.map(|value| value.0).unwrap_or_default())
+    .with_backend(backend.config)
+    .with_org_grants_only(backend.org_grants_only)
     .with_public_docs_navigation_property(
         row.public_docs_navigation_property_id
             .map(|id| {

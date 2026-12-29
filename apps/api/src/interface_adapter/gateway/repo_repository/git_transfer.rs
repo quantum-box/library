@@ -1,7 +1,7 @@
 //! A move retains the immutable repo ID used by Artifacts. A fork is
 //! published under a fresh ID only after its Git history has been verified.
 
-use super::{write_repo, RepoRepositoryImpl};
+use super::{write_repo, RepoRepositoryImpl, StoredBackend};
 use crate::domain::{Repo, RepoBackend, LIBRARY_TENANT};
 use errors::{Error, Result};
 use sqlx::{MySql, Transaction};
@@ -11,7 +11,7 @@ type GitLock = Transaction<'static, MySql>;
 async fn lock_source(tx: &mut GitLock, repo: &Repo) -> Result<()> {
     // Bind in-flight saves to the organization, path and visibility which
     // were authorized. A concurrent move or rename invalidates the request.
-    let row: Option<sqlx::types::Json<RepoBackend>> = sqlx::query_scalar(
+    let row: Option<sqlx::types::Json<StoredBackend>> = sqlx::query_scalar(
         "SELECT backend FROM repos WHERE platform_id = ? AND id = ? \
          AND org_id = ? AND org_username = ? AND username = ? \
          AND is_public = ? AND backend IS NOT NULL FOR UPDATE",
@@ -26,7 +26,9 @@ async fn lock_source(tx: &mut GitLock, repo: &Repo) -> Result<()> {
     .await?;
     if !matches!(
         row,
-        Some(sqlx::types::Json(RepoBackend::CloudflareArtifacts))
+        Some(sqlx::types::Json(StoredBackend {
+            config: RepoBackend::CloudflareArtifacts, org_grants_only,
+        })) if org_grants_only == *repo.org_grants_only()
     ) {
         return Err(Error::conflict("Git repository changed"));
     }
@@ -40,7 +42,8 @@ impl RepoRepositoryImpl {
     pub(crate) async fn verify_git_read(&self, repo: &Repo) -> Result<()> {
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND id = ? \
-             AND org_id = ? AND org_username = ? AND username = ? AND is_public = ?)",
+             AND org_id = ? AND org_username = ? AND username = ? AND is_public = ? \
+             AND COALESCE(backend->>'$.org_grants_only', 'false') = ?)",
         )
         .bind(LIBRARY_TENANT.to_string())
         .bind(repo.id().as_str())
@@ -48,6 +51,7 @@ impl RepoRepositoryImpl {
         .bind(repo.org_username().to_string())
         .bind(repo.username().to_string())
         .bind(*repo.is_public())
+        .bind(repo.org_grants_only().to_string())
         .fetch_one(self.db.pool().as_ref())
         .await?;
         if !current {
@@ -123,8 +127,11 @@ impl RepoRepositoryImpl {
             if taken {
                 return Err(Error::conflict("Destination already exists"));
             }
+            // v1 platform grants are keyed by the immutable repo ID alone.
+            // Disable that fallback atomically with the ownership change.
             let changed = sqlx::query(
-                "UPDATE repos SET org_id = ?, org_username = ? \
+                "UPDATE repos SET org_id = ?, org_username = ?, \
+                 backend = JSON_SET(backend, '$.org_grants_only', CAST('true' AS JSON)) \
                  WHERE platform_id = ? AND id = ? AND org_id = ? AND is_public = 0",
             )
             .bind(dest.organization_id().as_str())
@@ -189,7 +196,7 @@ mod tests {
             .with_backend(RepoBackend::CloudflareArtifacts)
         };
         let old = make(&RepoId::default(), &a, "notes");
-        let moved = make(old.id(), &b, "notes");
+        let moved = make(old.id(), &b, "notes").with_org_grants_only(true);
         let fork = make(&RepoId::default(), &b, "fork");
         store.save(&old).await?;
         // A failed remote write must not publish the fork.
@@ -233,6 +240,9 @@ mod tests {
         assert!(store.lock_git_write(&old).await.is_err());
         assert!(store.verify_git_read(&old).await.is_err());
         store.verify_git_read(&moved).await?;
+        let stale = make(old.id(), &b, "notes");
+        assert!(store.verify_git_read(&stale).await.is_err());
+        assert!(store.lock_git_write(&stale).await.is_err());
         assert!(store.stage_git_transfer(&old, &moved).await.is_err());
         let repo =
             store.get_by_id(&LIBRARY_TENANT, old.id()).await?.unwrap();
@@ -240,6 +250,14 @@ mod tests {
         assert_eq!(repo.org_username(), b.username());
         assert_eq!(repo.tags(), old.tags());
         assert!(repo.is_private());
+        assert!(*repo.org_grants_only());
+        assert!(!*store
+            .get_by_id(&LIBRARY_TENANT, fork.id())
+            .await?
+            .unwrap()
+            .org_grants_only());
+        store.save(&repo).await?;
+        store.verify_git_read(&repo).await?;
         store.lock_git_write(&repo).await?.commit().await?;
         orgs.delete(a.id()).await?;
         assert_eq!(store.find_all(b.id()).await?.len(), 2);

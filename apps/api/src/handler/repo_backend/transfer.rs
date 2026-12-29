@@ -97,7 +97,8 @@ impl GitTransferRequest {
             vec![],
             source.tags().clone(),
         )
-        .with_backend(RepoBackend::CloudflareArtifacts))
+        .with_backend(RepoBackend::CloudflareArtifacts)
+        .with_org_grants_only(self.operation == Operation::Move))
     }
 }
 

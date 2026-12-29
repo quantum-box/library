@@ -76,8 +76,7 @@ impl ViewData {
                 auth,
                 input.executor,
                 input.multi_tenancy,
-                repo.organization_id(),
-                repo.id().as_ref(),
+                repo.grant_target(),
             )
             .await?;
         }

@@ -278,8 +278,7 @@ pub(super) async fn readable_database_repo(
             auth,
             executor,
             tenancy,
-            repo.organization_id(),
-            repo.id().as_ref(),
+            repo.grant_target(),
         )
         .await
         .ok()

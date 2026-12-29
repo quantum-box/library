@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::repo_repository::StoredBackend;
 use errors::Result;
 use sqlx::prelude::FromRow;
 use value_object::Identifier;
@@ -21,7 +22,7 @@ pub struct RepoRow {
     username: String,
     description: Option<String>,
     is_public: i8,
-    backend: Option<sqlx::types::Json<crate::domain::RepoBackend>>,
+    backend: Option<sqlx::types::Json<StoredBackend>>,
     public_docs_navigation_property_id: Option<String>,
     sidebar_page_order: Option<String>,
 }
@@ -63,6 +64,7 @@ fn repo_from_stored(
         .map(|tag| parse_stored("repo_tag", "tag", &tag))
         .collect::<Result<_>>()?;
 
+    let backend = row.backend.map(|value| value.0).unwrap_or_default();
     Ok(Repo::new(
         &id,
         &org_id,
@@ -74,7 +76,8 @@ fn repo_from_stored(
         databases,
         tags,
     )
-    .with_backend(row.backend.map(|value| value.0).unwrap_or_default())
+    .with_backend(backend.config)
+    .with_org_grants_only(backend.org_grants_only)
     .with_public_docs_navigation_property(
         row.public_docs_navigation_property_id
             .map(|id| {
