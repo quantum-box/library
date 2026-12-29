@@ -352,6 +352,9 @@ impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
                 remote_revision, delivery_url, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE
+                external_object_id = VALUES(external_object_id),
+                external_object_id_hash = VALUES(external_object_id_hash),
+                base_external_revision = VALUES(base_external_revision),
                 status = VALUES(status),
                 attempt_count = VALUES(attempt_count),
                 next_attempt_at = VALUES(next_attempt_at),

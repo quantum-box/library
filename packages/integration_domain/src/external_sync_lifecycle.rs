@@ -10,7 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use value_object::TenantId;
 
-use crate::{ExternalSyncBindingId, LibraryDataId};
+use crate::{ExternalObjectLink, ExternalSyncBindingId, LibraryDataId};
 
 macro_rules! generated_id {
     ($name:ident, $prefix:literal) => {
@@ -554,13 +554,17 @@ impl OutboundDelivery {
         Ok(())
     }
 
-    pub fn request_retry_from_base(
+    /// Retry against the object as last reviewed: its accepted revision, and
+    /// its current path, which a reviewed rename may have changed.
+    pub fn request_retry_from_link(
         &mut self,
-        accepted_external_revision: Option<String>,
+        link: &ExternalObjectLink,
         now: DateTime<Utc>,
     ) -> errors::Result<()> {
         self.request_retry(now)?;
-        self.base_external_revision = accepted_external_revision;
+        self.external_object_id = link.external_object_id().to_owned();
+        self.base_external_revision =
+            link.last_accepted_external_revision().map(str::to_owned);
         Ok(())
     }
 

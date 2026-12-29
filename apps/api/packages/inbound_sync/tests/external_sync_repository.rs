@@ -268,6 +268,30 @@ async fn repositories_round_trip_and_enforce_tenant_scope(
             .expect("delivery should round-trip");
         assert_eq!(restored_delivery.status(), OutboundDeliveryStatus::Conflict);
         assert_eq!(restored_delivery.attempt_count(), 1);
+        // A retry after a reviewed rename follows the file, also when the
+        // attempt fails and a later scan reads the delivery back.
+        let renamed = ExternalObjectLink::new(
+            binding.id().clone(),
+            link.data_id().clone(),
+            "docs/renamed.md",
+            Some("github-sha-renamed".into()),
+            None,
+            None,
+        )?;
+        delivery.request_retry_from_link(&renamed, Utc::now())?;
+        OutboundDeliveryRepository::save(&lifecycle, &delivery).await?;
+        let retried = OutboundDeliveryRepository::find_by_id(
+            &lifecycle,
+            &tenant_id,
+            delivery.id(),
+        )
+            .await?
+            .expect("retried delivery should round-trip");
+        assert_eq!(retried.external_object_id(), "docs/renamed.md");
+        assert_eq!(
+            retried.base_external_revision(),
+            Some("github-sha-renamed")
+        );
         verify_superseded_deliveries(&lifecycle, &tenant_id, binding.id())
             .await?;
         verify_outdated_changes(&lifecycle, &tenant_id, binding.id())
