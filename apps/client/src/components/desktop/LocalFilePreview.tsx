@@ -42,7 +42,7 @@ export default function LocalFilePreview({ preview, note, editor }: {
 // Keep completed Python outputs mounted while the same Markdown file is
 // being edited. Only parse a new preview when the user clicks Done.
 const MarkdownPreview = memo(function MarkdownPreview({ markdown, owner }: { markdown: string; owner: object }) {
-  return <MarkdownRenderer content={markdown} allowImages={false} jupyterDocument={owner} />
+  return <MarkdownRenderer content={markdown} allowDetails allowImages={false} jupyterDocument={owner} />
 })
 
 function MarkdownView({ owner, editor }: { owner: OpenNote; editor: MarkdownEditor }) {

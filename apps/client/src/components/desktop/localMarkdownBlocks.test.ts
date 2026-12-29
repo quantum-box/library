@@ -41,6 +41,17 @@ it('edits one rich block while keeping untouched source, line endings, metadata 
   expect(read()).toBe(text)
 })
 
+it('preserves the disclosure tags when editing a paragraph inside them in BlockNote', () => {
+  const source = [
+    '<details open>', '<summary>Hint</summary>', '', 'Original', '',
+    '[Example](#cell-id=demo)', '', '</details>', '',
+  ].join('\r\n')
+  const { editor, read } = edit(source)
+  const paragraph = editor.document.find(block => block.type === 'paragraph')!
+  editor.updateBlock(paragraph, { content: 'Revised' })
+  expect(read()).toBe(source.replace('Original', 'Revised'))
+})
+
 it('writes a new Markdown cell, adds a block between two others and handles deleting it', () => {
   const { editor, read } = edit('')
   editor.updateBlock(editor.document[0], { type: 'heading', props: { level: 2 }, content: 'Result' })

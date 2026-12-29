@@ -411,7 +411,7 @@ function GitRepository({ target }: { target: Target }) {
                       )}
                     </Suspense>
                   )}
-                  {selected && 'markdown' in selected && <MarkdownRenderer content={selected.markdown} />}
+                  {selected && 'markdown' in selected && <MarkdownRenderer content={selected.markdown} allowDetails />}
                 </MarkdownLinkContext>
               )}
             </div>

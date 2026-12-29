@@ -112,8 +112,10 @@ test('follows notebook links in place, restores cells and supports Back on narro
       '# Contents',
       '## Linear algebra',
       '### 01 · Vectors and coordinates',
-      'Read the lesson or jump directly to the worked example.',
-      `[Lesson](${href}) · [Example](${href}#cell-id=demo)`,
+      '<details><summary>Study guide</summary>',
+      `- [Lesson](${href}) · Review the coordinate plane.\n- [Example](${href}#cell-id=demo) · Plot a vector step by step.`,
+      '</details>',
+      '<details><summary>Hint for the first exercise</summary>Start at the origin.</details>',
     ].join('\n\n'))]],
     [lesson, [
       markdown('# Lesson\n\n[Jump to demo](#cell-id=demo)', 'intro'),
@@ -142,6 +144,17 @@ test('follows notebook links in place, restores cells and supports Back on narro
   const first = book.getByRole('heading', { name: 'Lesson' })
   const example = book.getByRole('heading', { name: 'Example' })
   await expect(contents).toBeVisible()
+  const guide = book.locator('summary').filter({ hasText: 'Study guide' })
+  const lessonLink = book.getByText('Lesson', { exact: true })
+  await expect(guide).toBeVisible()
+  await expect(lessonLink).toBeHidden()
+  await guide.press('Enter')
+  await expect(lessonLink).toBeVisible()
+  await guide.press('Space')
+  await expect(lessonLink).toBeHidden()
+  await guide.click()
+  await expect(lessonLink).toBeVisible()
+  await contents.click()
   const workspace = await page.locator('main').filter({ has: book }).boundingBox()
   await page.screenshot({
     path: testInfo.outputPath('notebook-links.jpg'), quality: 90, animations: 'disabled',
@@ -176,6 +189,14 @@ test('follows notebook links in place, restores cells and supports Back on narro
   await expect(page).toHaveURL(contentsUrl)
   await expect(contents).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(lessonLink).toBeHidden()
+  await guide.click()
+  await expect(lessonLink).toBeInViewport()
+  expect(await guide.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({
+    path: testInfo.outputPath('notebook-details-mobile.jpg'), quality: 90, animations: 'disabled',
+    clip: { x: 0, y: 0, width: 390, height: 470 },
+  })
   await book.getByRole('link', { name: 'Example' }).click()
   await expect(example).toBeInViewport()
   await expect(page.getByRole('tree')).toBeHidden()
