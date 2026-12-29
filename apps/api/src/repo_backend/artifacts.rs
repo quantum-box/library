@@ -832,7 +832,7 @@ mod tests {
         let repo = Repository::init_bare(dir.path()).unwrap();
         let notebook = serde_json::json!({
             "nbformat":4, "metadata":{"private":"hidden"},
-            "cells":[{"cell_type":"code","source":["x = 2\n","x"],
+            "cells":[{"cell_type":"code","id":"example-2","source":["x = 2\n","x"],
                 "execution_count":3,"metadata":{"hidden":true},
                 "outputs":[{"output_type":"execute_result",
                    "data":{"text/plain":"2","text/html":"hidden"}},
@@ -900,6 +900,7 @@ mod tests {
         let preview = serde_json::to_value(file.notebook).unwrap();
         assert!(!preview.to_string().contains("hidden"));
         let cell = &preview["cells"][0];
+        assert_eq!(cell["id"], "example-2");
         assert_eq!(cell["source"], "x = 2\nx");
         assert_eq!(cell["outputs"]["outputs"][0]["value"], "2\n");
         assert_eq!(cell["outputs"]["outputs"][1]["kind"], "png");

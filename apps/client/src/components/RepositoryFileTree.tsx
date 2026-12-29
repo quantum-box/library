@@ -1,6 +1,6 @@
 import { Button } from '@tachyon-sdk/native-ui'
 import { ChevronRight, FilePlus2, FileText, Folder, FolderOpen, NotebookText, RefreshCw, Search, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { collator, useI18n } from '../i18n'
 
 interface Entry {
@@ -98,14 +98,32 @@ export function RepositoryFileTree({ paths, selected, loading, opening, editing,
   const locked = loading || editing
   const tabStop = rows.find(({ entry }) => entry.path === focused && (!locked || entry.children))
     ?? (locked ? rows.find(({ entry }) => entry.children) : rows.find(({ entry }) => entry.path === selected) ?? rows[0])
-  useEffect(() => {
-    tree.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [selected, paths])
 
   function setFilter(value: string) {
     setQuery(value)
     setMatches(new Map())
   }
+
+  // Following a link may select a file the current search or a collapsed
+  // folder hides. Only reveal on a new selection, never while typing.
+  const visible = rows.some(row => row.entry.path === selected)
+  const reveal = useEffectEvent((path: string) => {
+    if (visible) return
+    setFilter('')
+    setFolders(current => {
+      const next = new Map(current)
+      for (let index = path.indexOf('/'); index >= 0; index = path.indexOf('/', index + 1)) {
+        next.set(path.slice(0, index), true)
+      }
+      return next
+    })
+  })
+  useEffect(() => {
+    if (selected) reveal(selected)
+  }, [selected])
+  useEffect(() => {
+    tree.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected, paths, visible])
 
   function toggle(row: Row) {
     const update = filtering ? setMatches : setFolders

@@ -1,6 +1,7 @@
+import { Link, useBlocker, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Button, Input, Label } from '@tachyon-sdk/native-ui'
 import { ArrowLeft, ChevronRight, FileText, FolderGit2, NotebookText, PanelLeftClose, PanelLeftOpen, Pencil } from 'lucide-react'
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import {
   describeRepositoryDataset,
@@ -18,9 +19,13 @@ import {
   type RepositoryMarkdownTree,
   type RepositoryNotebookFile,
 } from '../lib/recordsApi'
+import { documentHash, readDocumentHash, resolveDocumentLink } from '../lib/repositoryLinks'
 import { MarkdownRenderer } from './chat/MarkdownRenderer'
+import { MarkdownLinkContext } from './chat/markdownLinks'
+import type { NotebookRange } from './notebook/NotebookPreview'
 import { RepositoryFileTree } from './RepositoryFileTree'
 import { RepositoryHeader } from './RepositoryHeader'
+import { UnsavedChangesGuard } from './UnsavedChangesGuard'
 
 const NotebookPreview = lazy(() => import('./notebook/NotebookPreview'))
 const RepositoryNotebookEditor = lazy(() => import('./notebook/RepositoryNotebookEditor'))
@@ -88,6 +93,14 @@ type GitFile = MarkdownDraft | (RepositoryNotebookFile & { path: string })
 
 function GitRepository({ target }: { target: Target }) {
   const { t } = useI18n()
+  const navigate = useNavigate()
+  const { href, state } = useRouterState({ select: state => state.location })
+  const address = readDocumentHash(href)
+  const historyKey = state.__TSR_key ?? href
+  const reader = useRef<HTMLDivElement>(null)
+  const activeCell = useRef<HTMLElement | null>(null)
+  const positions = useRef(new Map<string, number>())
+  const [ranges, setRanges] = useState(() => new Map<string, NotebookRange>())
   const [listing, setListing] = useState<RepositoryMarkdownTree | null>(null)
   const [selected, setSelected] = useState<GitFile | null>(null)
   const fileRequest = useRef<AbortController | null>(null)
@@ -99,9 +112,11 @@ function GitRepository({ target }: { target: Target }) {
   const opening = !!openingPath
   const [pane, setPane] = useState<'both' | 'files' | 'content'>('both')
   const [saving, setSaving] = useState(false)
+  const saveInFlight = useRef(false)
+  useBlocker({ disabled: !saving, shouldBlockFn: () => saveInFlight.current })
   const [failure, setFailure] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
-  const [refresh, setRefresh] = useState<{ path?: string }>({})
+  const [refresh, setRefresh] = useState(0)
   // Keep public readers Markdown-only even if an older proxy returns a
   // signed-in listing. The API independently checks every file request.
   const paths = useMemo(() => {
@@ -110,12 +125,9 @@ function GitRepository({ target }: { target: Target }) {
     if (target.anonymous || !listing.notebooks?.length) return markdown
     return [...markdown, ...listing.notebooks.filter(isNotebook)]
   }, [listing, target.anonymous])
+  const listed = useMemo(() => new Set(paths), [paths])
 
   useEffect(() => () => fileRequest.current?.abort(), [])
-
-  const reopen = useEffectEvent((tree: RepositoryMarkdownTree, path: string) => {
-    if (isNotebook(path) ? tree.notebooks?.includes(path) : tree.paths.includes(path)) void open(path, tree)
-  })
 
   useEffect(() => {
     const request = new AbortController()
@@ -123,23 +135,43 @@ function GitRepository({ target }: { target: Target }) {
       .then((tree) => {
         if (request.signal.aborted) return
         setListing(tree)
-        if (refresh.path) reopen(tree, refresh.path)
+        setLoading(false)
       })
       .catch((error: unknown) => {
         if (request.signal.aborted) return
         setListing(null)
         setSelected(null)
         setFailure(error)
-      })
-      .finally(() => {
-        if (!request.signal.aborted) setLoading(false)
+        setLoading(false)
       })
     return () => request.abort()
   }, [target, refresh])
 
-  async function open(path: string, tree = listing) {
+  // Resolve clicks, Back/Forward and pasted links through the same listing.
+  // Dirty editors block the route change before this effect runs.
+  const followLocation = useEffectEvent(() => {
+    const path = address?.path
+    setDraft(null)
+    setEditingNotebook(false)
+    setPane(current => current === 'files' ? 'both' : current)
+    if (!path || !listed.has(path)) {
+      fileRequest.current?.abort()
+      setOpeningPath(undefined)
+      setSelected(null)
+      setSaved(false)
+      setFailure(path ? 'missing' : null)
+    } else if (selected?.path !== path) {
+      void open(path)
+    }
+  })
+  const ready = !!listing && !loading
+  useLayoutEffect(() => {
+    if (ready) followLocation()
+  }, [ready, href])
+
+  async function open(path: string) {
     const notebook = isNotebook(path)
-    if (notebook && (target.anonymous || !tree?.notebooks?.includes(path))) return
+    if (!listed.has(path) || (notebook && target.anonymous)) return
     fileRequest.current?.abort()
     const request = new AbortController()
     fileRequest.current = request
@@ -165,7 +197,7 @@ function GitRepository({ target }: { target: Target }) {
     setFailure(null)
     setSaved(false)
     setLoading(true)
-    setRefresh({ path: selected?.path })
+    setRefresh(value => value + 1)
     setSelected(null)
     setListing(null)
   }
@@ -188,7 +220,8 @@ function GitRepository({ target }: { target: Target }) {
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!draft || saving) return
+    if (!draft || saveInFlight.current) return
+    saveInFlight.current = true
     setSaving(true)
     setFailure(null)
     const path = draft.create ? draft.path.trim() : draft.path
@@ -203,12 +236,19 @@ function GitRepository({ target }: { target: Target }) {
       setDraft(null)
       setSaved(true)
       setLoading(true)
-      setRefresh({})
     } catch (error) {
       setFailure(error)
+      return
     } finally {
+      saveInFlight.current = false
       setSaving(false)
     }
+    // Keep the listing pending until the new address is current. Otherwise
+    // a fast refresh can select the old file and drop the just-saved one.
+    if (draft.create) {
+      await navigate({ to: '.', search: true, hash: documentHash({ path }), resetScroll: false })
+    }
+    setRefresh(value => value + 1)
   }
 
   const current = draft?.create ? undefined : openingPath ?? selected?.path
@@ -217,6 +257,41 @@ function GitRepository({ target }: { target: Target }) {
   const path = current ?? t('repoBackend.newFile')
   const divider = path.lastIndexOf('/') + 1
   const notebook = selected && 'notebook' in selected ? selected : null
+  const draftDirty = draft && (draft.create ? !!(draft.path || draft.markdown)
+    : selected && 'markdown' in selected && selected.markdown !== draft.markdown)
+  const cellId = address?.path === path ? address.cellId : undefined
+  // The shell stays mounted while the file loads. Restore only after the
+  // new content has rendered, keeping offsets local to this repo session.
+  const positionReader = useCallback((cell: HTMLElement | null, restore = true) => {
+    const viewport = reader.current
+    if (!viewport) return
+    activeCell.current = cell
+    const previous = restore ? positions.current.get(historyKey) : undefined
+    cell?.focus({ preventScroll: true })
+    if (cell && previous === undefined) cell.scrollIntoView?.({ block: 'start' })
+    else viewport.scrollTop = previous ?? 0
+  }, [historyKey])
+  useLayoutEffect(() => {
+    if (selected && 'markdown' in selected && selected.path === address?.path && !editing) positionReader(null)
+  }, [selected, address?.path, editing, positionReader])
+  const renderLink = useCallback((url: string, children: ReactNode, className: string) => {
+    const next = resolveDocumentLink(path, url, listed)
+    if (next === undefined) return
+    if (!next) return <span title={t('repoBackend.missing')}>{children}</span>
+    return (
+      <Link to="." search hash={documentHash(next)} resetScroll={false} hashScrollIntoView={false}
+        activeOptions={{ includeHash: true }} title={next.path} className={className}
+        onClick={event => {
+          // Repeating an anchor doesn't change the URL. Keep modifier clicks native.
+          if (editing || next.path !== path || next.cellId !== cellId || event.button !== 0
+            || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          positionReader(activeCell.current, false)
+        }}>
+        {children}
+      </Link>
+    )
+  }, [path, listed, t, editing, cellId, positionReader])
   const canEdit = !target.anonymous && !!selected && (!notebook || notebook.can_edit === true)
   const error = failure != null && (
     <p role="alert" className="px-4 py-2 text-sm text-destructive">
@@ -231,7 +306,11 @@ function GitRepository({ target }: { target: Target }) {
         {!hasDocument && error}
         <RepositoryFileTree paths={paths} selected={current} loading={loading} opening={opening}
           editing={editing} anonymous={target.anonymous} onReload={reload}
-          onOpen={(path) => { setPane('both'); void open(path) }}
+          onOpen={(path) => {
+            setPane('both')
+            if (path === address?.path && !address.cellId) void open(path)
+            else void navigate({ to: '.', search: true, hash: documentHash({ path }), resetScroll: false })
+          }}
           onCreate={listing ? () => {
             setPane('both')
             setSaved(false)
@@ -288,11 +367,17 @@ function GitRepository({ target }: { target: Target }) {
               {notebook ? t('repoBackend.committed', { sha: notebook.head.slice(0, 8) }) : t('repoBackend.saved')}
             </p>
           )}
-          <div key={path} className="min-h-0 flex-1 overflow-auto overscroll-contain">
+          <div key={path} ref={reader} className="min-h-0 flex-1 overflow-auto overscroll-contain"
+            onScroll={event => {
+              if (showing && !editing && selected && selected.path === address?.path) {
+                positions.current.set(historyKey, event.currentTarget.scrollTop)
+              }
+            }}>
             <div className="mx-auto min-w-0 max-w-[58rem] px-4 pt-4 pb-8 [overflow-wrap:anywhere] [&_h1:first-child]:mt-0 [&_h2:first-child]:mt-0 @min-[36rem]/document:px-6 @min-[50rem]/document:px-8">
               {opening ? <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p> : null}
               {draft ? (
                 <form className="space-y-4" onSubmit={(event) => void save(event)}>
+                  {!saving && draftDirty && <UnsavedChangesGuard blockSamePath />}
                   {draft.create && (
                     <div className="space-y-1.5">
                       <Label htmlFor="repo-markdown-path">{t('repoBackend.path')}</Label>
@@ -312,18 +397,23 @@ function GitRepository({ target }: { target: Target }) {
                     <Button type="submit" variant="primary" disabled={saving || !draft.path.trim()}>{t(saving ? 'common.saving' : 'common.save')}</Button>
                   </div>
                 </form>
-              ) : notebook ? (
-                !target.anonymous && paths.includes(notebook.path) && !loading && (
-                  <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-                    {editingNotebook && notebook.can_edit === true ? (
-                      <RepositoryNotebookEditor key={notebook.head} file={notebook} onCommit={commitNotebook}
-                        onCancel={(refresh) => { setEditingNotebook(false); if (refresh) reload() }} />
-                    ) : (
-                      <NotebookPreview notebook={notebook.notebook} />
-                    )}
-                  </Suspense>
-                )
-              ) : selected && 'markdown' in selected ? <MarkdownRenderer content={selected.markdown} /> : null}
+              ) : (
+                <MarkdownLinkContext value={renderLink}>
+                  {notebook && !target.anonymous && listed.has(notebook.path) && !loading && (
+                    <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+                      {editingNotebook && notebook.can_edit === true ? (
+                        <RepositoryNotebookEditor key={notebook.head} file={notebook} onCommit={commitNotebook}
+                          onCancel={(refresh) => { setEditingNotebook(false); if (refresh) reload() }} />
+                      ) : (
+                        <NotebookPreview notebook={notebook.notebook} cellId={cellId} range={ranges.get(historyKey)}
+                          onRangeChange={range => setRanges(current => new Map(current).set(historyKey, range))}
+                          onReady={address?.path === path ? positionReader : undefined} />
+                      )}
+                    </Suspense>
+                  )}
+                  {selected && 'markdown' in selected && <MarkdownRenderer content={selected.markdown} />}
+                </MarkdownLinkContext>
+              )}
             </div>
           </div>
         </div>
@@ -431,6 +521,7 @@ function DatasetRepository({ target }: { target: Target }) {
 }
 
 function backendError(error: unknown, t: ReturnType<typeof useI18n>['t'], editing: boolean) {
+  if (error === 'missing') return t('repoBackend.missing')
   if (error instanceof RecordApiError) {
     if (error.status === 401 || error.status === 403) return t('repoBackend.denied')
     if (error.status === 404) return t('repoBackend.missing')

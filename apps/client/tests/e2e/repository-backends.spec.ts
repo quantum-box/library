@@ -45,6 +45,9 @@ test('creates a Library Git Server repo, saves a Markdown file, and edits it aft
   await expect(guide).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByLabel('Markdown', { exact: true }).fill('# Updated guide')
+  await page.goBack()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByLabel('Markdown', { exact: true })).toHaveValue('# Updated guide')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Updated guide' })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -96,6 +99,92 @@ test('browses nested notebooks beside the reader and switches to a single pane o
   await expect(reader.getByRole('button', { name: 'Code', exact: true })).toBeInViewport({ ratio: 1 })
   await reader.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(reader.getByRole('heading', { name: 'Weekly report' })).toBeVisible()
+})
+
+test('follows notebook links in place, restores cells and supports Back on narrow screens', async ({ page }, testInfo) => {
+  const head = '2'.repeat(40)
+  const index = 'topics/algebra/contents.ipynb'
+  const lesson = 'notes/演習 + #1.ipynb'
+  const href = '../../notes/演習%20+%20%231.ipynb'
+  const markdown = (source: string, id?: string) => ({ cell_type: 'markdown', source, id })
+  const notebooks = new Map([
+    [index, [markdown([
+      '# Contents',
+      '## Linear algebra',
+      '### 01 · Vectors and coordinates',
+      'Read the lesson or jump directly to the worked example.',
+      `[Lesson](${href}) · [Example](${href}#cell-id=demo)`,
+    ].join('\n\n'))]],
+    [lesson, [
+      markdown('# Lesson\n\n[Jump to demo](#cell-id=demo)', 'intro'),
+      ...Array.from({ length: 40 }, (_, i) => markdown(i === 35
+        ? '[See contents](../topics/algebra/contents.ipynb)' : `Exercise ${i + 1}`)),
+      markdown('## Example\n\n[Contents](../topics/algebra/contents.ipynb)', 'demo'),
+    ]],
+  ])
+  const reads: string[] = []
+  await page.route('**/v1beta/repos/quantum-box/course-notes/markdown?*', route =>
+    route.fulfill({ json: { paths: [], head, notebooks: [...notebooks.keys()] } }))
+  await page.route('**/v1beta/repos/quantum-box/course-notes/notebook?*', route => {
+    const path = new URL(route.request().url()).searchParams.get('path')!
+    reads.push(path)
+    const cells = notebooks.get(path)
+    return cells ? route.fulfill({ json: { head, notebook: { language: 'python', cells } } })
+      : route.fulfill({ status: 404 })
+  })
+  await createRepository(page, 'Course notes', 'Library Git Server (Beta)')
+  await page.getByRole('button', { name: 'Create repository' }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.getByRole('treeitem', { name: 'algebra', exact: true }).click()
+  await page.getByRole('treeitem', { name: index }).click()
+  const book = page.getByRole('article')
+  const contents = book.getByRole('heading', { name: 'Contents' })
+  const first = book.getByRole('heading', { name: 'Lesson' })
+  const example = book.getByRole('heading', { name: 'Example' })
+  await expect(contents).toBeVisible()
+  const workspace = await page.locator('main').filter({ has: book }).boundingBox()
+  await page.screenshot({
+    path: testInfo.outputPath('notebook-links.jpg'), quality: 90, animations: 'disabled',
+    clip: workspace ? { ...workspace, height: Math.min(workspace.height, 430) } : undefined,
+  })
+  const contentsUrl = page.url()
+  await book.getByRole('link', { name: 'Lesson' }).press('Enter')
+  await expect(first).toBeInViewport()
+  await expect(page.getByRole('treeitem', { name: lesson })).toHaveAttribute('aria-selected', 'true')
+  await book.getByRole('link', { name: 'Jump to demo' }).click()
+  await expect(example).toBeInViewport()
+  await expect(page).toHaveURL(/#file=.*&cell-id=demo$/)
+  await book.getByRole('button', { name: 'Previous' }).click()
+  await book.getByRole('link', { name: 'Jump to demo' }).click()
+  await expect(example).toBeInViewport()
+  expect(reads).toEqual([index, lesson])
+  await page.goBack()
+  await expect(first).toBeInViewport()
+  const reference = book.getByRole('link', { name: 'See contents' })
+  await reference.scrollIntoViewIfNeeded()
+  await expect(first).not.toBeInViewport()
+  await reference.click()
+  await expect(contents).toBeInViewport()
+  await page.goBack()
+  await expect(reference).toBeInViewport()
+  await book.getByRole('button', { name: 'Load more' }).click()
+  await book.getByRole('link', { name: 'Contents', exact: true }).click()
+  await expect(contents).toBeInViewport()
+  await page.goBack()
+  await expect(example).toBeInViewport()
+  await page.goBack()
+  await expect(page).toHaveURL(contentsUrl)
+  await expect(contents).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await book.getByRole('link', { name: 'Example' }).click()
+  await expect(example).toBeInViewport()
+  await expect(page.getByRole('tree')).toBeHidden()
+  await page.reload()
+  await expect(example).toBeInViewport()
+  await book.getByRole('link', { name: 'Contents' }).click()
+  await expect(contents).toBeInViewport()
+  await expect(page).toHaveURL(contentsUrl)
+  expect(page.context().pages()).toHaveLength(1)
 })
 
 test('creates a Data Platform repo with a pinned version and previews rows', async ({ page }) => {
