@@ -95,6 +95,11 @@ export function ExternalSyncSection({
   const actionableDeliveries = overview?.deliveries.filter(
     (delivery) => ['pending', 'retrying', 'failed', 'conflict'].includes(delivery.status),
   ) ?? []
+  // Accepting a deletion keeps the Library record, so only other changes replace it.
+  const replacesUnsentEdit = (change: InboundChangeSet) =>
+    change.changeType !== 'tombstone' && actionableDeliveries.some(
+      (delivery) => delivery.bindingId === change.bindingId && delivery.dataId === change.dataId,
+    )
   const activeCount = overview?.bindings.filter((binding) => binding.status === 'ACTIVE').length ?? 0
 
   const mutate = async (id: string, action: () => Promise<unknown>) => {
@@ -257,6 +262,7 @@ export function ExternalSyncSection({
               <InboundRow
                 key={change.id}
                 change={change}
+                replacesUnsentEdit={replacesUnsentEdit(change)}
                 busy={busyId === change.id}
                 readOnly={readOnly}
                 relative={formatRelative(change.createdAt) ?? ''}
@@ -307,8 +313,9 @@ function ActivityList<T>({ title, empty, items, render }: {
   )
 }
 
-function InboundRow({ change, busy, readOnly, relative, onDecision }: {
+function InboundRow({ change, replacesUnsentEdit, busy, readOnly, relative, onDecision }: {
   change: InboundChangeSet
+  replacesUnsentEdit: boolean
   busy: boolean
   readOnly: boolean
   relative: string
@@ -329,6 +336,12 @@ function InboundRow({ change, busy, readOnly, relative, onDecision }: {
           <Badge variant={change.status === 'conflict' ? 'warning' : 'neutral'}>{changeLabel}</Badge>
         </div>
         <p className="mt-0.5 text-2xs text-subtle-foreground">{relative} · {change.externalRevision.slice(0, 8)}</p>
+        {replacesUnsentEdit ? (
+          <p className="mt-1 flex items-start gap-1 text-2xs leading-4 text-warning">
+            <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+            {t('externalSync.acceptReplacesEdit')}
+          </p>
+        ) : null}
       </div>
       <div className="flex items-center gap-1">
         {change.status === 'conflict' ? <Badge variant="warning">{t('externalSync.conflict')}</Badge> : null}

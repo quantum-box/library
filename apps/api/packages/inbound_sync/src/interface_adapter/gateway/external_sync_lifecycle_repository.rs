@@ -261,6 +261,27 @@ const DELIVERY_COLUMNS: &str = r#"
     delivery.delivery_url, delivery.created_at, delivery.updated_at
 "#;
 
+/// True for an undelivered `delivery` whose content is out of date. See
+/// [`OutboundDeliveryRepository::find_superseded`].
+const DELIVERY_IS_SUPERSEDED: &str = r#"
+    (delivery.status <> 'delivered' AND (
+        EXISTS (
+            SELECT 1 FROM outbound_deliveries AS newer
+            WHERE newer.binding_id = delivery.binding_id
+              AND newer.data_id = delivery.data_id
+              AND newer.created_at > delivery.created_at
+              AND newer.status = 'delivered'
+        ) OR EXISTS (
+            SELECT 1 FROM inbound_change_sets AS accepted
+            WHERE accepted.tenant_id = delivery.tenant_id
+              AND accepted.binding_id = delivery.binding_id
+              AND accepted.data_id = delivery.data_id
+              AND accepted.decided_at > delivery.created_at
+              AND accepted.status = 'accepted'
+        )
+    ))
+"#;
+
 #[async_trait]
 impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
     async fn save(
@@ -355,7 +376,7 @@ impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
     ) -> errors::Result<Vec<OutboundDelivery>> {
         let (query, status_value) = if let Some(status) = status {
             (
-                format!("SELECT {DELIVERY_COLUMNS} FROM outbound_deliveries AS delivery WHERE delivery.tenant_id = ? AND delivery.binding_id = ? AND delivery.status = ? ORDER BY delivery.created_at DESC, delivery.id DESC LIMIT ?"),
+                format!("SELECT {DELIVERY_COLUMNS} FROM outbound_deliveries AS delivery WHERE delivery.tenant_id = ? AND delivery.binding_id = ? AND delivery.status = ? AND NOT {DELIVERY_IS_SUPERSEDED} ORDER BY delivery.created_at DESC, delivery.id DESC LIMIT ?"),
                 Some(status.as_str()),
             )
         } else {
@@ -377,6 +398,32 @@ impl OutboundDeliveryRepository for SqlxExternalSyncLifecycleRepository {
             .await
             .map_err(persistence_error)?;
         rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    async fn find_superseded(
+        &self,
+        tenant_id: &TenantId,
+        ids: &[OutboundDeliveryId],
+    ) -> errors::Result<Vec<OutboundDeliveryId>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        let query = format!(
+            "SELECT delivery.id FROM outbound_deliveries AS delivery WHERE delivery.tenant_id = ? AND delivery.id IN ({placeholders}) AND {DELIVERY_IS_SUPERSEDED}"
+        );
+        let mut statement = sqlx::query_scalar::<_, String>(&query)
+            .bind(tenant_id.to_string());
+        for id in ids {
+            statement = statement.bind(id.as_str());
+        }
+        statement
+            .fetch_all(self.pool.as_ref())
+            .await
+            .map_err(persistence_error)?
+            .into_iter()
+            .map(OutboundDeliveryId::parse)
+            .collect()
     }
 }
 

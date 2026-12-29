@@ -1521,6 +1521,7 @@ export const it: LocaleMessages = {
   'externalSync.noOutboundAttention': 'Nessuna consegna in uscita richiede attenzione.',
   'externalSync.reject': 'Rifiuta',
   'externalSync.accept': 'Accetta',
+  'externalSync.acceptReplacesEdit': 'Una modifica fatta in Library non è arrivata a GitHub. Se accetti, verrà sostituita dalla versione di GitHub.',
   'externalSync.conflict': 'Conflitto',
   'externalSync.attempts': '{count} tentativi',
   'externalSync.loadFailed': 'Impossibile caricare la sincronizzazione esterna',
