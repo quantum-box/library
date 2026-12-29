@@ -1,4 +1,5 @@
 use crate::{document, maintenance, model::INTERNAL};
+use futures::lock::Mutex;
 use library_worker_common::{header, now};
 use serde_json::{json, Value};
 use std::rc::Rc;
@@ -87,6 +88,9 @@ const COMPACT_AFTER: u64 = 50;
 #[durable_object]
 pub struct PhotonSyncRoom {
     state: Rc<State>,
+    // Only one join or compaction can own large buffers in a given room.
+    // Peers can still edit, receive updates, and leave while it runs.
+    replay_lock: Rc<Mutex<()>>,
 }
 impl PhotonSyncRoom {
     async fn compact_later(storage: &Storage, waiting: u64) -> Result<()> {
@@ -100,6 +104,7 @@ impl DurableObject for PhotonSyncRoom {
     fn new(state: State, _env: Env) -> Self {
         Self {
             state: Rc::new(state),
+            replay_lock: Rc::new(Mutex::new(())),
         }
     }
     async fn fetch(&self, request: Request) -> Result<Response> {
@@ -134,10 +139,15 @@ impl DurableObject for PhotonSyncRoom {
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
         let state = Rc::clone(&self.state);
+        let replay_lock = Rc::clone(&self.replay_lock);
         // Return the upgrade before replay. Otherwise workerd queues every
         // outgoing frame until the response, even with paged storage reads.
         self.state.wait_until(async move {
             let server = pair.server;
+            let _guard = replay_lock.lock().await;
+            if server.as_ref().ready_state() != web_sys::WebSocket::OPEN {
+                return;
+            }
             let replay = async {
                 let stored =
                     document::replay(&storage, &server, after).await?;
@@ -216,6 +226,11 @@ impl DurableObject for PhotonSyncRoom {
     }
     async fn alarm(&self) -> Result<Response> {
         let storage = self.state.storage();
+        // Never wait behind a slow reader inside the alarm handler.
+        let Some(_guard) = self.replay_lock.try_lock() else {
+            crate::tickets::set_alarm_at(&storage, now() + 5000).await?;
+            return Response::empty();
+        };
         if document::compact_relay(&storage).await? > 0 {
             crate::tickets::schedule(&storage, now() + 1000).await?;
         }

@@ -3,6 +3,7 @@
 //! Live editing has its own checkpoint protocol and still uses Document.
 use super::*;
 use js_sys::{ArrayBuffer, Uint8Array};
+use std::time::Duration;
 use wasm_bindgen::JsCast;
 
 const PAGE_ROWS: usize = 8;
@@ -79,13 +80,44 @@ async fn snapshot_seq(storage: &Storage) -> Result<Option<u64>> {
     Ok(storage.get::<SnapshotMeta>(SNAP_META).await?.map(|m| m.seq))
 }
 
+fn ensure_open(socket: &WebSocket) -> Result<()> {
+    if socket.as_ref().ready_state() != web_sys::WebSocket::OPEN {
+        return Err("Room client left during replay".into());
+    }
+    Ok(())
+}
+
+// workerd retains the ArrayBuffer until the asynchronous send completes.
+// Its WebSocket API has no drain notification. Pace each half MiB at
+// 8 MiB/s and charge a legacy single-frame snapshot its entire length
+// before reading further or letting the next join start.
+#[derive(Default)]
+struct SendPace {
+    bytes: u64,
+}
+
+impl SendPace {
+    async fn sent(&mut self, socket: &WebSocket, bytes: u32) -> Result<()> {
+        self.bytes += u64::from(bytes);
+        if self.bytes >= 512 * 1024 {
+            let millis = (self.bytes * 1000).div_ceil(8 * 1024 * 1024);
+            self.bytes = 0;
+            Delay::from(Duration::from_millis(millis)).await;
+            ensure_open(socket)?;
+        }
+        Ok(())
+    }
+}
+
 // A legacy snapshot is one Yjs frame even when it spans many storage keys.
 // Assemble it in a single JS buffer instead of growing Wasm memory and
 // then copying the full result back to JS to send it.
 async fn snapshot_frame(
     storage: &Storage,
+    socket: &WebSocket,
     meta: Option<&SnapshotMeta>,
 ) -> Result<Option<ArrayBuffer>> {
+    ensure_open(socket)?;
     let Some(meta) = meta.filter(|m| m.chunks != 0) else {
         let frame = get_raw(storage, SNAPSHOT)
             .await?
@@ -117,6 +149,7 @@ async fn snapshot_frame(
             .ok_or("Missing Yjs snapshot chunk")?
             .dyn_into::<ArrayBuffer>()
             .map_err(|_| "Invalid Yjs snapshot chunk")?;
+        ensure_open(socket)?;
         let chunk = Uint8Array::new(&raw);
         if chunk.length() > frame.length() - offset {
             return Err("Invalid Yjs snapshot size".into());
@@ -138,7 +171,9 @@ pub async fn replay(
     socket: &WebSocket,
     after: Option<u64>,
 ) -> Result<Replay> {
+    let mut pace = SendPace::default();
     for _ in 0..3 {
+        ensure_open(socket)?;
         let snapshot = storage.get::<SnapshotMeta>(SNAP_META).await?;
         let version = snapshot.as_ref().map(|m| m.seq);
         let seq = version.unwrap_or(0);
@@ -153,21 +188,30 @@ pub async fn replay(
         }
         let resume = after.filter(|&n| resumes(n, seq, log.next_seq));
         if resume.is_none() {
-            let frame = snapshot_frame(storage, snapshot.as_ref()).await;
+            let frame =
+                snapshot_frame(storage, socket, snapshot.as_ref()).await;
             if snapshot_seq(storage).await? != version {
                 continue;
             }
-            match frame? {
+            ensure_open(socket)?;
+            let sent = match frame? {
                 Some(buf) if buf.byte_length() != 0 => {
-                    socket.as_ref().send_with_array_buffer(&buf)?
+                    socket.as_ref().send_with_array_buffer(&buf)?;
+                    buf.byte_length()
                 }
-                _ => socket.send_with_bytes(EMPTY_UPDATE)?,
-            }
+                _ => {
+                    socket.send_with_bytes(EMPTY_UPDATE)?;
+                    EMPTY_UPDATE.len() as u32
+                }
+            };
+            pace.sent(socket, sent).await?;
         }
         let mut cursor = resume.map_or(log.oldest_seq, |n| n + 1);
         let mut gap_through = 0;
         while cursor < log.next_seq {
+            ensure_open(socket)?;
             let rows = page(storage, cursor, log.next_seq).await?;
+            ensure_open(socket)?;
             if rows.is_empty() {
                 break;
             }
@@ -188,6 +232,7 @@ pub async fn replay(
                     })
                 {
                     socket.as_ref().send_with_array_buffer(buf)?;
+                    pace.sent(socket, buf.byte_length()).await?;
                 } else {
                     console_warn!("{{\"event\":\"corrupt_yjs_update\",\"sequence\":{}}}", row);
                 }
@@ -209,6 +254,7 @@ pub async fn replay(
         {
             return Err("Missing Yjs update log".into());
         }
+        ensure_open(socket)?;
         return Ok(Replay {
             cursor: log.next_seq - 1,
             resumed: resume.is_some(),
