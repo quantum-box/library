@@ -1,7 +1,7 @@
 //! Private Library Git repositories. Both endpoints recompute authorization
 //! from the caller and the two independently resolved organizations.
 
-use super::{artifacts, no_store, view, NoStore};
+use super::{artifacts, finish_git_mutation, no_store, view, NoStore};
 use crate::{
     app::LibraryApp,
     domain::{Organization, Repo, RepoBackend, RepoId, LIBRARY_TENANT},
@@ -289,10 +289,14 @@ pub(crate) async fn transfer_git_repository(
         &request.transfer,
     )
     .await?;
-    Ok(no_store(
+    // Retain the staged transaction and any owner-grant compensation
+    // through completion even when the requester disconnects.
+    let repo = finish_git_mutation(async move {
         plan.commit(&app, &executor, request.expected_head.as_deref())
-            .await?,
-    ))
+            .await
+    })
+    .await?;
+    Ok(no_store(repo))
 }
 
 #[cfg(test)]
