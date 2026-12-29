@@ -389,6 +389,32 @@ it('opens ipynb through Files, shares one kernel for real code cells and disting
   expect(calls('execute')).toHaveLength(2)
 })
 
+it('toggles details in an offline notebook without editing, executing or changing the Markdown', async () => {
+  const source = [
+    '<details>', '<summary>Guide to <code>run</code></summary>', '',
+    '- Use **Run**', '- See the chart', '</details>',
+  ].join('\n')
+  invoke.mockResolvedValueOnce({ ...book, notebook: { ...book.notebook, cells: [{ cell_type: 'markdown', source }] } })
+  render(<ThemeProvider><LocalWorkspace /></ThemeProvider>)
+  const summary = (await screen.findByText('run', { selector: 'code' })).closest('summary')!
+  const details = summary.closest('details')!
+  expect(details.open).toBe(false)
+  fireEvent.click(summary)
+  expect(details.open).toBe(true)
+  expect(within(details).getAllByRole('listitem')).toHaveLength(2)
+  fireEvent.click(summary)
+  fireEvent.doubleClick(summary.querySelector('code')!)
+  expect(details.open).toBe(false)
+  expect(button('Edit cell 1')).toBeVisible()
+  expect(button('Saved')).toBeDisabled()
+  expect(calls('execute')).toHaveLength(0)
+  expect(calls('save_notebook')).toHaveLength(0)
+  fireEvent.click(button('Edit cell 1'))
+  await screen.findByRole('textbox', { name: 'Edit cell 1' })
+  fireEvent.click(button('Markdown source'))
+  expect(cellInput(1)).toHaveValue(source)
+})
+
 it('loads only embedded raster attachments belonging to the current Markdown cell', async () => {
   const source = [
     '![diagram](attachment:my%20diagram.png)',
@@ -528,12 +554,17 @@ it('opens Markdown files in BlockNote and saves the same file after switching to
   expect(blocks).toHaveTextContent('Test note')
   expect(button('Saved')).toBeDisabled()
   fireEvent.click(button('Markdown source'))
-  const contents = '# 新しい見出し\n\n**太字**\n\n```python\n1 + 2\n```\n'
+  const contents = '# 新しい見出し\n\n<details>\n<summary>補足</summary>\n\n**太字**\n\n```python\n1 + 2\n```\n</details>\n'
   fireEvent.change(screen.getByRole('textbox', { name: 'Edit Markdown' }), { target: { value: contents } })
   fireEvent.click(button('BlockNote'))
   expect(await screen.findByRole('textbox', { name: 'Edit Markdown' })).toHaveTextContent('新しい見出し')
   fireEvent.click(button('Done'))
   expect(screen.getByRole('heading', { name: '新しい見出し' })).toBeVisible()
+  const summary = screen.getByText('補足').closest('summary')!
+  fireEvent.click(summary)
+  fireEvent.doubleClick(summary)
+  expect(summary.closest('details')!.open).toBe(true)
+  expect(button('Edit Markdown')).toBeVisible()
   expect(screen.getByText('太字').tagName).toBe('STRONG')
   fireEvent.click(button('Reload'))
   expect(screen.getByRole('dialog')).toHaveTextContent('Save changes to the file?')

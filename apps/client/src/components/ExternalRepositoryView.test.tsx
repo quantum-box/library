@@ -167,9 +167,11 @@ it('follows relative links across folders and reveals the target, including a ce
   const contents = {
     language: null, cells: [{ cell_type: 'markdown', source: [
       '# Contents',
+      '<details><summary>Exercises</summary>',
       '[Lesson](../../notes/lesson%201.ipynb#cell-id=example)',
       '[Not here](../missing.ipynb)',
       '[Web](https://example.org/notes/lesson.ipynb)',
+      '</details>',
     ].join('\n\n') }],
   }
   const lesson = {
@@ -189,7 +191,11 @@ it('follows relative links across folders and reveals the target, including a ce
   const filter = screen.getByRole('textbox', { name: 'Find by name or path' })
   fireEvent.change(filter, { target: { value: 'contents' } })
   fireEvent.click(item(source))
+  const summary = (await screen.findByText('Exercises')).closest('summary')!
+  expect(summary.closest('details')!.open).toBe(false)
+  fireEvent.click(summary)
   const link = await screen.findByRole('link', { name: 'Lesson' })
+  expect(link.closest('details')!.open).toBe(true)
   expect(link).toHaveAttribute('href', '/team/research#file=notes%2Flesson+1.ipynb&cell-id=example')
   expect(link).not.toHaveAttribute('target', '_blank')
   expect(screen.getByRole('link', { name: 'Web' })).toHaveAttribute('target', '_blank')
@@ -216,10 +222,12 @@ it('follows relative links across folders and reveals the target, including a ce
 
 it('links only standalone inline notebook filenames and keeps code and explicit links intact', async () => {
   const markdown = [
+    '<details open><summary>Reading <code>example.ipynb</code></summary>',
     'Read `example.ipynb` or `missing.ipynb`.',
     '[`example.ipynb`](https://example.org/source)',
     '~~~\nexample.ipynb\n~~~',
     '~~~python\nexample.ipynb\n~~~',
+    '</details>',
   ].join('\n\n')
   request.mockResolvedValueOnce(Response.json({ head, paths: ['intro.md'], notebooks: ['example.ipynb'] }))
     .mockResolvedValueOnce(Response.json({ head, markdown }))
@@ -228,6 +236,8 @@ it('links only standalone inline notebook filenames and keeps code and explicit 
   fireEvent.click(await screen.findByRole('treeitem', { name: 'intro.md' }))
   await screen.findByText('missing.ipynb')
   const links = screen.getAllByRole('link', { name: 'example.ipynb' })
+  expect(links[0].closest('details')!.open).toBe(true)
+  expect(links[0].closest('details')!.querySelector('summary a')).toBeNull()
   expect(links.map(link => link.getAttribute('href'))).toEqual([
     '/team/research#file=example.ipynb', 'https://example.org/source',
   ])

@@ -34,7 +34,13 @@ const contents: NotebookContents = {
 const notebook: NotebookContents = {
   language: 'python',
   cells: [
-    { cell_type: 'markdown', source: '## 週別のレビュー件数\n\n3週間の合計を集計します。' },
+    { cell_type: 'markdown', source: [
+      '## 週別のレビュー件数',
+      '3週間の合計を集計します。',
+      '<details>\n<summary>集計のルールと確認方法</summary>',
+      '- レビューを完了した週に数えます。\n- `Shift + Enter` で実行し、3週間分の合計を確認します。',
+      '</details>',
+    ].join('\n\n') },
     { cell_type: 'code', id: 'total', source: 'reviews = [8, 12, 15]\nsum(reviews)', execution_count: 1,
       outputs: { outputs: [{ kind: 'text', value: '35' }], failed: false, truncated: false, unsupported: false } },
   ],
@@ -239,6 +245,11 @@ export const ArtifactsNotebook: Story = {
     await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
     // The read-only viewer is loaded on the first notebook selection.
     await expect(await page.findByText(ja['notebook.savedOutput'], {}, { timeout: 15000 })).toBeVisible()
+    const summary = page.getByText('集計のルールと確認方法')
+    const rule = page.getByText('レビューを完了した週に数えます。')
+    await expect(rule).not.toBeVisible()
+    await userEvent.click(summary)
+    await expect(rule).toBeVisible()
     await expect(page.getByText('35')).toBeVisible()
     await expect(page.queryByRole('button', { name: ja['common.edit'] })).toBeNull()
   },
