@@ -124,8 +124,19 @@ and closes with 1011. The client discards incomplete frames and keeps
 backing off until a complete join. A local edit sent before `synced` stays
 marked for comparison with the room on the next full join. If replay
 fails after that edit, the retry requests the full room and uploads any
-missing changes. Existing snapshots larger than 512 KiB remain one frame,
-assembled directly in JavaScript.
+missing changes. A client that offers `snapshotChunks=1` receives a stored
+base larger than 512 KiB as pairs of a `snapshot-chunk` marker (byte
+offset, length and total) and a binary message of at most 96 KiB. Peer
+updates can arrive between pairs. The client reassembles one Yjs update
+before applying it and rejects an incomplete join. Older clients receive
+one frame, assembled in JavaScript. An older relay ignores the parameter.
+No stored keys change.
+
+The first complete chunked replay per active room instance emits
+`sync_room_snapshot_streamed` after sending `synced`. This confirms the
+server sent the history. Applying it on the client is a separate step.
+Failed replays include the event name and whether the client offered
+chunk support.
 
 The room runs one initial replay at a time and reschedules compaction
 while it is busy. Peers can still send edits. The relay checks for

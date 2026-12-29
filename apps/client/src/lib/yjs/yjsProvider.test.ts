@@ -269,6 +269,105 @@ describe('records room connection', () => {
     provider.disconnectWs()
   })
 
+  it('reassembles a chunked base alongside edits, then resumes from the acknowledged cursor', async () => {
+    vi.useFakeTimers()
+    const remote = new Y.Doc()
+    mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: roomUrl + '&snapshotChunks=1' })
+    const provider = await import('./yjsProvider')
+    try {
+      await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+      const socket = mocks.instances[0] as FakeWebSocket
+      socket.readyState = FakeWebSocket.OPEN
+      socket.dispatchEvent(new Event('open'))
+      const records = remote.getMap('fields')
+      records.set('title', 'before')
+      records.set('wide', 'x'.repeat(600 * 1024))
+      const base = Y.encodeStateAsUpdate(remote)
+      const vector = Y.encodeStateVector(remote)
+      records.set('title', 'during')
+      const send = (part: Uint8Array) =>
+        socket.dispatchEvent(new MessageEvent('message', { data: part.slice().buffer }))
+      for (let offset = 0; offset < base.length; offset += 96 * 1024) {
+        const part = base.subarray(offset, offset + 96 * 1024)
+        socket.text({ type: 'snapshot-chunk', offset, length: part.length, total: base.length })
+        send(part)
+        if (offset === 0) {
+          socket.text({ type: 'presence', onlineCount: 2 })
+          send(Y.encodeStateAsUpdate(remote, vector))
+        }
+      }
+      expect(provider.ydoc.getMap('fields').size).toBe(0)
+      expect(localStorage.getItem('test:room-cursor')).toBeNull()
+      const previous = Y.encodeStateVector(remote)
+      records.set('after', 'tail')
+      send(Y.encodeStateAsUpdate(remote, previous))
+      socket.text({ type: 'synced', epoch: 'ep', seq: 7, resumed: false })
+      expect(provider.ydoc.getMap('fields').toJSON()).toEqual(records.toJSON())
+      expect(mocks.sent).toEqual([])
+      socket.close()
+      socket.dispatchEvent(new Event('close'))
+      await vi.advanceTimersByTimeAsync(1000)
+      const next = new URL(mocks.sockets[1]).searchParams
+      expect(next.get('snapshotChunks')).toBe('1')
+      expect(next.get('since')).toBe('ep:7')
+    } finally {
+      provider.disconnectWs()
+      remote.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['missing', 'truncated', 'gap', 'length', 'overlap', 'total', 'error', 'unfinished'])(
+    'rejects a %s snapshot part without persisting a cursor and retries cleanly',
+    async (fault) => {
+      vi.useFakeTimers()
+      const remote = new Y.Doc()
+      mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: roomUrl + '&snapshotChunks=1' })
+      const provider = await import('./yjsProvider')
+      try {
+        await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+        const socket = mocks.instances[0] as FakeWebSocket
+        socket.readyState = FakeWebSocket.OPEN
+        socket.dispatchEvent(new Event('open'))
+        remote.getText('marker').insert(0, 'complete')
+        const part = Y.encodeStateAsUpdate(remote)
+        const length = part.length
+        const total = length * 2
+        socket.text({ type: 'snapshot-chunk', offset: 0, length, total })
+        if (fault !== 'missing') {
+          const bytes = fault === 'truncated' ? part.slice(1) : part
+          socket.dispatchEvent(new MessageEvent('message', { data: bytes.slice().buffer }))
+        }
+        if (fault === 'error') socket.text({ type: 'sync-error' })
+        if (['gap', 'overlap', 'length', 'total'].includes(fault)) {
+          socket.text({
+            type: 'snapshot-chunk',
+            offset: fault === 'gap' ? length + 1 : fault === 'overlap' ? 0 : length,
+            length: fault === 'length' ? 0 : length,
+            total: fault === 'total' ? total + 1 : total,
+          })
+          expect(socket.readyState).toBe(FakeWebSocket.CLOSED)
+        }
+        socket.text({ type: 'synced', epoch: 'wrong', seq: 4 })
+        expect(socket.readyState).toBe(FakeWebSocket.CLOSED)
+        expect(provider.ydoc.getText('marker').toString()).toBe('')
+        expect(localStorage.getItem('test:room-cursor')).toBeNull()
+        expect(mocks.sent).toEqual([])
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(mocks.instances).toHaveLength(2)
+        expect(mocks.sockets[1]).not.toContain('since=')
+        // The next connection may be served by a Worker predating chunks.
+        const retry = mocks.instances[1] as FakeWebSocket
+        retry.join(part)
+        expect(provider.ydoc.getText('marker').toString()).toBe('complete')
+      } finally {
+        provider.disconnectWs()
+        remote.destroy()
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('discards incomplete replay and retries once even if the close arrives late', async () => {
     vi.useFakeTimers()
     try {
