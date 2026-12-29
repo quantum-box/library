@@ -94,10 +94,10 @@ mockall::mock! {
             status: Option<InboundChangeSetStatus>,
             limit: u32,
         ) -> errors::Result<Vec<InboundChangeSet>>;
-        async fn is_outdated(
+        async fn save_rejection(
             &self,
             change_set: &InboundChangeSet,
-        ) -> errors::Result<bool>;
+        ) -> errors::Result<()>;
     }
 }
 
@@ -325,7 +325,7 @@ async fn rejecting_a_pending_change_only_saves_the_decision() {
         .times(1)
         .returning(move |_, _| Ok(Some(stored.clone())));
     changes
-        .expect_save()
+        .expect_save_rejection()
         .times(1)
         .withf(|change| change.status() == InboundChangeSetStatus::Rejected)
         .returning(|_| Ok(()));
@@ -529,165 +529,4 @@ async fn accepting_a_tombstone_preserves_library_data_and_advances_the_link(
     .unwrap();
 
     assert_eq!(result.status(), InboundChangeSetStatus::Accepted);
-}
-
-const PREVIOUS_HASH: &str =
-    "0000000000000000000000000000000000000000000000000000000000000000";
-
-fn linked_change(
-    path: &str,
-    change_type: ExternalChangeType,
-    content: Option<&str>,
-) -> (InboundChangeSet, ExternalObjectLink) {
-    let binding_id = ExternalSyncBindingId::generate();
-    let data_id = LibraryDataId::parse("data_existing").unwrap();
-    let link = ExternalObjectLink::new(
-        binding_id.clone(),
-        data_id.clone(),
-        "docs/before.md",
-        Some("commit-before".into()),
-        Some("7".into()),
-        Some(PREVIOUS_HASH.into()),
-    )
-    .unwrap();
-    let change = InboundChangeSet::create(
-        TenantId::default(),
-        binding_id,
-        Some(data_id),
-        path,
-        "commit-after",
-        Some("commit-before".into()),
-        change_type,
-        json!({"repository": "owner/repo", "ref": "main", "content": content}),
-    )
-    .unwrap();
-    (change, link)
-}
-
-/// A send compares the file on GitHub with the link's accepted revision. If
-/// rejecting left that revision behind, every later send would be a conflict.
-#[tokio::test]
-async fn rejecting_a_linked_change_lets_the_next_library_edit_be_sent() {
-    let written = format!("{:x}", Sha256::digest("from GitHub".as_bytes()));
-    for (path, change_type, content, hash) in [
-        (
-            "docs/before.md",
-            ExternalChangeType::Upsert,
-            Some("from GitHub"),
-            written.as_str(),
-        ),
-        (
-            "docs/after.md",
-            ExternalChangeType::Rename,
-            Some("from GitHub"),
-            written.as_str(),
-        ),
-        (
-            "docs/before.md",
-            ExternalChangeType::Tombstone,
-            None,
-            PREVIOUS_HASH,
-        ),
-    ] {
-        let (change, link) = linked_change(path, change_type, content);
-        let expected = ExternalObjectLink::new(
-            link.binding_id().clone(),
-            link.data_id().clone(),
-            path,
-            Some("commit-after".into()),
-            Some("7".into()),
-            Some(hash.into()),
-        )
-        .unwrap();
-        let stored = change.clone();
-        let mut changes = MockChanges::new();
-        changes
-            .expect_find_by_id()
-            .returning(move |_, _| Ok(Some(stored.clone())));
-        changes.expect_is_outdated().returning(|_| Ok(false));
-        changes.expect_save().once().returning(|_| Ok(()));
-        let mut links = MockLinks::new();
-        links
-            .expect_find_by_external_object()
-            .returning(|_, _, _| Ok(None));
-        links
-            .expect_find_by_data()
-            .returning(move |_, _, _| Ok(Some(link.clone())));
-        links
-            .expect_save()
-            .once()
-            .withf(move |_, link| *link == expected)
-            .returning(|_, _| Ok(()));
-
-        let result = DecideInboundChangeSet::new(
-            Arc::new(MockBindings::new()),
-            Arc::new(links),
-            Arc::new(changes),
-            Arc::new(MockEndpoints::new()),
-            Arc::new(NoDataWrites),
-        )
-        .execute(
-            change.tenant_id(),
-            change.id(),
-            InboundChangeSetDecision::Reject,
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(result.status(), InboundChangeSetStatus::Rejected);
-    }
-}
-
-/// Neither case may save the link: no `save` call is expected on it.
-#[tokio::test]
-async fn rejecting_keeps_the_link_when_it_must_not_move() {
-    for outdated in [true, false] {
-        let (change, link) = linked_change(
-            "docs/after.md",
-            ExternalChangeType::Rename,
-            Some("from GitHub"),
-        );
-        let imported = ExternalObjectLink::new(
-            link.binding_id().clone(),
-            LibraryDataId::parse("data_imported").unwrap(),
-            "docs/after.md",
-            Some("commit-after".into()),
-            None,
-            None,
-        )
-        .unwrap();
-        let stored = change.clone();
-        let mut changes = MockChanges::new();
-        changes
-            .expect_find_by_id()
-            .returning(move |_, _| Ok(Some(stored.clone())));
-        changes
-            .expect_is_outdated()
-            .returning(move |_| Ok(outdated));
-        changes.expect_save().once().returning(|_| Ok(()));
-        let mut links = MockLinks::new();
-        links
-            .expect_find_by_data()
-            .returning(move |_, _, _| Ok(Some(link.clone())));
-        links
-            .expect_find_by_external_object()
-            .returning(move |_, _, _| Ok(Some(imported.clone())));
-
-        let result = DecideInboundChangeSet::new(
-            Arc::new(MockBindings::new()),
-            Arc::new(links),
-            Arc::new(changes),
-            Arc::new(MockEndpoints::new()),
-            Arc::new(NoDataWrites),
-        )
-        .execute(
-            change.tenant_id(),
-            change.id(),
-            InboundChangeSetDecision::Reject,
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(result.status(), InboundChangeSetStatus::Rejected);
-    }
 }

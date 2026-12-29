@@ -639,12 +639,18 @@ pub trait InboundChangeSetRepository: Send + Sync + Debug {
         status: Option<InboundChangeSetStatus>,
         limit: u32,
     ) -> errors::Result<Vec<InboundChangeSet>>;
-    /// Whether the record moved past `change_set` after it arrived: a newer
-    /// change was accepted or rejected, or a Library version was delivered.
-    async fn is_outdated(
+    /// Save a rejection and settle the change in favour of Library, as one
+    /// step. A send compares the file on GitHub with the link's accepted
+    /// revision, so unless the link moves to the rejected revision, every
+    /// later send is a conflict.
+    ///
+    /// The link stays where it is when the record already moved past the
+    /// change (a newer change was accepted or rejected, or a Library version
+    /// was delivered) or when a renamed file belongs to another record.
+    async fn save_rejection(
         &self,
         change_set: &InboundChangeSet,
-    ) -> errors::Result<bool>;
+    ) -> errors::Result<()>;
 }
 
 #[async_trait]
