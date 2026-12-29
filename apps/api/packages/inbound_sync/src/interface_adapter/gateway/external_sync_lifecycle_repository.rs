@@ -198,6 +198,42 @@ impl InboundChangeSetRepository for SqlxExternalSyncLifecycleRepository {
             .map_err(persistence_error)?;
         rows.into_iter().map(TryInto::try_into).collect()
     }
+
+    async fn is_outdated(
+        &self,
+        change_set: &InboundChangeSet,
+    ) -> errors::Result<bool> {
+        let Some(data_id) = change_set.data_id() else {
+            return Ok(false);
+        };
+        let outdated: i64 = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM inbound_change_sets
+                WHERE tenant_id = ? AND binding_id = ? AND data_id = ?
+                  AND created_at > ?
+                  AND status IN ('accepted', 'rejected')
+            ) OR EXISTS (
+                SELECT 1 FROM outbound_deliveries
+                WHERE tenant_id = ? AND binding_id = ? AND data_id = ?
+                  AND updated_at > ?
+                  AND status = 'delivered'
+            )
+            "#,
+        )
+        .bind(change_set.tenant_id().to_string())
+        .bind(change_set.binding_id().as_str())
+        .bind(data_id.as_str())
+        .bind(change_set.created_at())
+        .bind(change_set.tenant_id().to_string())
+        .bind(change_set.binding_id().as_str())
+        .bind(data_id.as_str())
+        .bind(change_set.created_at())
+        .fetch_one(self.pool.as_ref())
+        .await
+        .map_err(persistence_error)?;
+        Ok(outdated != 0)
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]

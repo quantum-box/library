@@ -14,6 +14,8 @@ import { ExternalSyncSection } from './ExternalSyncSection'
 
 const NOTICE = /Accepting replaces it with the GitHub version/
 
+const REJECT_NOTICE = /Rejecting keeps the Library version/
+
 const change = {
   id: 'ics_1', bindingId: 'esb_1', dataId: 'data_1', externalObjectId: 'docs/incoming.md',
   externalRevision: '8b680a54ffff', changeType: 'upsert', status: 'pending', createdAt: '2026-12-27T14:36:50Z',
@@ -57,6 +59,22 @@ describe('ExternalSyncSection', () => {
     await show(overview([incoming], [outgoing]))
     expect(screen.getByText('docs/incoming.md')).toBeInTheDocument()
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+  })
+
+  it('says that rejecting keeps the Library version', async () => {
+    await show(overview([change], []))
+    expect(screen.getByText(REJECT_NOTICE)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['the file has no Library record', { ...change, dataId: null }, 'review'],
+    ['the change is a deletion', { ...change, changeType: 'tombstone' }, 'review'],
+    ['nothing is sent to GitHub', change, 'disabled'],
+  ])('shows no rejection notice when %s', async (_reason, incoming, outboundPolicy) => {
+    const value = overview([incoming], [])
+    await show({ ...value, bindings: value.bindings.map((binding) => ({ ...binding, outboundPolicy })) })
+    expect(screen.getByText('docs/incoming.md')).toBeInTheDocument()
+    expect(screen.queryByText(REJECT_NOTICE)).not.toBeInTheDocument()
   })
 
   it('drops the conflict and its retry once accepting has superseded it', async () => {

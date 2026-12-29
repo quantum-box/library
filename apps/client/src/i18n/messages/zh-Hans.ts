@@ -1522,6 +1522,7 @@ export const zhHans: LocaleMessages = {
   'externalSync.reject': '拒绝',
   'externalSync.accept': '接受',
   'externalSync.acceptReplacesEdit': '有一处 Library 编辑尚未同步到 GitHub。接受后，它将被 GitHub 的版本替换。',
+  'externalSync.rejectKeepsLibrary': '拒绝后将保留 Library 的版本。下次从 Library 发送时，会替换 GitHub 的版本。',
   'externalSync.conflict': '冲突',
   'externalSync.attempts': '{count} 次尝试',
   'externalSync.loadFailed': '无法加载外部同步',

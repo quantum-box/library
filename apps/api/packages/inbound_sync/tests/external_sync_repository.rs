@@ -270,6 +270,8 @@ async fn repositories_round_trip_and_enforce_tenant_scope(
         assert_eq!(restored_delivery.attempt_count(), 1);
         verify_superseded_deliveries(&lifecycle, &tenant_id, binding.id())
             .await?;
+        verify_outdated_changes(&lifecycle, &tenant_id, binding.id())
+            .await?;
 
         let event_id = inbound_sync::WebhookEventId::from(
             "wev_01j91h09tpj5ehwbwfwfxpak2b".to_owned(),
@@ -503,5 +505,53 @@ async fn verify_superseded_deliveries(
         .await?
         .is_empty());
     assert!(lifecycle.find_superseded(tenant_id, &[]).await?.is_empty());
+    Ok(())
+}
+
+async fn verify_outdated_changes(
+    lifecycle: &SqlxExternalSyncLifecycleRepository,
+    tenant_id: &value_object::TenantId,
+    binding_id: &ExternalSyncBindingId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let change = |record: &str, revision: &str| {
+        InboundChangeSet::create(
+            tenant_id.clone(),
+            binding_id.clone(),
+            Some(LibraryDataId::parse(record)?),
+            format!("docs/{record}.md"),
+            revision,
+            None,
+            ExternalChangeType::Upsert,
+            json!({"content": revision}),
+        )
+    };
+    let older = change("data_order", "older")?;
+    let mut newer = change("data_order", "newer")?;
+    let other = change("data_order_other", "other")?;
+    for saved in [&older, &newer, &other] {
+        InboundChangeSetRepository::save(lifecycle, saved).await?;
+    }
+    // A newer change that is still waiting does not settle the older one.
+    assert!(!lifecycle.is_outdated(&older).await?);
+    newer.reject(None)?;
+    InboundChangeSetRepository::save(lifecycle, &newer).await?;
+    assert!(lifecycle.is_outdated(&older).await?);
+    assert!(!lifecycle.is_outdated(&newer).await?);
+    assert!(!lifecycle.is_outdated(&other).await?);
+
+    let mut delivery = OutboundDelivery::create(
+        tenant_id.clone(),
+        binding_id.clone(),
+        LibraryDataId::parse("data_order_other")?,
+        "docs/data_order_other.md",
+        "1",
+        None,
+        json!({"content": "library"}),
+    )?;
+    OutboundDeliveryRepository::save(lifecycle, &delivery).await?;
+    assert!(!lifecycle.is_outdated(&other).await?);
+    delivery.mark_delivered("delivered", None, Utc::now());
+    OutboundDeliveryRepository::save(lifecycle, &delivery).await?;
+    assert!(lifecycle.is_outdated(&other).await?);
     Ok(())
 }

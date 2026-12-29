@@ -635,6 +635,12 @@ pub trait InboundChangeSetRepository: Send + Sync + Debug {
         status: Option<InboundChangeSetStatus>,
         limit: u32,
     ) -> errors::Result<Vec<InboundChangeSet>>;
+    /// Whether the record moved past `change_set` after it arrived: a newer
+    /// change was accepted or rejected, or a Library version was delivered.
+    async fn is_outdated(
+        &self,
+        change_set: &InboundChangeSet,
+    ) -> errors::Result<bool>;
 }
 
 #[async_trait]
