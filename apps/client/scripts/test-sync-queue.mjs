@@ -47,6 +47,8 @@ async function replay(t, count, {
   closeWhileWaiting = false,
   resume = false,
   otherTraffic = false,
+  chunks = false,
+  wholeMessages = false,
 } = {}) {
   // Repeat valid, idempotent Yjs rows without retaining a large test fixture.
   const log = Array.from({ length: repetitions }, () => updates).flat()
@@ -96,14 +98,17 @@ async function replay(t, count, {
       if (!metered) return undefined
       // Live edits can arrive while this socket is still joining.
       const extra = otherTraffic && this.index === 0 && this.polls++ % 2 ? chunk : 0
-      return this.queued + extra
+      return this.queued + extra + this.written
     }
     received = []
+    remaining = []
+    written = 0
     send(data) {
       if (typeof data === 'string') {
         const message = JSON.parse(data)
         if (message.type !== 'presence') this.received.push(message)
       } else {
+        if (wholeMessages) this.remaining.push(data.byteLength)
         this.queued += data.byteLength
         pending += data.byteLength
         peak = Math.max(peak, pending)
@@ -129,13 +134,14 @@ async function replay(t, count, {
   const room = new PhotonSyncRoom(state, {})
   const url = new URL('https://fixture/ws')
   if (resume) url.searchParams.set('since', 'epoch:' + log.length)
+  if (chunks) url.searchParams.set('snapshotChunks', '1')
   const join = () => room.fetch(new Request(url, { headers: { upgrade: 'websocket' } }))
   const results = await Promise.all(Array.from({ length: count }, join))
   for (const response of results) assert.equal(response.status, 101)
   assert.equal(work.length, count)
   if (!disconnect) {
     await setImmediate()
-    assert.ok(pending >= (resume ? updates.at(-1).length : snapshot.length))
+    assert.ok(pending >= (resume ? updates.at(-1).length : chunks ? chunk : snapshot.length))
     const before = reads
     await room.alarm()
     assert.equal(reads, before)
@@ -146,7 +152,7 @@ async function replay(t, count, {
   const finished = Promise.all(work).finally(() => { complete = true })
   // Drain a shared link. Native Promise continuations run between ticks.
   // A fast or busy host must give the same result.
-  const deadline = repetitions > 1 ? 18000 : stalled ? 6000 : 1000
+  const deadline = repetitions > 1 || wholeMessages ? 18000 : stalled ? 6000 : 1000
   let ticks = 0
   for (; ticks < deadline && !complete; ticks++) {
     await setImmediate()
@@ -155,6 +161,11 @@ async function replay(t, count, {
     for (const socket of sockets) {
       if (stalled && socket.index === 0) continue
       const written = Math.min(budget, socket.queued)
+      // The counter decreases only after an entire message is written.
+      if (wholeMessages) {
+        socket.written += written
+        while (socket.written >= socket.remaining[0]) socket.written -= socket.remaining.shift()
+      }
       socket.queued -= written
       pending -= written
       budget -= written
@@ -165,6 +176,49 @@ async function replay(t, count, {
   await finished
   return { sockets, peak, reads, ticks, pending }
 }
+
+test('a peer close is answered once when the runtime leaves the socket closing', async () => {
+  const room = new PhotonSyncRoom({ getWebSockets: () => [] }, {})
+  for (const [code, expected] of [[1000, [1000]], [4001, [4001]], [1005, []], [1006, []]]) {
+    const replies = []
+    const peer = {
+      readyState: 2,
+      close(...args) { replies.push(args); this.readyState = 3 },
+    }
+    await room.webSocketClose(peer, code, '', code !== 1006)
+    assert.deepEqual(replies, [expected])
+    // Newer runtimes may have replied before invoking the callback.
+    await room.webSocketClose(peer, code, '', true)
+    assert.deepEqual(replies, [expected])
+  }
+})
+
+test('a single frame that takes over 30 seconds stalls despite steady network progress', async t => {
+  const { sockets: [peer] } = await replay(t, 1, { metered: true, speed: 0.1, wholeMessages: true })
+  assert.deepEqual(peer.received.at(-1), { type: 'sync-error' })
+  assert.equal(peer.readyState, 3)
+  assert.equal(peer.received.some(m => m.type === 'synced'), false)
+})
+
+test('chunk pairs allow the same slow join to finish with the original snapshot and tail', async t => {
+  const { sockets: [peer], peak, ticks } = await replay(t, 1, {
+    metered: true, speed: 0.1, wholeMessages: true, chunks: true,
+  })
+  assert.ok(ticks > 3000)
+  assert.ok(peak < 2 * MiB)
+  const messages = [...peer.received]
+  const parts = []
+  for (let offset = 0; offset < snapshot.length; offset += chunk) {
+    const length = Math.min(chunk, snapshot.length - offset)
+    assert.deepEqual(messages.shift(), { type: 'snapshot-chunk', length, offset, total: snapshot.length })
+    const bytes = messages.shift()
+    assert.equal(bytes.length, length)
+    parts.push(bytes)
+  }
+  assert.deepEqual(Buffer.concat(parts), Buffer.from(snapshot))
+  assert.deepEqual(messages.pop(), { type: 'synced', epoch: 'epoch', seq: updates.length + 1, resumed: false })
+  assert.deepEqual(messages, updates)
+})
 
 test('four joins pace a large legacy snapshot and all following updates', async t => {
   const { sockets, peak } = await replay(t, 4)

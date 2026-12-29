@@ -24,6 +24,7 @@ describe('requestSyncTicket', () => {
     expect(result.kind).toBe('ticket')
     const opened = new URL((result as { url: string }).url)
     expect(opened.searchParams.get('room')).toBe(room)
+    expect(opened.searchParams.get('snapshotChunks')).toBe('1')
     expect(opened.searchParams.get('ticket')).toBe('t'.repeat(43))
   })
 

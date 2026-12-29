@@ -47,6 +47,7 @@ pub(super) async fn tx_meta(
 pub struct Replay {
     pub cursor: u64,
     pub resumed: bool,
+    pub streamed_snapshot: bool,
     pub waiting: u64,
 }
 
@@ -118,8 +119,7 @@ async fn drain(socket: &WebSocket, target: u32) -> Result<()> {
     Ok(())
 }
 
-// Keep the rate limit for older runtimes without bufferedAmount. A
-// legacy snapshot must still be sent as one complete Yjs frame.
+// Keep the rate limit for older runtimes without bufferedAmount.
 #[derive(Default)]
 struct SendPace {
     bytes: u64,
@@ -141,7 +141,62 @@ impl SendPace {
     }
 }
 
-// A legacy snapshot is one Yjs frame even when it spans many storage keys.
+async fn snapshot_chunk(
+    storage: &Storage,
+    i: usize,
+) -> Result<ArrayBuffer> {
+    get_raw(storage, &chunk_key(i))
+        .await?
+        .ok_or("Missing Yjs snapshot chunk")?
+        .dyn_into::<ArrayBuffer>()
+        .map_err(|_| Error::from("Invalid Yjs snapshot chunk"))
+}
+
+// bufferedAmount can remain unchanged for an entire large message, even
+// while the client is reading. Stream the existing storage chunks when the
+// client can reassemble them. No part is itself a valid Yjs update.
+async fn stream_snapshot(
+    storage: &Storage,
+    socket: &WebSocket,
+    meta: &SnapshotMeta,
+    pace: &mut SendPace,
+) -> Result<()> {
+    if meta.byte_length > meta.chunks.saturating_mul(CHUNK) {
+        return Err("Invalid Yjs snapshot length".into());
+    }
+    let mut offset = 0;
+    for i in 0..meta.chunks {
+        ensure_open(socket)?;
+        let chunk = snapshot_chunk(storage, i).await?;
+        ensure_open(socket)?;
+        let length = chunk.byte_length() as usize;
+        if !(1..=CHUNK).contains(&length)
+            || length > meta.byte_length - offset
+        {
+            return Err("Invalid Yjs snapshot size".into());
+        }
+        // No await between these two sends: a peer edit can only arrive
+        // between complete pairs, never as a chunk's payload.
+        socket.send_with_str(
+            serde_json::json!({
+                "type": "snapshot-chunk",
+                "offset": offset,
+                "length": length,
+                "total": meta.byte_length,
+            })
+            .to_string(),
+        )?;
+        socket.as_ref().send_with_array_buffer(&chunk)?;
+        offset += length;
+        pace.sent(socket, chunk.byte_length()).await?;
+    }
+    if offset != meta.byte_length {
+        return Err("Invalid Yjs snapshot size".into());
+    }
+    Ok(())
+}
+
+// Older clients need a single Yjs frame even across many storage keys.
 // Assemble it in a single JS buffer instead of growing Wasm memory and
 // then copying the full result back to JS to send it.
 async fn snapshot_frame(
@@ -176,11 +231,7 @@ async fn snapshot_frame(
     );
     let mut offset: u32 = 0;
     for i in 0..meta.chunks {
-        let raw = get_raw(storage, &chunk_key(i))
-            .await?
-            .ok_or("Missing Yjs snapshot chunk")?
-            .dyn_into::<ArrayBuffer>()
-            .map_err(|_| "Invalid Yjs snapshot chunk")?;
+        let raw = snapshot_chunk(storage, i).await?;
         ensure_open(socket)?;
         let chunk = Uint8Array::new(&raw);
         if chunk.length() > frame.length() - offset {
@@ -202,6 +253,7 @@ pub async fn replay(
     storage: &Storage,
     socket: &WebSocket,
     after: Option<u64>,
+    snapshot_chunks: bool,
 ) -> Result<Replay> {
     let mut pace = SendPace::default();
     for _ in 0..3 {
@@ -219,7 +271,20 @@ pub async fn replay(
             return Err("Inconsistent Yjs update log".into());
         }
         let resume = after.filter(|&n| resumes(n, seq, log.next_seq));
-        if resume.is_none() {
+        let stream = snapshot.as_ref().filter(|m| {
+            snapshot_chunks
+                && resume.is_none()
+                && m.chunks > 0
+                && m.byte_length > MAX_BYTES
+        });
+        if let Some(meta) = stream {
+            stream_snapshot(storage, socket, meta, &mut pace).await?;
+            // A partial/mixed base is not idempotent. Discard the entire
+            // join if storage changed while sending it.
+            if snapshot_seq(storage).await? != version {
+                return Err("Yjs snapshot changed during replay".into());
+            }
+        } else if resume.is_none() {
             let frame =
                 snapshot_frame(storage, socket, snapshot.as_ref()).await;
             if snapshot_seq(storage).await? != version {
@@ -293,6 +358,7 @@ pub async fn replay(
         return Ok(Replay {
             cursor: log.next_seq - 1,
             resumed: resume.is_some(),
+            streamed_snapshot: stream.is_some(),
             waiting: log.waiting(),
         });
     }
