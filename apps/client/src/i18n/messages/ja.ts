@@ -969,7 +969,7 @@ export const ja: LocaleMessages = {
   'workload.copySetup': '設定をコピー',
   'workload.workerIdsTitle': 'ID の調べ方',
   'workload.workerManifest': 'tachyon.yaml に追加します。',
-  'workload.workerIdsLog': 'Worker で次のコードを実行するようにしてデプロイすると、実行ログに iss と sub が出ます。',
+  'workload.workerIdsResponse': '次のコードを fetch の先頭に一時的に入れてデプロイし、Worker の URL を開くと、応答に iss と sub が出ます。確かめたらコードを外してください。',
   'workload.workerCode': 'Worker から次のコードで Library API を呼び出します。',
   'workload.accountIdLabel': 'Cloudflare アカウント ID',
   'workload.accountIdHint': 'iss の値をそのまま貼り付けられます。',

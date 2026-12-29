@@ -359,7 +359,7 @@ export function WorkloadConnectionsCard({ target }: { target: ApiKeyTarget }) {
                         code={workerManifestSnippet()}
                         label={t('workload.copyWorkerManifest')}
                       />
-                      <p>{t('workload.workerIdsLog')}</p>
+                      <p>{t('workload.workerIdsResponse')}</p>
                       <Snippet
                         code={WORKER_IDENTITY_SNIPPET}
                         label={t('workload.copyWorkerCode')}

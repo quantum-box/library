@@ -966,7 +966,7 @@ export const zhHans: LocaleMessages = {
   'workload.copySetup': '复制设置',
   'workload.workerIdsTitle': '如何查找这些 ID',
   'workload.workerManifest': '将以下内容添加到 tachyon.yaml。',
-  'workload.workerIdsLog': '在 Worker 中运行以下代码并部署，运行日志中会显示 iss 和 sub。',
+  'workload.workerIdsResponse': '将以下代码临时放在 fetch 的开头并部署，然后打开 Worker 的 URL，响应中会显示 iss 和 sub。确认后请移除代码。',
   'workload.workerCode': '在 Worker 中使用以下代码调用 Library API。',
   'workload.accountIdLabel': 'Cloudflare 账户 ID',
   'workload.accountIdHint': '可以直接粘贴 iss 的值。',

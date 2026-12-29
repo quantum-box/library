@@ -35,7 +35,7 @@ Tachyon Cloud App として直接デプロイした Worker は、自身の OIDC 
          alg: RS256
    ```
 
-2. 作成画面の「ID の調べ方」にあるコードを Worker で一度実行し、`tachyon compute logs --tail` などの実行ログで `iss` と `sub` を確かめる。Tachyon のビルドログには Worker ID が出ない。確かめたらこのコードは外す。
+2. 作成画面の「ID の調べ方」にあるコードを `fetch` の先頭に一時的に入れてデプロイし、Worker の URL を開いて、応答の `iss` と `sub` を確かめる。どちらも秘密の値ではない。Tachyon のビルドログには Worker ID が出ず、`tachyon compute logs --tail` にも表示されないことがある。確かめたらこのコードは外す。
 3. 接続元に「Cloudflare Worker」を選び、`iss` をアカウント ID、`sub` を Worker ID の欄にそのまま貼り付けて作成する。
 4. 表示されたコードを Worker に追加してデプロイする。`getToken()` のトークンを Tachyon で交換し、得た Bearer を期限の 30 秒前まで使い回す。
 
