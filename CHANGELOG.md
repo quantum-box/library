@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-29 - Cloudflare Worker の ID の調べ方を直す
+
+- 「キー不要の接続（WIF）」の「ID の調べ方」を、Worker の実行ログではなく、Worker の URL を開いて応答で `iss` と `sub` を確かめる手順に変える。実行ログには何も表示されないことがあったため。
+- デスクトップ版を 0.1.217 にする。
+
 ## 2026-12-28 - 独自ドメインでの MCP 認証を修正
 
 - `https://api.txlibrary.com/mcp` で OAuth の接続先が別のドメインになる問題を修正。従来の `https://library-api.txcloud.app/mcp` も引き続き使える。

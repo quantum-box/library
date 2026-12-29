@@ -966,7 +966,7 @@ export const de: LocaleMessages = {
   'workload.copySetup': 'Einstellungen kopieren',
   'workload.workerIdsTitle': 'So finden Sie diese IDs',
   'workload.workerManifest': 'Fügen Sie dies zu tachyon.yaml hinzu.',
-  'workload.workerIdsLog': 'Führen Sie dies im Worker aus und stellen Sie ihn bereit. Sein Laufzeitprotokoll zeigt dann iss und sub.',
+  'workload.workerIdsResponse': 'Fügen Sie dies vorübergehend am Anfang von fetch ein, stellen Sie den Worker bereit und öffnen Sie seine URL. Die Antwort zeigt iss und sub. Entfernen Sie den Code danach.',
   'workload.workerCode': 'Rufen Sie damit die Library-API aus dem Worker auf.',
   'workload.accountIdLabel': 'Cloudflare-Konto-ID',
   'workload.accountIdHint': 'Sie können den Wert von iss unverändert einfügen.',

@@ -90,15 +90,13 @@ describe('Worker snippets', () => {
     )
   })
 
-  it('logs only the two claims the form asks for', async () => {
+  it('answers with only the two claims the form asks for', async () => {
     const claims = { iss: issuer, sub: 'worker:fedcba98', aud: 'x', jti: '???>>>' }
     const payload = Buffer.from(JSON.stringify(claims)).toString('base64url')
-    const log = vi.fn()
-    await run(WORKER_IDENTITY_SNIPPET, {
+    const response = await run(WORKER_IDENTITY_SNIPPET, {
       env: { TACHYON_WIF: { getToken: async () => `h.${payload}.s` } },
-      console: { log },
-    })
-    expect(log.mock.calls).toEqual([[{ iss: issuer, sub: 'worker:fedcba98' }]])
+    }) as Response
+    expect(await response.json()).toEqual({ iss: issuer, sub: 'worker:fedcba98' })
   })
 
   it('exchanges the Worker token once and calls Library with the result', async () => {
