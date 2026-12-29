@@ -2,7 +2,7 @@ use crate::{document, maintenance, model::INTERNAL};
 use futures::lock::Mutex;
 use library_worker_common::{header, now};
 use serde_json::{json, Value};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 use worker::*;
 
 pub fn send(ws: &WebSocket, value: &Value) {
@@ -91,6 +91,7 @@ pub struct PhotonSyncRoom {
     // Only one join or compaction can own large buffers in a given room.
     // Peers can still edit, receive updates, and leave while it runs.
     replay_lock: Rc<Mutex<()>>,
+    reported_stream: Rc<Cell<bool>>,
 }
 impl PhotonSyncRoom {
     async fn compact_later(storage: &Storage, waiting: u64) -> Result<()> {
@@ -105,6 +106,7 @@ impl DurableObject for PhotonSyncRoom {
         Self {
             state: Rc::new(state),
             replay_lock: Rc::new(Mutex::new(())),
+            reported_stream: Rc::new(Cell::new(false)),
         }
     }
     async fn fetch(&self, request: Request) -> Result<Response> {
@@ -136,6 +138,11 @@ impl DurableObject for PhotonSyncRoom {
         let storage = self.state.storage();
         let epoch = document::epoch(&storage).await?;
         let after = resume_point(&request, &epoch);
+        let snapshot_chunks = request
+            .url()?
+            .query_pairs()
+            .any(|(k, v)| k == "snapshotChunks" && v == "1");
+        let reported_stream = Rc::clone(&self.reported_stream);
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
         let state = Rc::clone(&self.state);
@@ -150,7 +157,7 @@ impl DurableObject for PhotonSyncRoom {
             }
             let replay = async {
                 let stored =
-                    document::replay(&storage, &server, after).await?;
+                    document::replay(&storage, &server, after, snapshot_chunks).await?;
                 Self::compact_later(&storage, stored.waiting).await?;
                 // Only this frame, never a peer's edit or presence, tells
                 // the client it may record a cursor and upload its delta.
@@ -163,6 +170,11 @@ impl DurableObject for PhotonSyncRoom {
                     })
                     .to_string(),
                 )?;
+                // At most once per active room instance, without ticket,
+                // cursor, sizes or room information.
+                if stored.streamed_snapshot && !reported_stream.replace(true) {
+                    console_log!("{{\"event\":\"sync_room_snapshot_streamed\"}}");
+                }
                 presence(&state, None);
                 Ok::<_, Error>(())
             }
@@ -170,7 +182,7 @@ impl DurableObject for PhotonSyncRoom {
             if replay.is_err()
                 && server.as_ref().ready_state() == web_sys::WebSocket::OPEN
             {
-                console_error!("{{\"event\":\"sync_room_replay_failed\"}}");
+                console_error!("{{\"event\":\"sync_room_replay_failed\",\"snapshotChunks\":{}}}", snapshot_chunks);
                 // A proxy can delay the closing handshake. Let a client
                 // discard the partial replay and back off immediately.
                 send(&server, &json!({"type": "sync-error"}));
@@ -209,10 +221,21 @@ impl DurableObject for PhotonSyncRoom {
     async fn websocket_close(
         &self,
         ws: WebSocket,
-        _code: usize,
+        code: usize,
         _reason: String,
         _clean: bool,
     ) -> Result<()> {
+        // Some hibernating sockets still wait for the reciprocal Close.
+        // Never send a reserved status (e.g. 1005 for an empty Close).
+        if ws.as_ref().ready_state() == web_sys::WebSocket::CLOSING {
+            let reply = match code {
+                1000..=1003 | 1007..=1014 | 3000..=4999 => {
+                    Some(code as u16)
+                }
+                _ => None,
+            };
+            let _ = ws.close::<&str>(reply, None);
+        }
         presence(&self.state, Some(&ws));
         Ok(())
     }

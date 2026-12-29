@@ -7,6 +7,7 @@ import {
 } from '../../app/kitConfig.js'
 import { authStorageKey, loadStoredAuthIdentity } from '../auth'
 import { requestSyncTicket } from './syncTicket'
+import { SnapshotChunks } from './snapshotChunks'
 import {
   mergeJoinFrames,
   missingUpdates,
@@ -406,6 +407,7 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
   // What the room sends before `synced`, applied together when it ends: see
   // `mergeJoinFrames`. Null once applied, and for a relay without `synced`.
   let joinFrames: Uint8Array[] | null = finishesOnSynced ? [] : null
+  let chunks: SnapshotChunks | null = null
 
   const applyRoomFrame = (data: Uint8Array) => {
     try {
@@ -506,6 +508,7 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
       uploadTimer = null
     }
     joinFrames = null
+    chunks = null
     roomCopy?.destroy()
     roomCopy = null
     if (ws !== socket) return
@@ -518,10 +521,17 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
   }
   socket.addEventListener('close', handleClose)
 
+  const rejectReplay = () => {
+    // A late close from this socket must not schedule a second retry.
+    handleClose()
+    socket.close()
+  }
+
   socket.addEventListener('message', (event) => {
     if (ws !== socket) return
 
     if (typeof event.data === 'string') {
+      if (chunks?.expectingBinary) return rejectReplay()
       try {
         const message = JSON.parse(event.data) as {
           type?: string
@@ -529,15 +539,19 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
           epoch?: unknown
           seq?: unknown
           resumed?: unknown
+          offset?: unknown
+          length?: unknown
+          total?: unknown
         }
-        if (message.type === 'sync-error' && joinFrames) {
-          // The relay failed before it could acknowledge a cursor. A late
-          // close event from this socket must not schedule a second retry.
-          handleClose()
-          socket.close()
+        if (message.type === 'sync-error' && joinFrames) return rejectReplay()
+        if (message.type === 'snapshot-chunk' && joinFrames) {
+          chunks ??= new SnapshotChunks()
+          if (!chunks.mark(message.offset, message.length, message.total)) return rejectReplay()
           return
         }
         if (message.type === 'synced') {
+          if (chunks?.incomplete) return rejectReplay()
+          chunks = null
           const frames = joinFrames ?? []
           joinFrames = null
           applyJoin(frames)
@@ -579,7 +593,16 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
 
     const data = new Uint8Array(event.data as ArrayBuffer)
     if (joinFrames) {
-      joinFrames.push(data)
+      if (chunks?.expectingBinary) {
+        try {
+          const snapshot = chunks.append(data)
+          if (snapshot) joinFrames.push(snapshot)
+        } catch {
+          rejectReplay()
+        }
+      } else {
+        joinFrames.push(data)
+      }
       return
     }
     applyRoomFrame(data)
