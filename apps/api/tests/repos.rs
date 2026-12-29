@@ -179,3 +179,198 @@ async fn shared_views_are_scoped_to_repository_grants_and_revision(
     let _ = shutdown.send(());
     Ok(())
 }
+
+#[tokio::test]
+async fn private_git_transfer_binds_both_organizations_before_touching_git(
+) -> anyhow::Result<()> {
+    use ga_server::{library_dsn, LIBRARY_TENANT_ID};
+    use library_api::domain::RepoId;
+
+    let (server, shutdown, auth) = setup_test_server().await?;
+    let client = create_test_client();
+    let src = create_organization(&client, &server).await?;
+    let dst = create_organization(&client, &server).await?;
+    let from = get_json(
+        &client,
+        &format!("{server}/v1beta/orgs/{src}"),
+        StatusCode::OK,
+    )
+    .await?;
+    let to = get_json(
+        &client,
+        &format!("{server}/v1beta/orgs/{dst}"),
+        StatusCode::OK,
+    )
+    .await?;
+    let url = format!("{server}/v1beta/repos/{src}/notes/git/transfer");
+    let preview = format!("{url}/preview");
+    let pool =
+        sqlx::MySqlPool::connect(&library_dsn()?.to_string()).await?;
+    let id = RepoId::default().to_string();
+    let dest = RepoId::default().to_string();
+    // Occupy the destination so an authorized attempt stops before any
+    // remote operation. These tests never need Artifacts credentials.
+    for (org, repo_id) in [(&from, &id), (&to, &dest)] {
+        sqlx::query(
+            "INSERT INTO repos (id, platform_id, org_id, org_username, name, username, is_public, backend) \
+             VALUES (?, ?, ?, ?, 'Notes', 'notes', 0, JSON_OBJECT('kind','cloudflare_artifacts'))",
+        )
+        .bind(repo_id).bind(LIBRARY_TENANT_ID)
+        .bind(org["id"].as_str().unwrap())
+        .bind(org["username"].as_str().unwrap())
+        .execute(&pool).await?;
+    }
+    let mut plan = json!({
+        "operation":"move", "expected_repo_id":id, "expected_org_id":from["id"],
+        "destination_org":dst, "destination_org_id":to["id"], "username":"notes"
+    });
+    let anon = client.post(&preview).json(&plan).send().await?;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+    auth.policy_checks.lock().unwrap().clear();
+    request_text(
+        &client,
+        &preview,
+        Method::POST,
+        Some(plan.clone()),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    {
+        let checks = auth.policy_checks.lock().unwrap();
+        for (org, action) in [
+            (&from, "library:ManageRepoPolicy"),
+            (&from, "library:DeleteRepo"),
+            (&to, "library:CreateRepo"),
+        ] {
+            assert!(
+                checks.iter().any(|check| check.operator_id.as_deref()
+                    == org["id"].as_str()
+                    && check
+                        .actions
+                        .iter()
+                        .any(|checked| checked == action)
+                    && check.authorization.as_deref()
+                        == Some("Bearer caller-user-token")),
+                "{action}: {checks:?}"
+            );
+        }
+    }
+    let mut wrong_org = plan.clone();
+    wrong_org["destination_org_id"] = from["id"].clone();
+    request_text(
+        &client,
+        &preview,
+        Method::POST,
+        Some(wrong_org),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let mut stale = plan.clone();
+    stale["expected_repo_id"] = json!(dest);
+    request_text(
+        &client,
+        &url,
+        Method::POST,
+        Some(json!({"transfer":stale,"expected_head":null})),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    request_text(
+        &client,
+        &url,
+        Method::POST,
+        Some(json!({"transfer":plan})),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+
+    plan["operation"] = json!("fork");
+    auth.policy_checks.lock().unwrap().clear();
+    request_text(
+        &client,
+        &preview,
+        Method::POST,
+        Some(plan.clone()),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert!(!auth
+        .policy_checks
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| c.actions.iter().any(|a| a == "library:DeleteRepo")));
+    // Revoking owner access after preview must block both operations.
+    auth.grants.lock().unwrap().required = true;
+    for operation in ["move", "fork"] {
+        plan["operation"] = json!(operation);
+        request_text(
+            &client,
+            &url,
+            Method::POST,
+            Some(json!({"transfer":plan,"expected_head":null})),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+    }
+    assert!(auth.grants.lock().unwrap().attached.is_empty());
+    assert_eq!(
+        get_json(
+            &client,
+            &format!("{server}/v1beta/repos/{src}/notes"),
+            StatusCode::OK
+        )
+        .await?["id"],
+        id
+    );
+    assert_eq!(
+        get_json(
+            &client,
+            &format!("{server}/v1beta/repos/{dst}/notes"),
+            StatusCode::OK
+        )
+        .await?["id"],
+        dest
+    );
+
+    // An outsider names the v1 platform tenant in GraphQL. It is a
+    // possible grant source for the untouched repo only. The destination
+    // fixture has the same stored grant boundary as a committed move.
+    sqlx::query(
+        "UPDATE repos SET backend = JSON_SET(backend, '$.org_grants_only', CAST('true' AS JSON)) WHERE id = ?",
+    )
+    .bind(&dest)
+    .execute(&pool)
+    .await?;
+    for (org, expect_legacy) in [(&from, true), (&to, false)] {
+        auth.policy_checks.lock().unwrap().clear();
+        let body: serde_json::Value = client
+            .post(format!("{server}/v1/graphql"))
+            .bearer_auth(ga_server::OUTSIDER_TOKEN)
+            .header("x-platform-id", LIBRARY_TENANT_ID)
+            .header("x-operator-id", LIBRARY_TENANT_ID)
+            .header("x-user-id", ga_server::USER_ID)
+            .json(&json!({
+                "query": r#"query($org:String!){repo(orgUsername:$org,repoUsername:"notes"){id}}"#,
+                "variables": {"org":org["username"]},
+            }))
+            .send()
+            .await?
+            .json()
+            .await?;
+        assert!(
+            body["data"]["repo"].is_null() && body["errors"].is_array()
+        );
+        let checks = auth.policy_checks.lock().unwrap();
+        let checked = |tenant: &str| {
+            checks.iter().any(|c| {
+                c.operator_id.as_deref() == Some(tenant)
+                    && c.actions.iter().any(|a| a == "library:ViewRepo")
+            })
+        };
+        assert!(checked(org["id"].as_str().unwrap()), "{checks:?}");
+        assert_eq!(checked(LIBRARY_TENANT_ID), expect_legacy);
+    }
+    let _ = shutdown.send(());
+    Ok(())
+}

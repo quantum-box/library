@@ -9,6 +9,11 @@ use url::Url;
 
 use crate::domain::RepoId;
 
+mod fork;
+mod import;
+pub(crate) use fork::GitRevision;
+pub(crate) use import::{ImportNotebooks, ImportedNotebooks};
+
 const BRANCH: &str = "refs/heads/main";
 const LOCAL_REF: &str = "refs/heads/library-edit";
 const MAX_MARKDOWN_BYTES: usize = 1024 * 1024;
@@ -111,15 +116,22 @@ impl From<NotebookCellEdit> for library_notebook::CellEdit {
 impl SaveNotebook {
     fn validate(&self) -> Result<Oid> {
         require_notebook_path(&self.path)?;
-        let subject = self.message.trim();
-        if subject.is_empty()
-            || subject.chars().count() > 256
-            || self.message.chars().any(char::is_control)
-        {
-            return Err(Error::bad_request("Enter a single-line commit message of up to 256 characters"));
-        }
+        require_message(&self.message)?;
         parse_head(&self.expected_head)
     }
+}
+
+fn require_message(message: &str) -> Result<()> {
+    let subject = message.trim();
+    if subject.is_empty()
+        || subject.chars().count() > 256
+        || message.chars().any(char::is_control)
+    {
+        return Err(Error::bad_request(
+            "Enter a single-line commit message of up to 256 characters",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -190,13 +202,21 @@ impl Artifacts {
         decode(response).await.map(Some)
     }
 
-    async fn provision(&self, repo: &RepoId) -> Result<Remote> {
+    async fn provision(
+        &self,
+        repo: &RepoId,
+        allow_existing: bool,
+    ) -> Result<Remote> {
         let response = HTTP.post(self.endpoint("repos"))
             .bearer_auth(&self.api_token)
             .json(&serde_json::json!({ "name": repo.to_string(), "default_branch": "main" }))
             .send().await.map_err(unavailable)?;
         if response.status().is_success() {
             return decode(response).await;
+        }
+        if !allow_existing {
+            // Forks never reuse or push into another repository.
+            return Err(unavailable(response.status()));
         }
         // Concurrent first saves can both attempt provisioning. The remote
         // name is derived from the same immutable Library Repo ID.
@@ -316,13 +336,23 @@ impl Artifacts {
             .as_deref()
             .map(parse_head)
             .transpose()?;
+        let git = self.writer(repo, expected).await?;
+        run_git(move || git.save(change, expected)).await
+    }
+
+    async fn writer(
+        &self,
+        repo: &RepoId,
+        expected: Option<Oid>,
+    ) -> Result<GitRemote> {
         let remote = match self.repository(repo).await? {
             Some(remote) => remote,
-            None if expected.is_none() => self.provision(repo).await?,
+            None if expected.is_none() => {
+                self.provision(repo, true).await?
+            }
             None => return Err(stale()),
         };
-        let git = self.access(repo, remote, "write").await?;
-        run_git(move || git.save(change, expected)).await
+        self.access(repo, remote, "write").await
     }
 }
 
@@ -338,6 +368,18 @@ struct Checkout {
 }
 
 impl Checkout {
+    fn base_tree(&self) -> Result<git2::Tree<'_>> {
+        match self.head {
+            Some(head) => self.tree(head),
+            None => self
+                .repo
+                .treebuilder(None)
+                .and_then(|tree| tree.write())
+                .and_then(|id| self.repo.find_tree(id))
+                .map_err(unavailable),
+        }
+    }
+
     fn tree(&self, head: Oid) -> Result<git2::Tree<'_>> {
         self.repo
             .find_commit(head)
@@ -541,20 +583,8 @@ impl GitRemote {
         create: bool,
         message: &str,
     ) -> Result<Oid> {
-        let expected = checkout.head;
         let repo = &checkout.repo;
-        let parent = expected
-            .map(|oid| repo.find_commit(oid))
-            .transpose()
-            .map_err(unavailable)?;
-        let tree = match &parent {
-            Some(parent) => parent.tree(),
-            None => repo
-                .treebuilder(None)
-                .and_then(|tree| tree.write())
-                .and_then(|id| repo.find_tree(id)),
-        }
-        .map_err(unavailable)?;
+        let tree = checkout.base_tree()?;
         let path = Path::new(path);
         let current = match tree.get_path(path) {
             Ok(entry)
@@ -593,6 +623,21 @@ impl GitRemote {
                     "The file path conflicts with another Git entry",
                 )
             })?;
+        self.commit_tree(checkout, updated, message)
+    }
+
+    fn commit_tree(
+        &self,
+        checkout: &Checkout,
+        updated: Oid,
+        message: &str,
+    ) -> Result<Oid> {
+        let repo = &checkout.repo;
+        let expected = checkout.head;
+        let parent = expected
+            .map(|oid| repo.find_commit(oid))
+            .transpose()
+            .map_err(unavailable)?;
         let updated = repo.find_tree(updated).map_err(unavailable)?;
         let author =
             git2::Signature::now("Library", "library@quantum-box.com")
@@ -799,7 +844,7 @@ mod tests {
         let repo = Repository::init_bare(dir.path()).unwrap();
         let notebook = serde_json::json!({
             "nbformat":4, "metadata":{"private":"hidden"},
-            "cells":[{"cell_type":"code","source":["x = 2\n","x"],
+            "cells":[{"cell_type":"code","id":"example-2","source":["x = 2\n","x"],
                 "execution_count":3,"metadata":{"hidden":true},
                 "outputs":[{"output_type":"execute_result",
                    "data":{"text/plain":"2","text/html":"hidden"}},
@@ -867,6 +912,7 @@ mod tests {
         let preview = serde_json::to_value(file.notebook).unwrap();
         assert!(!preview.to_string().contains("hidden"));
         let cell = &preview["cells"][0];
+        assert_eq!(cell["id"], "example-2");
         assert_eq!(cell["source"], "x = 2\nx");
         assert_eq!(cell["outputs"]["outputs"][0]["value"], "2\n");
         assert_eq!(cell["outputs"]["outputs"][1]["kind"], "png");
@@ -949,7 +995,7 @@ mod tests {
         .unwrap()
     }
 
-    async fn serve_git(
+    pub(super) async fn serve_git(
         dir: &Path,
     ) -> (GitRemote, tokio::task::JoinHandle<()>) {
         let remote = Repository::init_bare(dir.join("repo.git")).unwrap();

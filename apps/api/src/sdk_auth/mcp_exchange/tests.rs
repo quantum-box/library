@@ -724,9 +724,35 @@ fn the_registered_resources_match_this_workload() {
             .map(|document| Value::deserialize(document).unwrap())
             .filter(|manifest| manifest["kind"] == "OAuth2Resource")
             .collect();
-    let [target, mcp] = resources.as_slice() else {
-        panic!("the exchange target comes first, then the MCP resource");
+    let [target, mcp, alias] = resources.as_slice() else {
+        panic!("the exchange target comes first, then both MCP resources");
     };
+    let apps = serde_yaml::Deserializer::from_str(&manifests)
+        .next()
+        .unwrap();
+    let apps = Value::deserialize(apps).unwrap();
+    let api = apps["spec"]["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["name"] == "library-api")
+        .unwrap();
+    let production = &api["environments"]["production"]["envVars"];
+    let url = production
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|var| var["name"] == "MCP_RESOURCE_ALIAS_URL")
+        .unwrap()["value"]
+        .as_str()
+        .unwrap();
+    assert_eq!(url, "https://api.txlibrary.com/mcp");
+    let mut expected = mcp["spec"].clone();
+    expected["resource"] = json!(url);
+    assert_eq!(alias["spec"], expected);
+    for aud in [url, MCP] {
+        assert_eq!(target_for_audience(aud, MCP, Some(url)), Some(TARGET));
+    }
     assert_eq!(mcp["spec"]["resource"], MCP);
     assert_eq!(target["spec"]["resource"], TARGET);
     assert_eq!(exchange_target(&token(json!({}))).unwrap(), TARGET);

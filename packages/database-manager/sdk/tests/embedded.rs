@@ -184,6 +184,11 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
             link_type.clone(),
         )
         .await?;
+    assert_eq!(
+        session.source_databases(assets.id()).await?,
+        std::slice::from_ref(inspections.id())
+    );
+    assert!(session.source_databases(inspections.id()).await?.is_empty());
     let date_type = PropertyType::Date(Default::default());
     let day = session
         .add_property(
@@ -333,6 +338,7 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
     let other = Actor::default();
     let foreign = manager.session(&other.tenant, &other)?;
     assert!(foreign.list_databases().await?.is_empty());
+    assert!(foreign.source_databases(assets.id()).await?.is_empty());
     assert!(foreign.definition(inspections.id()).await.is_err());
     assert!(foreign
         .rename_database(assets.id(), "別会社")
@@ -446,6 +452,7 @@ async fn typed_ledger_round_trip_with_host_owned_pools() -> Result<()> {
         .await
         .is_err());
     session.delete_database(inspections.id()).await?;
+    assert!(reader.source_databases(assets.id()).await?.is_empty());
     session.delete_database(assets.id()).await?;
     assert!(session
         .rename_database(assets.id(), "削除済み")
@@ -516,6 +523,10 @@ async fn extended_properties_preserve_legacy_values_history_and_links(
         )
         .await?;
     assert_eq!(*relation.property_num(), 51);
+    assert_eq!(
+        session.source_databases(assets.id()).await?,
+        std::slice::from_ref(id)
+    );
     let saved = session.get_record(id, old.id()).await?;
     assert_eq!(cell(&saved, &fields[50]), Some(&Value::Integer(7)));
     assert_eq!(cell(&saved, &relation), None);

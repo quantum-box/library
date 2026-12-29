@@ -87,7 +87,10 @@ async fn define(manager: &DatabaseManager, tenant: &TenantId, actor: &dyn Execut
   `find_records` は名前の部分一致で新しい順に返します。空文字では全件が対象です。% と _ も文字として扱います。
   `related_records` は同じ台帳の最大 256 件の ID を名前と版に解決します。対象の台帳を必ず認可してください。
   `delete_record_at_version` は取得時の版と一致している場合だけ削除します。参照中の行は削除できません。
-  `backlinks` で参照元、`versions` と `archived_record` で過去の版を参照できます。
+  `versions` と `archived_record` で過去の版を参照できます。
+- `source_databases` は、指定した台帳を関連先とする項目がある台帳の ID を同じテナントから ID 順に返します。
+  まだレコードがなくても候補に含まれます。ホスト側で対象の台帳と各候補の閲覧権限を確認し、
+  許可した台帳ごとに `backlinks` を呼ぶと、指定したレコードを参照する行を取得できます。
 - 項目定義と値は既存の互換形式にも書き込み、読み取り時は型付きの保存形式を優先します。
   項目数や型変更の制約には既存エンジンのルールが適用されます。
   `from_pool` では台帳ごとに 51 項目です。専用 DB の全プロセスを対応版にそろえた後、

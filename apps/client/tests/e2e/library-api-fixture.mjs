@@ -367,6 +367,7 @@ function publicRepository(repository = state.repository) {
   }
 }
 
+const externalIn = (org) => state.externalRepositories.filter((repo) => repo.org === org)
 const installedIn = (org) => state.installedRepositories
   .filter((entry) => entry.org === org)
   .map((entry) => entry.repository)
@@ -376,8 +377,8 @@ function restRepository(repository = state.repository) {
     ...publicRepository(repository),
     backend_kind: repository.backend?.kind.toLowerCase() ?? 'database',
     public_docs_navigation_property_id: repository.publicDocsNavigationPropertyId ?? null,
-    organization_id: 'org-1',
-    org_username: 'quantum-box',
+    organization_id: repository.org === 'aurora' ? 'org-2' : 'org-1',
+    org_username: repository.org ?? 'quantum-box',
   }
 }
 
@@ -619,7 +620,7 @@ function graphqlResponse(query, variables, authorization) {
       const repository = {
         id: randomUUID(), username: input.repoUsername, name: input.repoName,
         isPublic: input.isPublic, description: input.description,
-        backend: input.backend, markdown: {}, head: null,
+        org: input.orgUsername, backend: input.backend, markdown: {}, head: null,
       }
       state.externalRepositories.push(repository)
       return { createRepo: { ...publicRepository(repository), orgUsername: input.orgUsername, isPublic: repository.isPublic } }
@@ -659,12 +660,12 @@ function graphqlResponse(query, variables, authorization) {
             repos: [
               ...(state.repository ? [publicRepository()] : []),
               publicRepository(state.relationRepository),
-              ...state.externalRepositories.map(publicRepository),
+              ...externalIn('quantum-box').map(publicRepository),
               ...installedIn('quantum-box').map(publicRepository),
             ],
           }
-        : installedIn(variables.org).length > 0
-          ? { id: 'org-2', name: variables.org, username: variables.org, repos: installedIn(variables.org).map(publicRepository) }
+        : installedIn(variables.org).length > 0 || externalIn(variables.org).length > 0
+          ? { id: 'org-2', name: variables.org, username: variables.org, repos: [...installedIn(variables.org), ...externalIn(variables.org)].map(publicRepository) }
           : null,
     }
   }
@@ -682,6 +683,8 @@ function graphqlResponse(query, variables, authorization) {
   }
 
   if (query.includes('LibraryClientRepositorySettings')) {
+    const git = externalIn(variables.orgUsername).find((entry) => entry.username === variables.repoUsername)
+    if (git) return { repo: clone(git), properties: [] }
     const exists = repositoryExists(variables.orgUsername, variables.repoUsername)
     const installed = state.installedRepositories.find((entry) =>
       entry.org === variables.orgUsername && entry.repository.username === variables.repoUsername)
@@ -1133,13 +1136,35 @@ const server = createServer(async (request, response) => {
       return
     }
 
-    const providerRoute = url.pathname.match(/^\/v1beta\/repos\/quantum-box\/([^/]+)\/(markdown(?:\/file)?|dataset(?:\/preview)?)$/)
+    const providerRoute = url.pathname.match(/^\/v1beta\/repos\/([^/]+)\/([^/]+)\/(markdown(?:\/file)?|dataset(?:\/preview)?|git\/transfer(?:\/preview)?)$/)
     if (providerRoute) {
-      const [, slug, route] = providerRoute
-      const repository = state.externalRepositories.find((entry) => entry.username === slug)
+      const [, org, slug, route] = providerRoute
+      const repository = externalIn(org).find((entry) => entry.username === slug)
       if (!repository) {
         sendJson(response, 404, { message: 'Repository not found' })
         return
+      }
+      if (route.startsWith('git/transfer') && request.method === 'POST') {
+        const input = await readJson(request)
+        const preview = route.endsWith('/preview')
+        const transfer = preview ? input : input.transfer
+        const dest = transfer.destination_org
+        if (repository.isPublic || transfer.expected_repo_id !== repository.id
+          || transfer.expected_org_id !== restRepository(repository).organization_id
+          || transfer.destination_org_id !== (dest === 'aurora' ? 'org-2' : 'org-1')) {
+          return sendJson(response, 403, {})
+        }
+        if (externalIn(dest).some((item) => item.username === transfer.username)) return sendJson(response, 409, {})
+        if (preview) return sendJson(response, 200, {
+          head: repository.head, markdown_count: Object.keys(repository.markdown).length, notebook_count: 0,
+        })
+        if (input.expected_head !== repository.head) return sendJson(response, 409, {})
+        const moved = transfer.operation === 'move'
+        const result = moved ? repository : { ...clone(repository), id: randomUUID(), name: transfer.username }
+        result.org = dest
+        result.username = transfer.username
+        if (!moved) state.externalRepositories.push(result)
+        return sendJson(response, 200, { ...restRepository(result), is_public: false })
       }
       if (route === 'markdown' && request.method === 'GET') {
         sendJson(response, 200, { head: repository.head, paths: Object.keys(repository.markdown) })

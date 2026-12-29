@@ -22,8 +22,9 @@ export function TableSelect<T extends string>({
       </SelectTrigger>
       <SelectContent collisionPadding={8} className="max-h-[min(20rem,var(--radix-select-content-available-height))] min-w-20 max-w-[calc(100vw-1rem)]">
         {options.map((option) => (
-          <SelectItem key={option.value} value={`:${option.value}`} className="h-8 cursor-pointer">
-            <span className="block truncate">{option.label}</span>
+          <SelectItem key={option.value} value={`:${option.value}`}
+            className="h-auto min-h-10 cursor-pointer wrap-anywhere py-1.5 md:min-h-8">
+            {option.label}
           </SelectItem>
         ))}
       </SelectContent>

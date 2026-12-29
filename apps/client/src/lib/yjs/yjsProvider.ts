@@ -122,6 +122,7 @@ export const syncPresence = {
 const WS_REMOTE = 'ws-remote'
 
 let ws: WebSocket | null = null
+let awaitingRoomReplay = false
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let backoff = 1000
 const MAX_BACKOFF = 30_000
@@ -221,13 +222,13 @@ const roomCursorKey = `${appKitConfig.sync.persistenceKey}:room-cursor`
 const unsentKey = `${appKitConfig.sync.persistenceKey}:unsent`
 
 /**
- * A local change that may not reach the room as it is made: no socket open to
- * send it on, or too large for the relay to keep. The next join then compares
- * the whole document instead of resuming (see `loadUnsent`).
+ * The relay accepts the socket before replay. If replay fails, a send on
+ * that open socket may never reach storage. Remember edits from this window
+ * like offline or oversized ones until a full join compares both documents.
  */
 ydoc.on('update', (update: Uint8Array, origin: unknown) => {
   if (origin === WS_REMOTE || origin === persistence) return
-  if (ws?.readyState === WebSocket.OPEN && update.byteLength <= SYNC_MAX_UPDATE_BYTES) return
+  if (!awaitingRoomReplay && ws?.readyState === WebSocket.OPEN && update.byteLength <= SYNC_MAX_UPDATE_BYTES) return
   saveUnsent(unsentKey, true)
 })
 
@@ -401,6 +402,7 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
   // `synced` frame. A relay without it sends nothing more, which is safe. The
   // Rust server sends no `synced` and is taken to be done once frames stop.
   const finishesOnSynced = appKitConfig.sync.backend === 'cloudflare-durable-object'
+  awaitingRoomReplay = finishesOnSynced
   // What the room sends before `synced`, applied together when it ends: see
   // `mergeJoinFrames`. Null once applied, and for a relay without `synced`.
   let joinFrames: Uint8Array[] | null = finishesOnSynced ? [] : null
@@ -490,11 +492,31 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
       socket.close()
       return
     }
-    backoff = 1000 // reset backoff on successful connect
+    // Cloudflare accepts before replay. An upgrade followed by a storage
+    // failure must keep backing off until this room has actually synced.
+    if (!finishesOnSynced) backoff = 1000
     setStatus('connected')
     ydoc.off('update', onDocUpdate)
     ydoc.on('update', onDocUpdate)
   })
+
+  const handleClose = () => {
+    if (uploadTimer) {
+      clearTimeout(uploadTimer)
+      uploadTimer = null
+    }
+    joinFrames = null
+    roomCopy?.destroy()
+    roomCopy = null
+    if (ws !== socket) return
+
+    ydoc.off('update', onDocUpdate)
+    ws = null
+    setStatus('disconnected')
+    setPresence({ onlineCount: 0 })
+    scheduleReconnect()
+  }
+  socket.addEventListener('close', handleClose)
 
   socket.addEventListener('message', (event) => {
     if (ws !== socket) return
@@ -508,17 +530,25 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
           seq?: unknown
           resumed?: unknown
         }
+        if (message.type === 'sync-error' && joinFrames) {
+          // The relay failed before it could acknowledge a cursor. A late
+          // close event from this socket must not schedule a second retry.
+          handleClose()
+          socket.close()
+          return
+        }
         if (message.type === 'synced') {
           const frames = joinFrames ?? []
           joinFrames = null
           applyJoin(frames)
+          awaitingRoomReplay = false
+          backoff = 1000
           noteRoomJoined()
           const epoch = typeof message.epoch === 'string' ? message.epoch : null
           const seq = typeof message.seq === 'number' ? message.seq : null
           if (message.resumed === true && resumeFrom) {
-            // Only what was logged since arrived: there is no room copy to
-            // compare against, and nothing to compare -- a resume happens
-            // only with no local change the room may lack.
+            // Only the delta arrived, so there is no complete room copy.
+            // Preserve the unsent flag for any edits made during replay.
             roomCopy?.destroy()
             roomCopy = null
             saveRoomCursor(
@@ -565,22 +595,6 @@ function openSocket(wsUrl: string, resumeFrom: RoomCursor | null = null) {
         )
       }
     }
-  })
-
-  socket.addEventListener('close', () => {
-    if (uploadTimer) {
-      clearTimeout(uploadTimer)
-      uploadTimer = null
-    }
-    roomCopy?.destroy()
-    roomCopy = null
-    if (ws !== socket) return
-
-    ydoc.off('update', onDocUpdate)
-    ws = null
-    setStatus('disconnected')
-    setPresence({ onlineCount: 0 })
-    scheduleReconnect()
   })
 
   socket.addEventListener('error', () => {

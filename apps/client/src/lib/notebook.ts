@@ -10,10 +10,11 @@ export interface Execution {
   failed: boolean
 }
 
-export type NotebookCell =
+export type NotebookCell = { id?: string } & (
   | { cell_type: 'markdown'; source: string; attachments?: Record<string, NotebookImage> }
   | { cell_type: 'raw'; source: string }
   | { cell_type: 'code'; source: string; execution_count: number | null; outputs: Execution }
+)
 
 // An ordered edit contains only source changes. Unreferenced cells are removed.
 export type NotebookCellEdit =

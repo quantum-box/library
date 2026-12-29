@@ -3,11 +3,11 @@ import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle 
 import { useI18n } from '../i18n'
 
 /** Asks before leaving the page. Render it only while there is something to lose. */
-export function UnsavedChangesGuard() {
+export function UnsavedChangesGuard({ blockSamePath = false }: { blockSamePath?: boolean }) {
   const { t } = useI18n()
   const blocker = useBlocker({
     // Search parameters change the view around a record, not the record.
-    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname,
+    shouldBlockFn: ({ current, next }) => blockSamePath || current.pathname !== next.pathname,
     withResolver: true,
     enableBeforeUnload: true,
   })

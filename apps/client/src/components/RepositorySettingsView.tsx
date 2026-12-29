@@ -39,6 +39,7 @@ import {
   type RepositorySettingsTarget,
 } from '../lib/repositorySettingsApi'
 import { propertyTypeLabel } from '../lib/repositoryPropertyTypes'
+import { GitTransferActions, type GitTransferOptions } from './GitTransferActions'
 import { ExternalSyncSection } from './ExternalSyncSection'
 import { RepositoryAccessSection } from './RepositoryAccessSection'
 import { RichTextTemplatesSection } from './RichTextTemplatesSection'
@@ -51,6 +52,7 @@ interface RepositorySettingsViewProps {
   repository: string
   operatorId?: string
   externalRepository?: boolean
+  gitTransfer?: GitTransferOptions
   onDeleteRepository: () => Promise<void>
 }
 
@@ -203,6 +205,7 @@ export function RepositorySettingsView({
   repository,
   operatorId,
   externalRepository = false,
+  gitTransfer,
   onDeleteRepository,
 }: RepositorySettingsViewProps) {
   const { t, tPlural } = useI18n()
@@ -411,14 +414,22 @@ export function RepositorySettingsView({
                   ) : null}
                 </div>
               </div>
-              <div className="space-y-0.5 text-2xs text-subtle-foreground sm:text-right">
-                <p className="font-mono">{settings.repository.id}</p>
-                {operatorId ? (
-                  <p data-testid="repository-operator">
-                    {t('repository.operator')} <span className="font-mono">{operatorId}</span>
-                  </p>
-                ) : null}
-              </div>
+              {gitTransfer && operatorId && !settings.repository.isPublic ? (
+                <GitTransferActions
+                  {...gitTransfer}
+                  source={{ org: organization, repo: repository, repoId: settings.repository.id, operatorId }}
+                  disabled={metadataDisabled || metadataDirty}
+                />
+              ) : (
+                <div className="space-y-0.5 text-2xs text-subtle-foreground sm:text-right">
+                  <p className="font-mono">{settings.repository.id}</p>
+                  {operatorId ? (
+                    <p data-testid="repository-operator">
+                      {t('repository.operator')} <span className="font-mono">{operatorId}</span>
+                    </p>
+                  ) : null}
+                </div>
+              )}
             </div>
 
             {writePermissionDenied ? (

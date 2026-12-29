@@ -19,13 +19,14 @@ export type RenderExecution = (props: {
   notebook: { live?: Execution; disabled: boolean; onResult: (value?: Execution) => void }
 }) => ReactNode
 
-export function NotebookCells({ notebook, editor, actions, startEditing, settings, renderExecution }: {
+export function NotebookCells({ notebook, editor, actions, startEditing, settings, renderExecution, hasFileHeader }: {
   notebook: NotebookContents
   editor: CellEditor
   actions: ReactNode
   startEditing?: boolean
   settings?: ReactNode
   renderExecution?: RenderExecution
+  hasFileHeader?: boolean
 }) {
   const { t } = useI18n()
   const [limit, setLimit] = useState(pageSize)
@@ -63,12 +64,12 @@ export function NotebookCells({ notebook, editor, actions, startEditing, setting
   return (
     <article aria-label={t('notebook.title')} className="min-w-0 select-text space-y-5 pb-8">
       <div className="sticky top-0 z-10 -mx-1 -mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-1 py-2 text-xs text-muted-foreground">
-        <span className="flex items-center gap-2 font-medium text-foreground">
+        {!hasFileHeader && <span className="flex items-center gap-2 font-medium text-foreground">
           <NotebookText className="size-4 text-primary" aria-hidden="true" />{t('notebook.title')}
-        </span>
-        {language && <span className="max-w-28 truncate" dir="auto">{language}</span>}
+        </span>}
+        {!hasFileHeader && language && <span className="max-w-28 truncate" dir="auto">{language}</span>}
         {settings && python && cells.some((cell) => cell.original.cell_type === 'code' && cell.source.trim()) && settings}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+        <div className={hasFileHeader ? 'flex flex-wrap items-center gap-1' : 'ml-auto flex flex-wrap items-center justify-end gap-1'}>
           <Button type="button" variant="ghost" size="sm" disabled={locked}
             title={t(active < 0 ? 'notebook.append' : 'notebook.insertBelow')} onClick={() => insert('code')}>
             <Plus aria-hidden="true" />{t('notebook.code')}
@@ -77,9 +78,9 @@ export function NotebookCells({ notebook, editor, actions, startEditing, setting
             title={t(active < 0 ? 'notebook.append' : 'notebook.insertBelow')} onClick={() => insert('markdown')}>
             <Plus aria-hidden="true" />{t('notebook.markdown')}
           </Button>
-          <span className="mx-1 h-4 border-l border-border" />
-          {actions}
+          {!hasFileHeader && <><span className="mx-1 h-4 border-l border-border" />{actions}</>}
         </div>
+        {hasFileHeader && actions}
       </div>
       {!cells.length && <p className="text-sm text-muted-foreground">{t('notebook.empty')}</p>}
       {cells.slice(0, limit).map((cell, index) => (

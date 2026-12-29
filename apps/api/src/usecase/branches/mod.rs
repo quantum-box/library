@@ -124,8 +124,7 @@ impl Workspace<'_> {
                 self.auth,
                 self.executor,
                 self.tenancy,
-                repo.organization_id(),
-                repo.id().as_ref(),
+                repo.grant_target(),
             )
             .await?;
         }

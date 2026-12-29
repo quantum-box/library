@@ -365,7 +365,7 @@ fn the_public_endpoint_offers_only_anonymous_reads() {
             method: "tools/call".into(),
             params: Some(json!({"name": name, "arguments": {}})),
         };
-        let refusal = public_endpoint_refusal(&request);
+        let refusal = public_endpoint_refusal(&HeaderMap::new(), &request);
         // What is listed is exactly what can be called.
         assert_eq!(refusal.is_none(), names.contains(&name), "{name}");
         if let Some(refusal) = refusal {

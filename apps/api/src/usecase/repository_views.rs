@@ -93,8 +93,7 @@ impl RepositoryViews {
             auth,
             executor,
             tenancy,
-            tenant.id(),
-            repo.id().as_ref(),
+            repo.grant_target(),
         )
         .await?;
         let can_edit =

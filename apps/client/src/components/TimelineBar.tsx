@@ -6,7 +6,7 @@ import { useI18n } from '../i18n'
 import { shortRangeLabel, statusTone } from '../lib/databaseViews/presentation'
 import type { TimelinePointer } from '../lib/databaseViews/useTimelinePointer'
 import {
-  DAY_MS, barOffset, barWidth, moveTimelineRange,
+  DAY_MS, barWidth, moveTimelineRange, timelineRangeStyle,
   type TimelineAction, type TimelineLayout, type TimelineRange, type TimelineRow,
 } from '../lib/databaseViews/timelineLayout'
 
@@ -46,7 +46,6 @@ export function TimelineBar({
   const suppressClick = useRef(false)
   const [preview, setPreview] = useState<{ range: TimelineRange; x: number; y: number } | null>(null)
   const display = preview ? { ...row, ...preview.range } : row
-  const left = barOffset(display, layout)
   const width = barWidth(display, layout)
   const tone = showStatus ? statusOption?.tone ?? statusTone[record.status] : statusTone.backlog
   const text = (showAssignee && record.assignee) || (showTitle ? record.title : '')
@@ -61,8 +60,9 @@ export function TimelineBar({
   const available = Math.max(0, (labelOnLeft ? before : after) - 12)
 
   function start(event: PointerEvent<HTMLButtonElement>) {
+    if (!event.isPrimary) return
     suppressClick.current = false
-    if (!onMove || event.button !== 0 || !event.isPrimary) return
+    if (!onMove || event.button !== 0) return
     const edge = (event.target as HTMLElement).dataset.edge
     const mode = edge === 'start' || edge === 'end' ? edge : 'move'
     drag.current = {
@@ -70,7 +70,10 @@ export function TimelineBar({
       mode, original: row, days: 0,
     }
     event.currentTarget.focus({ preventScroll: true })
-    event.currentTarget.setPointerCapture(event.pointerId)
+    pointer.capture(event, () => {
+      suppressClick.current = true
+      release(false)
+    })
   }
 
   function move(event: PointerEvent<HTMLButtonElement>) {
@@ -86,9 +89,9 @@ export function TimelineBar({
     })
   }
 
-  function release(commit: boolean) {
+  function release(commit: boolean, pointerId?: number) {
     const current = drag.current
-    if (!current) return
+    if (!current || (pointerId !== undefined && current.pointerId !== pointerId)) return
     pointer.stop()
     drag.current = null
     setPreview(null)
@@ -108,15 +111,15 @@ export function TimelineBar({
           ? 'Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : 'Alt+ArrowLeft Alt+ArrowRight'}
         className={`group/bar absolute top-2 flex h-7 items-center rounded-md border text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary dark:[--bar-fill:25%] dark:[--bar-border:80%] ${compact ? 'overflow-visible' : 'overflow-clip'} ${selected || preview ? 'z-10 ring-1 ring-primary' : 'hover:brightness-95'} ${onMove ? 'cursor-grab touch-pan-y active:cursor-grabbing hover:ring-1 hover:ring-primary' : 'cursor-pointer'}`}
         style={{
-          left, width,
+          ...timelineRangeStyle(display, layout),
           borderColor: `color-mix(in srgb, ${tone} var(--bar-border, 42%), transparent)`,
           backgroundColor: `color-mix(in srgb, ${tone} var(--bar-fill, 14%), hsl(var(--nui-background)))`,
         }}
         onPointerDown={start}
         onPointerMove={move}
-        onPointerUp={() => release(true)}
-        onPointerCancel={() => release(false)}
-        onLostPointerCapture={() => release(false)}
+        onPointerUp={(event) => release(true, event.pointerId)}
+        onPointerCancel={(event) => release(false, event.pointerId)}
+        onLostPointerCapture={(event) => release(false, event.pointerId)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && drag.current) {
             suppressClick.current = true

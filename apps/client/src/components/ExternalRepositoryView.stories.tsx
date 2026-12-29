@@ -19,11 +19,23 @@ const organization = 'demo'
 const artifactsRepo = 'team-handbook'
 const dataRepo = 'product-catalogue'
 const notebookPath = 'notebooks/team.ipynb'
+const contentsPath = 'guides/reviews/index.ipynb'
+const contents: NotebookContents = {
+  language: 'python',
+  cells: [
+    { cell_type: 'markdown', id: 'start', source: [
+      '# コードレビューの記録',
+      '今週のレビュー件数を集計し、結果をチームで振り返ります。',
+      '## 目次',
+      '1. [週別のレビュー件数](../../notebooks/team.ipynb)\n2. [集計結果を見る](../../notebooks/team.ipynb#cell-id=total)',
+    ].join('\n\n') },
+  ],
+}
 const notebook: NotebookContents = {
   language: 'python',
   cells: [
     { cell_type: 'markdown', source: '## 週別のレビュー件数\n\n3週間の合計を集計します。' },
-    { cell_type: 'code', source: 'reviews = [8, 12, 15]\nsum(reviews)', execution_count: 1,
+    { cell_type: 'code', id: 'total', source: 'reviews = [8, 12, 15]\nsum(reviews)', execution_count: 1,
       outputs: { outputs: [{ kind: 'text', value: '35' }], failed: false, truncated: false, unsupported: false } },
   ],
 }
@@ -41,6 +53,7 @@ const markdownFiles = [
     '3. 次回のリリースに向けたチェック項目を読む',
   ].join('\n')],
   ['docs/getting-started.md', '# 開発環境のセットアップ\n\n依存関係をインストールし、テストを実行します。'],
+  ['docs/reviews/2026-04-01-team-review-checklist.md', '# レビューの進め方\n\n今週の確認事項を整理します。'],
   ['docs/release-checklist.md', '# リリースチェックリスト\n\n- [ ] 動作確認\n- [ ] リリースノート\n- [ ] チームへの共有'],
 ] as const
 
@@ -76,11 +89,13 @@ const datasetPreview = {
   truncated: false,
 } satisfies RepositoryDatasetPreview
 
-function stubBackend({ empty = false, conflict = false, editable = false } = {}) {
+function stubBackend({ empty = false, conflict = false, editable = false, linked = false } = {}) {
   return () => {
     const original = window.fetch
     const files = new Map<string, string>(empty ? [] : markdownFiles)
-    let current = notebook
+    let current: NotebookContents = linked ? { ...notebook, cells: [
+      ...notebook.cells, { cell_type: 'markdown', source: '[目次に戻る](../guides/reviews/index.ipynb)' },
+    ] } : notebook
     let revision = 1
     const head = () => files.size === 0 ? null : revision.toString(16).padEnd(40, '0')
     const gitPath = `/v1beta/repos/${organization}/${artifactsRepo}/markdown`
@@ -92,9 +107,13 @@ function stubBackend({ empty = false, conflict = false, editable = false } = {})
       init?.signal?.throwIfAborted()
       if (url.pathname === gitPath && method === 'GET') {
         const notebooks = !empty && url.searchParams.has('include_notebooks') ? [notebookPath] : undefined
+        if (linked) notebooks?.push(contentsPath)
         return Response.json({ head: head(), paths: [...files.keys()].sort(), notebooks })
       }
       if (url.pathname === gitPath.replace(/markdown$/, 'notebook')) {
+        if (linked && method === 'GET' && url.searchParams.get('path') === contentsPath) {
+          return Response.json({ head: head(), notebook: contents })
+        }
         if (method === 'PUT') {
           if (!editable) return Response.json({}, { status: 403 })
           const change = JSON.parse(String(init?.body)) as RepositoryNotebookCommit
@@ -149,7 +168,7 @@ function RoutedPreview(props: Props) {
   const [router] = useState(() => {
     const root = createRootRoute({
       component: () => (
-        <div className="flex min-h-[min(42rem,80vh)] overflow-hidden rounded-lg border border-border">
+        <div className="flex h-dvh min-w-0 overflow-hidden">
           <ExternalRepositoryView {...props} />
         </div>
       ),
@@ -184,7 +203,7 @@ type Story = StoryObj<typeof meta>
 
 async function openMarkdown(canvasElement: HTMLElement) {
   const page = within(canvasElement)
-  await userEvent.click(await page.findByRole('button', { name: 'README.md' }))
+  await userEvent.click(await page.findByRole('treeitem', { name: 'README.md' }))
   await expect(await page.findByRole('heading', { name: 'チームハンドブック' })).toBeVisible()
   return page
 }
@@ -196,11 +215,28 @@ export const ArtifactsReading: Story = {
   },
 }
 
+export const ArtifactsTree: Story = {
+  name: 'Library Git Server のフォルダと検索',
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    const folder = await page.findByRole('treeitem', { name: 'reviews' })
+    await expect(folder).toHaveAttribute('aria-expanded', 'false')
+    const search = page.getByRole('textbox', { name: ja['local.searchFiles'] })
+    await userEvent.type(search, 'review-checklist')
+    await expect(folder).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('treeitem', { name: /team-review-checklist/ })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect(folder).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(folder)
+    await expect(page.getByRole('treeitem', { name: /team-review-checklist/ })).toHaveAttribute('aria-level', '3')
+  },
+}
+
 export const ArtifactsNotebook: Story = {
   name: 'Library Git Server のノートブック閲覧',
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
-    await userEvent.click(await page.findByRole('button', { name: notebookPath }))
+    await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
     // The read-only viewer is loaded on the first notebook selection.
     await expect(await page.findByText(ja['notebook.savedOutput'], {}, { timeout: 15000 })).toBeVisible()
     await expect(page.getByText('35')).toBeVisible()
@@ -208,9 +244,24 @@ export const ArtifactsNotebook: Story = {
   },
 }
 
+export const NotebookLinks: Story = {
+  name: '別のノートブックと指定セルに移動',
+  beforeEach: stubBackend({ linked: true }),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
+    await userEvent.click(await page.findByRole('link', { name: '目次に戻る' }, { timeout: 15000 }))
+    await expect(await page.findByRole('treeitem', { name: contentsPath })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(await page.findByRole('link', { name: '集計結果を見る' }))
+    await expect((await page.findByText('35')).closest('section')).toHaveFocus()
+    await userEvent.click(page.getByRole('link', { name: '目次に戻る' }))
+    await expect(await page.findByRole('heading', { name: '目次' })).toBeVisible()
+  },
+}
+
 async function editNotebook(canvasElement: HTMLElement) {
   const page = within(canvasElement)
-  await userEvent.click(await page.findByRole('button', { name: notebookPath }))
+  await userEvent.click(await page.findByRole('treeitem', { name: notebookPath }))
   await userEvent.click(await page.findByRole('button', { name: ja['common.edit'] }, { timeout: 15000 }))
   const name = ja['notebook.editCell'].replace('{number}', '2')
   await userEvent.click(await page.findByRole('button', { name }, { timeout: 15000 }))
@@ -253,7 +304,7 @@ export const ArtifactsNotebookConflict: Story = {
     const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog'))
     await userEvent.click(dialog.getByRole('button', { name: ja['repoBackend.commitMain'] }))
     await expect(await page.findByRole('alert')).toHaveTextContent(ja['repoBackend.commitConflict'])
-    await expect(page.getByRole('textbox')).toHaveValue('sum(range(10))')
+    await expect(page.getByRole('textbox', { name: ja['notebook.editCell'].replace('{number}', '2') })).toHaveValue('sum(range(10))')
   },
 }
 
@@ -262,7 +313,7 @@ export const ArtifactsPublic: Story = {
   args: { anonymous: true },
   play: async ({ canvasElement }) => {
     const page = await openMarkdown(canvasElement)
-    await expect(page.queryByText(notebookPath)).toBeNull()
+    await expect(page.queryByRole('treeitem', { name: notebookPath })).toBeNull()
     await expect(page.queryByRole('button', { name: ja['common.edit'] })).toBeNull()
   },
 }

@@ -1572,8 +1572,11 @@ impl Repo {
             auth_app.as_ref(),
             executor,
             multi_tenancy,
-            &tenant_id,
-            &self.id,
+            crate::domain::RepoGrantTarget {
+                organization_id: &tenant_id,
+                repo_id: &self.id,
+                org_grants_only: self.org_grants_only,
+            },
             self.is_public,
         )
         .await
@@ -1663,8 +1666,11 @@ impl Repo {
             auth_app.as_ref(),
             executor,
             multi_tenancy,
-            &tenant_id,
-            &self.id,
+            crate::domain::RepoGrantTarget {
+                organization_id: &tenant_id,
+                repo_id: &self.id,
+                org_grants_only: self.org_grants_only,
+            },
         )
         .await
         .map_err(|e| e.extend())?;

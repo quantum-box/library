@@ -36,6 +36,7 @@ import {
   fetchLibraryOrganizations,
   fetchOrganizationMembers,
   fetchAllLibraryRepoTableData,
+  fetchLibraryDataDetail,
   fetchLibraryRepoTableData,
   fetchLibraryRepositories,
   fetchServerRecords,
@@ -235,6 +236,21 @@ describe('recordsApi', () => {
       repoId: 'rp_repository',
       databaseId: 'db_records',
       hasMore: false,
+    })
+  })
+
+  it('requests the relation target on the detail page, including for empty properties', async () => {
+    const request = vi.fn(async (_url: string, init: RequestInit) => {
+      const { query } = JSON.parse(String(init.body))
+      const meta = /\.\.\. on RelationType\s*\{\s*databaseId/.test(query) ? { databaseId: 'db_people' } : {}
+      return Response.json({ data: {
+        data: { id: 'doc', name: 'Document', propertyData: [] },
+        properties: [{ id: 'author', name: 'Author', typ: 'RELATION', meta }],
+      } })
+    })
+    vi.stubGlobal('fetch', request)
+    await expect(fetchLibraryDataDetail('doc', { org: 'acme', repo: 'docs' })).resolves.toMatchObject({
+      properties: [{ typ: 'Relation', meta: { databaseId: 'db_people' } }],
     })
   })
 

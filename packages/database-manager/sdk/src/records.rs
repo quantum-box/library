@@ -219,6 +219,19 @@ impl Session<'_> {
             .await
     }
 
+    /// List databases with relation fields targeting this database, in ID
+    /// order. Authorize each source before calling [`Self::backlinks`] for
+    /// a specific record.
+    pub async fn source_databases(
+        &self,
+        target: &DatabaseId,
+    ) -> Result<Vec<DatabaseId>> {
+        self.app
+            .record_context()
+            .source_databases(self.tenant, target)
+            .await
+    }
+
     /// Retrieve incoming relations from a caller-authorized source database.
     pub async fn backlinks(
         &self,

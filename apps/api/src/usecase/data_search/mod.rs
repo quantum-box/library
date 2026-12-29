@@ -248,8 +248,7 @@ impl DataSearch {
                 self.auth_app.as_ref(),
                 executor,
                 multi_tenancy,
-                repo.organization_id(),
-                repo.id().as_ref(),
+                repo.grant_target(),
             )
             .await?;
         }
