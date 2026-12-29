@@ -550,8 +550,7 @@ spec:
         installCommand: npm ci --ignore-scripts && bash scripts/install-worker-toolchain.sh
         command: npm run build:worker
         nodeVersion: "24.22.1"
-      # `/` は 404 を返す。明示しないと serving smoke が落ちてデプロイが failed に
-      # 記録され、txcloud.app URL が発行されない (SOL-431)。
+      # Keep the explicit health endpoint for the serving smoke (SOL-431).
       readinessProof:
         path: /api/health
       # Cloudflare Worker settings and runtime bindings are generated from this declaration.
@@ -579,6 +578,7 @@ spec:
             - "* * * * *"
         observability:
           enabled: true
+          invocationLogs: false
         durableObjects:
           - binding: PHOTON_SYNC_ROOMS
             className: PhotonSyncRoom

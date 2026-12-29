@@ -102,6 +102,9 @@ async function scenario(t, overrides = {}) {
         return Response.json({ ok: true })
       }
       assert.equal(new URL(request.url).origin, api)
+      if (request.url.startsWith(api + '/api/engine/') && state.engineStatus) {
+        return Response.json({ ok: false }, { status: state.engineStatus })
+      }
       if (new URL(request.url).pathname === '/v1/graphql') {
         if (state.meStatus) return Response.json({ error: 'test failure' }, { status: state.meStatus })
         const user = users[request.headers.get('authorization')]
@@ -326,6 +329,52 @@ test('generic Yjs relay exchanges edits and presence, relays no engine-changed; 
   await new Promise((r) => setTimeout(r, 50))
   for (const c of [a, b]) assert.equal(c.messages.some((m) => m.type === 'engine-changed'), false)
   await s.restart(); const c = await s.sync(); await until(() => c.doc.getText('body').toString() === 'hello world')
+})
+test('sync diagnostics retain 5xx and the bounded history without logging each engine rejection', async (t) => {
+  const s = await scenario(t, { captureLogs: true, output: '', authorizationStatus: 503 })
+  const statuses = Array.from({ length: 120 }, (_, i) => i % 2 ? 429 : 403)
+  statuses.push(503)
+  for (const [i, status] of statuses.entries()) {
+    s.state.engineStatus = status
+    const id = 'request-' + i
+    const response = await s.fetch('/api/engine/pull', { headers: { 'x-photon-request-id': id } })
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('x-photon-request-id'), id)
+    assert.deepEqual(await response.json(), { ok: false })
+  }
+  const history = await (await s.fetch('/__debug/sync')).json()
+  assert.deepEqual(history.logs.map((row) => row.status), statuses.slice(-100).reverse())
+  assert.equal(history.logs[0].requestId, 'request-120')
+  assert.equal(history.logs.at(-1).requestId, 'request-21')
+  assert.equal((await s.issue()).status, 502)
+  await until(() => s.state.output.includes('sync_response_failed') && s.state.output.includes('engine_proxy'), 'diagnostics')
+  assert.equal(s.state.output.match(/engine_proxy/g)?.length, 1)
+  assert.match(s.state.output, /"status":503/)
+  assert.match(s.state.output, /"event":"sync_response_failed","route":"\/live\/session","status":502/)
+  assert.doesNotMatch(s.state.output, /test-only|data-test|roomId|authorization:/i)
+})
+test('ticket diagnostics keep authorization and upstream failures without disclosing credentials', async (t) => {
+  const s = await scenario(t, { captureLogs: true, output: '' })
+  assert.equal((await s.ticketFor(roomOf('private', 'us_other'))).status, 403)
+  s.state.meStatus = 503
+  assert.equal((await s.ticketFor(roomOf('private'))).status, 502)
+  await until(() => s.state.output.match(/sync_ticket_refused/g)?.length === 2, 'ticket diagnostics')
+  assert.match(s.state.output, /"status":403,"reason":"foreign_room"/)
+  assert.match(s.state.output, /"status":502,"reason":"api_unavailable"/)
+  assert.doesNotMatch(s.state.output, /sync_response_failed|test-only|tenant:test|ticket=|us_other|us_test/)
+})
+test('a failed room upgrade reports one 500 diagnostic without the ticket or room', async (t) => {
+  const s = await scenario(t, { captureLogs: true, output: '' })
+  const room = roomOf('invalid-epoch')
+  // Fail before the WebSocket can be accepted. Replay errors happen later.
+  await s.seed({ 'yjs:room:epoch': 42 }, 'PHOTON_SYNC_ROOMS', room)
+  const response = await s.openRoom(room)
+  assert.equal(response.status, 500)
+  assert.equal(await response.text(), 'INTERNAL SERVER ERROR')
+  await until(() => s.state.output.includes('sync_response_failed'), 'room upgrade diagnostic')
+  assert.match(s.state.output, /"event":"sync_response_failed","route":"\/ws","status":500/)
+  assert.equal(s.state.output.match(/sync_response_failed/g)?.length, 1)
+  assert.doesNotMatch(s.state.output, /test-only|tenant:test|ticket=|us_test|invalid-epoch/)
 })
 test('/ws admits only a ticket holder, once, and only to the room named after them', async (t) => {
   const s = await scenario(t)
