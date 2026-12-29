@@ -29,7 +29,9 @@ fn cors(response: &mut Response) -> Result<()> {
     Ok(())
 }
 fn record(log: Value) {
-    console_log!("{}", log);
+    if !matches!(log["status"].as_u64(), Some(403 | 429)) {
+        console_log!("{}", log);
+    }
     LOGS.with(|logs| {
         let mut logs = logs.borrow_mut();
         logs.push_front(log);
@@ -105,8 +107,46 @@ fn counted(
     }
 }
 
-pub async fn fetch(mut request: Request, env: Env) -> Result<Response> {
+fn failure_diagnostic(path: &str, status: u16) -> String {
+    let route = match path {
+        "/ws"
+        | "/live/session"
+        | "/live/ws"
+        | "/external-sync/dispatch" => path,
+        _ => "other",
+    };
+    format!(
+        r#"{{"event":"sync_response_failed","route":"{route}","status":{status}}}"#
+    )
+}
+
+pub async fn fetch(request: Request, env: Env) -> Result<Response> {
     let path = request.path();
+    let response = match route(request, env, &path).await {
+        Ok(response) => response,
+        // The fetch macro logs returned errors and sends a generic 500.
+        // Keep the route, without printing a ticket-bearing URL or room.
+        Err(_) if path == "/ws" => {
+            return Err(Error::RustError(failure_diagnostic("/ws", 500)));
+        }
+        Err(error) => return Err(error),
+    };
+    // Engine requests and ticket failures have their own diagnostics.
+    let status = response.status_code();
+    if status >= 500
+        && !PATHS.contains(&path.as_str())
+        && path != "/ws/ticket"
+    {
+        console_error!("{}", failure_diagnostic(&path, status));
+    }
+    Ok(response)
+}
+
+async fn route(
+    mut request: Request,
+    env: Env,
+    path: &str,
+) -> Result<Response> {
     if path == "/" {
         return json(
             &value!({"status":"ok","service":"library-client-sync"}),
@@ -136,7 +176,7 @@ pub async fn fetch(mut request: Request, env: Env) -> Result<Response> {
             &value!({"edge":{"status":"ok","role":"photon-edge-worker","cloudEngineBaseUrl":base(&env),"engineProxyPaths":PATHS,"logLimit":100},"logs":LOGS.with(|l|l.borrow().clone())}),
             200,
         )?
-    } else if PATHS.contains(&path.as_str()) {
+    } else if PATHS.contains(&path) {
         let start = now();
         let id = header(&request, "x-photon-request-id")
             .or_else(|| header(&request, "x-request-id"))

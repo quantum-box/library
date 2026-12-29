@@ -38,6 +38,16 @@ servers, and uses its own Worker name and Durable Object namespace.
 Production deployments are handled by Tachyon, which generates Wrangler's
 configuration from the `library-client-sync` declaration in the root
 `tachyon.yaml`; there is no direct production deploy script.
+Deploy Tachyon's support for `worker.observability.invocationLogs` first.
+Setting it to `false` turns off automatic invocation logs for all statuses
+in production and preview. Keep `enabled: true` for explicit diagnostics.
+A failed room upgrade emits the fixed route and status without the ticket or
+room name. Failures after the upgrade use the separate replay diagnostic.
+Check Durable Objects metrics for `PhotonSyncRoom` memory failures alongside
+`sync_response_failed`, `sync_room_replay_failed`, and ticket refusals.
+Engine 403/429 responses stay in the existing bounded diagnostic history
+without a console entry per rejection. Omit `invocationLogs` and rebuild to
+restore automatic logs without reverting the storage fixes.
 The separate preview and Live E2E configs still load
 `workers/sync/build/index.js` and its Wasm module. Their Durable Object
 migration histories are independent from production.
