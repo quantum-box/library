@@ -114,6 +114,7 @@ import {
   orderedProperties,
   reorderProperties,
   resetTableLayout,
+  showsUpdatedAt,
   setColumnWidth,
   togglePropertyHidden,
   visibleProperties,
@@ -1211,9 +1212,7 @@ function RepositoryTable({
   const sortedProperty = arrangedProperties.find((p) =>
     layout.sort?.id === `property:${p.id}` && layout.hidden.includes(p.id))
 
-  // An unlabeled second date in a list is easy to mistake for a property's
-  // value. Keep it for documents and let an explicit choice take priority.
-  const showUpdatedAt = layout.showUpdatedAt ?? (!isList || !shownProperties.some((p) => p.typ === 'Date'))
+  const showUpdatedAt = showsUpdatedAt(shownProperties, layout, isList)
   const resultIdentifier = globalFilter.trim()
     ? properties.find((p) => p.typ === 'Id' && layout.hidden.includes(p.id)) : undefined
 

@@ -15,10 +15,10 @@ const properties: LibraryProperty[] = [
 const saved = normalizeDatabaseView({ id: 'acme/docs:list:mine', databaseId: 'acme/docs', type: 'list' })
 const stored = () => loadTableLayout('acme', 'docs', saved.id)
 
-function mount() {
+function mount(fields = properties) {
   return renderHook(() => {
     const [view, setView] = useState<DatabaseViewDefinition>(saved)
-    return { view, setView, ...useRepositoryLayout('acme', 'docs', view, properties, true, setView) }
+    return { view, setView, ...useRepositoryLayout('acme', 'docs', view, fields, true, setView) }
   })
 }
 
@@ -60,6 +60,17 @@ describe('sort and columns of a personal view', () => {
     move('owner', 'status')
     expect(result.current.view.layout?.order).toEqual(['owner', 'status'])
     move('owner', 'status')
+    expect(result.current.view.layout).toBeUndefined()
+  })
+
+  it.each([
+    ['shown', properties, true],
+    ['hidden next to another date', [...properties, { id: 'due', name: 'due', typ: 'Date' }], false],
+  ])('has nothing to save once the updated date is back to its default (%s)', (_, fields, initial) => {
+    const { result } = mount(fields)
+    act(() => result.current.updateLayout({ ...result.current.layout, showUpdatedAt: !initial }))
+    expect(result.current.view.layout?.showUpdatedAt).toBe(!initial)
+    act(() => result.current.updateLayout({ ...result.current.layout, showUpdatedAt: initial }))
     expect(result.current.view.layout).toBeUndefined()
   })
 

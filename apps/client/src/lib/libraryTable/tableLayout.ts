@@ -124,15 +124,18 @@ export function parseTableLayout(value: unknown): LibraryTableLayout {
 
 /**
  * Whether two arrangements look the same, so undoing a change by hand leaves
- * nothing to save. Moving a column records the order of every property, so
- * the order is compared as shown rather than as stored.
+ * nothing to save. Moving a column records the order of every property, and
+ * toggling the updated date records a choice equal to the default, so both
+ * are compared as shown rather than as stored.
  */
-export function sameTableLayout(properties: LibraryProperty[], a: LibraryTableLayout, b: LibraryTableLayout): boolean {
+export function sameTableLayout(
+  properties: LibraryProperty[], list: boolean, a: LibraryTableLayout, b: LibraryTableLayout,
+): boolean {
   const key = (value: LibraryTableLayout) => {
-    const { hidden, widths, summary, hierarchy, showUpdatedAt, sort } = parseTableLayout(value)
+    const { hidden, widths, summary, hierarchy, sort } = parseTableLayout(value)
     const order = orderedProperties(properties, value).map((property) => property.id)
     return JSON.stringify([order, [...hidden].sort(), Object.entries(widths).sort(([x], [y]) => x < y ? -1 : 1),
-      summary, hierarchy, showUpdatedAt, sort])
+      summary, hierarchy, showsUpdatedAt(visibleProperties(properties, value), value, list), sort])
   }
   return key(a) === key(b)
 }
@@ -225,6 +228,14 @@ export function visibleProperties(
 ): LibraryProperty[] {
   const hidden = new Set(layout.hidden)
   return orderedProperties(properties, layout).filter((property) => !hidden.has(property.id))
+}
+
+/**
+ * An unlabeled second date in a list is easy to mistake for a property's
+ * value. Keep it for documents and let an explicit choice take priority.
+ */
+export function showsUpdatedAt(shown: LibraryProperty[], layout: LibraryTableLayout, list: boolean): boolean {
+  return layout.showUpdatedAt ?? (!list || !shown.some((property) => property.typ === 'Date'))
 }
 
 /**
