@@ -1,4 +1,5 @@
 import { appKitConfig, namespacedKey } from '../../app/kitConfig'
+import { parseTableLayout } from '../libraryTable/tableLayout'
 import { normalizeDatabaseView } from './databaseViews'
 import type { DatabaseViewDefinition } from './types'
 
@@ -13,12 +14,12 @@ export function loadDatabaseViewDraft(view: DatabaseViewDefinition): DatabaseVie
   try {
     const stored = window.sessionStorage.getItem(getStorageKey(view))
     if (!stored) return null
-    const { filters, sorting, visibleProperties, board, timeline, shared } = JSON.parse(stored)
+    const { filters, sorting, visibleProperties, board, timeline, shared, layout } = JSON.parse(stored)
     // A stale tab must keep its original revision for the conditional write.
     if (view.shared && !Number.isSafeInteger(shared?.revision)) return null
     if (!filters || !Array.isArray(visibleProperties)) return null
     return normalizeDatabaseView({ ...view, filters, sorting, visibleProperties, board, timeline,
-      shared: view.shared ? shared : undefined })
+      shared: view.shared ? shared : undefined, layout: layout ? parseTableLayout(layout) : undefined })
   } catch {
     return null
   }
@@ -27,8 +28,8 @@ export function loadDatabaseViewDraft(view: DatabaseViewDefinition): DatabaseVie
 export function saveDatabaseViewDraft(view: DatabaseViewDefinition) {
   if (typeof window === 'undefined') return
   try {
-    const { filters, sorting, visibleProperties, board, timeline } = view
-    const draft = { filters, sorting, visibleProperties, board, timeline, shared: view.shared }
+    const { filters, sorting, visibleProperties, board, timeline, layout } = view
+    const draft = { filters, sorting, visibleProperties, board, timeline, shared: view.shared, layout }
     window.sessionStorage.setItem(getStorageKey(view), JSON.stringify(draft))
   } catch {
     // Editing the view remains available in memory in a private window.

@@ -209,7 +209,7 @@ export function normalizeDatabaseView(input: DatabaseViewInput): DatabaseViewDef
   const legacyNodeName = !input.shared && type === 'workflow' && (name === 'Workflow' || name === 'New Workflow')
 
   return {
-    ...(input.shared ? { shared: input.shared } : {}),
+    ...(input.shared ? { shared: input.shared } : input.layout ? { layout: input.layout } : {}),
     id: input.id,
     databaseId: input.databaseId,
     name: legacyNodeName ? t('viewTabs.workflow') : name || (type === 'workflow' ? t('viewTabs.workflow') : type[0].toUpperCase() + type.slice(1)),
