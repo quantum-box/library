@@ -123,13 +123,14 @@ export function workerManifestSnippet(audience: string = DEFAULT_AUDIENCE): stri
 }
 
 /**
- * Prints the two IDs a connection asks for. Tachyon's build log leaves them
- * out, and the token is the one place every Worker can read them from.
+ * Answers a request with the two IDs a connection asks for; neither is secret.
+ * Tachyon's build log leaves them out and its runtime log may stay empty, so
+ * the response is the one place every Worker can show them.
  */
 export const WORKER_IDENTITY_SNIPPET = `const token = await env.TACHYON_WIF.getToken()
 const claims = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
 const { iss, sub } = JSON.parse(atob(claims))
-console.log({ iss, sub })`
+return Response.json({ iss, sub })`
 
 /** A `fetch` for the Library API that signs in as the Worker. */
 export function workerCodeSnippet(

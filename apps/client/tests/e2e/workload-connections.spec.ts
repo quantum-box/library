@@ -108,7 +108,7 @@ test('connects a Cloudflare Worker from the claims of its token', async ({ page 
   await page.getByRole('option', { name: 'Cloudflare Worker' }).click()
   await page.screenshot({ path: testInfo.outputPath('worker-create.png') })
   await dialog.getByText('How to find these IDs').click()
-  await expect(dialog.getByText('console.log({ iss, sub })')).toBeVisible()
+  await expect(dialog.getByText('return Response.json({ iss, sub })')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('worker-ids.png') })
   await dialog.getByLabel('Cloudflare account ID').fill(issuer)
   await dialog.getByLabel('Worker ID').fill('worker:fedcba98')
