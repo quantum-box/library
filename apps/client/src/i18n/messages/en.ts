@@ -1033,7 +1033,7 @@ export const en = {
   'workload.copySetup': 'Copy settings',
   'workload.workerIdsTitle': 'How to find these IDs',
   'workload.workerManifest': 'Add this to tachyon.yaml.',
-  'workload.workerIdsLog': 'Run this in the Worker and deploy. Its runtime log then shows iss and sub.',
+  'workload.workerIdsResponse': 'Put this at the start of fetch for now, deploy, and open the Worker’s URL. The response shows iss and sub. Remove the code afterwards.',
   'workload.workerCode': 'Call the Library API from the Worker with this.',
   'workload.accountIdLabel': 'Cloudflare account ID',
   'workload.accountIdHint': 'You can paste the iss value as it is.',

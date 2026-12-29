@@ -984,7 +984,7 @@ export const ru: LocaleMessages = {
   'workload.copySetup': 'Скопировать настройки',
   'workload.workerIdsTitle': 'Как узнать эти идентификаторы',
   'workload.workerManifest': 'Добавьте это в tachyon.yaml.',
-  'workload.workerIdsLog': 'Выполните это в Worker и разверните его. В журнале выполнения появятся iss и sub.',
+  'workload.workerIdsResponse': 'Временно вставьте этот код в начало fetch, разверните Worker и откройте его URL. В ответе появятся iss и sub. Затем удалите код.',
   'workload.workerCode': 'Вызывайте API Library из Worker с помощью этого кода.',
   'workload.accountIdLabel': 'ID аккаунта Cloudflare',
   'workload.accountIdHint': 'Значение iss можно вставить без изменений.',

@@ -1,15 +1,40 @@
+import { ChevronRight } from 'lucide-react'
 import { useContext, useMemo } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import type { Components } from 'react-markdown'
+import type { PluggableList } from 'unified'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useI18n } from '../../i18n'
 import { handleExternalLinkClick } from '../../lib/desktop/openExternalUrl'
 import { isPython, type NotebookImage } from '../../lib/notebook'
 import { JupyterCell } from '../desktop/JupyterCell'
+import { markdownDetails } from './markdownDetails'
 import { linkNotebookNames, MarkdownLinkContext } from './markdownLinks'
+
+// Keep native toggling, keyboard support and open state across reader renders.
+const disclosureComponents: Components = {
+  details({ open, children }) {
+    return (
+      <details open={open} className="my-2 ms-5 min-w-0 first:mt-0 last:mb-0 [&[open]>summary>svg]:rotate-90">
+        {children}
+      </details>
+    )
+  },
+  summary({ children }) {
+    return (
+      <summary
+        className="-ms-5 flex cursor-pointer items-start gap-1 rounded-sm py-1.5 font-medium leading-relaxed hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary pointer-coarse:py-2 [&::-webkit-details-marker]:hidden"
+        onDoubleClick={event => event.stopPropagation()}
+      >
+        <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform" aria-hidden />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+      </summary>
+    )
+  },
+}
 
 function useMarkdownComponents(jupyterDocument?: object) {
   const renderLink = useContext(MarkdownLinkContext)
@@ -18,6 +43,7 @@ function useMarkdownComponents(jupyterDocument?: object) {
   const syntaxTheme = resolved === 'dark' ? oneDark : oneLight
 
   const components = useMemo<Components>(() => ({
+    ...disclosureComponents,
     code({ className, children, ...props }) {
       const match = /(?:^|\s)language-(\S+)/.exec(className || '')
       const codeString = String(children).replace(/\n$/, '')
@@ -150,17 +176,21 @@ function attachedImage(url: string, images: Record<string, NotebookImage>) {
   }
 }
 
-export function MarkdownRenderer({ content, allowImages = true, jupyterDocument }: {
+export function MarkdownRenderer({ content, allowImages = true, allowDetails = false, jupyterDocument }: {
   content: string
   allowImages?: boolean | Record<string, NotebookImage>
+  allowDetails?: boolean
   jupyterDocument?: object
 }) {
   const { components, renderLink } = useMarkdownComponents(jupyterDocument)
   const attachments = typeof allowImages === 'object' ? allowImages : undefined
+  const plugins: PluggableList = [remarkGfm]
+  if (allowDetails && /<details\b/i.test(content)) plugins.push(markdownDetails)
+  if (renderLink) plugins.push(linkNotebookNames)
   return (
     <div className="text-sm text-foreground">
       <ReactMarkdown
-        remarkPlugins={renderLink ? [remarkGfm, linkNotebookNames] : [remarkGfm]}
+        remarkPlugins={plugins}
         components={components}
         disallowedElements={allowImages ? undefined : ['img']}
         urlTransform={attachments ? (url, key) => key === 'src'

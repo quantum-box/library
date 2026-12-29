@@ -89,7 +89,7 @@ export const CellPreview = memo(function CellPreview({ cell, source, syntax }: {
 }) {
   const { resolved } = useTheme()
   if (cell.cell_type === 'markdown') {
-    return <MarkdownRenderer content={source} allowImages={cell.attachments ?? false} />
+    return <MarkdownRenderer content={source} allowDetails allowImages={cell.attachments ?? false} />
   }
   if (cell.cell_type === 'raw') {
     return <pre className="m-0 whitespace-pre-wrap break-words font-mono text-sm">{source}</pre>

@@ -124,15 +124,31 @@ and closes with 1011. The client discards incomplete frames and keeps
 backing off until a complete join. A local edit sent before `synced` stays
 marked for comparison with the room on the next full join. If replay
 fails after that edit, the retry requests the full room and uploads any
-missing changes. Existing snapshots larger than 512 KiB remain one frame,
-assembled directly in JavaScript.
+missing changes. A client that offers `snapshotChunks=1` receives a stored
+base larger than 512 KiB as pairs of a `snapshot-chunk` marker (byte
+offset, length and total) and a binary message of at most 96 KiB. Peer
+updates can arrive between pairs. The client reassembles one Yjs update
+before applying it and rejects an incomplete join. Older clients receive
+one frame, assembled in JavaScript. An older relay ignores the parameter.
+No stored keys change.
+
+The first complete chunked replay per active room instance emits
+`sync_room_snapshot_streamed` after sending `synced`. This confirms the
+server sent the history. Applying it on the client is a separate step.
+Failed replays include the event name and whether the client offered
+chunk support.
 
 The room runs one initial replay at a time and reschedules compaction
 while it is busy. Peers can still send edits. The relay checks for
 disconnects as it reads and paces large sends at approximately 8 MiB/s,
-including a pause after a legacy single-frame snapshot. This reduces
-buffering across simultaneous joins. A slower link can still accumulate
-data because send completion does not confirm receipt.
+including a pause after a legacy single-frame snapshot. When workerd
+reports more than 1 MiB in `WebSocket.bufferedAmount` at a pacing check,
+the relay waits for the queue to fall to 512 KiB. It waits for at most
+64 KiB to remain before acknowledging the cursor and starting another
+join. After 30 seconds without a new queue low it fails the replay so a
+stalled client cannot indefinitely block other joins. A drained queue
+does not prove the client applied the updates. Runtimes without the
+counter retain the fixed rate limit.
 
 More than 50 unprocessed updates schedule an alarm. Each alarm merges Yjs
 v1 updates in up to eight 512 KiB batches, at most 512 rows in total. A
@@ -158,7 +174,7 @@ regression budget. It covers wide updates, dense edits and a join larger
 than 128 MiB. The measurement excludes JS, storage and network buffers. The separate
 queue suite runs the same Wasm with a simulated slow receiver. It checks
 four simultaneous joins, alarm deferral, delivered frames, cursor
-acknowledgements and disconnects.
+acknowledgements, slow and stalled sockets, and disconnects.
 
 The integration suites execute the compiled Wasm in Miniflare/workerd, with
 JavaScript Yjs clients and a fixture API. They exercise multiple sockets,

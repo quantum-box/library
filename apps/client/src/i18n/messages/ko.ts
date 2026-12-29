@@ -967,7 +967,7 @@ export const ko: LocaleMessages = {
   'workload.copySetup': '설정 복사',
   'workload.workerIdsTitle': 'ID 확인 방법',
   'workload.workerManifest': 'tachyon.yaml에 추가하세요.',
-  'workload.workerIdsLog': 'Worker에서 이 코드를 실행하도록 배포하면 실행 로그에 iss와 sub가 표시됩니다.',
+  'workload.workerIdsResponse': '다음 코드를 fetch 맨 앞에 임시로 넣어 배포한 뒤 Worker의 URL을 열면 응답에 iss와 sub가 표시됩니다. 확인한 후 코드를 제거하세요.',
   'workload.workerCode': 'Worker에서 이 코드로 Library API를 호출하세요.',
   'workload.accountIdLabel': 'Cloudflare 계정 ID',
   'workload.accountIdHint': 'iss 값을 그대로 붙여넣을 수 있습니다.',

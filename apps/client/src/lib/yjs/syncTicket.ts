@@ -78,7 +78,11 @@ export async function requestSyncTicket(
     if (!response.ok) return { kind: 'unavailable' }
     const payload = (await response.json().catch(() => null)) as { ticket?: unknown } | null
     if (typeof payload?.ticket !== 'string' || !payload.ticket) return { kind: 'unavailable' }
-    return { kind: 'ticket', url: appendSyncTicket(websocketUrl, payload.ticket) }
+    // Only this relay understands chunked base snapshots. An older Worker
+    // ignores the capability and still sends the single Yjs update.
+    const url = new URL(appendSyncTicket(websocketUrl, payload.ticket))
+    url.searchParams.set('snapshotChunks', '1')
+    return { kind: 'ticket', url: url.toString() }
   } catch {
     return { kind: 'unavailable' }
   } finally {

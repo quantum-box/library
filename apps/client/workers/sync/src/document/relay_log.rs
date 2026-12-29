@@ -47,6 +47,7 @@ pub(super) async fn tx_meta(
 pub struct Replay {
     pub cursor: u64,
     pub resumed: bool,
+    pub streamed_snapshot: bool,
     pub waiting: u64,
 }
 
@@ -87,10 +88,38 @@ fn ensure_open(socket: &WebSocket) -> Result<()> {
     Ok(())
 }
 
-// workerd retains the ArrayBuffer until the asynchronous send completes.
-// Its WebSocket API has no drain notification. Pace each half MiB at
-// 8 MiB/s and charge a legacy single-frame snapshot its entire length
-// before reading further or letting the next join start.
+// workerd charges queued sends to the isolate. Limit the bytes one
+// replay can leave behind when releasing the room's replay lock.
+const REPLAY_HIGH_WATER: u32 = 1024 * 1024;
+const REPLAY_LOW_WATER: u32 = 512 * 1024;
+const REPLAY_TAIL: u32 = 64 * 1024;
+const POLL_MS: u64 = 50;
+const STALL_POLLS: u64 = 30_000 / POLL_MS;
+
+async fn drain(socket: &WebSocket, target: u32) -> Result<()> {
+    let mut lowest = socket.as_ref().buffered_amount();
+    let mut stalled = 0;
+    while lowest > target {
+        ensure_open(socket)?;
+        Delay::from(Duration::from_millis(POLL_MS)).await;
+        ensure_open(socket)?;
+        // Peers can still edit. Draining just those newer writes must
+        // not reset the timeout while the original backlog remains.
+        let queued = socket.as_ref().buffered_amount();
+        if queued < lowest {
+            lowest = queued;
+            stalled = 0;
+        } else {
+            stalled += 1;
+            if stalled >= STALL_POLLS {
+                return Err("Room client stalled during replay".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+// Keep the rate limit for older runtimes without bufferedAmount.
 #[derive(Default)]
 struct SendPace {
     bytes: u64,
@@ -104,12 +133,70 @@ impl SendPace {
             self.bytes = 0;
             Delay::from(Duration::from_millis(millis)).await;
             ensure_open(socket)?;
+            if socket.as_ref().buffered_amount() > REPLAY_HIGH_WATER {
+                drain(socket, REPLAY_LOW_WATER).await?;
+            }
         }
         Ok(())
     }
 }
 
-// A legacy snapshot is one Yjs frame even when it spans many storage keys.
+async fn snapshot_chunk(
+    storage: &Storage,
+    i: usize,
+) -> Result<ArrayBuffer> {
+    get_raw(storage, &chunk_key(i))
+        .await?
+        .ok_or("Missing Yjs snapshot chunk")?
+        .dyn_into::<ArrayBuffer>()
+        .map_err(|_| Error::from("Invalid Yjs snapshot chunk"))
+}
+
+// bufferedAmount can remain unchanged for an entire large message, even
+// while the client is reading. Stream the existing storage chunks when the
+// client can reassemble them. No part is itself a valid Yjs update.
+async fn stream_snapshot(
+    storage: &Storage,
+    socket: &WebSocket,
+    meta: &SnapshotMeta,
+    pace: &mut SendPace,
+) -> Result<()> {
+    if meta.byte_length > meta.chunks.saturating_mul(CHUNK) {
+        return Err("Invalid Yjs snapshot length".into());
+    }
+    let mut offset = 0;
+    for i in 0..meta.chunks {
+        ensure_open(socket)?;
+        let chunk = snapshot_chunk(storage, i).await?;
+        ensure_open(socket)?;
+        let length = chunk.byte_length() as usize;
+        if !(1..=CHUNK).contains(&length)
+            || length > meta.byte_length - offset
+        {
+            return Err("Invalid Yjs snapshot size".into());
+        }
+        // No await between these two sends: a peer edit can only arrive
+        // between complete pairs, never as a chunk's payload.
+        socket.send_with_str(
+            serde_json::json!({
+                "type": "snapshot-chunk",
+                "offset": offset,
+                "length": length,
+                "total": meta.byte_length,
+            })
+            .to_string(),
+        )?;
+        socket.as_ref().send_with_array_buffer(&chunk)?;
+        offset += length;
+        pace.sent(socket, chunk.byte_length()).await?;
+    }
+    if offset != meta.byte_length {
+        return Err("Invalid Yjs snapshot size".into());
+    }
+    Ok(())
+}
+
+// Older clients need a single Yjs frame even across many storage keys.
 // Assemble it in a single JS buffer instead of growing Wasm memory and
 // then copying the full result back to JS to send it.
 async fn snapshot_frame(
@@ -144,11 +231,7 @@ async fn snapshot_frame(
     );
     let mut offset: u32 = 0;
     for i in 0..meta.chunks {
-        let raw = get_raw(storage, &chunk_key(i))
-            .await?
-            .ok_or("Missing Yjs snapshot chunk")?
-            .dyn_into::<ArrayBuffer>()
-            .map_err(|_| "Invalid Yjs snapshot chunk")?;
+        let raw = snapshot_chunk(storage, i).await?;
         ensure_open(socket)?;
         let chunk = Uint8Array::new(&raw);
         if chunk.length() > frame.length() - offset {
@@ -170,6 +253,7 @@ pub async fn replay(
     storage: &Storage,
     socket: &WebSocket,
     after: Option<u64>,
+    snapshot_chunks: bool,
 ) -> Result<Replay> {
     let mut pace = SendPace::default();
     for _ in 0..3 {
@@ -187,7 +271,20 @@ pub async fn replay(
             return Err("Inconsistent Yjs update log".into());
         }
         let resume = after.filter(|&n| resumes(n, seq, log.next_seq));
-        if resume.is_none() {
+        let stream = snapshot.as_ref().filter(|m| {
+            snapshot_chunks
+                && resume.is_none()
+                && m.chunks > 0
+                && m.byte_length > MAX_BYTES
+        });
+        if let Some(meta) = stream {
+            stream_snapshot(storage, socket, meta, &mut pace).await?;
+            // A partial/mixed base is not idempotent. Discard the entire
+            // join if storage changed while sending it.
+            if snapshot_seq(storage).await? != version {
+                return Err("Yjs snapshot changed during replay".into());
+            }
+        } else if resume.is_none() {
             let frame =
                 snapshot_frame(storage, socket, snapshot.as_ref()).await;
             if snapshot_seq(storage).await? != version {
@@ -239,6 +336,9 @@ pub async fn replay(
                 cursor = row + 1;
             }
         }
+        // Check the tail even when a small delta never hit the pacing
+        // threshold. Do not acknowledge an incomplete, stalled replay.
+        drain(socket, REPLAY_TAIL).await?;
         let current = read_meta(storage).await?;
         if snapshot_seq(storage).await? != version
             || current
@@ -258,6 +358,7 @@ pub async fn replay(
         return Ok(Replay {
             cursor: log.next_seq - 1,
             resumed: resume.is_some(),
+            streamed_snapshot: stream.is_some(),
             waiting: log.waiting(),
         });
     }

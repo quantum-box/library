@@ -508,6 +508,67 @@ test('a large legacy base survives packing, late dependencies, deletes and resta
   assert.deepEqual(client.doc.getMap('records').toJSON(), records.toJSON())
   source.destroy()
 })
+test('only capable clients get paired snapshot chunks, never for a resumed delta', async t => {
+  const s = await scenario(t, { captureLogs: true, output: '' })
+  const binding = 'PHOTON_SYNC_ROOMS', name = roomOf('streamed')
+  const doc = new Y.Doc()
+  t.after(() => doc.destroy())
+  doc.getMap('records').set('base', 'x'.repeat(650 * 1024))
+  const base = Y.encodeStateAsUpdate(doc), size = 96 * 1024
+  const chunks = Math.ceil(base.length / size)
+  const key = i => 'yjs:snapshot:chunk:' + String(i).padStart(6, '0')
+  const meta = { seq: 7, chunks, byteLength: base.length, updatedAt: 'now' }
+  const rows = { 'yjs:snapshot:meta': meta }
+  for (let i = 0; i < chunks; i++) rows[key(i)] = asBytes(base.slice(i * size, (i + 1) * size))
+  const vector = Y.encodeStateVector(doc)
+  doc.getMap('records').set('tail', 'end')
+  const tail = Y.encodeStateAsUpdate(doc, vector)
+  rows['yjs:update:meta'] = { oldestSeq: 8, nextSeq: 9 }
+  rows['yjs:update:000000000008'] = asBytes(tail)
+  await s.seed(rows, binding, name)
+  const join = async (room, params = '') => {
+    const { ticket } = await (await s.ticketFor(room)).json()
+    const response = await s.fetch('/ws?ticket=' + ticket + params, { headers: { upgrade: 'websocket' } })
+    assert.equal(response.status, 101)
+    const ws = response.webSocket, frames = []
+    t.after(() => ws.close())
+    ws.addEventListener('message', ({ data }) => {
+      const m = typeof data === 'string' ? JSON.parse(data) : new Uint8Array(data)
+      if (m.type !== 'presence') frames.push(m)
+    })
+    ws.accept()
+    await until(() => ['synced', 'sync-error'].includes(frames.at(-1)?.type), 'join completed')
+    return frames
+  }
+  const legacy = await join(name)
+  assert.deepEqual(legacy.slice(0, -1), [base, tail])
+  const synced = legacy.at(-1)
+  assert.equal(synced.type, 'synced')
+  assert.equal(synced.seq, 8)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const frames = await join(name, '&snapshotChunks=1')
+    for (let i = 0; i < chunks; i++) {
+      const offset = i * size, part = base.slice(offset, offset + size)
+      assert.deepEqual(frames.shift(), { type: 'snapshot-chunk', offset, length: part.length, total: base.length })
+      assert.deepEqual(frames.shift(), part)
+    }
+    assert.deepEqual(frames, [tail, synced])
+  }
+  const delta = await join(name, '&snapshotChunks=1&since=' + synced.epoch + ':7')
+  assert.deepEqual(delta, [tail, { ...synced, resumed: true }])
+  // One chunk reaches the socket before the next storage read fails.
+  const broken = roomOf('broken-stream')
+  await s.seed({ 'yjs:snapshot:meta': meta, [key(0)]: rows[key(0)] }, binding, broken)
+  const partial = await join(broken, '&snapshotChunks=1')
+  assert.equal(partial[0].type, 'snapshot-chunk')
+  assert.deepEqual(partial[1], base.slice(0, size))
+  assert.deepEqual(partial.slice(2), [{ type: 'sync-error' }])
+  await until(() => s.state.output.includes('sync_room_replay_failed'), 'partial join diagnostic')
+  assert.equal(s.state.output.match(/sync_room_snapshot_streamed/g)?.length, 1)
+  assert.match(s.state.output, /"snapshotChunks":true/)
+  assert.doesNotMatch(s.state.output, /tenant:test|ticket=|us_test/)
+})
+
 test('a missing snapshot or unprocessed log row cannot acknowledge a partial join', async (t) => {
   const s = await scenario(t, { captureLogs: true, output: '' })
   const binding = 'PHOTON_SYNC_ROOMS'
