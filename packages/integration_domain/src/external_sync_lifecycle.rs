@@ -639,6 +639,14 @@ pub trait InboundChangeSetRepository: Send + Sync + Debug {
         status: Option<InboundChangeSetStatus>,
         limit: u32,
     ) -> errors::Result<Vec<InboundChangeSet>>;
+    /// Save an acceptance together with the link it produced, as one step.
+    /// The link stays where it is when the record already moved past the
+    /// change; see [`Self::save_rejection`].
+    async fn save_acceptance(
+        &self,
+        change_set: &InboundChangeSet,
+        link: Option<ExternalObjectLink>,
+    ) -> errors::Result<()>;
     /// Save a rejection and settle the change in favour of Library, as one
     /// step. A send compares the file on GitHub with the link's accepted
     /// revision, so unless the link moves to the rejected revision, every

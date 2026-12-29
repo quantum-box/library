@@ -661,8 +661,8 @@ async fn verify_rejections(
         Some("start")
     );
 
-    // Whichever of two rejections runs first, the newer change wins.
-    for round in 0..20 {
+    // Whichever of two decisions runs first, the newer change wins.
+    for round in 0..40 {
         let mut older = change(
             "data_race",
             "race.md",
@@ -674,17 +674,35 @@ async fn verify_rejections(
         let mut newer =
             change("data_race", "race.md", &newest, json!("remote"))?;
         InboundChangeSetRepository::save(lifecycle, &newer).await?;
-        older.reject(None)?;
-        newer.reject(None)?;
-        let (first, second) = if round % 2 == 0 {
-            (&newer, &older)
-        } else {
-            (&older, &newer)
+        let (accept_older, accept_newer, newer_first) =
+            (round & 1 == 1, round & 2 == 2, round & 4 == 4);
+        for (decided, accept) in
+            [(&mut older, accept_older), (&mut newer, accept_newer)]
+        {
+            if accept {
+                decided.accept(None)?;
+            } else {
+                decided.reject(None)?;
+            }
+        }
+        let decide = |decided: InboundChangeSet| async move {
+            if decided.status() == InboundChangeSetStatus::Rejected {
+                return lifecycle.save_rejection(&decided).await;
+            }
+            let accepted = link(
+                "data_race",
+                "race.md",
+                decided.external_revision(),
+                "b".repeat(64),
+            )?;
+            lifecycle.save_acceptance(&decided, Some(accepted)).await
         };
-        let (first, second) = tokio::join!(
-            lifecycle.save_rejection(first),
-            lifecycle.save_rejection(second)
-        );
+        let (first, second) = if newer_first {
+            (newer, older)
+        } else {
+            (older, newer)
+        };
+        let (first, second) = tokio::join!(decide(first), decide(second));
         first?;
         second?;
         assert_eq!(

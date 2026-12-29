@@ -94,6 +94,11 @@ mockall::mock! {
             status: Option<InboundChangeSetStatus>,
             limit: u32,
         ) -> errors::Result<Vec<InboundChangeSet>>;
+        async fn save_acceptance(
+            &self,
+            change_set: &InboundChangeSet,
+            link: Option<ExternalObjectLink>,
+        ) -> errors::Result<()>;
         async fn save_rejection(
             &self,
             change_set: &InboundChangeSet,
@@ -389,11 +394,20 @@ async fn accepting_a_rename_preserves_data_identity_and_moves_only_the_link(
         .expect_find_by_id()
         .once()
         .returning(move |_, _| Ok(Some(stored.clone())));
+    let expected_data_id = data_id.clone();
     changes
-        .expect_save()
+        .expect_save_acceptance()
         .once()
-        .withf(|change| change.status() == InboundChangeSetStatus::Accepted)
-        .returning(|_| Ok(()));
+        .withf(move |change, link| {
+            let link = link.as_ref().expect("link");
+            change.status() == InboundChangeSetStatus::Accepted
+                && link.data_id() == &expected_data_id
+                && link.external_object_id() == "docs/after.md"
+                && link.last_accepted_external_revision()
+                    == Some("commit-after")
+                && link.last_delivered_library_revision() == Some("7")
+        })
+        .returning(|_, _| Ok(()));
     let stored_binding = binding.clone();
     let mut bindings = MockBindings::new();
     bindings
@@ -406,17 +420,6 @@ async fn accepting_a_rename_preserves_data_identity_and_moves_only_the_link(
         .expect_find_by_data()
         .once()
         .returning(move |_, _, _| Ok(Some(previous.clone())));
-    links
-        .expect_save()
-        .once()
-        .withf(move |_, link| {
-            link.data_id() == &data_id
-                && link.external_object_id() == "docs/after.md"
-                && link.last_accepted_external_revision()
-                    == Some("commit-after")
-                && link.last_delivered_library_revision() == Some("7")
-        })
-        .returning(|_, _| Ok(()));
     let mut endpoints = MockEndpoints::new();
     endpoints
         .expect_find_by_tenant_and_provider()
@@ -481,11 +484,22 @@ async fn accepting_a_tombstone_preserves_library_data_and_advances_the_link(
         .expect_find_by_id()
         .once()
         .returning(move |_, _| Ok(Some(stored.clone())));
+    let expected_data_id = data_id.clone();
     changes
-        .expect_save()
+        .expect_save_acceptance()
         .once()
-        .withf(|change| change.status() == InboundChangeSetStatus::Accepted)
-        .returning(|_| Ok(()));
+        .withf(move |change, link| {
+            let link = link.as_ref().expect("link");
+            change.status() == InboundChangeSetStatus::Accepted
+                && link.data_id() == &expected_data_id
+                && link.external_object_id() == "docs/deleted.md"
+                && link.last_accepted_external_revision()
+                    == Some("commit-delete")
+                && link.last_delivered_library_revision() == Some("9")
+                && link.base_content_hash()
+                    == Some("0000000000000000000000000000000000000000000000000000000000000000")
+        })
+        .returning(|_, _| Ok(()));
     let stored_binding = binding.clone();
     let mut bindings = MockBindings::new();
     bindings
@@ -498,19 +512,6 @@ async fn accepting_a_tombstone_preserves_library_data_and_advances_the_link(
         .expect_find_by_data()
         .once()
         .returning(move |_, _, _| Ok(Some(previous.clone())));
-    links
-        .expect_save()
-        .once()
-        .withf(move |_, link| {
-            link.data_id() == &data_id
-                && link.external_object_id() == "docs/deleted.md"
-                && link.last_accepted_external_revision()
-                    == Some("commit-delete")
-                && link.last_delivered_library_revision() == Some("9")
-                && link.base_content_hash()
-                    == Some("0000000000000000000000000000000000000000000000000000000000000000")
-        })
-        .returning(|_, _| Ok(()));
 
     let result = DecideInboundChangeSet::new(
         Arc::new(bindings),

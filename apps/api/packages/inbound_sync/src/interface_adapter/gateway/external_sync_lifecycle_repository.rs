@@ -5,17 +5,17 @@ use std::{str::FromStr, sync::Arc};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use integration_domain::{
-    ExternalChangeType, ExternalSyncBindingId, InboundChangeSet,
-    InboundChangeSetId, InboundChangeSetRepository, InboundChangeSetStatus,
-    LibraryDataId, OutboundDelivery, OutboundDeliveryId,
-    OutboundDeliveryRepository, OutboundDeliveryStatus,
+    ExternalChangeType, ExternalObjectLink, ExternalSyncBindingId,
+    InboundChangeSet, InboundChangeSetId, InboundChangeSetRepository,
+    InboundChangeSetStatus, LibraryDataId, OutboundDelivery,
+    OutboundDeliveryId, OutboundDeliveryRepository, OutboundDeliveryStatus,
 };
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use sqlx::MySqlPool;
 use value_object::TenantId;
 
-use super::external_sync_repository::persistence_error;
+use super::external_sync_repository::{persistence_error, save_link};
 use crate::usecase::WebhookDispatcher;
 
 fn sha256(value: &str) -> String {
@@ -86,6 +86,89 @@ const CHANGE_SET_COLUMNS: &str = r#"
     changeset.status, changeset.decision_note, changeset.created_at,
     changeset.decided_at
 "#;
+
+/// Save a decision on a change that has none yet.
+///
+/// Every link save locks the binding first, so locking it here also puts
+/// concurrent decisions in order. Reads that follow have to lock as well: TiDB
+/// answers a plain read as of the start of the transaction, which may be
+/// before the decision this one waited for.
+async fn save_decision(
+    connection: &mut sqlx::MySqlConnection,
+    change_set: &InboundChangeSet,
+) -> errors::Result<()> {
+    let tenant_id = change_set.tenant_id().to_string();
+    sqlx::query(
+        "SELECT id FROM external_sync_bindings \
+         WHERE id = ? AND tenant_id = ? FOR UPDATE",
+    )
+    .bind(change_set.binding_id().as_str())
+    .bind(&tenant_id)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(|| errors::Error::not_found("External sync binding"))?;
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM inbound_change_sets \
+         WHERE id = ? AND tenant_id = ? FOR UPDATE",
+    )
+    .bind(change_set.id().as_str())
+    .bind(&tenant_id)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(|| errors::Error::not_found("Inbound change set"))?;
+    if matches!(status.as_str(), "accepted" | "rejected") {
+        return Err(errors::Error::conflict(
+            "inbound change set already has a terminal decision",
+        ));
+    }
+    sqlx::query(
+        "UPDATE inbound_change_sets \
+         SET status = ?, decision_note = ?, decided_at = ? WHERE id = ?",
+    )
+    .bind(change_set.status().as_str())
+    .bind(change_set.decision_note())
+    .bind(change_set.decided_at())
+    .bind(change_set.id().as_str())
+    .execute(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    Ok(())
+}
+
+/// Whether the record moved past `change_set` after it arrived: a newer change
+/// was decided, or a Library version was delivered. Its link then already
+/// holds a later revision, and moving it back would block every later send.
+async fn has_moved_past(
+    connection: &mut sqlx::MySqlConnection,
+    change_set: &InboundChangeSet,
+    data_id: &LibraryDataId,
+) -> errors::Result<bool> {
+    for query in [
+        "SELECT id FROM inbound_change_sets \
+         WHERE tenant_id = ? AND binding_id = ? AND data_id = ? \
+           AND created_at > ? AND status IN ('accepted', 'rejected') \
+         LIMIT 1 FOR UPDATE",
+        "SELECT id FROM outbound_deliveries \
+         WHERE tenant_id = ? AND binding_id = ? AND data_id = ? \
+           AND updated_at > ? AND status = 'delivered' \
+         LIMIT 1 FOR UPDATE",
+    ] {
+        let later: Option<String> = sqlx::query_scalar(query)
+            .bind(change_set.tenant_id().to_string())
+            .bind(change_set.binding_id().as_str())
+            .bind(data_id.as_str())
+            .bind(change_set.created_at())
+            .fetch_optional(&mut *connection)
+            .await
+            .map_err(persistence_error)?;
+        if later.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 #[async_trait]
 impl InboundChangeSetRepository for SqlxExternalSyncLifecycleRepository {
@@ -199,84 +282,35 @@ impl InboundChangeSetRepository for SqlxExternalSyncLifecycleRepository {
         rows.into_iter().map(TryInto::try_into).collect()
     }
 
+    async fn save_acceptance(
+        &self,
+        change_set: &InboundChangeSet,
+        link: Option<ExternalObjectLink>,
+    ) -> errors::Result<()> {
+        let mut transaction =
+            self.pool.begin().await.map_err(persistence_error)?;
+        save_decision(&mut transaction, change_set).await?;
+        if let Some(link) = link {
+            if !has_moved_past(&mut transaction, change_set, link.data_id())
+                .await?
+            {
+                save_link(&mut transaction, change_set.tenant_id(), &link)
+                    .await?;
+            }
+        }
+        transaction.commit().await.map_err(persistence_error)
+    }
+
     async fn save_rejection(
         &self,
         change_set: &InboundChangeSet,
     ) -> errors::Result<()> {
-        let tenant_id = change_set.tenant_id().to_string();
-        let binding_id = change_set.binding_id().as_str();
         let mut transaction =
             self.pool.begin().await.map_err(persistence_error)?;
-        // Every link save locks the binding first, so this lock also puts
-        // concurrent decisions in order. The reads below lock as well: TiDB
-        // answers a plain read as of the start of the transaction, which may
-        // be before the decision this one waited for.
-        sqlx::query(
-            "SELECT id FROM external_sync_bindings \
-             WHERE id = ? AND tenant_id = ? FOR UPDATE",
-        )
-        .bind(binding_id)
-        .bind(&tenant_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(persistence_error)?
-        .ok_or_else(|| errors::Error::not_found("External sync binding"))?;
-        let status: String = sqlx::query_scalar(
-            "SELECT status FROM inbound_change_sets \
-             WHERE id = ? AND tenant_id = ? FOR UPDATE",
-        )
-        .bind(change_set.id().as_str())
-        .bind(&tenant_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(persistence_error)?
-        .ok_or_else(|| errors::Error::not_found("Inbound change set"))?;
-        if matches!(status.as_str(), "accepted" | "rejected") {
-            return Err(errors::Error::conflict(
-                "inbound change set already has a terminal decision",
-            ));
-        }
-        sqlx::query(
-            "UPDATE inbound_change_sets \
-             SET status = ?, decision_note = ?, decided_at = ? WHERE id = ?",
-        )
-        .bind(change_set.status().as_str())
-        .bind(change_set.decision_note())
-        .bind(change_set.decided_at())
-        .bind(change_set.id().as_str())
-        .execute(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-
+        save_decision(&mut transaction, change_set).await?;
         if let Some(data_id) = change_set.data_id() {
+            let binding_id = change_set.binding_id().as_str();
             let path_hash = sha256(change_set.external_object_id());
-            let newer_decision: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM inbound_change_sets \
-                 WHERE tenant_id = ? AND binding_id = ? AND data_id = ? \
-                   AND created_at > ? \
-                   AND status IN ('accepted', 'rejected') \
-                 LIMIT 1 FOR UPDATE",
-            )
-            .bind(&tenant_id)
-            .bind(binding_id)
-            .bind(data_id.as_str())
-            .bind(change_set.created_at())
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(persistence_error)?;
-            let later_delivery: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM outbound_deliveries \
-                 WHERE tenant_id = ? AND binding_id = ? AND data_id = ? \
-                   AND updated_at > ? AND status = 'delivered' \
-                 LIMIT 1 FOR UPDATE",
-            )
-            .bind(&tenant_id)
-            .bind(binding_id)
-            .bind(data_id.as_str())
-            .bind(change_set.created_at())
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(persistence_error)?;
             let path_owner: Option<String> = sqlx::query_scalar(
                 "SELECT data_id FROM external_object_links \
                  WHERE binding_id = ? AND external_object_id_hash = ? \
@@ -287,9 +321,9 @@ impl InboundChangeSetRepository for SqlxExternalSyncLifecycleRepository {
             .fetch_optional(&mut *transaction)
             .await
             .map_err(persistence_error)?;
-            if newer_decision.is_none()
-                && later_delivery.is_none()
-                && path_owner.is_none_or(|owner| owner == data_id.as_str())
+            if path_owner.is_none_or(|owner| owner == data_id.as_str())
+                && !has_moved_past(&mut transaction, change_set, data_id)
+                    .await?
             {
                 // A deletion carries no content, so the hash stays.
                 sqlx::query(
