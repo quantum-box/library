@@ -30,6 +30,7 @@ import {
 } from '../lib/repoTemplatesApi'
 import { isImeKey } from '../lib/ui/imeKey'
 import { organizationSlug } from '../lib/ui/organizationLocation'
+import { useOrganizationName } from '../lib/ui/useOrganizationName'
 
 /** An install goes on after its connection drops, and a large one takes some seconds. */
 const CHECK_INTERVAL_MS = 3000
@@ -60,6 +61,7 @@ export function UseTemplateDialog({
   onInstalled,
 }: UseTemplateDialogProps) {
   const { t } = useI18n()
+  const nameOf = useOrganizationName()
   const [chosenOrganizationId, setChosenOrganizationId] = useState<string | null>(null)
   // Only what was typed is kept, so a reloaded template brings its own names.
   const [edits, setEdits] = useState<Record<string, { name?: string; slug?: string }>>({})
@@ -214,7 +216,7 @@ export function UseTemplateDialog({
               </SelectTrigger>
               <SelectContent>
                 {organizations.map((candidate) => (
-                  <SelectItem key={candidate.id} value={candidate.id}>{candidate.label}</SelectItem>
+                  <SelectItem key={candidate.id} value={candidate.id}>{nameOf(candidate)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
