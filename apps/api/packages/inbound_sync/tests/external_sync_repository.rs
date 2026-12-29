@@ -16,6 +16,7 @@ use integration_domain::{
     OutboundDelivery, OutboundDeliveryRepository, OutboundDeliveryStatus,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 
 #[tokio::test]
@@ -268,7 +269,33 @@ async fn repositories_round_trip_and_enforce_tenant_scope(
             .expect("delivery should round-trip");
         assert_eq!(restored_delivery.status(), OutboundDeliveryStatus::Conflict);
         assert_eq!(restored_delivery.attempt_count(), 1);
+        // A retry after a reviewed rename follows the file, also when the
+        // attempt fails and a later scan reads the delivery back.
+        let renamed = ExternalObjectLink::new(
+            binding.id().clone(),
+            link.data_id().clone(),
+            "docs/renamed.md",
+            Some("github-sha-renamed".into()),
+            None,
+            None,
+        )?;
+        delivery.request_retry_from_link(&renamed, Utc::now())?;
+        OutboundDeliveryRepository::save(&lifecycle, &delivery).await?;
+        let retried = OutboundDeliveryRepository::find_by_id(
+            &lifecycle,
+            &tenant_id,
+            delivery.id(),
+        )
+            .await?
+            .expect("retried delivery should round-trip");
+        assert_eq!(retried.external_object_id(), "docs/renamed.md");
+        assert_eq!(
+            retried.base_external_revision(),
+            Some("github-sha-renamed")
+        );
         verify_superseded_deliveries(&lifecycle, &tenant_id, binding.id())
+            .await?;
+        verify_rejections(&lifecycle, &links, &tenant_id, binding.id())
             .await?;
 
         let event_id = inbound_sync::WebhookEventId::from(
@@ -503,5 +530,234 @@ async fn verify_superseded_deliveries(
         .await?
         .is_empty());
     assert!(lifecycle.find_superseded(tenant_id, &[]).await?.is_empty());
+    Ok(())
+}
+
+async fn verify_rejections(
+    lifecycle: &SqlxExternalSyncLifecycleRepository,
+    links: &SqlxExternalObjectLinkRepository,
+    tenant_id: &value_object::TenantId,
+    binding_id: &ExternalSyncBindingId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let link = |record: &str, path: &str, revision: &str, hash: String| {
+        ExternalObjectLink::new(
+            binding_id.clone(),
+            LibraryDataId::parse(record)?,
+            path,
+            Some(revision.into()),
+            Some("7".into()),
+            Some(hash),
+        )
+    };
+    let change = |record: &str, path: &str, revision: &str, content| {
+        InboundChangeSet::create(
+            tenant_id.clone(),
+            binding_id.clone(),
+            Some(LibraryDataId::parse(record)?),
+            path,
+            revision,
+            Some("start".into()),
+            if content == serde_json::Value::Null {
+                ExternalChangeType::Tombstone
+            } else {
+                ExternalChangeType::Upsert
+            },
+            json!({"content": content}),
+        )
+    };
+    let current = |record: &'static str| async move {
+        links
+            .find_by_data(
+                tenant_id,
+                binding_id,
+                &LibraryDataId::parse(record)?,
+            )
+            .await?
+            .ok_or_else(|| errors::Error::not_found("link"))
+    };
+    let unchanged = "a".repeat(64);
+    let remote = format!("{:x}", Sha256::digest("remote".as_bytes()));
+    for (record, path) in [
+        ("data_edit", "edit.md"),
+        ("data_rename", "before.md"),
+        ("data_delete", "delete.md"),
+        ("data_taken", "taken-before.md"),
+        ("data_owner", "taken-after.md"),
+        ("data_sent", "sent.md"),
+        ("data_sending", "sending.md"),
+        ("data_race", "race.md"),
+    ] {
+        links
+            .save(
+                tenant_id,
+                &link(record, path, "start", unchanged.clone())?,
+            )
+            .await?;
+    }
+
+    // An edit, a rename and a deletion each move the link to the change.
+    for (record, path, content, hash) in [
+        ("data_edit", "edit.md", json!("remote"), &remote),
+        ("data_rename", "after.md", json!("remote"), &remote),
+        ("data_delete", "delete.md", json!(null), &unchanged),
+    ] {
+        let mut rejected = change(record, path, "rejected", content)?;
+        InboundChangeSetRepository::save(lifecycle, &rejected).await?;
+        rejected.reject(Some("keep Library".into()))?;
+        lifecycle.save_rejection(&rejected).await?;
+        assert_eq!(
+            current(record).await?,
+            link(record, path, "rejected", hash.clone())?
+        );
+        let saved = InboundChangeSetRepository::find_by_id(
+            lifecycle,
+            tenant_id,
+            rejected.id(),
+        )
+        .await?
+        .expect("rejected change");
+        assert_eq!(saved.status(), InboundChangeSetStatus::Rejected);
+        assert_eq!(saved.decision_note(), Some("keep Library"));
+        assert!(matches!(
+            lifecycle.save_rejection(&rejected).await,
+            Err(errors::Error::Conflict { .. })
+        ));
+    }
+
+    // The renamed file already belongs to another record.
+    let mut taken = change(
+        "data_taken",
+        "taken-after.md",
+        "rejected",
+        json!("remote"),
+    )?;
+    InboundChangeSetRepository::save(lifecycle, &taken).await?;
+    taken.reject(None)?;
+    lifecycle.save_rejection(&taken).await?;
+    assert_eq!(
+        current("data_taken").await?,
+        link("data_taken", "taken-before.md", "start", unchanged.clone())?
+    );
+
+    // Library delivered a version after the change arrived.
+    let mut sent = change("data_sent", "sent.md", "old", json!("remote"))?;
+    InboundChangeSetRepository::save(lifecycle, &sent).await?;
+    let mut delivery = OutboundDelivery::create(
+        tenant_id.clone(),
+        binding_id.clone(),
+        LibraryDataId::parse("data_sent")?,
+        "sent.md",
+        "8",
+        None,
+        json!({"content": "library"}),
+    )?;
+    delivery.mark_delivered("delivered", None, Utc::now());
+    OutboundDeliveryRepository::save(lifecycle, &delivery).await?;
+    sent.reject(None)?;
+    lifecycle.save_rejection(&sent).await?;
+    assert_eq!(
+        current("data_sent")
+            .await?
+            .last_accepted_external_revision(),
+        Some("start")
+    );
+
+    // A send that completes while a change is being rejected keeps its version.
+    for round in 0..20 {
+        let mut pending = change(
+            "data_sending",
+            "sending.md",
+            &format!("pending-{round}"),
+            json!("remote"),
+        )?;
+        InboundChangeSetRepository::save(lifecycle, &pending).await?;
+        pending.reject(None)?;
+        let revision = format!("sent-{round}");
+        let mut delivery = OutboundDelivery::create(
+            tenant_id.clone(),
+            binding_id.clone(),
+            LibraryDataId::parse("data_sending")?,
+            "sending.md",
+            format!("{round}"),
+            None,
+            json!({"content": "library"}),
+        )?;
+        OutboundDeliveryRepository::save(lifecycle, &delivery).await?;
+        delivery.mark_delivered(&revision, None, Utc::now());
+        let sent =
+            link("data_sending", "sending.md", &revision, "b".repeat(64))?;
+        let (rejected, delivered) = if round % 2 == 0 {
+            tokio::join!(
+                lifecycle.save_rejection(&pending),
+                lifecycle.save_delivered(&delivery, sent)
+            )
+        } else {
+            let (delivered, rejected) = tokio::join!(
+                lifecycle.save_delivered(&delivery, sent),
+                lifecycle.save_rejection(&pending)
+            );
+            (rejected, delivered)
+        };
+        rejected?;
+        delivered?;
+        assert_eq!(
+            current("data_sending")
+                .await?
+                .last_accepted_external_revision(),
+            Some(revision.as_str())
+        );
+    }
+
+    // Whichever of two decisions runs first, the newer change wins.
+    for round in 0..40 {
+        let mut older = change(
+            "data_race",
+            "race.md",
+            &format!("older-{round}"),
+            json!("remote"),
+        )?;
+        InboundChangeSetRepository::save(lifecycle, &older).await?;
+        let newest = format!("newer-{round}");
+        let mut newer =
+            change("data_race", "race.md", &newest, json!("remote"))?;
+        InboundChangeSetRepository::save(lifecycle, &newer).await?;
+        let (accept_older, accept_newer, newer_first) =
+            (round & 1 == 1, round & 2 == 2, round & 4 == 4);
+        for (decided, accept) in
+            [(&mut older, accept_older), (&mut newer, accept_newer)]
+        {
+            if accept {
+                decided.accept(None)?;
+            } else {
+                decided.reject(None)?;
+            }
+        }
+        let decide = |decided: InboundChangeSet| async move {
+            if decided.status() == InboundChangeSetStatus::Rejected {
+                return lifecycle.save_rejection(&decided).await;
+            }
+            let accepted = link(
+                "data_race",
+                "race.md",
+                decided.external_revision(),
+                "b".repeat(64),
+            )?;
+            lifecycle.save_acceptance(&decided, Some(accepted)).await
+        };
+        let (first, second) = if newer_first {
+            (newer, older)
+        } else {
+            (older, newer)
+        };
+        let (first, second) = tokio::join!(decide(first), decide(second));
+        first?;
+        second?;
+        assert_eq!(
+            current("data_race")
+                .await?
+                .last_accepted_external_revision(),
+            Some(newest.as_str())
+        );
+    }
     Ok(())
 }

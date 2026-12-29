@@ -1136,10 +1136,7 @@ impl ExternalSyncOutboxDispatch {
             // Only an explicit user retry rebases after a reviewed conflict.
             // Automatic retries retain the immutable base captured with the
             // delivery so newer remote writes remain detectable as conflicts.
-            delivery.request_retry_from_base(
-                link.last_accepted_external_revision().map(str::to_owned),
-                chrono::Utc::now(),
-            )?;
+            delivery.request_retry_from_link(&link, chrono::Utc::now())?;
         }
         self.deliver(
             executor,
@@ -1220,9 +1217,10 @@ impl ExternalSyncOutboxDispatch {
                     Some(delivery.library_revision().into()),
                     Some(content_hash),
                 )?;
-                self.links
-                    .save(delivery.tenant_id(), &updated_link)
-                    .await?;
+                return self
+                    .deliveries
+                    .save_delivered(delivery, updated_link)
+                    .await;
             }
             Err(errors::Error::Conflict { .. }) => {
                 delivery.mark_conflict(None, chrono::Utc::now());

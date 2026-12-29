@@ -330,6 +330,95 @@ fn hash_external_object_id(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
+/// Save a link inside the caller's transaction. Locks the binding first, which
+/// puts every change to its links in order.
+pub(super) async fn save_link(
+    connection: &mut sqlx::MySqlConnection,
+    tenant_id: &TenantId,
+    link: &ExternalObjectLink,
+) -> errors::Result<()> {
+    let binding_exists: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM external_sync_bindings \
+         WHERE id = ? AND tenant_id = ? FOR UPDATE",
+    )
+    .bind(link.binding_id().as_str())
+    .bind(tenant_id.to_string())
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    if binding_exists.is_none() {
+        return Err(errors::Error::not_found(
+            "external synchronization binding was not found in the tenant",
+        ));
+    }
+
+    // The hash lookup is the provider-object identity. Lock it (or its
+    // unique-index gap) before the upsert so a duplicate object can never
+    // be silently attached to a different Library data item.
+    let existing_data_id: Option<String> = sqlx::query_scalar(
+        "SELECT data_id FROM external_object_links \
+         WHERE binding_id = ? AND external_object_id_hash = ? FOR UPDATE",
+    )
+    .bind(link.binding_id().as_str())
+    .bind(link.external_object_id_hash())
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    if existing_data_id
+        .as_deref()
+        .is_some_and(|data_id| data_id != link.data_id().as_str())
+    {
+        return Err(errors::Error::conflict(
+            "the external object is already linked to another Library data item",
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO external_object_links (
+            binding_id, data_id, external_object_id,
+            external_object_id_hash,
+            last_accepted_external_revision,
+            last_delivered_library_revision, base_content_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+            external_object_id = VALUES(external_object_id),
+            external_object_id_hash = VALUES(external_object_id_hash),
+            last_accepted_external_revision =
+                VALUES(last_accepted_external_revision),
+            last_delivered_library_revision =
+                VALUES(last_delivered_library_revision),
+            base_content_hash = VALUES(base_content_hash)
+        "#,
+    )
+    .bind(link.binding_id().as_str())
+    .bind(link.data_id().as_str())
+    .bind(link.external_object_id())
+    .bind(link.external_object_id_hash())
+    .bind(link.last_accepted_external_revision())
+    .bind(link.last_delivered_library_revision())
+    .bind(link.base_content_hash())
+    .execute(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+
+    let canonical_data_id: String = sqlx::query_scalar(
+        "SELECT data_id FROM external_object_links \
+         WHERE binding_id = ? AND external_object_id_hash = ?",
+    )
+    .bind(link.binding_id().as_str())
+    .bind(link.external_object_id_hash())
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    if canonical_data_id != link.data_id().as_str() {
+        return Err(errors::Error::conflict(
+            "the external object is already linked to another Library data item",
+        ));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl ExternalObjectLinkRepository for SqlxExternalObjectLinkRepository {
     async fn save(
@@ -339,85 +428,7 @@ impl ExternalObjectLinkRepository for SqlxExternalObjectLinkRepository {
     ) -> errors::Result<()> {
         let mut transaction =
             self.pool.begin().await.map_err(persistence_error)?;
-        let binding_exists: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM external_sync_bindings \
-             WHERE id = ? AND tenant_id = ? FOR UPDATE",
-        )
-        .bind(link.binding_id().as_str())
-        .bind(tenant_id.to_string())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-        if binding_exists.is_none() {
-            return Err(errors::Error::not_found(
-                "external synchronization binding was not found in the tenant",
-            ));
-        }
-
-        // The hash lookup is the provider-object identity. Lock it (or its
-        // unique-index gap) before the upsert so a duplicate object can never
-        // be silently attached to a different Library data item.
-        let existing_data_id: Option<String> = sqlx::query_scalar(
-            "SELECT data_id FROM external_object_links \
-             WHERE binding_id = ? AND external_object_id_hash = ? FOR UPDATE",
-        )
-        .bind(link.binding_id().as_str())
-        .bind(link.external_object_id_hash())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-        if existing_data_id
-            .as_deref()
-            .is_some_and(|data_id| data_id != link.data_id().as_str())
-        {
-            return Err(errors::Error::conflict(
-                "the external object is already linked to another Library data item",
-            ));
-        }
-
-        sqlx::query(
-            r#"
-            INSERT INTO external_object_links (
-                binding_id, data_id, external_object_id,
-                external_object_id_hash,
-                last_accepted_external_revision,
-                last_delivered_library_revision, base_content_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE
-                external_object_id = VALUES(external_object_id),
-                external_object_id_hash = VALUES(external_object_id_hash),
-                last_accepted_external_revision =
-                    VALUES(last_accepted_external_revision),
-                last_delivered_library_revision =
-                    VALUES(last_delivered_library_revision),
-                base_content_hash = VALUES(base_content_hash)
-            "#,
-        )
-        .bind(link.binding_id().as_str())
-        .bind(link.data_id().as_str())
-        .bind(link.external_object_id())
-        .bind(link.external_object_id_hash())
-        .bind(link.last_accepted_external_revision())
-        .bind(link.last_delivered_library_revision())
-        .bind(link.base_content_hash())
-        .execute(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-
-        let canonical_data_id: String = sqlx::query_scalar(
-            "SELECT data_id FROM external_object_links \
-             WHERE binding_id = ? AND external_object_id_hash = ?",
-        )
-        .bind(link.binding_id().as_str())
-        .bind(link.external_object_id_hash())
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(persistence_error)?;
-        if canonical_data_id != link.data_id().as_str() {
-            return Err(errors::Error::conflict(
-                "the external object is already linked to another Library data item",
-            ));
-        }
+        save_link(&mut transaction, tenant_id, link).await?;
         transaction.commit().await.map_err(persistence_error)?;
         Ok(())
     }

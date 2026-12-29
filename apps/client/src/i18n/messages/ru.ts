@@ -1542,6 +1542,7 @@ export const ru: LocaleMessages = {
   'externalSync.reject': 'Отклонить',
   'externalSync.accept': 'Принять',
   'externalSync.acceptReplacesEdit': 'Есть правка в Library, которая не дошла до GitHub. Если принять изменение, её заменит версия из GitHub.',
+  'externalSync.rejectKeepsLibrary': 'Если отклонить изменение, останется версия Library. При следующей отправке из Library она заменит версию в GitHub.',
   'externalSync.conflict': 'Конфликт',
   'externalSync.attempts': '{count} попыток',
   'externalSync.loadFailed': 'Не удалось загрузить внешнюю синхронизацию',

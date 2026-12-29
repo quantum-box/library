@@ -74,24 +74,29 @@ impl DecideInboundChangeSet {
         match decision {
             InboundChangeSetDecision::Reject => {
                 change_set.reject(note)?;
+                self.change_sets.save_rejection(&change_set).await?;
             }
             InboundChangeSetDecision::Accept => {
                 // Validate the transition before applying content. A duplicate
                 // accept must never overwrite later Library edits or a rejected
                 // change before reporting its terminal-decision conflict.
                 change_set.accept(note)?;
-                self.apply_github_change(tenant_id, &change_set).await?;
+                let link = self
+                    .apply_github_change(tenant_id, &change_set)
+                    .await?;
+                self.change_sets.save_acceptance(&change_set, link).await?;
             }
         }
-        self.change_sets.save(&change_set).await?;
         Ok(change_set)
     }
 
+    /// Apply the change to the Library record, and return the link to save with
+    /// the decision.
     async fn apply_github_change(
         &self,
         tenant_id: &TenantId,
         change_set: &InboundChangeSet,
-    ) -> errors::Result<()> {
+    ) -> errors::Result<Option<ExternalObjectLink>> {
         let binding = self
             .bindings
             .find_by_id(tenant_id, change_set.binding_id())
@@ -108,36 +113,21 @@ impl DecideInboundChangeSet {
         // A reviewed tombstone advances the accepted external revision and
         // remains audit state. It never turns into an implicit hard delete.
         if change_set.change_type() == ExternalChangeType::Tombstone {
-            if let Some(data_id) = change_set.data_id() {
-                if let Some(previous) = self
-                    .links
-                    .find_by_data(
-                        tenant_id,
-                        change_set.binding_id(),
-                        data_id,
-                    )
-                    .await?
-                {
-                    self.links
-                        .save(
-                            tenant_id,
-                            &ExternalObjectLink::new(
-                                previous.binding_id().clone(),
-                                previous.data_id().clone(),
-                                change_set.external_object_id(),
-                                Some(change_set.external_revision().into()),
-                                previous
-                                    .last_delivered_library_revision()
-                                    .map(str::to_owned),
-                                previous
-                                    .base_content_hash()
-                                    .map(str::to_owned),
-                            )?,
-                        )
-                        .await?;
-                }
-            }
-            return Ok(());
+            let Some(previous) =
+                self.current_link(tenant_id, change_set).await?
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(ExternalObjectLink::new(
+                previous.binding_id().clone(),
+                previous.data_id().clone(),
+                change_set.external_object_id(),
+                Some(change_set.external_revision().into()),
+                previous
+                    .last_delivered_library_revision()
+                    .map(str::to_owned),
+                previous.base_content_hash().map(str::to_owned),
+            )?));
         }
 
         let payload = change_set.payload();
@@ -195,18 +185,8 @@ impl DecideInboundChangeSet {
                 )
                 .await?
         };
-        let previous = if let Some(existing_id) = change_set.data_id() {
-            self.links
-                .find_by_data(
-                    tenant_id,
-                    change_set.binding_id(),
-                    existing_id,
-                )
-                .await?
-        } else {
-            None
-        };
-        let link = ExternalObjectLink::new(
+        let previous = self.current_link(tenant_id, change_set).await?;
+        Ok(Some(ExternalObjectLink::new(
             change_set.binding_id().clone(),
             LibraryDataId::parse(data_id)?,
             change_set.external_object_id(),
@@ -216,8 +196,20 @@ impl DecideInboundChangeSet {
                 .and_then(|link| link.last_delivered_library_revision())
                 .map(str::to_owned),
             Some(format!("{:x}", Sha256::digest(content.as_bytes()))),
-        )?;
-        self.links.save(tenant_id, &link).await
+        )?))
+    }
+
+    async fn current_link(
+        &self,
+        tenant_id: &TenantId,
+        change_set: &InboundChangeSet,
+    ) -> errors::Result<Option<ExternalObjectLink>> {
+        let Some(data_id) = change_set.data_id() else {
+            return Ok(None);
+        };
+        self.links
+            .find_by_data(tenant_id, change_set.binding_id(), data_id)
+            .await
     }
 }
 

@@ -100,6 +100,11 @@ export function ExternalSyncSection({
     change.changeType !== 'tombstone' && actionableDeliveries.some(
       (delivery) => delivery.bindingId === change.bindingId && delivery.dataId === change.dataId,
     )
+  // A change to a file with no Library record has nothing to send back.
+  const rejectReplacesGitHub = (change: InboundChangeSet) =>
+    Boolean(change.dataId) && change.changeType !== 'tombstone' && (overview?.bindings ?? []).some(
+      (binding) => binding.id === change.bindingId && binding.outboundPolicy !== 'disabled',
+    )
   const activeCount = overview?.bindings.filter((binding) => binding.status === 'ACTIVE').length ?? 0
 
   const mutate = async (id: string, action: () => Promise<unknown>) => {
@@ -263,6 +268,7 @@ export function ExternalSyncSection({
                 key={change.id}
                 change={change}
                 replacesUnsentEdit={replacesUnsentEdit(change)}
+                rejectReplacesGitHub={rejectReplacesGitHub(change)}
                 busy={busyId === change.id}
                 readOnly={readOnly}
                 relative={formatRelative(change.createdAt) ?? ''}
@@ -313,9 +319,10 @@ function ActivityList<T>({ title, empty, items, render }: {
   )
 }
 
-function InboundRow({ change, replacesUnsentEdit, busy, readOnly, relative, onDecision }: {
+function InboundRow({ change, replacesUnsentEdit, rejectReplacesGitHub, busy, readOnly, relative, onDecision }: {
   change: InboundChangeSet
   replacesUnsentEdit: boolean
+  rejectReplacesGitHub: boolean
   busy: boolean
   readOnly: boolean
   relative: string
@@ -341,6 +348,9 @@ function InboundRow({ change, replacesUnsentEdit, busy, readOnly, relative, onDe
             <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
             {t('externalSync.acceptReplacesEdit')}
           </p>
+        ) : null}
+        {rejectReplacesGitHub ? (
+          <p className="mt-1 text-2xs leading-4 text-muted-foreground">{t('externalSync.rejectKeepsLibrary')}</p>
         ) : null}
       </div>
       <div className="flex items-center gap-1">

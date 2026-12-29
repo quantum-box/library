@@ -1609,6 +1609,7 @@ export const en = {
   'externalSync.reject': 'Reject',
   'externalSync.accept': 'Accept',
   'externalSync.acceptReplacesEdit': 'This record has a Library edit that has not reached GitHub. Accepting replaces it with the GitHub version.',
+  'externalSync.rejectKeepsLibrary': 'Rejecting keeps the Library version. The next send from Library replaces the GitHub version.',
   'externalSync.conflict': 'Conflict',
   'externalSync.attempts': '{count} attempts',
   'externalSync.loadFailed': 'Could not load external sync',
