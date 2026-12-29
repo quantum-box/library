@@ -646,6 +646,8 @@ pub trait OutboundDeliveryRepository: Send + Sync + Debug {
         tenant_id: &TenantId,
         id: &OutboundDeliveryId,
     ) -> errors::Result<Option<OutboundDelivery>>;
+    /// Newest first. A `status` filter leaves out superseded deliveries, so
+    /// they do not use up `limit`. See [`Self::find_superseded`].
     async fn find_by_binding(
         &self,
         tenant_id: &TenantId,
@@ -653,6 +655,15 @@ pub trait OutboundDeliveryRepository: Send + Sync + Debug {
         status: Option<OutboundDeliveryStatus>,
         limit: u32,
     ) -> errors::Result<Vec<OutboundDelivery>>;
+    /// Of `ids`, the undelivered ones whose captured content is out of date:
+    /// a newer version of the record reached the provider, or a provider
+    /// change to the record was accepted after the delivery was captured.
+    /// Sending one again would put the old text back.
+    async fn find_superseded(
+        &self,
+        tenant_id: &TenantId,
+        ids: &[OutboundDeliveryId],
+    ) -> errors::Result<Vec<OutboundDeliveryId>>;
 }
 
 #[cfg(test)]

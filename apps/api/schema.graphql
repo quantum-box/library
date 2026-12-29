@@ -2277,6 +2277,11 @@ type Query {
 	githubBindingWebhookStatus(bindingId: String!): GqlGitHubBindingWebhookStatus
 	externalSyncBindings(repositoryId: String!): [GqlExternalSyncBinding!]!
 	inboundChangeSets(bindingId: String!, status: GqlInboundChangeSetStatus, limit: Int! = 50): [GqlInboundChangeSet!]!
+	"""
+	Deliveries of Library revisions, newest first. An undelivered one that
+	is out of date and can no longer be sent has the status `superseded`.
+	Filtering by status leaves those out.
+	"""
 	outboundDeliveries(bindingId: String!, status: GqlOutboundDeliveryStatus, limit: Int! = 50): [GqlOutboundDelivery!]!
 	"""
 	Get a webhook endpoint by ID.
