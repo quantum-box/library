@@ -250,8 +250,12 @@ impl CatalogLookup {
                 self.auth.as_ref(),
                 executor,
                 multi_tenancy,
-                catalog.tenant_id(),
-                repo_id.as_ref(),
+                // Releases reference immutable database snapshots by ID.
+                crate::domain::RepoGrantTarget {
+                    organization_id: catalog.tenant_id(),
+                    repo_id: repo_id.as_ref(),
+                    org_grants_only: false,
+                },
             )
             .await?;
         }

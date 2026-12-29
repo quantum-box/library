@@ -66,8 +66,7 @@ impl GetPropertiesInputPort for GetProperties {
                 self.auth.as_ref(),
                 input.executor,
                 input.multi_tenancy,
-                repo.organization_id(),
-                repo.id().as_ref(),
+                repo.grant_target(),
             )
             .await?;
         }

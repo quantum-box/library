@@ -1,4 +1,6 @@
-use std::sync::Arc;
+pub(crate) mod transfer;
+
+use std::{future::Future, sync::Arc};
 
 use axum::{
     extract::{Extension, Path, Query},
@@ -8,10 +10,11 @@ use axum::{
 use errors::{Error, Result};
 use serde::{Deserialize, Serialize};
 use tachyon_sdk::auth::{CheckPolicyForResourceInput, ExecutorAction};
+use tracing::Instrument;
 
 use crate::{
     app::LibraryApp,
-    domain::{Repo, RepoBackend},
+    domain::{Repo, RepoBackend, RepoId},
     handler::library_executor_extractor::LibraryExecutor,
     repo_backend::{
         artifacts::{
@@ -20,7 +23,7 @@ use crate::{
         },
         data_platform::{DataPlatform, Dataset, DatasetRows},
     },
-    sdk_auth::SdkAuthApp,
+    sdk_auth::{caller_token_scope, request_caller_token, SdkAuthApp},
     usecase::{authorization_scope_for_org, LibraryOrg, ViewRepoInputData},
 };
 
@@ -57,6 +60,37 @@ fn artifacts(repo: &Repo) -> Result<Artifacts> {
     }
 }
 
+// A blocking Git push continues if its caller disconnects. Detach the
+// transaction with it so a move cannot take over the remote mid-push.
+async fn finish_git_mutation<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    let work = caller_token_scope(request_caller_token(), work);
+    tokio::spawn(work.in_current_span()).await.map_err(|_| {
+        Error::service_unavailable("Git operation interrupted")
+    })?
+}
+
+async fn write_git<T, F>(
+    app: &LibraryApp,
+    repo: &Repo,
+    write: impl FnOnce(Artifacts, RepoId) -> F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T>> + Send + 'static,
+{
+    let git = artifacts(repo)?;
+    let lock = app.git_repos.lock_git_write(repo).await?;
+    let push = write(git, repo.id().clone());
+    finish_git_mutation(async move {
+        let saved = push.await?;
+        lock.commit().await?;
+        Ok(saved)
+    })
+    .await
+}
+
 fn dataset(repo: &Repo) -> Result<(&str, &str)> {
     match repo.backend() {
         RepoBackend::DataPlatform {
@@ -91,7 +125,9 @@ pub(crate) async fn list_markdown(
 ) -> Result<NoStore<MarkdownTree>> {
     let repo = view(&app, &executor, &scope, target).await?;
     let include = query.include_notebooks && notebook_reader(&executor);
-    Ok(no_store(artifacts(&repo)?.list(repo.id(), include).await?))
+    let tree = artifacts(&repo)?.list(repo.id(), include).await?;
+    app.git_repos.verify_git_read(&repo).await?;
+    Ok(no_store(tree))
 }
 
 #[derive(Deserialize)]
@@ -108,9 +144,9 @@ pub(crate) async fn read_markdown(
     scope: LibraryOrg,
 ) -> Result<NoStore<MarkdownFile>> {
     let repo = view(&app, &executor, &scope, target).await?;
-    Ok(no_store(
-        artifacts(&repo)?.read(repo.id(), query.path).await?,
-    ))
+    let file = artifacts(&repo)?.read(repo.id(), query.path).await?;
+    app.git_repos.verify_git_read(&repo).await?;
+    Ok(no_store(file))
 }
 
 async fn check_update(
@@ -172,6 +208,7 @@ pub(crate) async fn read_notebook(
         git.read_notebook(repo.id(), query.path),
         check_update(&sdk, &executor, &scope, &repo)
     );
+    app.git_repos.verify_git_read(&repo).await?;
     // Read access is independent of the optional editing capability.
     Ok(no_store(NotebookResponse {
         file: file?,
@@ -201,8 +238,11 @@ pub(crate) async fn import_notebooks(
     let repo = view(&app, &executor, &scope, target).await?;
     check_import(&sdk, &executor, &scope, &repo, &change.expected_repo_id)
         .await?;
-    let git = artifacts(&repo)?;
-    Ok(no_store(git.import_notebooks(repo.id(), change).await?))
+    let result = write_git(&app, &repo, |git, id| async move {
+        git.import_notebooks(&id, change).await
+    })
+    .await?;
+    Ok(no_store(result))
 }
 
 async fn check_import(
@@ -244,7 +284,10 @@ pub(crate) async fn save_notebook(
     require_notebook_user(&executor)?;
     let repo = view(&app, &executor, &scope, target).await?;
     check_update(&sdk, &executor, &scope, &repo).await?;
-    let file = artifacts(&repo)?.save_notebook(repo.id(), change).await?;
+    let file = write_git(&app, &repo, |git, id| async move {
+        git.save_notebook(&id, change).await
+    })
+    .await?;
     Ok(no_store(NotebookResponse {
         file,
         can_edit: true,
@@ -263,7 +306,11 @@ pub(crate) async fn save_markdown(
 ) -> Result<NoStore<MarkdownFile>> {
     let repo = view(&app, &executor, &scope, target).await?;
     check_update(&sdk, &executor, &scope, &repo).await?;
-    Ok(no_store(artifacts(&repo)?.save(repo.id(), change).await?))
+    let file = write_git(&app, &repo, |git, id| async move {
+        git.save(&id, change).await
+    })
+    .await?;
+    Ok(no_store(file))
 }
 
 #[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/dataset", params(("org" = String, Path), ("repo" = String, Path)), responses((status = 200, body = Dataset)))]
@@ -317,6 +364,35 @@ mod tests {
     use super::*;
     use crate::handler::library_executor_extractor::LibraryExecutorKind;
     use tachyon_sdk::auth::{DefaultRole, ServiceAccount, User};
+
+    #[tokio::test]
+    async fn cancelled_request_holds_write_lock_until_push_finishes() {
+        use tokio::sync::{oneshot, Mutex};
+
+        let repo = Arc::new(Mutex::new(false));
+        let mut lock = repo.clone().lock_owned().await;
+        let (started, pushing) = oneshot::channel();
+        let (finish, done) = oneshot::channel();
+        let save = finish_git_mutation(async move {
+            assert_eq!(request_caller_token().as_deref(), Some("editor"));
+            tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                done.blocking_recv().unwrap();
+            })
+            .await
+            .unwrap();
+            *lock = true;
+            Ok(())
+        });
+        let request =
+            tokio::spawn(caller_token_scope(Some("editor".into()), save));
+        pushing.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(repo.try_lock().is_err());
+        finish.send(()).unwrap();
+        assert!(*repo.lock().await);
+    }
 
     fn user() -> LibraryExecutorKind {
         LibraryExecutorKind::User(Box::new(User {

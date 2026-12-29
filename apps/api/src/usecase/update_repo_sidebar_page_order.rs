@@ -156,7 +156,11 @@ impl UpdateRepoSidebarPageOrderInputPort for UpdateRepoSidebarPageOrder {
             )
             .map_err(errors::Error::internal_server_error)?;
         self.repo_repository
-            .update_sidebar_page_order(repo.id(), &order_json)
+            .update_sidebar_page_order(
+                repo.organization_id(),
+                repo.id(),
+                &order_json,
+            )
             .await?;
         Ok(repo.with_sidebar_page_order(Some(order_json)))
     }

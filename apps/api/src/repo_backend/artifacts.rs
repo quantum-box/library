@@ -9,7 +9,9 @@ use url::Url;
 
 use crate::domain::RepoId;
 
+mod fork;
 mod import;
+pub(crate) use fork::GitRevision;
 pub(crate) use import::{ImportNotebooks, ImportedNotebooks};
 
 const BRANCH: &str = "refs/heads/main";
@@ -200,13 +202,21 @@ impl Artifacts {
         decode(response).await.map(Some)
     }
 
-    async fn provision(&self, repo: &RepoId) -> Result<Remote> {
+    async fn provision(
+        &self,
+        repo: &RepoId,
+        allow_existing: bool,
+    ) -> Result<Remote> {
         let response = HTTP.post(self.endpoint("repos"))
             .bearer_auth(&self.api_token)
             .json(&serde_json::json!({ "name": repo.to_string(), "default_branch": "main" }))
             .send().await.map_err(unavailable)?;
         if response.status().is_success() {
             return decode(response).await;
+        }
+        if !allow_existing {
+            // Forks never reuse or push into another repository.
+            return Err(unavailable(response.status()));
         }
         // Concurrent first saves can both attempt provisioning. The remote
         // name is derived from the same immutable Library Repo ID.
@@ -337,7 +347,9 @@ impl Artifacts {
     ) -> Result<GitRemote> {
         let remote = match self.repository(repo).await? {
             Some(remote) => remote,
-            None if expected.is_none() => self.provision(repo).await?,
+            None if expected.is_none() => {
+                self.provision(repo, true).await?
+            }
             None => return Err(stale()),
         };
         self.access(repo, remote, "write").await

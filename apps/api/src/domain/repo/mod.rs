@@ -34,6 +34,7 @@ pub trait RepoRepository:
     /// Update the shared page order without rewriting repository metadata.
     async fn update_sidebar_page_order(
         &self,
+        org_id: &TenantId,
         id: &RepoId,
         order: &str,
     ) -> errors::Result<()>;
@@ -69,11 +70,29 @@ pub struct Repo {
     databases: Vec<DatabaseId>,
     tags: Vec<Text>,
     backend: RepoBackend,
+    org_grants_only: bool,
     public_docs_navigation_property_id: Option<PropertyId>,
     sidebar_page_order: Option<String>,
 }
 
+/// Keep grant eligibility with the repository identity. A v1 grant has no
+/// organization binding, so it must never follow a move.
+#[derive(Clone, Copy, Debug)]
+pub struct RepoGrantTarget<'a> {
+    pub organization_id: &'a TenantId,
+    pub repo_id: &'a str,
+    pub org_grants_only: bool,
+}
+
 impl Repo {
+    pub fn grant_target(&self) -> RepoGrantTarget<'_> {
+        RepoGrantTarget {
+            organization_id: self.organization_id(),
+            repo_id: self.id().as_str(),
+            org_grants_only: self.org_grants_only,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: &RepoId,
@@ -97,6 +116,7 @@ impl Repo {
             databases,
             tags,
             backend: RepoBackend::Database,
+            org_grants_only: false,
             public_docs_navigation_property_id: None,
             sidebar_page_order: None,
         }
@@ -104,6 +124,11 @@ impl Repo {
 
     pub(crate) fn with_backend(mut self, backend: RepoBackend) -> Self {
         self.backend = backend;
+        self
+    }
+
+    pub(crate) fn with_org_grants_only(mut self, value: bool) -> Self {
+        self.org_grants_only = value;
         self
     }
 

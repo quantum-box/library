@@ -14,9 +14,10 @@ use utoipa_swagger_ui::SwaggerUi;
 use crate::handler::{
     auth::*, branches::*, data::*, data_search::*, docs::*,
     global_id_mapping::*, image::*, ingredient_catalog::*, live::*,
-    organization::*, property::*, record_context::*, repo_backend::*,
-    repo_templates::*, repository::*, repository_views::*, share_link::*,
-    source::*, translation::*,
+    organization::*, property::*, record_context::*,
+    repo_backend::transfer::*, repo_backend::*, repo_templates::*,
+    repository::*, repository_views::*, share_link::*, source::*,
+    translation::*,
 };
 
 // TODO: add English comment
@@ -35,6 +36,8 @@ use crate::handler::{
         delete_repo,
         change_repo_username,
         search_repo,
+        preview_git_transfer,
+        transfer_git_repository,
         list_markdown,
         read_markdown,
         read_notebook,
@@ -241,6 +244,8 @@ pub fn create_openapi_router() -> OpenApiRouter<()> {
         .routes(routes!(delete_repo))
         .routes(routes!(change_repo_username))
         .routes(routes!(search_repo))
+        .routes(routes!(preview_git_transfer))
+        .routes(routes!(transfer_git_repository))
         .routes(routes!(list_markdown))
         .routes(routes!(read_markdown))
         .routes(routes!(read_notebook))
