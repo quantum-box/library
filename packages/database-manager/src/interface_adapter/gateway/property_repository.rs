@@ -1,6 +1,7 @@
 use super::relation_schema_repository::lock_endpoints;
 use super::*;
 use sqlx::{MySql, Transaction};
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct PropertyRepositoryImpl {
@@ -421,7 +422,13 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         &self,
         command: &AddPropertyCommand,
     ) -> errors::Result<Property> {
-        for _ in 0..3 {
+        // After a confirmed rollback, let the other writer advance past
+        // the shared index gap. Immediate retries can deadlock on the same
+        // insert repeatedly. Errors with an unknown outcome still propagate.
+        for delay_ms in [0, 10, 25, 50, 100, 200, 400] {
+            if delay_ms != 0 {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
             if let Some(property) = self.try_add_property(command).await? {
                 return Ok(property);
             }
