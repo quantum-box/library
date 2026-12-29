@@ -2091,7 +2091,7 @@ function RepositoryTable({
       {!loading && !listingFailed && view && mode === 'timeline' && (
         <div className="min-h-0 flex-1">
           <TimelineView key={view.id} records={timelineRecords} settings={view.timeline} selectedRecordId={selectedDataId ?? null}
-            onSettingsChange={(timeline) => onChangeView?.({ ...view, timeline })}
+            onSettingsChange={onChangeView && ((timeline) => onChangeView({ ...view, timeline }))}
             onSelectRecord={(record) => {
               const item = visibleItems.find((row) => row.id === record.id)
               if (item) onSelectData(item)
