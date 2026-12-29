@@ -9,6 +9,9 @@ use yrs::{
     updates::decoder::Decode, Doc, ReadTxn, StateVector, Transact, Update,
 };
 
+mod relay_log;
+pub use relay_log::{compact_relay, replay};
+
 const SNAPSHOT: &str = "yjs:snapshot:bytes";
 const SNAP_META: &str = "yjs:snapshot:meta";
 const UPDATE_META: &str = "yjs:update:meta";
@@ -27,6 +30,28 @@ struct SnapshotMeta {
 struct UpdateMeta {
     next_seq: u64,
     oldest_seq: u64,
+    // Loaded separately by the records relay. Preserve the two-field
+    // on-disk format even when an older worker appends to a packed log.
+    #[serde(skip)]
+    packed_through: Option<u64>,
+}
+impl UpdateMeta {
+    fn empty(next_seq: u64) -> Self {
+        Self {
+            oldest_seq: next_seq,
+            next_seq,
+            packed_through: None,
+        }
+    }
+
+    fn unpacked_from(&self) -> u64 {
+        self.packed_through
+            .map_or(self.oldest_seq, |seq| seq.saturating_add(1))
+    }
+
+    fn waiting(&self) -> u64 {
+        self.next_seq.saturating_sub(self.unpacked_from())
+    }
 }
 fn update_key(seq: u64) -> String {
     format!("yjs:update:{seq:012}")
@@ -58,17 +83,23 @@ async fn read_snapshot(
             };
             snapshot.extend(bytes(&raw)?);
         }
-        if snapshot.len() != meta.byte_length {
-            return Err("Invalid Yjs snapshot size".into());
-        }
     } else if let Some(raw) = get_raw(storage, SNAPSHOT).await? {
         snapshot = bytes(&raw)?;
+    }
+    if meta.is_some_and(|m| m.byte_length != snapshot.len()) {
+        return Err("Invalid Yjs snapshot size".into());
     }
     Ok(snapshot)
 }
 
+enum RoomKind {
+    Relay,
+    Live,
+}
+
 async fn log_update(
     storage: &Storage,
+    kind: RoomKind,
     update: &[u8],
     extra: Vec<(String, JsValue)>,
     delete: Vec<String>,
@@ -76,12 +107,11 @@ async fn log_update(
     let data = binary(update);
     transaction(storage, move |tx| {
         async move {
-            let mut meta = tx_get::<UpdateMeta>(&tx, UPDATE_META)
-                .await?
-                .unwrap_or(UpdateMeta {
-                    next_seq: 1,
-                    oldest_seq: 1,
-                });
+            let mut meta = match kind {
+                RoomKind::Relay => relay_log::tx_meta(&tx).await?,
+                RoomKind::Live => tx_get(&tx, UPDATE_META).await?,
+            }
+            .unwrap_or_else(|| UpdateMeta::empty(1));
             let seq = meta.next_seq;
             meta.next_seq =
                 seq.checked_add(1).ok_or("Yjs sequence limit reached")?;
@@ -96,19 +126,6 @@ async fn log_update(
         .boxed_local()
     })
     .await
-}
-
-/// A room's state exactly as stored: its compacted snapshot and the updates
-/// logged since, in order -- or, for a client resuming, only the updates
-/// logged after the point it reached.
-pub struct Stored {
-    /// Empty when `resumed`: the client already holds everything in it.
-    pub snapshot: Vec<u8>,
-    pub updates: Vec<Vec<u8>>,
-    /// The last sequence this read covers: what a client that applies it all
-    /// may resume after next time.
-    pub cursor: u64,
-    pub resumed: bool,
 }
 
 /// Whether a client that holds everything up to `after` can be sent only what
@@ -134,93 +151,6 @@ pub async fn epoch(storage: &Storage) -> Result<String> {
     Ok(epoch)
 }
 
-/// Read a room's stored state without decoding it.
-///
-/// A joining client can apply the snapshot and the logged updates itself;
-/// building the document here first -- decoding the snapshot, applying every
-/// update and encoding it all again -- is what grows with the room and, for
-/// a large one, outlasts the request. A compaction committing between the
-/// reads would leave a gap, so the snapshot is read again and the whole read
-/// retried if it moved.
-pub async fn stored(
-    storage: &Storage,
-    resume_after: Option<u64>,
-) -> Result<Stored> {
-    for _ in 0..3 {
-        let meta: Option<SnapshotMeta> = storage.get(SNAP_META).await?;
-        let seq = meta.as_ref().map_or(0, |m| m.seq);
-        let log = storage.get::<UpdateMeta>(UPDATE_META).await?.unwrap_or(
-            UpdateMeta {
-                next_seq: seq + 1,
-                oldest_seq: seq + 1,
-            },
-        );
-        let resume =
-            resume_after.filter(|&after| resumes(after, seq, log.next_seq));
-        // A resuming client has the snapshot: the largest read is skipped.
-        let snapshot = match resume {
-            Some(_) => Vec::new(),
-            None => read_snapshot(storage, meta.as_ref()).await?,
-        };
-        let mut updates = Vec::new();
-        let mut cursor = match resume {
-            Some(after) => log.oldest_seq.max(after + 1),
-            None => log.oldest_seq,
-        };
-        while cursor < log.next_seq {
-            let rows = entries(
-                storage
-                    .list_with_options(
-                        ListOptions::new()
-                            .start(&update_key(cursor))
-                            .end(&update_key(log.next_seq))
-                            .limit(128),
-                    )
-                    .await?,
-            )?;
-            if rows.is_empty() {
-                break;
-            }
-            for (key, raw) in rows {
-                let Some(row) = key
-                    .strip_prefix("yjs:update:")
-                    .and_then(|s| s.parse::<u64>().ok())
-                else {
-                    continue;
-                };
-                // As catching up does: a malformed row is skipped, not fatal.
-                // A client applies every frame it is sent, and one that is
-                // not a Yjs update would throw there.
-                match bytes(&raw) {
-                    // Applied to a scratch document, as a client will:
-                    // decoding alone passes structure a client rejects. No
-                    // size limit, which legacy rows may exceed.
-                    Ok(update)
-                        if apply(&Doc::with_client_id(1), &update).is_ok() =>
-                    {
-                        updates.push(update)
-                    }
-                    _ => console_warn!(
-                        "{{\"event\":\"corrupt_yjs_update\",\"sequence\":{}}}",
-                        row
-                    ),
-                }
-                cursor = cursor.max(row + 1);
-            }
-        }
-        let again: Option<SnapshotMeta> = storage.get(SNAP_META).await?;
-        if again.map(|m| m.seq) == meta.map(|m| m.seq) {
-            return Ok(Stored {
-                snapshot,
-                updates,
-                cursor: log.next_seq - 1,
-                resumed: resume.is_some(),
-            });
-        }
-    }
-    Err("Yjs room storage kept changing while it was read".into())
-}
-
 /// Log an update without building the document: validated on its own and
 /// stored, for the next compaction to fold in. Returns how many logged
 /// updates now wait for that compaction, or `None` for an invalid update.
@@ -231,8 +161,10 @@ pub async fn append_logged(
     if !valid_update(update) {
         return Ok(None);
     }
-    let (meta, _) = log_update(storage, update, vec![], vec![]).await?;
-    Ok(Some(meta.next_seq - meta.oldest_seq))
+    let (meta, _) =
+        log_update(storage, RoomKind::Relay, update, vec![], vec![])
+            .await?;
+    Ok(Some(meta.waiting()))
 }
 
 pub fn valid_update(bytes: &[u8]) -> bool {
@@ -285,10 +217,7 @@ impl Document {
         let mut meta = storage
             .get::<UpdateMeta>(UPDATE_META)
             .await?
-            .unwrap_or(UpdateMeta {
-                next_seq: seq + 1,
-                oldest_seq: seq + 1,
-            });
+            .unwrap_or_else(|| UpdateMeta::empty(seq + 1));
         let mut cursor = meta.oldest_seq;
         let mut batches = 0;
         let mut changed = false;
@@ -368,14 +297,21 @@ impl Document {
         }
         self.advance(storage).await?;
         apply(self.doc.as_ref().expect("hydrated"), update)?;
-        let (meta, seq) =
-            match log_update(storage, update, extra, delete).await {
-                Ok(v) => v,
-                Err(e) => {
-                    self.doc = None;
-                    return Err(e);
-                }
-            };
+        let (meta, seq) = match log_update(
+            storage,
+            RoomKind::Live,
+            update,
+            extra,
+            delete,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                self.doc = None;
+                return Err(e);
+            }
+        };
         if !self.behind && meta.next_seq - meta.oldest_seq > 50 {
             self.compact(storage, seq).await?;
         }
@@ -386,7 +322,14 @@ impl Document {
         storage: &Storage,
         through: u64,
     ) -> Result<UpdateMeta> {
-        let snapshot = self.snapshot();
+        Self::write_snapshot(storage, through, self.snapshot(), None).await
+    }
+    async fn write_snapshot(
+        storage: &Storage,
+        through: u64,
+        snapshot: Vec<u8>,
+        relay_from: Option<u64>,
+    ) -> Result<UpdateMeta> {
         let chunk_count = snapshot.len().div_ceil(CHUNK);
         let meta = SnapshotMeta {
             seq: through,
@@ -398,12 +341,26 @@ impl Document {
             async move {
                 let previous: Option<SnapshotMeta> =
                     tx_get(&tx, SNAP_META).await?;
-                let mut updates = tx_get::<UpdateMeta>(&tx, UPDATE_META)
-                    .await?
-                    .unwrap_or(UpdateMeta {
-                        next_seq: through + 1,
-                        oldest_seq: 1,
-                    });
+                let mut updates = if relay_from.is_some() {
+                    relay_log::tx_meta(&tx).await?
+                } else {
+                    tx_get(&tx, UPDATE_META).await?
+                }
+                .unwrap_or_else(|| UpdateMeta {
+                    next_seq: through + 1,
+                    ..UpdateMeta::empty(1)
+                });
+                // Concurrent appends are fine. Never replace a newer base
+                // or delete rows that were not part of this relay batch.
+                if relay_from.is_some_and(|from| {
+                    updates.oldest_seq != from
+                        || updates.packed_through.is_some()
+                        || updates.next_seq <= through
+                        || previous.as_ref().map_or(1, |p| p.seq + 1)
+                            != from
+                }) {
+                    return Err("Yjs log changed during compaction".into());
+                }
                 let mut deleted = vec![SNAPSHOT.into()];
                 for index in chunk_count..previous.map_or(0, |p| p.chunks) {
                     deleted.push(chunk_key(index));

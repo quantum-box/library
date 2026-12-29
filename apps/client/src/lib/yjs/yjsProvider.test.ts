@@ -269,6 +269,98 @@ describe('records room connection', () => {
     provider.disconnectWs()
   })
 
+  it('discards incomplete replay and retries once even if the close arrives late', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: roomUrl })
+      const provider = await import('./yjsProvider')
+      await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+      const socket = mocks.instances[0] as FakeWebSocket
+      socket.readyState = FakeWebSocket.OPEN
+      socket.dispatchEvent(new Event('open'))
+      const partial = new Y.Doc()
+      partial.getText('incomplete').insert(0, 'partial')
+      socket.dispatchEvent(new MessageEvent('message', { data: Y.encodeStateAsUpdate(partial).slice().buffer }))
+      socket.text({ type: 'sync-error' })
+      expect(socket.readyState).toBe(FakeWebSocket.CLOSED)
+      socket.text({ type: 'synced', epoch: 'stale', seq: 42 })
+      expect(provider.ydoc.getText('incomplete').toString()).toBe('')
+      expect(mocks.sent).toEqual([])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mocks.instances).toHaveLength(2)
+      socket.dispatchEvent(new Event('close'))
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(mocks.instances).toHaveLength(2)
+      provider.disconnectWs()
+      partial.destroy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('recovers an edit sent during a failed resume even if it never reached the room', async () => {
+    vi.useFakeTimers()
+    const roomDoc = new Y.Doc()
+    try {
+      mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: roomUrl })
+      const provider = await import('./yjsProvider')
+      await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+      const first = mocks.instances[0] as FakeWebSocket
+      first.readyState = FakeWebSocket.OPEN
+      first.dispatchEvent(new Event('open'))
+      first.dispatchEvent(new MessageEvent('message', { data: Y.encodeStateAsUpdate(roomDoc).slice().buffer }))
+      first.text({ type: 'synced', epoch: 'ep', seq: 7, resumed: false })
+      first.close()
+      first.dispatchEvent(new Event('close'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(new URL(mocks.sockets[1]).searchParams.get('since')).toBe('ep:7')
+
+      const interrupted = mocks.instances[1] as FakeWebSocket
+      interrupted.readyState = FakeWebSocket.OPEN
+      interrupted.dispatchEvent(new Event('open'))
+      provider.ydoc.getText('body').insert(0, 'edited during replay')
+      expect(mocks.sent).toHaveLength(1)
+      // Drop this send before the relay could persist it.
+      mocks.sent.length = 0
+      interrupted.text({ type: 'sync-error' })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(mocks.sockets[2]).not.toContain('since=')
+      const retry = mocks.instances[2] as FakeWebSocket
+      retry.join(Y.encodeStateAsUpdate(roomDoc))
+      for (const update of mocks.sent) Y.applyUpdate(roomDoc, update as Uint8Array)
+      expect(roomDoc.getText('body').toString()).toBe('edited during replay')
+      expect(localStorage.getItem('test:unsent')).toBeNull()
+      provider.disconnectWs()
+    } finally {
+      roomDoc.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('backs off when upgrades succeed but replay fails, until a join completes', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.requestSyncTicket.mockResolvedValue({ kind: 'ticket', url: roomUrl })
+      const provider = await import('./yjsProvider')
+      await vi.waitFor(() => expect(mocks.instances).toHaveLength(1))
+      for (const [i, delay] of [1000, 2000, 4000, 1000].entries()) {
+        const socket = mocks.instances[i] as FakeWebSocket
+        socket.readyState = FakeWebSocket.OPEN
+        socket.dispatchEvent(new Event('open'))
+        if (i === 3) socket.text({ type: 'synced' })
+        socket.close()
+        socket.dispatchEvent(new Event('close'))
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(mocks.instances).toHaveLength(i + 1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(mocks.instances).toHaveLength(i + 2)
+      }
+      provider.disconnectWs()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('waits for the Cloudflare relay\'s synced frame, whatever arrives before it', async () => {
     vi.useFakeTimers()
     try {
