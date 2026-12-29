@@ -469,6 +469,20 @@ components:
         - code
         - status
         type: object
+    ConfirmGitTransfer:
+      additionalProperties: false
+      properties:
+        expected_head:
+          description: Explicit null confirms an empty repository. Omission is never consent.
+          type:
+          - string
+          - 'null'
+        transfer:
+          $ref: '#/components/schemas/GitTransferRequest'
+      required:
+      - transfer
+      - expected_head
+      type: object
     ConflictChoice:
       enum:
       - main
@@ -942,6 +956,46 @@ components:
       - failed
       - truncated
       - unsupported
+      type: object
+    GitRevision:
+      properties:
+        head:
+          type:
+          - string
+          - 'null'
+        markdown_count:
+          minimum: 0
+          type: integer
+        notebook_count:
+          minimum: 0
+          type: integer
+      required:
+      - head
+      - markdown_count
+      - notebook_count
+      type: object
+    GitTransferRequest:
+      additionalProperties: false
+      properties:
+        destination_org:
+          type: string
+        destination_org_id:
+          type: string
+        expected_org_id:
+          type: string
+        expected_repo_id:
+          type: string
+        operation:
+          $ref: '#/components/schemas/Operation'
+        username:
+          type: string
+      required:
+      - operation
+      - expected_repo_id
+      - expected_org_id
+      - destination_org
+      - destination_org_id
+      - username
       type: object
     GlobalIdMappingResponse:
       properties:
@@ -1682,6 +1736,11 @@ components:
       - total_items
       - total_pages
       type: object
+    Operation:
+      enum:
+      - move
+      - fork
+      type: string
     OrganizationResponse:
       properties:
         description:
@@ -5604,6 +5663,78 @@ paths:
               schema:
                 $ref: '#/components/schemas/RepoFeatures'
           description: Features released to this organization
+      tags: []
+  /v1beta/repos/{org}/{repo}/git/transfer:
+    post:
+      operationId: transfer_git_repository
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmGitTransfer'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoResponse'
+          description: ''
+        '400':
+          description: Invalid transfer
+        '401':
+          description: Sign in required
+        '403':
+          description: Transfer not permitted
+        '404':
+          description: Repository or organization not found
+        '409':
+          description: Destination occupied or repository changed
+      summary: Move a private Git repository in place or fork main with its history.
+      tags: []
+  /v1beta/repos/{org}/{repo}/git/transfer/preview:
+    post:
+      operationId: preview_git_transfer
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitTransferRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitRevision'
+          description: ''
+        '403':
+          description: Private Git repository management and destination creation required
+        '409':
+          description: Destination occupied or repository changed
+      summary: Check access and name availability and return the current main revision.
       tags: []
   /v1beta/repos/{org}/{repo}/glossary:
     get:

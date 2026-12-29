@@ -58,6 +58,7 @@ function Probe() {
     createOrganization,
     importOrganization,
     createRepository,
+    applyGitTransfer,
     deleteRepository,
     selectedOrganizationId,
     setSelectedOrganizationId,
@@ -118,6 +119,15 @@ function Probe() {
         )}
       >
         Create repository
+      </button>
+      <button
+        type="button"
+        data-testid="move-repository"
+        onClick={() => applyGitTransfer({
+          id: 'repo-1', username: 'alpha', name: 'Alpha Repo', orgUsername: 'lab', operatorId: 'org-2', backendKind: 'CLOUDFLARE_ARTIFACTS',
+        })}
+      >
+        Move repository
       </button>
       <button
         type="button"
@@ -303,6 +313,31 @@ describe('DatabasesProvider', () => {
     })
     expect(screen.getByTestId('database-labels')).toHaveTextContent('acme / Alpha Repo')
     expect(screen.getByTestId('error')).toHaveTextContent('')
+  })
+
+  it('replaces the old path in both caches and selects the new owner even if refresh is unavailable', async () => {
+    const alpha = { id: 'repo-1', username: 'alpha', name: 'Alpha Repo', orgUsername: 'acme', operatorId: 'org-1' }
+    const orgs = [
+      { id: 'org-1', operatorName: 'acme', platformTenantId: 'tn_test', repos: [alpha] },
+      { id: 'org-2', operatorName: 'lab', platformTenantId: 'tn_test', repos: [] },
+    ]
+    mocks.fetchLibraryOrganizations.mockResolvedValue(orgs)
+    cache.readWorkspace.mockResolvedValue({ organizations: orgs, repositories: [alpha] })
+    render(<DatabasesProvider><Probe /></DatabasesProvider>)
+    await waitFor(() => expect(screen.getByTestId('database-labels')).toHaveTextContent('acme / Alpha Repo'))
+    mocks.fetchLibraryRepositories.mockImplementationOnce(() => new Promise(() => {}))
+    await act(async () => { screen.getByTestId('move-repository').click() })
+    expect(screen.getByTestId('selected-organization')).toHaveTextContent('org-2')
+    expect(screen.getByTestId('database-count')).toHaveTextContent('1')
+    expect(screen.getByTestId('database-labels')).toHaveTextContent('lab / Alpha Repo')
+    const moved = expect.objectContaining({ id: 'repo-1', operatorId: 'org-2', orgUsername: 'lab' })
+    expect(cache.rememberWorkspace).toHaveBeenLastCalledWith({
+      repositories: [moved],
+      organizations: [
+        expect.objectContaining({ id: 'org-1', repos: [] }),
+        expect.objectContaining({ id: 'org-2', repos: [moved] }),
+      ],
+    })
   })
 
   it('drops a deleted repository from the remembered organization lists too', async () => {

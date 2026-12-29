@@ -10,6 +10,8 @@ use derive_new::new;
 use sqlx::{MySql, Transaction};
 use value_object::TenantId;
 
+mod git_transfer;
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RepoRow {
     id: String,
@@ -123,6 +125,20 @@ pub(super) async fn write_repo(
     entity: &Repo,
     write_navigation: bool,
 ) -> errors::Result<()> {
+    // An update authorized before a transfer must not move the repository
+    // back to its former organization, or overwrite its new owner's changes.
+    let owner: Option<String> = sqlx::query_scalar(
+        "SELECT org_id FROM repos WHERE platform_id = ? AND id = ?",
+    )
+    .bind(crate::domain::LIBRARY_TENANT.to_string())
+    .bind(entity.id().to_string())
+    .fetch_optional(&mut **tx)
+    .await?;
+    if owner.is_some_and(|id| id != entity.organization_id().as_str()) {
+        return Err(errors::Error::conflict(
+            "Repository ownership changed",
+        ));
+    }
     // The organization lock serializes competing saves for the same slug.
     let conflicting: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND org_id = ? AND username = ? AND id <> ?)",
@@ -142,7 +158,7 @@ pub(super) async fn write_repo(
     sqlx::query(
         "INSERT INTO repos (id, org_id, org_username, username, name, description, is_public, platform_id, backend, public_docs_navigation_property_id) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE \
-         org_id = VALUES(org_id), org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id), \
+         org_username = VALUES(org_username), username = VALUES(username), name = VALUES(name), description = VALUES(description), is_public = VALUES(is_public), platform_id = VALUES(platform_id), \
          public_docs_navigation_property_id = IF(?, VALUES(public_docs_navigation_property_id), public_docs_navigation_property_id)",
     )
     .bind(entity.id().to_string())
@@ -276,23 +292,26 @@ impl RepoRepository for RepoRepositoryImpl {
 
     async fn update_sidebar_page_order(
         &self,
+        org_id: &TenantId,
         id: &RepoId,
         order: &str,
     ) -> errors::Result<()> {
         let result = sqlx::query(
-            "UPDATE repos SET sidebar_page_order = ? WHERE platform_id = ? AND id = ?",
+            "UPDATE repos SET sidebar_page_order = ? WHERE platform_id = ? AND org_id = ? AND id = ?",
         )
         .bind(order)
         .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(org_id.as_str())
         .bind(id.to_string())
         .execute(self.db.pool().as_ref())
         .await
         .map_err(errors::Error::internal_server_error)?;
         if result.rows_affected() == 0 {
             let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND id = ?)",
+                "SELECT EXISTS(SELECT 1 FROM repos WHERE platform_id = ? AND org_id = ? AND id = ?)",
             )
             .bind(crate::domain::LIBRARY_TENANT.to_string())
+            .bind(org_id.as_str())
             .bind(id.to_string())
             .fetch_one(self.db.pool().as_ref())
             .await
@@ -424,17 +443,20 @@ impl RepoRepository for RepoRepositoryImpl {
 
     async fn delete(
         &self,
-        _tenant_id: &TenantId,
+        tenant_id: &TenantId,
         id: &RepoId,
     ) -> errors::Result<()> {
-        sqlx::query!(
-            "DELETE FROM repos WHERE platform_id = ? AND id = ?",
-            crate::domain::LIBRARY_TENANT.to_string(),
-            id.to_string()
+        let deleted = sqlx::query(
+            "DELETE FROM repos WHERE platform_id = ? AND org_id = ? AND id = ?",
         )
+        .bind(crate::domain::LIBRARY_TENANT.to_string())
+        .bind(tenant_id.to_string())
+        .bind(id.to_string())
         .execute(self.db.pool().as_ref())
-        .await
-        .map_err(errors::Error::internal_server_error)?;
+        .await?;
+        if deleted.rows_affected() == 0 {
+            return Err(errors::Error::not_found("Repository not found"));
+        }
         Ok(())
     }
 }

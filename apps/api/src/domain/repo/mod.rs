@@ -34,6 +34,7 @@ pub trait RepoRepository:
     /// Update the shared page order without rewriting repository metadata.
     async fn update_sidebar_page_order(
         &self,
+        org_id: &TenantId,
         id: &RepoId,
         order: &str,
     ) -> errors::Result<()>;

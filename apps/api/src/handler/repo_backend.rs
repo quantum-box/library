@@ -1,3 +1,5 @@
+pub(crate) mod transfer;
+
 use std::sync::Arc;
 
 use axum::{
@@ -91,7 +93,9 @@ pub(crate) async fn list_markdown(
 ) -> Result<NoStore<MarkdownTree>> {
     let repo = view(&app, &executor, &scope, target).await?;
     let include = query.include_notebooks && notebook_reader(&executor);
-    Ok(no_store(artifacts(&repo)?.list(repo.id(), include).await?))
+    let tree = artifacts(&repo)?.list(repo.id(), include).await?;
+    app.git_repos.verify_git_read(&repo).await?;
+    Ok(no_store(tree))
 }
 
 #[derive(Deserialize)]
@@ -108,9 +112,9 @@ pub(crate) async fn read_markdown(
     scope: LibraryOrg,
 ) -> Result<NoStore<MarkdownFile>> {
     let repo = view(&app, &executor, &scope, target).await?;
-    Ok(no_store(
-        artifacts(&repo)?.read(repo.id(), query.path).await?,
-    ))
+    let file = artifacts(&repo)?.read(repo.id(), query.path).await?;
+    app.git_repos.verify_git_read(&repo).await?;
+    Ok(no_store(file))
 }
 
 async fn check_update(
@@ -172,6 +176,7 @@ pub(crate) async fn read_notebook(
         git.read_notebook(repo.id(), query.path),
         check_update(&sdk, &executor, &scope, &repo)
     );
+    app.git_repos.verify_git_read(&repo).await?;
     // Read access is independent of the optional editing capability.
     Ok(no_store(NotebookResponse {
         file: file?,
@@ -202,7 +207,10 @@ pub(crate) async fn import_notebooks(
     check_import(&sdk, &executor, &scope, &repo, &change.expected_repo_id)
         .await?;
     let git = artifacts(&repo)?;
-    Ok(no_store(git.import_notebooks(repo.id(), change).await?))
+    let lock = app.git_repos.lock_git_write(&repo).await?;
+    let result = git.import_notebooks(repo.id(), change).await?;
+    lock.commit().await?;
+    Ok(no_store(result))
 }
 
 async fn check_import(
@@ -244,7 +252,10 @@ pub(crate) async fn save_notebook(
     require_notebook_user(&executor)?;
     let repo = view(&app, &executor, &scope, target).await?;
     check_update(&sdk, &executor, &scope, &repo).await?;
-    let file = artifacts(&repo)?.save_notebook(repo.id(), change).await?;
+    let git = artifacts(&repo)?;
+    let lock = app.git_repos.lock_git_write(&repo).await?;
+    let file = git.save_notebook(repo.id(), change).await?;
+    lock.commit().await?;
     Ok(no_store(NotebookResponse {
         file,
         can_edit: true,
@@ -263,7 +274,11 @@ pub(crate) async fn save_markdown(
 ) -> Result<NoStore<MarkdownFile>> {
     let repo = view(&app, &executor, &scope, target).await?;
     check_update(&sdk, &executor, &scope, &repo).await?;
-    Ok(no_store(artifacts(&repo)?.save(repo.id(), change).await?))
+    let git = artifacts(&repo)?;
+    let lock = app.git_repos.lock_git_write(&repo).await?;
+    let file = git.save(repo.id(), change).await?;
+    lock.commit().await?;
+    Ok(no_store(file))
 }
 
 #[utoipa::path(get, path = "/v1beta/repos/{org}/{repo}/dataset", params(("org" = String, Path), ("repo" = String, Path)), responses((status = 200, body = Dataset)))]

@@ -112,6 +112,8 @@ pub struct LibraryApp {
     /// Every repository of an organization, for listings that decide
     /// visibility themselves (`usecase::delegated_visibility`).
     pub repo_repo: Arc<dyn RepoRepository>,
+    /// Serializes ownership transfers with changes to the same Git repository.
+    pub(crate) git_repos: Arc<interface_adapter::RepoRepositoryImpl>,
     pub invite_org_member: Arc<dyn usecase::InviteOrgMemberInputPort>,
     pub change_org_member_role:
         Arc<dyn usecase::ChangeOrgMemberRoleInputPort>,
@@ -200,9 +202,10 @@ impl LibraryApp {
             platform_sdk,
             organization_repo.clone(),
         ));
-        let repo_repo: Arc<dyn RepoRepository> = Arc::new(
+        let git_repos = Arc::new(
             interface_adapter::RepoRepositoryImpl::new(library_db.clone()),
         );
+        let repo_repo: Arc<dyn RepoRepository> = git_repos.clone();
         let source_repo: Arc<dyn SourceRepository> =
             Arc::new(interface_adapter::SourceRepositoryImpl::new(
                 library_db.clone(),
@@ -823,6 +826,7 @@ impl LibraryApp {
             organization_repo,
             auth_app,
             org_scopes,
+            git_repos,
             repo_repo: repo_repo.clone(),
             invite_org_member,
             change_org_member_role,
