@@ -58,6 +58,7 @@ import { pageWithDraft, savedRow, type RowEdits } from '../lib/libraryTable/rowE
 import type { LiveBodySaveState } from '../lib/photonLive/liveBody'
 import { useWorkspaceAttachments } from '../lib/attachments/useWorkspaceAttachments'
 import { useDocumentTitle } from '../lib/ui/useDocumentTitle'
+import { withTimeout } from '../lib/withTimeout'
 import { toFileAttachment } from '../lib/attachments/presentation'
 import type { FileAttachment } from './files/types'
 import { PageProperties } from './PageProperties'
@@ -76,6 +77,12 @@ import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
 import { useI18n, t as translate } from '../i18n'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
+
+// The server has already answered. Give a healthy cache time to catch up
+// before navigating back or reloading offline, but a stalled local open
+// must not keep the editor read-only or stuck on Saving. The queued work
+// continues in order even if the UI stops waiting for it.
+const PAGE_CACHE_WAIT_MS = 8_000
 
 interface DataEditorPageProps {
   dataId: string
@@ -346,14 +353,15 @@ function RecordPage({
       // Refresh a visible cached row before confirming it. On a cold open
       // there is no row to replace: show the server answer without waiting
       // for PGlite. Writes and invalidations still go through the same queue.
-      const caching = (payload.item
+      const caching = payload.item
         ? rememberDataDetail(cacheTarget, dataId, {
           item: payload.item,
           properties: payload.properties,
         })
         : forgetData(cacheTarget, dataId)
-      ).catch((error: unknown) => console.warn('Could not update the cached page', error))
-      if (itemRef.current) await caching
+      const report = (error: unknown) => console.warn('Could not update the cached page', error)
+      if (itemRef.current) await withTimeout(caching, PAGE_CACHE_WAIT_MS).catch(report)
+      else void caching.catch(report)
       if (stale()) return
       setProperties(payload.properties)
       propertiesRef.current = payload.properties
@@ -530,10 +538,11 @@ function RecordPage({
         // Cache successful work once the queue drains, even if the final
         // edit failed. Only the editor and the session see failed values.
         if (accepted !== previous && !deletedRef.current) {
-          await rememberDataDetail(cacheTarget, dataId, {
+          const caching = rememberDataDetail(cacheTarget, dataId, {
             item: accepted,
             properties: propertiesRef.current,
           }, { waitForStorage: true })
+          await withTimeout(caching, PAGE_CACHE_WAIT_MS)
             .catch((error: unknown) => console.warn('Could not cache the saved page', error))
         }
         if (revision !== revisionRef.current) return ok

@@ -5,6 +5,7 @@ const detailPath = '/quantum-box/photon-core/data/seed-data-201'
 // The dev server also serves a JS module at pglite.wasm?import&url.
 // Only delay or fail the binary, after the application has started.
 const pgliteAsset = /\/pglite[^/?]*\.wasm(?:\?v=[^&]+)?$/
+const storeWorker = /\/store\.worker\.(?:ts|js)(?:\?.*)?$/
 
 for (const [queryName, path, message] of [
   ['LibraryClientMeOrganizations', detailPath, 'Failed to load repositories'],
@@ -92,6 +93,26 @@ test('shows the server record before the local database opens', async ({ page })
   }
 })
 
+test('can edit and finish a server save while the local database is stuck opening', async ({ page }) => {
+  // The worker accepts the open but never finishes Postgres recovery.
+  // Neither the server reply nor the editor should get stuck behind it.
+  await page.route(storeWorker, (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: `self.onmessage = () => {}
+      self.postMessage('ready')`,
+  }))
+  const started = page.waitForEvent('worker', (worker) => storeWorker.test(worker.url()))
+  await page.goto(detailPath, { waitUntil: 'domcontentloaded' })
+  await started
+  await page.getByTestId('data-editor-title').click()
+  const title = page.getByTestId('data-editor-title-input')
+  await title.fill('Saved while local recovery is busy')
+  await title.press('Enter')
+  await expect(page.getByTestId('data-editor-save-status')).toHaveAccessibleName('Saved')
+  await page.reload()
+  await expect(page.getByTestId('data-editor-title')).toHaveText('Saved while local recovery is busy')
+})
+
 test('reopens the latest saved edit read-only if the API goes offline during startup', async ({ page }) => {
   await page.goto(detailPath)
   await expect(page.getByTestId('data-editor-share')).toBeEnabled()
@@ -138,18 +159,19 @@ test('a failed database download does not block a save or lock out another tab',
 
 test('shares pending work between tabs and hands over the local database when the first closes', async ({ page, context }) => {
   const pending = (tab: Page) => tab.getByText('Pending', { exact: true }).locator('..')
-  let initializations = 0
+  let workers = 0
   const watch = (tab: Page) => tab.on('worker', (worker) => {
-    if (worker.url().includes('initdb.worker.')) initializations++
+    if (storeWorker.test(worker.url())) workers++
   })
   watch(page)
   await page.goto('/sync')
   await expect(pending(page)).toHaveText('Pending0')
-  expect(initializations).toBe(1)
+  expect(workers).toBe(1)
   const other = await context.newPage()
   watch(other)
   await other.goto('/sync')
   await expect(pending(other)).toHaveText('Pending0')
+  expect(workers).toBe(1)
 
   const create = other.getByRole('button', { name: 'Create test operation' })
   await create.click()
@@ -162,13 +184,40 @@ test('shares pending work between tabs and hands over the local database when th
   // still opening the store. Reload once the write has been acknowledged.
   await expect(create).toBeEnabled()
   await expect(pending(other)).toHaveText('Pending2')
+  expect(workers).toBe(2)
   await other.reload()
   await expect(pending(other)).toHaveText('Pending2')
-  expect(initializations).toBe(1)
+  expect(workers).toBe(3)
 })
 
-test('opens the local store if the optional database listing never answers', async ({ page }) => {
+test('reopens an existing database without starting Postgres on the UI thread', async ({ page }) => {
+  // The first visit creates the database and a real pending operation.
+  // The second must still use that same directory, even though opening it
+  // on the main thread would block input for the duration of WAL replay.
+  const pending = page.getByText('Pending', { exact: true }).locator('..')
+  await page.goto('/sync')
+  await expect(pending).toHaveText('Pending0')
+  const create = page.getByRole('button', { name: 'Create test operation' })
+  await create.click()
+  await expect(create).toBeEnabled()
+  await expect(pending).toHaveText('Pending1')
+
   await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open
+    IDBFactory.prototype.open = function (name, version) {
+      if (name.includes('/pglite/') && name.includes('library-engine')) {
+        throw new Error('Postgres tried to reopen the database on the UI thread')
+      }
+      return open.call(this, name, version)
+    }
+  })
+  await page.reload()
+  await expect(pending).toHaveText('Pending1')
+})
+
+test('can still open the store when a WebView blocks workers and database enumeration', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Worker', { value: undefined })
     IDBFactory.prototype.databases = () => new Promise(() => {})
   })
   await page.goto('/sync')
@@ -176,16 +225,13 @@ test('opens the local store if the optional database listing never answers', asy
 })
 
 test('recovers from a failed local database start without reloading the tab', async ({ page }) => {
-  await page.addInitScript(() => {
-    const open = IDBFactory.prototype.open
-    IDBFactory.prototype.open = function (name, version) {
-      if (name.includes('/pglite/') && name.includes('library-engine')) {
-        IDBFactory.prototype.open = open
-        throw new DOMException('Database unavailable', 'InvalidStateError')
-      }
-      return open.call(this, name, version)
-    }
-  })
+  // A real open failure must release the lock, not start Postgres again on
+  // the UI thread. The next attempt in this tab can use the real worker.
+  await page.route(storeWorker, (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: `self.onmessage = () => self.postMessage('RuntimeError: Aborted()')
+      self.postMessage('ready')`,
+  }), { times: 1 })
   await page.goto('/sync')
   await expect(page.getByText(/Client: /)).toBeVisible()
   await expect(page.getByText('Pending', { exact: true }).locator('..')).toHaveText('Pending0', { timeout: 25_000 })

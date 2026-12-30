@@ -1,8 +1,7 @@
-import { PGlite } from '@electric-sql/pglite'
-import { createPGliteStore } from '@quantum-box/photon/store-pglite'
+import { createSharedLocalStore, type LocalStore } from '@quantum-box/photon'
 import { t } from '../../i18n'
 import { withTimeout } from '../withTimeout'
-import type { DatabaseAssets } from './initdb.worker'
+import { openLocalStore, storeChannel, type StoreOptions } from './storeChannel'
 
 // PGlite ships these files beside its JS, without package subpath exports.
 // Import only the URLs. Only the owner of the store downloads the assets.
@@ -10,31 +9,74 @@ import postgresUrl from '/node_modules/@electric-sql/pglite/dist/pglite.wasm?url
 import initdbUrl from '/node_modules/@electric-sql/pglite/dist/initdb.wasm?url'
 import bundleUrl from '/node_modules/@electric-sql/pglite/dist/pglite.data?url'
 
-// On a new device, initdb can stop input and painting for a second.
-// Only that step runs in a worker. Queries still use the regular store,
-// and PGlite itself refuses to import an image over an existing database.
-async function initialImage(dataDir: string, assets: DatabaseAssets): Promise<Blob | undefined> {
-  if (!globalThis.Worker || !dataDir.startsWith('idb://') || !globalThis.indexedDB?.databases) return
-  // The optional check for an existing database must not block opening it.
-  const databases = await withTimeout(indexedDB.databases(), 3_000)
-  const directory = dataDir.slice('idb://'.length)
-  if (databases.some(({ name }) => name?.endsWith(directory))) return
+function reply(worker: Worker, timeout: number): Promise<string | MessagePort> {
+  return withTimeout(new Promise<string | MessagePort>((resolve, reject) => {
+    const fail = (event: Event) => {
+      event.preventDefault()
+      reject(new Error('PGlite worker unavailable'))
+    }
+    worker.onerror = fail
+    worker.onmessageerror = fail
+    worker.onmessage = ({ data }) => resolve(data)
+  }), timeout, () => new DOMException('PGlite worker timed out', 'TimeoutError')).finally(() => {
+    worker.onerror = null
+    worker.onmessageerror = null
+    worker.onmessage = null
+  })
+}
 
-  const worker = new Worker(new URL('./initdb.worker.js', import.meta.url), { type: 'module' })
+async function openInWorker(options: StoreOptions): Promise<LocalStore> {
+  let worker: Worker
   try {
-    const image = new Promise<Blob>((resolve, reject) => {
-      const fail = () => reject(new Error('Could not initialize PGlite in a worker'))
-      worker.onerror = fail
-      worker.onmessageerror = fail
-      worker.onmessage = ({ data }: MessageEvent<Blob | string>) => {
-        if (data instanceof Blob) resolve(data)
-        else reject(new Error(data))
-      }
-      worker.postMessage(assets)
-    })
-    return await withTimeout(image, 10_000)
-  } finally {
+    worker = new Worker(new URL('./store.worker.js', import.meta.url), { type: 'module' })
+  } catch {
+    return openLocalStore(options)
+  }
+  try {
+    if (await reply(worker, 10_000) !== 'ready') throw new Error('PGlite worker did not start')
+    worker.postMessage(options)
+  } catch (error) {
+    // A WebView may block module workers or cloning a compiled WASM module.
+    // Nothing has touched the directory yet, so direct access is safe.
     worker.terminate()
+    // A slow download is not evidence that workers are unsupported.
+    if (error instanceof DOMException && error.name === 'TimeoutError') throw error
+    console.warn('Using built-in PGlite initialization', error)
+    return openLocalStore(options)
+  }
+
+  try {
+    // Never retry a real database failure on the UI thread. Opening the
+    // very same directory again would repeat the stall on every page.
+    const port = await reply(worker, 30_000)
+    if (!(port instanceof MessagePort)) throw new Error(String(port))
+    const store = await createSharedLocalStore({
+      key: options.dataDir,
+      channel: storeChannel(port),
+      elect: () => ({ isOwner: false, close() {} }),
+      open: async () => { throw new Error('Only the worker can open this store') },
+    })
+    const disconnect = store.close.bind(store)
+    const close = async () => {
+      try {
+        await disconnect()
+        worker.postMessage('close')
+        const result = await reply(worker, 5_000)
+        if (result !== 'closed') throw new Error(String(result))
+      } catch (error) {
+        // The outer store releases the Web Lock after close resolves.
+        // Never strand the next tab behind a worker that stopped replying.
+        console.warn('Could not close the PGlite worker cleanly', error)
+      } finally {
+        worker.terminate()
+      }
+    }
+    let closing: Promise<void> | undefined
+    store.close = () => closing ??= close()
+    return store
+  } catch (error) {
+    worker.terminate()
+    throw error
   }
 }
 
@@ -65,12 +107,8 @@ export async function openPGliteStore(dataDir: string) {
   ])
   const [pgliteWasmModule, initdbWasmModule, fsBundle] = await withTimeout(downloads, 30_000)
     .finally(() => abort.abort())
-  const assets = { pgliteWasmModule, initdbWasmModule, fsBundle }
-  const loadDataDir = await initialImage(dataDir, assets).catch((error) => {
-    // Some WebViews forbid workers or cannot pass a compiled WASM module.
-    console.warn('Using built-in PGlite initialization', error)
-    return undefined
-  })
-  const client = await PGlite.create({ dataDir, ...assets, loadDataDir })
-  return createPGliteStore({ dataDir, client })
+  const options = { dataDir, pgliteWasmModule, initdbWasmModule, fsBundle }
+  return globalThis.Worker && globalThis.MessageChannel && dataDir.startsWith('idb://')
+    ? openInWorker(options)
+    : openLocalStore(options)
 }
