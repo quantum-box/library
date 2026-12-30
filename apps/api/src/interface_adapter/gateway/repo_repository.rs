@@ -108,7 +108,24 @@ fn repo_from_stored(
     .with_sidebar_page_order(row.sidebar_page_order))
 }
 
-/// Lock the owning organization row for the rest of the transaction.
+/// Begin a transaction that takes a lock and then reads what the previous
+/// holder of the lock wrote. At the default level TiDB fixes what plain
+/// reads see when the transaction begins, so after the wait they would miss
+/// it. MySQL fixes it at the first plain read.
+pub(super) async fn begin_locking(
+    db: &persistence::Db,
+) -> errors::Result<Transaction<'static, MySql>> {
+    // The level applies to the next transaction only.
+    db.pool()
+        .begin_with(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION",
+        )
+        .await
+        .map_err(errors::Error::internal_server_error)
+}
+
+/// Lock the owning organization row for the rest of the transaction, which
+/// was begun with [`begin_locking`].
 /// Organization deletion takes the same lock before it removes the
 /// organization's repos, so a repo is either saved before the deletion (and
 /// removed with it) or rejected here because its organization is gone; it is
@@ -273,13 +290,7 @@ impl RepoRepositoryImpl {
         entity: &Repo,
         write_navigation: bool,
     ) -> errors::Result<()> {
-        let mut tx = self
-            .db
-            .pool()
-            .begin()
-            .await
-            .map_err(errors::Error::internal_server_error)?;
-
+        let mut tx = begin_locking(&self.db).await?;
         lock_organization(&mut tx, entity.organization_id()).await?;
         write_repo(&mut tx, entity, write_navigation).await?;
         tx.commit()
@@ -517,5 +528,84 @@ mod tests {
         assert_eq!(grouped["rp_a"], vec!["db_1", "db_3"]);
         assert_eq!(grouped["rp_b"], vec!["db_2"]);
         assert!(!grouped.contains_key("rp_c"));
+    }
+
+    /// A save that waited for the organization must see the repository which
+    /// took its username meanwhile, and leave that repository as it is.
+    #[tokio::test]
+    #[ignore = "requires a migrated test LIBRARY_DATABASE_URL"]
+    async fn organization_lock_db_shows_what_was_saved_during_the_wait(
+    ) -> anyhow::Result<()> {
+        use crate::domain::{Organization, OrganizationRepository};
+        use crate::interface_adapter::OrganizationRepositoryImpl;
+
+        let db =
+            persistence::Db::new(std::env::var("LIBRARY_DATABASE_URL")?)
+                .await;
+        let orgs = OrganizationRepositoryImpl::new(db.clone());
+        let store = RepoRepositoryImpl::new(db.clone());
+        let id = TenantId::default();
+        let org = Organization::new(
+            &id,
+            &"Research".parse()?,
+            &id.to_string().parse()?,
+            None,
+            None,
+        );
+        orgs.insert(&org).await?;
+        let repo = |name: &str| {
+            Repo::new(
+                &RepoId::default(),
+                org.id(),
+                org.username(),
+                &name.parse().unwrap(),
+                &"notes".parse().unwrap(),
+                false,
+                None,
+                vec![],
+                vec![],
+            )
+        };
+        let (first, second) = (repo("First"), repo("Second"));
+
+        // On MySQL the first plain read is what would fix the view.
+        let mut reader = begin_locking(&db).await?;
+        let count = "SELECT COUNT(*) FROM repos WHERE org_id = ?";
+        let before: i64 = sqlx::query_scalar(count)
+            .bind(id.to_string())
+            .fetch_one(&mut *reader)
+            .await?;
+        assert_eq!(before, 0);
+
+        let mut holder = begin_locking(&db).await?;
+        lock_organization(&mut holder, org.id()).await?;
+        write_repo(&mut holder, &first, false).await?;
+        let waiting = store.save(&second);
+        tokio::pin!(waiting);
+        assert!(tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            &mut waiting
+        )
+        .await
+        .is_err());
+        holder.commit().await?;
+        let refused = waiting.await;
+        assert!(
+            matches!(refused, Err(errors::Error::Conflict { .. })),
+            "{refused:?}"
+        );
+
+        let after: i64 = sqlx::query_scalar(count)
+            .bind(id.to_string())
+            .fetch_one(&mut *reader)
+            .await?;
+        assert_eq!(after, 1);
+        reader.rollback().await?;
+        let saved = store.find_all(org.id()).await?;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id(), first.id());
+        assert_eq!(saved[0].name(), first.name());
+        orgs.delete(org.id()).await?;
+        Ok(())
     }
 }

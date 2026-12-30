@@ -1,7 +1,7 @@
 //! A move retains the immutable repo ID used by Artifacts. A fork is
 //! published under a fresh ID only after its Git history has been verified.
 
-use super::{write_repo, RepoRepositoryImpl, StoredBackend};
+use super::{begin_locking, write_repo, RepoRepositoryImpl, StoredBackend};
 use crate::domain::{Repo, RepoBackend, LIBRARY_TENANT};
 use errors::{Error, Result};
 use sqlx::{MySql, Transaction};
@@ -94,7 +94,7 @@ impl RepoRepositoryImpl {
         source: &Repo,
         dest: &Repo,
     ) -> Result<GitLock> {
-        let mut tx = self.db.pool().begin().await?;
+        let mut tx = begin_locking(&self.db).await?;
         // Use the same organization locks as creation and deletion, always
         // in ID order so opposite-direction moves cannot cross-lock.
         let mut repos = [source, dest];
