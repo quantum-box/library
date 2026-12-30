@@ -249,12 +249,17 @@ impl LibraryApp {
             repo_repo.clone(),
             auth_app.clone(),
         );
+        let template_install_store =
+            Arc::new(interface_adapter::TemplateInstallStoreImpl::new(
+                library_db.clone(),
+            ));
         let create_repo = Arc::new(usecase::CreateRepo::new(
             repo_repo.clone(),
             get_organization_by_username.clone(),
             database_app.clone(),
             organization_repo.clone(),
             sdk.clone(),
+            template_install_store.clone(),
         ));
         let update_repo = usecase::UpdateRepo::new(
             get_organization_by_username.clone(),
@@ -585,9 +590,7 @@ impl LibraryApp {
                 repo_repo.clone(),
                 database_app.clone(),
                 repo_template_store,
-                Arc::new(interface_adapter::TemplateInstallStoreImpl::new(
-                    library_db.clone(),
-                )),
+                template_install_store,
             ),
         );
 

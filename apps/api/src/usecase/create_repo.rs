@@ -7,13 +7,16 @@ use crate::domain::{
 use crate::sdk_auth::{OperatorResp, SdkAuthApp};
 
 use super::{
+    install_repo_template::{retry_deadlock, TemplateInstallStore},
     CreateRepoInputData, CreateRepoInputPort,
     GetOrganizationByUsernameQuery,
 };
 use database_manager::domain::{
     PropertyType, PropertyValueCommand, TypeId,
 };
-use database_manager::usecase::CreateDatabaseInputData;
+use database_manager::usecase::{
+    CreateDatabaseInputData, DeleteDatabaseInputData,
+};
 use database_manager::{domain::DatabaseId, AddPropertyInputData};
 use database_manager::{AddDataInputData, PropertyDataInputData};
 use derive_new::new;
@@ -155,6 +158,52 @@ pub struct CreateRepo {
     database_client: Arc<database_manager::App>,
     organization_repository: Arc<dyn OrganizationRepository>,
     sdk: Arc<SdkAuthApp>,
+    /// Tells whether a save that returned an error took effect after all.
+    installs: Arc<dyn TemplateInstallStore>,
+}
+
+/// Why a repository was not created.
+#[derive(Debug)]
+struct Failure {
+    error: errors::Error,
+    /// The repository exists, or nobody can tell. Its database must stay.
+    keep: bool,
+}
+
+impl From<errors::Error> for Failure {
+    /// Before the save, no repository can refer to the database.
+    fn from(error: errors::Error) -> Self {
+        Self { error, keep: false }
+    }
+}
+
+/// An error from the save does not prove that nothing was saved: the answer
+/// to the commit can get lost.
+async fn settle_save(
+    saved: errors::Result<()>,
+    installs: &dyn TemplateInstallStore,
+    repo: &Repo,
+) -> Result<(), Failure> {
+    let Err(error) = saved else {
+        return Ok(());
+    };
+    match installs
+        .is_committed(repo.organization_id(), repo.id())
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(error.into()),
+        Err(lookup) => {
+            tracing::error!(
+                org_id = %repo.organization_id(),
+                repo_id = %repo.id(),
+                database_ids = ?repo.databases(),
+                error = ?lookup,
+                "cannot tell whether a repository was saved; its database is kept"
+            );
+            Err(Failure { error, keep: true })
+        }
+    }
 }
 
 /// Older Library tenants can exist in auth without a local organization row.
@@ -313,20 +362,43 @@ impl CreateRepoInputPort for CreateRepo {
             self.repo_repository.save(&repo).await?;
             return Ok(repo);
         }
-        let database = self
-            .database_client
+        let given = input
+            .database_id
+            .as_ref()
+            .map(|id| id.parse::<DatabaseId>())
+            .transpose()?;
+        // Chosen here, so that it is known even if creating it fails.
+        let database_id = given.clone().unwrap_or_default();
+        let repo = repo.add_database(&database_id);
+        let Err(Failure { error, keep }) =
+            self.create_with_database(&input, &repo, &database_id).await
+        else {
+            return Ok(repo);
+        };
+        // A database that the caller named may hold their data.
+        if given.is_none() && !keep {
+            self.remove_database(&input, &repo, &database_id).await;
+        }
+        Err(error)
+    }
+}
+
+impl CreateRepo {
+    async fn create_with_database(
+        &self,
+        input: &CreateRepoInputData<'_>,
+        repo: &Repo,
+        database_id: &DatabaseId,
+    ) -> Result<(), Failure> {
+        let tenant_id = repo.organization_id();
+        self.database_client
             .create_database()
             .execute(CreateDatabaseInputData {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
-                tenant_id: org.id(),
+                tenant_id,
                 name: &input.repo_name,
-                database_id: input
-                    .database_id
-                    .as_ref()
-                    .map(|id| id.parse::<DatabaseId>())
-                    .transpose()?
-                    .as_ref(),
+                database_id: Some(database_id),
             })
             .await?;
         self.database_client
@@ -334,8 +406,8 @@ impl CreateRepoInputPort for CreateRepo {
             .execute(AddPropertyInputData {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
-                tenant_id: org.id(),
-                database_id: database.id(),
+                tenant_id,
+                database_id,
                 display_name: None,
                 name: "id",
                 property_type: PropertyType::Id(TypeId::new(true)),
@@ -347,8 +419,8 @@ impl CreateRepoInputPort for CreateRepo {
             .execute(AddPropertyInputData {
                 executor: input.executor,
                 multi_tenancy: input.multi_tenancy,
-                tenant_id: org.id(),
-                database_id: database.id(),
+                tenant_id,
+                database_id,
                 display_name: None,
                 name: "content",
                 property_type: PropertyType::RichText,
@@ -362,8 +434,8 @@ impl CreateRepoInputPort for CreateRepo {
                 .execute(AddDataInputData {
                     executor: input.executor,
                     multi_tenancy: input.multi_tenancy,
-                    tenant_id: org.id(),
-                    database_id: database.id(),
+                    tenant_id,
+                    database_id,
                     name: "data1",
                     property_data: vec![PropertyDataInputData {
                         property_id: content_property.id().clone(),
@@ -380,8 +452,8 @@ impl CreateRepoInputPort for CreateRepo {
                 .execute(AddDataInputData {
                     executor: input.executor,
                     multi_tenancy: input.multi_tenancy,
-                    tenant_id: org.id(),
-                    database_id: database.id(),
+                    tenant_id,
+                    database_id,
                     name: "data2",
                     property_data: vec![PropertyDataInputData {
                         property_id: content_property.id().clone(),
@@ -395,12 +467,36 @@ impl CreateRepoInputPort for CreateRepo {
                 .await?;
         }
 
-        let repo = repo.add_database(database.id());
+        grant_owner_access(input, repo).await?;
 
-        grant_owner_access(&input, &repo).await?;
+        let saved = self.repo_repository.save(repo).await;
+        settle_save(saved, self.installs.as_ref(), repo).await
+    }
 
-        self.repo_repository.save(&repo).await?;
-        Ok(repo)
+    /// Best effort: without a repository nobody can reach the database.
+    async fn remove_database(
+        &self,
+        input: &CreateRepoInputData<'_>,
+        repo: &Repo,
+        database_id: &DatabaseId,
+    ) {
+        let tenant_id = repo.organization_id().to_string();
+        let delete = self.database_client.delete_database_usecase();
+        let target = DeleteDatabaseInputData {
+            executor: input.executor,
+            multi_tenancy: input.multi_tenancy,
+            tenant_id: &tenant_id,
+            database_id: database_id.as_str(),
+        };
+        match retry_deadlock(|| delete.execute(&target)).await {
+            Err(error) if !error.is_not_found() => tracing::error!(
+                org_id = %tenant_id,
+                database_id = %database_id,
+                error = ?error,
+                "a failed repository creation left a database behind"
+            ),
+            _ => {}
+        }
     }
 }
 
@@ -796,6 +892,51 @@ mod tests {
             &"recipes".parse().unwrap()
         )
         .is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_database_is_only_given_up_when_nothing_was_saved() {
+        use crate::usecase::install_repo_template::MockTemplateInstallStore;
+
+        let repo = Repo::create(
+            &RepoId::default(),
+            &TenantId::default(),
+            &"bernard-square".parse().unwrap(),
+            &"Recipes".parse().unwrap(),
+            &"recipes".parse().unwrap(),
+            &"us_01testcaller".parse().unwrap(),
+            false,
+            None,
+            vec![],
+            vec![],
+        );
+        let lost = || errors::Error::internal_server_error("lost answer");
+
+        // A save that succeeded is not looked up.
+        let unused = MockTemplateInstallStore::new();
+        assert!(settle_save(Ok(()), &unused, &repo).await.is_ok());
+
+        for (found, keep) in [
+            (Ok(true), None),
+            (Ok(false), Some(false)),
+            (Err(errors::Error::service_unavailable("down")), Some(true)),
+        ] {
+            let mut installs = MockTemplateInstallStore::new();
+            let (org, id) =
+                (repo.organization_id().clone(), repo.id().clone());
+            installs
+                .expect_is_committed()
+                .withf(move |o, r| *o == org && *r == id)
+                .return_once(move |_, _| found);
+            let failure =
+                settle_save(Err(lost()), &installs, &repo).await.err();
+            assert_eq!(failure.as_ref().map(|f| f.keep), keep);
+            // The caller learns why the save failed, not the lookup.
+            assert!(failure.is_none_or(|f| matches!(
+                f.error,
+                errors::Error::InternalServerError { .. }
+            )));
+        }
     }
 
     #[test]

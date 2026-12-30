@@ -408,7 +408,9 @@ impl InstallRepoTemplate {
 /// Installs that run at the same time write next to each other in the same
 /// indexes, so MySQL can still pick one of them to end a deadlock. It rolls
 /// the whole transaction back, which makes repeating it safe.
-async fn retry_deadlock<T, F>(mut run: impl FnMut() -> F) -> Result<T>
+pub(crate) async fn retry_deadlock<T, F>(
+    mut run: impl FnMut() -> F,
+) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {
