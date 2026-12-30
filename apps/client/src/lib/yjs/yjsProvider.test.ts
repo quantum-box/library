@@ -606,7 +606,7 @@ describe('records room connection', () => {
     const loaded = deferred<void>()
     mocks.localLoaded = loaded.promise
     const second = await import('./yjsProvider')
-    Y.applyUpdate(second.ydoc, restored, second.persistence)
+    Y.applyUpdate(second.ydoc, restored, second.openPersistence())
     loaded.resolve()
     await vi.waitFor(() => expect(mocks.instances).toHaveLength(2))
     expect(new URL(mocks.sockets[1]).searchParams.get('since')).toBe('ep:7')
@@ -711,7 +711,7 @@ describe('records room connection', () => {
       author.getArray<Y.Map<string>>('records').push([record])
       Y.applyUpdate(stored, Y.encodeStateAsUpdate(author))
     }
-    Y.applyUpdate(provider.ydoc, Y.encodeStateAsUpdate(stored), provider.persistence)
+    Y.applyUpdate(provider.ydoc, Y.encodeStateAsUpdate(stored), provider.openPersistence())
     local.resolve()
 
     await vi.waitFor(() => expect(mocks.sent.length).toBeGreaterThan(1))

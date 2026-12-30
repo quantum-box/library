@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import { IndexeddbPersistence } from 'y-indexeddb'
+import { restoreWorkspaceHistory } from './workspaceHistory'
 import {
   appKitConfig,
   buildRecordsRoomId,
@@ -46,12 +46,11 @@ export const attachmentsArray = ydoc.getArray<Y.Map<string>>(appKitConfig.attach
 // IndexedDB persistence
 // ---------------------------------------------------------------------------
 
-export const persistence = new IndexeddbPersistence(appKitConfig.sync.persistenceKey, ydoc)
+const history = restoreWorkspaceHistory(appKitConfig.sync.persistenceKey, ydoc)
+export const openPersistence = history.open
 
 /** Resolves when the local IndexedDB state has been loaded into the Y.Doc. */
-export const idbSynced: Promise<void> = new Promise((resolve) => {
-  persistence.once('synced', () => resolve())
-})
+export const idbSynced = history.synced
 
 /** Whether `idbSynced` has resolved, for code that cannot wait on it. */
 let localDocLoaded = false
@@ -213,7 +212,7 @@ function scheduleReconnect() {
  * pieces it keeps.
  */
 function onDocUpdate(update: Uint8Array, origin: unknown) {
-  if (origin === WS_REMOTE || origin === persistence) return
+  if (origin === WS_REMOTE || history.isReplay(origin)) return
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(update)
   }
@@ -228,7 +227,7 @@ const unsentKey = `${appKitConfig.sync.persistenceKey}:unsent`
  * like offline or oversized ones until a full join compares both documents.
  */
 ydoc.on('update', (update: Uint8Array, origin: unknown) => {
-  if (origin === WS_REMOTE || origin === persistence) return
+  if (origin === WS_REMOTE || history.isReplay(origin)) return
   if (!awaitingRoomReplay && ws?.readyState === WebSocket.OPEN && update.byteLength <= SYNC_MAX_UPDATE_BYTES) return
   saveUnsent(unsentKey, true)
 })
