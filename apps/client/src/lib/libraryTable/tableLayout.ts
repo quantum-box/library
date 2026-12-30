@@ -73,6 +73,15 @@ export function boardLayout(properties: LibraryProperty[], layout: LibraryTableL
   return { ...layout, hidden }
 }
 
+/** Timelines created before the column picker had only the name. A sort can
+ * already have stored table defaults, so opt in by id, as on board cards. */
+export function timelineColumnLayout(properties: LibraryProperty[], layout: LibraryTableLayout): LibraryTableLayout {
+  const visible = new Set(layout.order)
+  for (const id of layout.hidden) visible.delete(id)
+  const hidden = properties.filter((p) => !visible.has(p.id)).map((p) => p.id)
+  return { ...layout, hidden, showUpdatedAt: layout.showUpdatedAt ?? false }
+}
+
 export const NAME_COLUMN_ID = 'name'
 export const UPDATED_COLUMN_ID = 'updatedAt'
 
@@ -148,12 +157,15 @@ export function columnWidth(layout: LibraryTableLayout, column: LibraryProperty 
  */
 export function sameTableLayout(
   properties: LibraryProperty[], list: boolean, a: LibraryTableLayout, b: LibraryTableLayout,
+  timeline = false,
 ): boolean {
   const key = (value: LibraryTableLayout) => {
     const { hidden, summary, hierarchy, sort } = parseTableLayout(value)
     const ordered = orderedProperties(properties, value)
     const order = ordered.map((property) => property.id)
-    const widths = (['name', 'updatedAt', ...ordered] as const).map((column) => columnWidth(value, column))
+    // The timeline's automatic name width depends on the viewport.
+    const widths = (['name', 'updatedAt', ...ordered] as const).map((column) =>
+      timeline && column === 'name' ? value.widths.name : columnWidth(value, column))
     return JSON.stringify([order, [...hidden].sort(), widths,
       summary, hierarchy, showsUpdatedAt(visibleProperties(properties, value), value, list), sort])
   }

@@ -14,6 +14,7 @@ import {
   saveTableLayout,
   setColumnWidth,
   tableLayoutStorageKey,
+  timelineColumnLayout,
   togglePropertyHidden,
   visibleProperties,
 } from './tableLayout'
@@ -44,6 +45,30 @@ describe('boardLayout', () => {
     expect(shown(chosen)).toEqual(['priority', 'owner'])
     expect(shown(chosen, [...fields, { id: 'new', name: 'New', typ: 'String' }])).toEqual(['priority', 'owner'])
     expect(shown({ ...chosen, hidden: ['priority', 'owner', 'parent'] })).toEqual([])
+  })
+})
+
+describe('timelineColumnLayout', () => {
+  it('keeps the name-only default for old views and after a reset, preserving the sort', () => {
+    const sort = { id: 'property:b', desc: true }
+    const old = { ...emptyTableLayout, hidden: ['a'], sort }
+    const picked = { ...old, order: ['b', 'a'], widths: { name: 330 }, showUpdatedAt: true }
+    for (const source of [old, resetTableLayout(picked)]) {
+      const layout = timelineColumnLayout(properties, source)
+      expect(visibleProperties(properties, layout)).toEqual([])
+      expect(layout.showUpdatedAt).toBe(false)
+      expect(layout.widths).toEqual({})
+      expect(layout.sort).toEqual(sort)
+    }
+  })
+
+  it('uses property ids and order, skipping removed, hidden and newly created properties', () => {
+    const fields = [...properties, { id: 'new', name: 'Delta', typ: 'String' }]
+    const picked = { order: ['c', 'removed', 'b', 'a'], hidden: ['b'], widths: { c: 120 }, showUpdatedAt: true }
+    const layout = timelineColumnLayout(fields, picked)
+    expect(visibleProperties(fields, layout).map((p) => p.id)).toEqual(['c', 'a'])
+    expect(layout.widths).toEqual({ c: 120 })
+    expect(layout.showUpdatedAt).toBe(true)
   })
 })
 

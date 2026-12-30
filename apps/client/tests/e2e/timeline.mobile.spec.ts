@@ -1,6 +1,66 @@
 import { expect, test } from './test-fixtures'
 import { api, id, openSchedule } from './repository-view-helpers'
 
+test('scrolls extra timeline fields independently and resizes the name by touch', async ({ page }, testInfo) => {
+  await openSchedule(page)
+  const track = page.getByTestId('timeline-scroller')
+  const row = page.getByTestId(`timeline-row-${id}`)
+  const grip = page.getByRole('separator', { name: 'Resize Name' })
+  const name = row.getByRole('button', { name: 'Prepare release notes', exact: true })
+  const bar = page.getByTestId(`timeline-bar-${id}`)
+  const touch = await page.context().newCDPSession(page)
+  const handle = (await grip.boundingBox())!
+  const y = handle.y + handle.height / 2
+  const x = handle.x + handle.width / 2
+  const move = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+    touch.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+  await move('touchStart', x)
+  await move('touchMove', x - 24)
+  await move('touchEnd')
+  await expect(grip).toHaveAttribute('aria-valuenow', '120')
+  await page.getByTestId('library-table-columns-menu').click()
+  await page.getByTestId('library-table-column-toggle-prop-status').click()
+  await page.getByTestId('library-table-column-toggle-prop-priority').click()
+  await page.keyboard.press('Escape')
+  const pinned = (await name.boundingBox())!
+  const dateArea = (await page.getByTestId('timeline-add').boundingBox())!
+  expect(dateArea.width).toBeLessThanOrEqual(page.viewportSize()!.width * 0.68)
+  const scrollLeft = await track.evaluate((el) => el.scrollLeft)
+  const previous = page.getByRole('button', { name: 'Properties · Previous' })
+  const next = page.getByRole('button', { name: 'Properties · Next' })
+  await expect(previous).toBeEnabled()
+  await expect(row.getByText('High')).toBeInViewport()
+  await expect(page.getByRole('separator', { name: 'Resize Priority' })).toBeInViewport()
+  await previous.tap()
+  await expect(previous).toBeDisabled()
+  await expect(row.getByText('Todo')).toBeInViewport()
+  await expect(page.getByRole('separator', { name: 'Resize Status' })).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('timeline-columns-mobile.jpg'), animations: 'disabled',
+    clip: { x: 0, y: 130, width: page.viewportSize()!.width, height: 420 }, scale: 'css' })
+  await next.tap()
+  await expect(next).toBeDisabled()
+  await expect(row.getByText('High')).toBeInViewport()
+  expect((await name.boundingBox())!.x).toBe(pinned.x)
+  expect(await track.evaluate((el) => el.scrollLeft)).toBe(scrollLeft)
+  await expect(bar).toHaveAccessibleName(/Dec 10, 2026.*Dec 14, 2026/)
+  await expect(page.getByTestId('timeline-scale-day')).toHaveAttribute('aria-pressed', 'true')
+
+  // The undated row needs the same left columns and room for the date picker.
+  await page.setViewportSize({ width: 320, height: 730 })
+  await expect(grip).toHaveAttribute('aria-valuenow', '120')
+  await grip.press('ArrowLeft')
+  await expect(grip).toHaveAttribute('aria-valuenow', '112')
+  await previous.tap()
+  await expect(row.getByText('Todo')).toBeInViewport()
+  const undated = track.getByText('In Progress', { exact: true })
+  await expect(undated).toBeInViewport()
+  expect((await undated.boundingBox())!.x).toBeCloseTo((await row.getByText('Todo').boundingBox())!.x, 0)
+  const assign = page.getByTestId('timeline-edit-seed-data-202')
+  await expect(assign).toBeInViewport({ ratio: 1 })
+  await assign.tap()
+  await expect(page.getByRole('dialog').getByLabel('Start date')).toBeEditable()
+})
+
 test('pinches on a bar and the add row without moving or creating a schedule', async ({ page }) => {
   await openSchedule(page)
   const bar = page.getByTestId(`timeline-bar-${id}`)

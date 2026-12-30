@@ -6,7 +6,7 @@ import { useLocalPreference } from '../ui/useLocalPreference'
 import { getBodyProperty } from './bodyProperty'
 import {
   boardLayout, defaultListLayout, emptyTableLayout, loadTableLayout, NAME_COLUMN_ID, readPinnedColumns,
-  sameTableLayout, saveTableLayout, tableLayoutStorageKey, type LibraryTableLayout,
+  sameTableLayout, saveTableLayout, tableLayoutStorageKey, timelineColumnLayout, type LibraryTableLayout,
 } from './tableLayout'
 
 export function useRepositoryLayout(
@@ -17,6 +17,7 @@ export function useRepositoryLayout(
   const shared = view?.shared
   const draft = view?.layout
   const board = view?.type === 'board'
+  const timeline = view?.type === 'timeline'
   const boardOwner = Boolean(view?.visibleProperties.includes('assignee'))
   const key = tableLayoutStorageKey(org, repo, viewId)
   // Pinning depends on the reader's screen, even in a shared view.
@@ -40,6 +41,7 @@ export function useRepositoryLayout(
     const sortId = saved.sort?.id.startsWith('property:') && saved.sort.id.slice('property:'.length)
     const stored = sortId && !properties.some((p) => p.id === sortId) ? { ...saved, sort: undefined } : saved
     if (board) return boardLayout(properties, stored, boardOwner)
+    if (timeline) return timelineColumnLayout(properties, stored)
     if (stored !== emptyTableLayout) return stored
     if (list) return defaultListLayout(properties)
     if (properties.length < 5) return stored
@@ -49,7 +51,7 @@ export function useRepositoryLayout(
     // tables keep it in search results without displacing the date columns.
     if (properties.length - hidden.length > 5) hidden.push(...properties.filter((p) => p.typ === 'Id'))
     return { ...stored, hidden: hidden.map((p) => p.id) }
-  }, [board, boardOwner, list, properties])
+  }, [board, boardOwner, list, properties, timeline])
   const layout = useMemo(() => arrange(saved), [arrange, saved])
 
   const setLayout = useCallback((next: SetStateAction<LibraryTableLayout>) => {
@@ -71,7 +73,8 @@ export function useRepositoryLayout(
       })
       if (view.shared) onChangeView({ ...view, shared: { ...view.shared, layout: next } })
       else {
-        const unchanged = sameTableLayout(properties, list, next, arrange(loadTableLayout(org, repo, viewId)))
+        const unchanged = sameTableLayout(properties, list, timeline ? arrange(next) : next,
+          arrange(loadTableLayout(org, repo, viewId)), timeline)
         // An updater, so a filter changed in the same step is kept.
         onChangeView((current) => ({ ...current, layout: unchanged ? undefined : next }))
       }
@@ -79,7 +82,7 @@ export function useRepositoryLayout(
     }
     setLayout(next)
     saveTableLayout(org, repo, next, viewId)
-  }, [arrange, key, list, onChangeView, org, properties, repo, setLayout, view, viewId])
+  }, [arrange, key, list, onChangeView, org, properties, repo, setLayout, timeline, view, viewId])
 
   const sorting = useMemo<SortingState>(() => layout.sort ? [layout.sort] : [], [layout.sort])
   const setSorting = useCallback((next: SetStateAction<SortingState>) => {

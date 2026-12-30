@@ -50,6 +50,47 @@ const frame = () => act(() => { vi.advanceTimersToNextFrame() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('TimelineView', () => {
+  it('resizes and resets the pinned column without changing bar length, zoom or selection', () => {
+    const select = vi.fn()
+    const change = vi.fn()
+    render(<TimelineView records={[early, late]} selectedRecordId={null} onSelectRecord={select}
+      settings={settings} onSettingsChange={change} />)
+    const grip = screen.getByRole('separator', { name: 'Resize Name' })
+    const initial = Number(grip.getAttribute('aria-valuenow'))
+    fireEvent.keyDown(grip, { key: 'ArrowRight', shiftKey: true })
+    expect(grip).toHaveAttribute('aria-valuenow', String(initial + 32))
+    for (const row of screen.getAllByTestId(/^timeline-row-/)) {
+      expect(row.firstElementChild).toHaveStyle({ width: `${initial + 32}px` })
+    }
+    fireEvent.keyDown(grip, { key: 'Home' })
+    expect(grip).toHaveAttribute('aria-valuenow', grip.getAttribute('aria-valuemin'))
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' })
+    expect(grip).toHaveAttribute('aria-valuenow', grip.getAttribute('aria-valuemin'))
+    expect(barWidth()).toBe(2 * PX_PER_DAY.day)
+    fireEvent.doubleClick(grip)
+    expect(grip).toHaveAttribute('aria-valuenow', String(initial))
+    expect(change).not.toHaveBeenCalled()
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('cancels a pending column drag when a pinch takes over', () => {
+    render(<ZoomableTimeline />)
+    const track = screen.getByTestId('timeline-scroller')
+    const grip = screen.getByRole('separator', { name: 'Resize Name' })
+    const initial = Number(grip.getAttribute('aria-valuenow'))
+    grip.setPointerCapture = vi.fn()
+    const point = { button: 0, isPrimary: true, pointerId: 1, clientX: initial }
+    fireEvent.pointerDown(grip, point)
+    fireEvent.pointerMove(grip, { ...point, clientX: initial + 60 })
+    expect(grip).toHaveAttribute('aria-valuenow', String(initial + 60))
+    gesture(track, 'gesturestart', 1)
+    gesture(track, 'gesturechange', 1.3)
+    gesture(track, 'gestureend', 1.3)
+    fireEvent.pointerUp(grip, { ...point, clientX: initial + 60 })
+    expect(grip).toHaveAttribute('aria-valuenow', String(initial))
+    expect(barWidth()).toBeCloseTo(PX_PER_DAY.week * 1.3)
+  })
+
   it('lays bars out on a shared axis, earliest first', () => {
     render(
       <TimelineView
