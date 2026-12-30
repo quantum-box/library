@@ -254,6 +254,31 @@ describe('recordsApi', () => {
     })
   })
 
+  it.each([
+    ['detail', () => fetchLibraryDataDetail('doc', { org: 'acme', repo: 'docs' }), 3],
+    ['listing', () => fetchLibraryRepoTableData({ org: 'acme', repo: 'docs' }), 4],
+  ] as const)('cancels stalled REST %s reads at the original request deadline', async (_, request, count) => {
+    vi.useFakeTimers()
+    try {
+      const signals: AbortSignal[] = []
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+        signals.push(init.signal!)
+        if (url.endsWith('/v1/graphql')) {
+          await new Promise((resolve) => setTimeout(resolve, 9_000))
+          return new Response(null, { status: 501 })
+        }
+        return new Promise<Response>(() => {})
+      }))
+      const result = expect(request()).rejects.toMatchObject({ status: 408 })
+      await vi.advanceTimersByTimeAsync(15_000)
+      await result
+      expect(signals).toHaveLength(count)
+      expect(signals.every((signal) => signal.aborted)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('preserves Relation target metadata when the table falls back to REST', async () => {
     vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
@@ -810,6 +835,27 @@ describe('recordsApi', () => {
     )
   })
 
+  it('keeps Git and dataset repositories in the sidebar but skips their record listings', async () => {
+    vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
+    vi.stubEnv('VITE_LIBRARY_ACCESS_TOKEN', 'token-1')
+    const listings: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit = {}) => {
+      const { variables } = JSON.parse(String(init.body))
+      if (!variables.repo) return Response.json({ data: { organization: { id: 'org-1', repos: [
+        { id: 'git', username: 'git', backendKind: 'CLOUDFLARE_ARTIFACTS' },
+        { id: 'dataset', username: 'dataset', backendKind: 'DATA_PLATFORM' },
+        { id: 'db', username: 'db', backendKind: 'DATABASE' },
+        { id: 'legacy', username: 'legacy' },
+      ] } } })
+      listings.push(variables.repo)
+      return Response.json({ data: { repo: { properties: [], dataList: { items: [] } } } })
+    }))
+
+    expect((await fetchLibraryRepositories()).map((repo) => repo.username)).toEqual(['git', 'dataset', 'db', 'legacy'])
+    await fetchServerRecords()
+    expect(listings).toEqual(['db', 'legacy'])
+  })
+
   it('loads the readable repositories when another one is refused', async () => {
     vi.stubEnv('VITE_LIBRARY_ORG', 'quantum-box')
     vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
@@ -1071,6 +1117,44 @@ describe('recordsApi', () => {
     }
   })
 
+  it('gives a late subscriber the linked organization without listing everything twice', async () => {
+    vi.stubEnv('VITE_LIBRARY_ACCESS_TOKEN', 'token')
+    vi.stubEnv('VITE_LIBRARY_ORG', '')
+    const ready = vi.fn()
+    let release!: () => void
+    const slow = new Promise<void>((resolve) => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => {
+      const { query, variables } = JSON.parse(String(init.body))
+      if (query.includes('LibraryClientMeOrganizations')) {
+        return Response.json({ data: { me: { id: 'user-1', organizations: [
+          { id: 'a', operatorName: 'first', platformTenantId: 'tenant-1' },
+          { id: 'b', operatorName: 'second', platformTenantId: 'tenant-2' },
+        ] } } })
+      }
+      if (variables.org === 'second') await slow
+      return Response.json({ data: { organization: {
+        repos: [{ id: variables.org, username: 'docs', name: 'Docs' }],
+      } } })
+    }))
+
+    const loading = fetchLibraryOrganizations(ready)
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(1))
+    const late = vi.fn()
+    const repositories = fetchLibraryRepositories(late)
+    try {
+      await vi.waitFor(() => expect(late).toHaveBeenCalledWith(expect.objectContaining({
+        operatorName: 'first',
+        repos: [expect.objectContaining({ orgUsername: 'first', operatorId: 'a', platformTenantId: 'tenant-1' })],
+      })))
+    } finally {
+      release()
+    }
+    await expect(loading).resolves.toHaveLength(2)
+    await expect(repositories).resolves.toHaveLength(2)
+    expect(late).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
   it('falls back to the REST repository list when organization GraphQL repos are empty', async () => {
     vi.stubEnv('VITE_LIBRARY_API_BASE_URL', 'https://library.example.test')
     vi.stubEnv('VITE_LIBRARY_PLATFORM_ID', 'platform-1')
@@ -1178,6 +1262,21 @@ describe('recordsApi', () => {
 
     await expect(fetchLibraryOrganizations()).rejects.toThrow()
     await expect(fetchLibraryRepositories()).rejects.toThrow()
+  })
+
+  it('does not replace the workspace with empty repositories if connectivity drops after discovery', async () => {
+    vi.stubEnv('VITE_LIBRARY_ACCESS_TOKEN', 'token')
+    vi.stubEnv('VITE_LIBRARY_ORG', '')
+    vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => {
+      if (String(init.body).includes('LibraryClientMeOrganizations')) {
+        return Response.json({ data: { me: { id: 'user-1', organizations: [
+          { id: 'a', operatorName: 'acme', platformTenantId: 'tenant-1' },
+        ] } } })
+      }
+      throw new TypeError('Connection lost')
+    }))
+
+    await expect(fetchLibraryRepositories()).rejects.toMatchObject({ kind: 'transport' })
   })
 
   /** An empty REST listing that did answer is a real answer: no repositories yet. */

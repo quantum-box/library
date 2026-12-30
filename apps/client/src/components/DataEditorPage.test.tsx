@@ -1,10 +1,10 @@
-import { fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react'
 import type { ReactElement, ReactNode } from 'react'
 import { TooltipProvider } from '@tachyon-sdk/native-ui'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataEditorPage } from './DataEditorPage'
 import { RowEdits } from '../lib/libraryTable/rowEdits'
-import type { CachedDataDetail } from '../lib/libraryReadCache'
+import type { CachedDataDetail, rememberDataDetail } from '../lib/libraryReadCache'
 import { RecordApiError, type LibraryDataItem, type LibraryProperty } from '../lib/recordsApi'
 
 const mocks = vi.hoisted(() => ({
@@ -41,7 +41,7 @@ const cache = vi.hoisted(() => ({
   readDataDetail: vi.fn<(target: unknown, dataId: string) => Promise<CachedDataDetail | null>>(
     async () => null
   ),
-  rememberDataDetail: vi.fn<(target: unknown, dataId: string, detail: unknown) => Promise<void>>(async () => undefined),
+  rememberDataDetail: vi.fn<typeof rememberDataDetail>(async () => undefined),
   forgetData: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
   forgetDataPages: vi.fn(async () => undefined),
 }))
@@ -200,6 +200,30 @@ describe('DataEditorPage', () => {
       'data-1',
       { item: record('Fresh title', 'fresh body'), properties }
     )
+  })
+
+  it('opens a fresh server page while the local store is still starting', async () => {
+    cache.readDataDetail.mockReturnValueOnce(new Promise(() => {}))
+    cache.rememberDataDetail.mockReturnValueOnce(new Promise(() => {}))
+    mocks.fetchLibraryDataDetail.mockResolvedValueOnce({ item: record('Online', 'full body'), properties })
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: 'Online' })).toBeInTheDocument()
+    expect(screen.getByTestId('body-editor')).toHaveTextContent('full body')
+    expect(screen.getByTestId('body-editor')).toHaveAttribute('data-editable', 'true')
+    expect(cache.rememberDataDetail).toHaveBeenCalledOnce()
+  })
+
+  it('does not let an older startup request overwrite the confirmed page', async () => {
+    const older = deferredDetail()
+    const { rerender } = renderPage()
+    const newer = deferredDetail()
+    rerender(<DataEditorPage dataId="data-1" org="acme" repo="docs" repoLabel="Docs" onBack={() => undefined} />)
+    await act(async () => newer.resolve({ item: record('Current', 'current body'), properties }))
+    expect(screen.getByRole('heading', { name: 'Current' })).toBeInTheDocument()
+    await act(async () => older.resolve({ item: record('Old', 'old body'), properties }))
+    expect(screen.getByRole('heading', { name: 'Current' })).toBeInTheDocument()
+    expect(cache.rememberDataDetail).toHaveBeenCalledOnce()
   })
 
   /**
@@ -473,7 +497,7 @@ describe('DataEditorPage', () => {
     expect(screen.getByTestId('body-editor')).toHaveTextContent('whole body')
     expect(published).toHaveBeenCalledWith(accepted, initial)
     expect(cache.rememberDataDetail).toHaveBeenLastCalledWith(
-      { org: 'acme', repo: 'docs' }, initial.id, { item: accepted, properties },
+      { org: 'acme', repo: 'docs' }, initial.id, { item: accepted, properties }, { waitForStorage: true },
     )
     expect(edits.snapshot().get(initial.id)?.confirmed).toEqual(accepted)
     expect(edits.snapshot().get(initial.id)?.draft.name).toBe('Rejected')

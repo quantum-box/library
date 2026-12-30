@@ -60,6 +60,7 @@ import { t } from '../i18n'
 import type { DateFormat, TimeFormat } from './propertyDateFormat'
 import { notifyDataTreeChanged, notifySidebarPageOrderChanged } from './ui/workspaceEvents'
 import { legacySelectOptions } from './legacySelectOptions'
+import { withTimeout } from './withTimeout'
 
 export { getLibraryDataPropertyValue, propertyValueText } from './libraryTable/libraryPropertyFormat'
 
@@ -1708,6 +1709,7 @@ async function fetchLibraryGraphqlRepoTableData(
   target: LibraryRepoTarget,
   page: number,
   query: string,
+  signal: AbortSignal,
   filters?: readonly LibraryListFilter[],
   view?: LibraryListView,
 ): Promise<LibraryRepoTableData> {
@@ -1722,7 +1724,7 @@ async function fetchLibraryGraphqlRepoTableData(
       ...(filters?.length ? { filters } : {}),
       ...(view ? { view } : {}),
     },
-    { operatorId: target.operatorId, anonymous: target.anonymous }
+    { operatorId: target.operatorId, anonymous: target.anonymous, signal }
   )
   const repoData = payload.repo
   if (!repoData) {
@@ -1760,6 +1762,12 @@ function paginationTail(
   }
 }
 
+interface TablePageOptions {
+  view?: LibraryListView
+  navigationOnly?: boolean
+  filters?: readonly LibraryListFilter[]
+}
+
 /**
  * One page of a repository's records.
  *
@@ -1768,37 +1776,43 @@ function paginationTail(
  * drawing a single row. The caller asks for the next page when the reader
  * asks for it.
  */
-export async function fetchLibraryRepoTableData(
+export function fetchLibraryRepoTableData(
   target: LibraryRepoTarget,
   page = 1,
-  { navigationOnly = false, filters, view }: {
-    view?: LibraryListView
-    navigationOnly?: boolean
-    filters?: readonly LibraryListFilter[]
-  } = {},
+  options: TablePageOptions = {},
+): Promise<LibraryRepoTableData> {
+  return pageRead((signal) => loadTablePage(target, page, options, signal))
+}
+
+async function loadTablePage(
+  target: LibraryRepoTarget,
+  page: number,
+  { navigationOnly = false, filters, view }: TablePageOptions,
+  signal: AbortSignal,
 ): Promise<LibraryRepoTableData> {
   const filtered = !navigationOnly && Boolean(filters?.length)
   try {
     return await fetchLibraryGraphqlRepoTableData(
       target, page, navigationOnly ? libraryPublicDocsNavigationQuery : libraryRepoDataQuery(filtered, Boolean(view)),
+      signal,
       filtered ? filters : undefined,
       navigationOnly ? undefined : view,
     )
   } catch (error: unknown) {
     // Never silently substitute an unconstrained page for a saved view.
-    if (!navigationOnly && view) throw error
+    if (signal.aborted || (!navigationOnly && view)) throw error
     if (filtered) {
       // An unfiltered page 2 has different offsets. Only pick the legacy
       // path on page 1, and never interpret a denial as missing support.
       if (page !== 1 || !(error instanceof RecordApiError)) throw error
       if (error.kind === 'graphql' && /unknown (?:argument [`"']?filters\b|type [`"']?DataListFilterInput\b)/i.test(error.message)) {
-        return { ...await fetchLibraryRepoTableData(target, page), localFiltersOnly: true }
+        return { ...await loadTablePage(target, page, {}, signal), localFiltersOnly: true }
       }
       if (error.kind !== 'endpoint-unavailable') throw error
-      return { ...await fetchLibraryRestRepoTableData(target, page), localFiltersOnly: true }
+      return { ...await fetchLibraryRestRepoTableData(target, page, signal), localFiltersOnly: true }
     }
     if (!shouldFallbackLibraryRequest(error, 'read')) throw error
-    return fetchLibraryRestRepoTableData(target, page)
+    return fetchLibraryRestRepoTableData(target, page, signal)
   }
 }
 
@@ -1898,18 +1912,40 @@ export async function fetchLibraryRepositoryProfile(
 
 const repositoryListsInFlight = new Map<string, Promise<LibraryRepository[]>>()
 
-export async function fetchLibraryRepositories(): Promise<LibraryRepository[]> {
+// One deadline covers headers, the response body and any REST fallback.
+// A token refresh can stall before fetch even starts, so also release the
+// caller (and its shared promise) if the read cannot yet observe the abort.
+async function pageRead<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  try {
+    return await withTimeout(read(controller.signal), 15_000, () =>
+      new RecordApiError(t('workspace.dataLoadFailed'), 408)
+    )
+  } catch (error) {
+    // Also stop sibling requests if one part of a listing failed first.
+    controller.abort()
+    throw error
+  }
+}
+
+type OrganizationListener = (organization: LibraryOrganization) => void
+
+function repositoriesIn(organization: LibraryOrganization): LibraryRepository[] {
+  return organization.repos.map((repo) => ({
+    ...repo,
+    orgUsername: organization.operatorName,
+    operatorId: organization.id,
+    platformTenantId: organization.platformTenantId,
+  }))
+}
+
+export async function fetchLibraryRepositories(onOrganization?: OrganizationListener): Promise<LibraryRepository[]> {
   const org = import.meta.env.VITE_LIBRARY_ORG
   if (!org) {
-    const organizations = await fetchLibraryOrganizations()
-    return organizations.flatMap((organization) =>
-      organization.repos.map((repo) => ({
-        ...repo,
-        orgUsername: organization.operatorName,
-        operatorId: organization.id,
-        platformTenantId: organization.platformTenantId,
-      }))
+    const organizations = await fetchLibraryOrganizations(
+      onOrganization && ((listed) => onOrganization({ ...listed, repos: repositoriesIn(listed) }))
     )
+    return organizations.flatMap(repositoriesIn)
   }
 
   const configuredRepo = import.meta.env.VITE_LIBRARY_REPO
@@ -1932,10 +1968,9 @@ async function loadConfiguredLibraryRepositories(
   org: string,
   configuredRepo: string | undefined,
 ): Promise<LibraryRepository[]> {
-  const payload = await requestLibraryGraphQL<LibraryOrganizationReposResponse>(
-    libraryOrganizationReposQuery,
-    { org }
-  )
+  const payload = await pageRead((signal) => requestLibraryGraphQL<LibraryOrganizationReposResponse>(
+    libraryOrganizationReposQuery, { org }, { signal },
+  ))
   const operatorId = import.meta.env.VITE_LIBRARY_OPERATOR_ID ?? payload.organization?.id
   const platformTenantId = configuredPlatformId()
   const repos = (payload.organization?.repos ?? []).map((repo) => ({
@@ -1961,13 +1996,17 @@ async function loadConfiguredLibraryRepositories(
   ]
 }
 
-const organizationListsInFlight = new Map<string, Promise<LibraryOrganization[]>>()
+const organizationListsInFlight = new Map<string, {
+  request: Promise<LibraryOrganization[]>
+  listeners: Set<OrganizationListener>
+  listed: LibraryOrganization[]
+}>()
 
-export async function fetchLibraryOrganizations(): Promise<LibraryOrganization[]> {
+export async function fetchLibraryOrganizations(onOrganization?: OrganizationListener): Promise<LibraryOrganization[]> {
   // Repository discovery is scoped to the signed-in user's organizations. Without a
   // token there is nothing of the caller's own to show, and listing whatever the API
   // hands back would surface other people's repositories on the home screen.
-  const token = await validLibraryAccessToken()
+  const token = await pageRead(validLibraryAccessToken)
   if (!token) return []
 
   // The shell and record hydration both discover repositories at startup.
@@ -1975,27 +2014,47 @@ export async function fetchLibraryOrganizations(): Promise<LibraryOrganization[]
   // to the REST listing, GraphQL organization list, and every organization.
   const requestKey = `${loadStoredAuthIdentity()?.userId ?? 'unknown'}:${token}`
   const pending = organizationListsInFlight.get(requestKey)
-  if (pending) return pending
+  if (pending) {
+    if (onOrganization) {
+      pending.listeners.add(onOrganization)
+      pending.listed.forEach(onOrganization)
+    }
+    return pending.request
+  }
 
-  const request = loadLibraryOrganizations(token)
-  organizationListsInFlight.set(requestKey, request)
+  // A link only needs the organization it names. Other callers (especially
+  // record reconciliation) must continue to receive a complete snapshot.
+  const listed: LibraryOrganization[] = []
+  const listeners = new Set<OrganizationListener>()
+  if (onOrganization) listeners.add(onOrganization)
+  const request = pageRead((signal) => loadLibraryOrganizations(token, signal, (organization) => {
+    if (signal.aborted) return
+    listed.push(organization)
+    for (const listener of listeners) listener(organization)
+  }))
+  organizationListsInFlight.set(requestKey, { request, listeners, listed })
   try {
     return await request
   } finally {
-    if (organizationListsInFlight.get(requestKey) === request) {
+    if (organizationListsInFlight.get(requestKey)?.request === request) {
       organizationListsInFlight.delete(requestKey)
     }
   }
 }
 
-async function loadLibraryOrganizations(token: string): Promise<LibraryOrganization[]> {
-  const restListing = await fetchLibraryRestRepositories(token)
-  const restRepos = restListing ?? []
+async function loadLibraryOrganizations(
+  token: string,
+  signal: AbortSignal,
+  onOrganization: OrganizationListener,
+): Promise<LibraryOrganization[]> {
+  // This is a fallback, shared by all organizations that need it. A slow
+  // listing must not hold up discovery of the user's organizations.
+  let rest: Promise<LibraryRestRepository[] | null> | undefined
+  const restListing = () => rest ??= fetchLibraryRestRepositories(token, signal)
 
   try {
     const payload = await requestLibraryGraphQL<LibraryMeOrganizationsResponse>(
-      libraryMeOrganizationsQuery,
-      {}
+      libraryMeOrganizationsQuery, {}, { signal }
     )
     updateStoredAuthFromLibraryUser(payload.me)
     // The API already returns only what Library treats as an organization.
@@ -2011,45 +2070,52 @@ async function loadLibraryOrganizations(token: string): Promise<LibraryOrganizat
 
     return Promise.all(
       organizations.map(async (organization) => {
-        try {
-          const repos = await fetchLibraryOrganizationRepos(organization)
-          return {
-            ...organization,
-            repos: repos.length > 0
-              ? repos
-              : reposFromRestForOrganization(restRepos, organization),
-          }
-        } catch {
-          return {
-            ...organization,
-            repos: reposFromRestForOrganization(restRepos, organization),
-          }
+        const repos = await fetchLibraryOrganizationRepos(organization, signal).catch((error: unknown) => {
+          if (signal.aborted) throw error
+          return shouldFallbackLibraryRequest(error, 'read') ? null : []
+        })
+        const fallback = repos?.length ? null : await restListing()
+        // The account request can succeed just before connectivity drops.
+        // Neither listing answered, so there is nothing to reconcile against.
+        if (repos === null && fallback === null) {
+          throw new RecordApiError(t('errors.loadRepositories'), 0, 'transport')
         }
+        const listed = {
+          ...organization,
+          repos: repos?.length ? repos : reposFromRestForOrganization(fallback ?? [], organization),
+        }
+        onOrganization(listed)
+        return listed
       })
     )
-  } catch {
+  } catch (error: unknown) {
+    if (signal.aborted) throw error
     try {
       const payload = await requestLibraryGraphQL<LibraryMeTenantListResponse>(
-        libraryMeTenantListQuery,
-        {}
+        libraryMeTenantListQuery, {}, { signal }
       )
       updateStoredAuthFromLibraryUser(payload.me)
+      const restRepos = await restListing()
+      if (restRepos === null) throw new RecordApiError(t('errors.loadRepositories'), 0, 'transport')
       return Promise.all(
         (payload.me?.tenantIdList ?? []).map(async (tenantId) => {
-          const operator = await fetchTachyonOperator(tenantId)
+          const operator = await fetchTachyonOperator(tenantId, signal)
           const organization = {
             id: tenantId,
             operatorName: operator?.operatorName ?? tenantId,
             platformTenantId: operator?.platformId ?? configuredPlatformId(),
           }
           rememberOperatorPlatform(organization.id, organization.platformTenantId)
-          return {
+          const listed = {
             ...organization,
             repos: reposFromRestForOrganization(restRepos, organization),
           }
+          onOrganization(listed)
+          return listed
         })
       )
     } catch (error: unknown) {
+      if (signal.aborted) throw error
       // Neither GraphQL answer arrived, so the REST listing is the only word
       // on what the caller has. If it did not answer either, the API was not
       // reached at all: "no organizations" would be a claim nobody made, and
@@ -2057,8 +2123,9 @@ async function loadLibraryOrganizations(token: string): Promise<LibraryOrganizat
       // remembered lists, and every cached record the records projection
       // reconciles against it. Failing lets each fall back to what it has.
       // An empty listing that did answer is a real answer, and stands.
-      if (restListing === null) throw error
-      return hydrateOrganizationsFromRestRepositories(restRepos)
+      const restRepos = await restListing()
+      if (restRepos === null) throw error
+      return hydrateOrganizationsFromRestRepositories(restRepos, signal)
     }
   }
 }
@@ -2131,12 +2198,13 @@ export async function createLibraryRepository(
   return payload.createRepo
 }
 
-async function fetchTachyonOperator(tenantId: string): Promise<TachyonOperatorResponse | null> {
+async function fetchTachyonOperator(tenantId: string, signal: AbortSignal): Promise<TachyonOperatorResponse | null> {
   const token = await validLibraryAccessToken()
   if (!token) return null
 
   try {
     const response = await fetch(`${configuredTachyonApiBaseUrl()}/v1/auth/operators/${tenantId}`, {
+      signal,
       headers: {
         'x-platform-id': configuredPlatformId(),
         'x-operator-id': tenantId,
@@ -2145,25 +2213,22 @@ async function fetchTachyonOperator(tenantId: string): Promise<TachyonOperatorRe
     })
     if (!response.ok) return null
     return await response.json() as TachyonOperatorResponse
-  } catch {
+  } catch (error: unknown) {
+    if (signal.aborted) throw error
     return null
   }
 }
 
 /** The REST repository listing, or null when no Library API base URL answered it. */
 async function fetchLibraryRestRepositories(
-  token: string
+  token: string,
+  signal: AbortSignal,
 ): Promise<LibraryRestRepository[] | null> {
-  return requestLibraryRestRepositories({
+  const headers = {
     'x-platform-id': configuredPlatformId(),
     'x-operator-id': import.meta.env.VITE_LIBRARY_OPERATOR_ID ?? configuredPlatformId(),
     Authorization: `Bearer ${token}`,
-  })
-}
-
-async function requestLibraryRestRepositories(
-  headers: Record<string, string>
-): Promise<LibraryRestRepository[] | null> {
+  }
   const baseUrls = [
     configuredLibraryApiBaseUrl(),
     'https://library-api.txcloud.app',
@@ -2171,11 +2236,12 @@ async function requestLibraryRestRepositories(
 
   for (const baseUrl of baseUrls) {
     try {
-      const response = await fetch(`${baseUrl}/v1beta/repos`, { headers })
+      const response = await fetch(`${baseUrl}/v1beta/repos`, { headers, signal })
       if (!response.ok) continue
       const payload = await response.json()
       if (Array.isArray(payload)) return payload as LibraryRestRepository[]
-    } catch {
+    } catch (error: unknown) {
+      if (signal.aborted) throw error
       // Try the next known Library API base URL.
     }
   }
@@ -2339,10 +2405,10 @@ function restPropertyToLibraryProperty(property: LibraryRestPropertyResponse): L
   }
 }
 
-async function fetchLibraryRestProperties(target: LibraryRepoTarget): Promise<LibraryProperty[]> {
+async function fetchLibraryRestProperties(target: LibraryRepoTarget, signal?: AbortSignal): Promise<LibraryProperty[]> {
   const response = await fetch(
     `${configuredLibraryApiBaseUrl()}/v1beta/repos/${target.org}/${target.repo}/properties`,
-    { headers: await libraryRestHeaders(target.operatorId, { anonymous: target.anonymous }) }
+    { headers: await libraryRestHeaders(target.operatorId, { anonymous: target.anonymous }), signal }
   )
   if (!response.ok) {
     throw new RecordApiError(
@@ -2386,34 +2452,30 @@ export async function fetchLibraryRepoProperties(
 
 async function fetchLibraryRestRepoTableData(
   target: LibraryRepoTarget,
-  page: number
+  page: number,
+  signal: AbortSignal,
 ): Promise<LibraryRepoTableData> {
   const pageSize = configuredLibraryPageSize()
   const headers = await libraryRestHeaders(target.operatorId, { anonymous: target.anonymous })
   const baseUrl = configuredLibraryApiBaseUrl()
-  const propertiesResponsePromise = fetch(
-    `${baseUrl}/v1beta/repos/${target.org}/${target.repo}/properties`,
-    { headers }
-  )
+  const repoUrl = `${baseUrl}/v1beta/repos/${target.org}/${target.repo}`
   // Asked for alongside the data because the id names the collection these
   // rows are cached in, and GraphQL — which returns it for free — is by
   // definition unavailable on this path. Rejections are swallowed: a missing
   // id costs the local cache, not the listing.
   const repoResponsePromise = target.databaseId
     ? null
-    : fetch(`${baseUrl}/v1beta/repos/${target.org}/${target.repo}`, { headers })
-        .catch(() => null)
-  const dataResponse = await fetch(
-    `${baseUrl}/v1beta/repos/${target.org}/${target.repo}/data-list?page=${page}&page_size=${pageSize}`,
-    { headers }
-  )
+    : fetch(repoUrl, { headers, signal }).catch(() => null)
+  const [propertiesResponse, dataResponse] = await Promise.all([
+    fetch(`${repoUrl}/properties`, { headers, signal }),
+    fetch(`${repoUrl}/data-list?page=${page}&page_size=${pageSize}`, { headers, signal }),
+  ])
   if (!dataResponse.ok) {
     throw new RecordApiError(`Library REST data list failed: ${dataResponse.status}`, dataResponse.status)
   }
   const dataPayload = await dataResponse.json() as LibraryRestDataListResponse
   const items = (dataPayload.data ?? []).map(restDataToLibraryDataItem)
 
-  const propertiesResponse = await propertiesResponsePromise
   let properties: LibraryProperty[] = []
   if (propertiesResponse.ok) {
     const propertiesPayload = await propertiesResponse.json() as LibraryRestPropertyResponse[]
@@ -2551,7 +2613,8 @@ function reposFromRestForOrganization(
 }
 
 async function hydrateOrganizationsFromRestRepositories(
-  repos: LibraryRestRepository[]
+  repos: LibraryRestRepository[],
+  signal: AbortSignal,
 ): Promise<LibraryOrganization[]> {
   const organizations = new Map<string, LibraryOrganization>()
   repos.forEach((repo) => {
@@ -2572,7 +2635,7 @@ async function hydrateOrganizationsFromRestRepositories(
   })
   return Promise.all(
     [...organizations.values()].map(async (organization) => {
-      const operator = await fetchTachyonOperator(organization.id)
+      const operator = await fetchTachyonOperator(organization.id, signal)
       if (!operator?.operatorName) return organization
       const operatorName = organization.operatorName === organization.id
         ? operator.operatorName
@@ -2596,12 +2659,13 @@ async function hydrateOrganizationsFromRestRepositories(
 }
 
 async function fetchLibraryOrganizationRepos(
-  organization: Omit<LibraryOrganization, 'repos'> | LibraryOrganization
+  organization: Omit<LibraryOrganization, 'repos'> | LibraryOrganization,
+  signal: AbortSignal,
 ): Promise<LibraryRepository[]> {
   const payload = await requestLibraryGraphQL<LibraryOrganizationReposResponse>(
     libraryOrganizationReposQuery,
     { org: organization.operatorName },
-    { operatorId: organization.id }
+    { operatorId: organization.id, signal }
   )
   return (payload.organization?.repos ?? []).map((repo) => ({
     ...repo,
@@ -2613,13 +2677,14 @@ async function fetchLibraryOrganizationRepos(
 
 async function fetchLibraryRestDataDetail(
   dataId: string,
-  target: LibraryRepoTarget
+  target: LibraryRepoTarget,
+  signal?: AbortSignal,
 ): Promise<{ item: LibraryDataItem; properties: LibraryProperty[] }> {
   const headers = await libraryRestHeaders(target.operatorId, { anonymous: target.anonymous })
   const baseUrl = configuredLibraryApiBaseUrl()
   const [dataResponse, properties] = await Promise.all([
-    fetch(`${baseUrl}/v1beta/repos/${target.org}/${target.repo}/data/${dataId}`, { headers }),
-    fetchLibraryRestProperties(target),
+    fetch(`${baseUrl}/v1beta/repos/${target.org}/${target.repo}/data/${dataId}`, { headers, signal }),
+    fetchLibraryRestProperties(target, signal),
   ])
   if (!dataResponse.ok) {
     throw new RecordApiError(
@@ -2640,11 +2705,16 @@ export async function fetchLibraryDataDetail(dataId: string, target?: Partial<Li
   if (!org || !repo) throw new RecordApiError(t('errors.apiNotConfigured'), 400)
 
   const resolvedTarget = { org, repo, operatorId: target?.operatorId, anonymous: target?.anonymous }
+  return pageRead((signal) => loadDataDetail(dataId, resolvedTarget, signal))
+}
+
+async function loadDataDetail(dataId: string, target: LibraryRepoTarget, signal: AbortSignal) {
+  const { org, repo, operatorId, anonymous } = target
   try {
     const payload = await requestLibraryGraphQL<LibraryDataResponse>(
       libraryDataDetailQuery,
       { org, repo, dataId },
-      { operatorId: target?.operatorId, anonymous: target?.anonymous }
+      { operatorId, anonymous, signal }
     )
     if (!payload.data) throw new RecordApiError(t('errors.dataNotFound'), 404)
     if (!Array.isArray(payload.properties)) {
@@ -2659,8 +2729,8 @@ export async function fetchLibraryDataDetail(dataId: string, target?: Partial<Li
       properties: payload.properties.map(normalizeLibraryProperty),
     }
   } catch (error: unknown) {
-    if (!shouldFallbackLibraryRequest(error, 'read')) throw error
-    return fetchLibraryRestDataDetail(dataId, resolvedTarget)
+    if (signal.aborted || !shouldFallbackLibraryRequest(error, 'read')) throw error
+    return fetchLibraryRestDataDetail(dataId, target, signal)
   }
 }
 
@@ -3114,11 +3184,11 @@ async function fetchRepositoryStamps(
   )
   const answered = await Promise.all(chunks.map(async (chunk) => {
     try {
-      const payload = await requestLibraryGraphQL<Record<string, RepositoryStampsResponse | null>>(
+      const payload = await pageRead((signal) => requestLibraryGraphQL<Record<string, RepositoryStampsResponse | null>>(
         libraryRepoStampsQuery(chunk.length),
         Object.fromEntries(chunk.flatMap((target, i) => [[`org${i}`, target.org], [`repo${i}`, target.repo]])),
-        { operatorId: chunk[0].operatorId },
-      )
+        { operatorId: chunk[0].operatorId, signal },
+      ))
       return chunk.flatMap((target, i): Array<[StoredTarget, RepositoryStampsResponse]> => {
         const repo = payload[`r${i}`]
         return Array.isArray(repo?.recordStamps) ? [[target, repo]] : []
@@ -3153,15 +3223,15 @@ async function syncRepositoryDelta(
 
   for (let offset = 0; offset < changed.length; offset += CHANGED_RECORDS_PER_REQUEST) {
     const ids = changed.slice(offset, offset + CHANGED_RECORDS_PER_REQUEST)
-    const payload = await requestLibraryGraphQL<Record<string, LibraryDataItem>>(
+    const payload = await pageRead((signal) => requestLibraryGraphQL<Record<string, LibraryDataItem>>(
       libraryChangedDataQuery(ids.length),
       {
         org: target.org,
         repo: target.repo,
         ...Object.fromEntries(ids.map((id, i) => [`id${i}`, id])),
       },
-      { operatorId: target.operatorId },
-    )
+      { operatorId: target.operatorId, signal },
+    ))
     const fetched = ids.map((_, i) => libraryDataToRecord(payload[`d${i}`], properties, repoName, {
       orgUsername: target.org,
       repoUsername: target.repo,
@@ -3338,12 +3408,12 @@ export async function fetchServerRecords(options: {
     }
   }
 
-  if (await validLibraryAccessToken()) {
+  if (await pageRead(validLibraryAccessToken)) {
     try {
       const repositories = await fetchLibraryRepositories()
       return await fetchRepositoryRecords(
         repositories.flatMap((repository) =>
-          repository.orgUsername
+          repository.orgUsername && (!repository.backendKind || repository.backendKind === 'DATABASE')
             ? [{
                 org: repository.orgUsername,
                 repo: repository.username,

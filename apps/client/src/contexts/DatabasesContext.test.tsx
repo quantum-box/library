@@ -201,6 +201,41 @@ describe('DatabasesProvider', () => {
     expect(screen.getByTestId('database-labels')).toHaveTextContent('acme / Alpha Repo')
   })
 
+  it('resolves the linked organization early but only stores the complete workspace', async () => {
+    const repositories = deferred<CachedWorkspace['repositories']>()
+    const organizations = deferred<CachedWorkspace['organizations']>()
+    const stored = deferred<CachedWorkspace | null>()
+    cache.readWorkspace.mockReturnValue(stored.promise)
+    mocks.fetchLibraryRepositories.mockReturnValue(repositories.promise)
+    mocks.fetchLibraryOrganizations.mockReturnValue(organizations.promise)
+    const acme = {
+      id: 'org-1', operatorName: 'acme', platformTenantId: 'tn_test',
+      repos: [{ id: 'repo-1', name: 'Alpha', username: 'alpha', operatorId: 'org-1', orgUsername: 'acme' }],
+    }
+    const lab = {
+      id: 'org-2', operatorName: 'lab', platformTenantId: 'tn_test',
+      repos: [{ id: 'repo-2', name: 'Beta', username: 'beta', operatorId: 'org-2', orgUsername: 'lab' }],
+    }
+    render(<DatabasesProvider organizationUsername="acme"><Probe /></DatabasesProvider>)
+    const [listed] = mocks.fetchLibraryRepositories.mock.calls[0]
+    act(() => listed(lab))
+    expect(screen.getByTestId('database-count')).toHaveTextContent('0')
+    act(() => listed(acme))
+    await act(async () => stored.resolve({ repositories: lab.repos, organizations: [lab] }))
+    expect(screen.getByTestId('database-labels')).toHaveTextContent('acme / Alpha')
+    expect(screen.getByTestId('loading')).toHaveTextContent('true')
+    expect(cache.rememberWorkspace).not.toHaveBeenCalled()
+
+    const all = [...acme.repos, ...lab.repos]
+    await act(async () => {
+      repositories.resolve(all)
+      organizations.resolve([acme, lab])
+    })
+    expect(screen.getByTestId('database-count')).toHaveTextContent('2')
+    expect(screen.getByTestId('loading')).toHaveTextContent('false')
+    expect(cache.rememberWorkspace).toHaveBeenCalledExactlyOnceWith({ repositories: all, organizations: [acme, lab] })
+  })
+
   describe('with lists this device remembers', () => {
     const remembered: CachedWorkspace = {
       repositories: [
@@ -208,6 +243,32 @@ describe('DatabasesProvider', () => {
       ],
       organizations: [{ id: 'org-1', operatorName: 'Acme', platformTenantId: 'tn_test', repos: [] }],
     }
+
+    it('resolves a new link missing from the cache while keeping other organizations visible', async () => {
+      cache.readWorkspace.mockResolvedValue(remembered)
+      const listing = deferred<CachedWorkspace['repositories']>()
+      mocks.fetchLibraryRepositories.mockReturnValue(listing.promise)
+      const lab = {
+        id: 'org-2', operatorName: 'lab', platformTenantId: 'tn_test',
+        repos: [{ id: 'repo-2', name: 'Beta', username: 'beta', operatorId: 'org-2', orgUsername: 'lab' }],
+      }
+      mocks.fetchLibraryOrganizations.mockResolvedValue([...remembered.organizations, lab])
+      render(
+        <DatabasesProvider organizationUsername="lab" repositoryUsername="beta">
+          <Probe />
+        </DatabasesProvider>
+      )
+      await waitFor(() => expect(screen.getByTestId('database-labels')).toHaveTextContent('Kept Repo'))
+      expect(screen.getByTestId('loading')).toHaveTextContent('true')
+      const [listed] = mocks.fetchLibraryRepositories.mock.calls[0]
+      act(() => listed(lab))
+      expect(screen.getByTestId('database-labels')).toHaveTextContent('lab / Beta')
+      expect(screen.getByTestId('database-labels')).toHaveTextContent('Kept Repo')
+      expect(screen.getByTestId('organization-count')).toHaveTextContent('2')
+      expect(cache.rememberWorkspace).not.toHaveBeenCalled()
+      await act(async () => listing.resolve([...remembered.repositories, ...lab.repos]))
+      expect(screen.getByTestId('loading')).toHaveTextContent('false')
+    })
 
     /**
      * A repository URL waits on `repositoriesLoading` before it can resolve,
@@ -816,6 +877,9 @@ describe('DatabasesProvider', () => {
         screen.getByTestId('select-org-2').click()
       })
 
+      expect(screen.getByTestId('selected-organization')).toHaveTextContent('org-2')
+      // The remaining lists may land during the same interval.
+      await act(async () => screen.getByTestId('refresh').click())
       expect(screen.getByTestId('selected-organization')).toHaveTextContent('org-2')
     })
 

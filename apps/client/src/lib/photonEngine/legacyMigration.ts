@@ -37,6 +37,7 @@ import { PGlite } from '@electric-sql/pglite'
 import type { PhotonClient } from '@quantum-box/photon'
 
 import { appKitConfig } from '../../app/kitConfig'
+import { withTimeout } from '../withTimeout'
 
 /** Where the pre-engine implementation kept its database. */
 export const LEGACY_ENGINE_DATA_DIR = appKitConfig.engine.pgliteDataDir
@@ -137,20 +138,6 @@ function writeDoneFlag(): void {
   } catch {
     // Not being able to remember is survivable: the in-store marker still
     // makes a second run a no-op.
-  }
-}
-
-async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
-      }),
-    ])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
   }
 }
 

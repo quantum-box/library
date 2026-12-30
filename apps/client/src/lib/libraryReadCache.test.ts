@@ -116,6 +116,30 @@ describe('a repository whose username is reused', () => {
 })
 
 describe('record pages', () => {
+  it('waits for a saved edit to reach storage even when its new title is already visible', async () => {
+    const client = await engine.client()
+    const commit = client.storage.commit.bind(client.storage)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const writing = vi.spyOn(client.storage, 'commit').mockImplementationOnce(async (write) => {
+      await held
+      return commit(write)
+    })
+    const saved = vi.fn()
+    const item = row('d1', 'done', 'saved body')
+    const pending = rememberDataDetail(target, 'd1', { item, properties }, { waitForStorage: true }).then(saved)
+    try {
+      await vi.waitFor(() => expect(writing).toHaveBeenCalled())
+      expect(peekDataDetail(target, 'd1')?.item).toEqual(item)
+      expect(saved).not.toHaveBeenCalled()
+    } finally {
+      release()
+      await pending
+      writing.mockRestore()
+    }
+    expect(saved).toHaveBeenCalledOnce()
+  })
+
   it('falls back to the table row, marked as not the whole record', async () => {
     rememberRepoTable(target, { items: [row('d1', 'todo', 'pre')], properties, nextPage: null, totalItems: 1 })
     await settle()

@@ -54,11 +54,16 @@ Rust 側はそこで初めて WebView を画面内へ移動します。`load` �
   `WindowTabStrip` は何も描画しません（`app_target_os` で判定）。
 - child WebView の初期 URL は `/` 始まりのアプリ内パスだけを受け付けます
   （`sanitize_tab_path`）。外部 URL をタブとして開くことはできません。
-- **タブごとにアプリ全体が独立して動きます。** 各 WebView が自分の PGlite / Yjs
-  インスタンスを持ち、同じ IndexedDB を共有します。PGlite はローカルキャッシュで
-  あり真実の源ではない（Library API と Yjs が源）ものの、同じ repository を複数タブで
-  同時に編集するとローカルキャッシュ側で書き戻しが競合しえます。Web で複数タブを
-  開いた場合と同じ既存の制約ですが、タブ機能によって踏みやすくはなります。
+- **各 WebView がアプリと Yjs を個別に実行します。** Web Locks と
+  BroadcastChannel が使える環境では、Photon のローカルストアをタブ間で共有します。
+  保存先ごとに1つのタブが PGlite を開き、ほかのタブからの読み書きも処理します。
+  そのタブを閉じると、次のタブが未送信の操作を復元して処理を引き継ぎます。
+  どちらかの API が使えない環境では、従来どおり各タブが直接ストアを開きます。
+  実装は [client.ts](../src/lib/photonEngine/client.ts) にあります。
+
+  新しい保存先では、画面の入力を止めないように、空のデータベースを準備する
+  初回の `initdb` だけを専用の Worker で実行します。既存のデータベースには
+  適用しません。Worker が使えない場合は PGlite の通常の初期化に戻ります。
 
   `@electric-sql/pglite/worker` のマルチタブ共有は一度試して見送りました。WebView を
   またいだ leader 選出は実機で動きましたが、全クエリが worker 経由になり
