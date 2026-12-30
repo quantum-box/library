@@ -27,7 +27,7 @@ export function useTimelinePointer(
 
   // A second finger can turn either a bar drag or a new range into a pinch.
   // Cancel the original edit before a pointerup can save it.
-  function capture(event: PointerEvent<HTMLButtonElement>, cancel: () => void) {
+  function capture(event: PointerEvent<HTMLElement>, cancel: () => void) {
     event.currentTarget.setPointerCapture(event.pointerId)
     interrupt.current = cancel
   }
