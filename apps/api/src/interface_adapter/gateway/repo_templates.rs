@@ -1,4 +1,6 @@
-use super::repo_repository::{lock_organization, write_repo};
+use super::repo_repository::{
+    begin_locking, lock_organization, write_repo,
+};
 use crate::{
     domain::{
         repo_template::RepoTemplateId, RepoId, RichTextTemplateId,
@@ -172,7 +174,7 @@ impl RepoTemplateStore for RepoTemplateStoreImpl {
         content: &TemplateContent,
         max: u32,
     ) -> Result<()> {
-        let mut tx = begin(&self.db).await?;
+        let mut tx = begin_locking(&self.db).await?;
         // Serializes the count, and keeps a deleted organization from
         // leaving a template behind.
         lock_organization(&mut tx, org).await?;
@@ -248,15 +250,6 @@ impl RepoTemplateStore for RepoTemplateStoreImpl {
     }
 }
 
-async fn begin(
-    db: &persistence::Db,
-) -> Result<Transaction<'static, MySql>> {
-    db.pool()
-        .begin()
-        .await
-        .map_err(Error::internal_server_error)
-}
-
 #[derive(Debug, derive_new::new)]
 pub struct TemplateInstallStoreImpl {
     db: Arc<persistence::Db>,
@@ -269,7 +262,7 @@ impl TemplateInstallStore for TemplateInstallStoreImpl {
         org: &TenantId,
         repos: &[NewRepo],
     ) -> Result<()> {
-        let mut tx = begin(&self.db).await?;
+        let mut tx = begin_locking(&self.db).await?;
         lock_organization(&mut tx, org).await?;
         let slugs: Vec<String> = repos
             .iter()
@@ -310,7 +303,7 @@ impl TemplateInstallStore for TemplateInstallStoreImpl {
         org: &TenantId,
         repo: &RepoId,
     ) -> Result<bool> {
-        let mut tx = begin(&self.db).await?;
+        let mut tx = begin_locking(&self.db).await?;
         // Waits for a commit whose answer was lost but is still running.
         match lock_organization(&mut tx, org).await {
             Err(error) if error.is_not_found() => return Ok(false),
