@@ -165,7 +165,7 @@ function RecordPage({
   const displayProperties = useMemberProperties(properties, org, operatorId)
   /** Nothing on screen yet, and a request out for it. */
   const [loading, setLoading] = useState(() => !item)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<{ message: string; missing?: boolean } | null>(null)
   /**
    * Whether what is on screen is what the detail request returned.
    *
@@ -312,8 +312,14 @@ function RecordPage({
    * cache -- the table, and this URL, would draw it again.
    */
   const deletedRef = useRef(false)
+  const loadGeneration = useRef(0)
 
   const reload = useCallback(async () => {
+    // The complete workspace can arrive after this page opened. A refresh
+    // it triggers must not race an earlier reply or undo an intervening edit.
+    const generation = ++loadGeneration.current
+    const revision = revisionRef.current
+    const stale = () => generation !== loadGeneration.current || revision !== revisionRef.current || deletedRef.current
     // A page with something on it stays up while the record is asked for.
     if (!itemRef.current) setLoading(true)
     setLoadError(null)
@@ -335,20 +341,20 @@ function RecordPage({
           return item ? fetchLibraryDataDetail(item.id, repoTarget) : { item: null, properties }
         }
       )
-      if (deletedRef.current) return
+      if (stale()) return
       answered.current = true
-      // The cache is brought in line before the page is: the table this page
-      // goes back to draws from it in its first frame, and must draw the
-      // record as it now is -- or, gone upstream, not at all.
-      if (payload.item) {
-        await rememberDataDetail(cacheTarget, dataId, {
+      // Refresh a visible cached row before confirming it. On a cold open
+      // there is no row to replace: show the server answer without waiting
+      // for PGlite. Writes and invalidations still go through the same queue.
+      const caching = (payload.item
+        ? rememberDataDetail(cacheTarget, dataId, {
           item: payload.item,
           properties: payload.properties,
         })
-      } else {
-        await forgetData(cacheTarget, dataId)
-      }
-      if (deletedRef.current) return
+        : forgetData(cacheTarget, dataId)
+      ).catch((error: unknown) => console.warn('Could not update the cached page', error))
+      if (itemRef.current) await caching
+      if (stale()) return
       setProperties(payload.properties)
       propertiesRef.current = payload.properties
       lastSaved.current = payload.item
@@ -378,18 +384,25 @@ function RecordPage({
           }
         }
       } else {
-        setLoadError(translate('dataEditor.notInRepository', { dataId, path: `${org}/${repo}` }))
+        setLoadError({
+          missing: true,
+          message: translate('dataEditor.notInRepository', { dataId, path: `${org}/${repo}` }),
+        })
       }
     } catch (error: unknown) {
+      if (stale()) return
       // Whatever is on screen stays, read-only, under the error.
-      setLoadError(error instanceof Error ? error.message : translate('route.recordLoadFailed'))
+      setLoadError({ message: error instanceof Error ? error.message : translate('route.recordLoadFailed') })
     } finally {
-      setLoading(false)
+      if (generation === loadGeneration.current) setLoading(false)
     }
   }, [cacheTarget, dataId, edits, fullPage, onRecordSaved, opening, operatorId, org, repo, repoLabel, repoTarget])
 
   useEffect(() => {
     void reload()
+    return () => {
+      loadGeneration.current += 1
+    }
   }, [reload])
 
   // A restored document is a new editing session. Drop the old seed and
@@ -517,7 +530,10 @@ function RecordPage({
         // Cache successful work once the queue drains, even if the final
         // edit failed. Only the editor and the session see failed values.
         if (accepted !== previous && !deletedRef.current) {
-          await rememberDataDetail(cacheTarget, dataId, { item: accepted, properties: propertiesRef.current })
+          await rememberDataDetail(cacheTarget, dataId, {
+            item: accepted,
+            properties: propertiesRef.current,
+          }, { waitForStorage: true })
             .catch((error: unknown) => console.warn('Could not cache the saved page', error))
         }
         if (revision !== revisionRef.current) return ok
@@ -638,10 +654,10 @@ function RecordPage({
               <TriangleAlert className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
             )}
             <h1 className="mt-3 text-sm font-semibold">
-              {loading ? t('detail.opening') : t('detail.notFound')}
+              {loading ? t('detail.opening') : loadError?.missing ? t('detail.notFound') : t('route.error')}
             </h1>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-              {loading ? t('detail.openingHint') : loadError}
+              {loading ? t('detail.openingHint') : loadError?.message}
             </p>
             {!loading && (
               <Button variant="secondary" size="sm" className="mt-4" onClick={() => void reload()}>
@@ -966,7 +982,7 @@ function RecordPage({
         >
           <TriangleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
           <p className="min-w-0 flex-1">
-            <span className="text-destructive">{loadError}</span>
+            <span className="text-destructive">{loadError.message}</span>
             {confirmed ? null : ` ${t('common.showingCachedCopy')}`}
           </p>
           <Button

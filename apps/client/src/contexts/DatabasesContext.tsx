@@ -15,7 +15,7 @@ import {
   type LibraryRepoBackendKind,
 } from '../lib/recordsApi'
 import { deleteRepository as deleteLibraryRepository } from '../lib/repositorySettingsApi'
-import { readWorkspace, rememberWorkspace } from '../lib/libraryReadCache'
+import { readWorkspace, rememberWorkspace, type CachedWorkspace } from '../lib/libraryReadCache'
 import { loadStoredAuthIdentity } from '../lib/auth'
 import { t } from '../i18n'
 import {
@@ -76,6 +76,11 @@ interface DatabasesContextValue {
 }
 
 const DatabasesContext = createContext<DatabasesContextValue | null>(null)
+
+interface WorkspaceLists extends CachedWorkspace {
+  source: 'cached' | 'route' | 'listed'
+  viewer: string | null
+}
 
 function repoToDatabase(repo: LibraryRepository): WorkspaceDatabase {
   const label = repo.orgUsername
@@ -154,6 +159,7 @@ function repositoryLoadErrorMessage(error: unknown): string {
 export function DatabasesProvider({
   children,
   organizationUsername = null,
+  repositoryUsername = null,
 }: {
   children: ReactNode
   /**
@@ -161,6 +167,8 @@ export function DatabasesProvider({
    * so the provider itself stays usable without one.
    */
   organizationUsername?: string | null
+  /** A cached sidebar may predate the repository linked by a data URL. */
+  repositoryUsername?: string | null
 }) {
   const [databases, setDatabases] = useState<WorkspaceDatabase[]>([])
   const [organizations, setOrganizations] = useState<WorkspaceOrganization[]>([])
@@ -176,24 +184,33 @@ export function DatabasesProvider({
   // Read in `refreshRepositories`, which is created once; the URL can change
   // between two loads, and the load has to land on the organization the user is
   // looking at now.
-  const routeOrganizationUsername = useRef(organizationUsername)
-  routeOrganizationUsername.current = organizationUsername
+  const route = useRef({ organizationUsername, repositoryUsername })
+  route.current = { organizationUsername, repositoryUsername }
+  const appliedRouteOrganizationUsername = useRef<string | null>(null)
+  const resolvesRoute = useCallback((repos: LibraryRepository[]) => {
+    const { organizationUsername, repositoryUsername } = route.current
+    return !repositoryUsername || repos.some((repo) =>
+      repo.orgUsername === organizationUsername && repo.username === repositoryUsername
+    )
+  }, [])
   const repositoriesRequestGeneration = useRef(0)
   const [repositoriesLoading, setRepositoriesLoading] = useState(true)
   const [repositoriesError, setRepositoriesError] = useState<string | null>(null)
   /**
-   * What is on screen: nothing yet, the lists this device remembers, or the
-   * lists a request has returned. A remembered list is only ever drawn over
-   * nothing, and a failed request leaves it where it is.
+   * A remembered list is only drawn over nothing, never over a response
+   * that has already resolved the organization named in a link.
    */
-  const listsSource = useRef<'none' | 'cached' | 'listed'>('none')
-  /** Whose lists those are: a failed refresh keeps only the same account's. */
-  const listsViewer = useRef<string | null>(null)
+  const lists = useRef<WorkspaceLists | null>(null)
   /** Newly created rows remain visible until a list response includes them. */
   const optimisticOrganizations = useRef(new Map<string, WorkspaceOrganization>())
   const optimisticDatabases = useRef(new Map<string, WorkspaceDatabase>())
 
-  const showLists = useCallback((repos: LibraryRepository[], orgs: LibraryOrganization[]) => {
+  const showLists = useCallback((
+    repos: LibraryRepository[],
+    orgs: LibraryOrganization[],
+    source: WorkspaceLists['source'],
+  ) => {
+    lists.current = { repositories: repos, organizations: orgs, source, viewer: currentViewer() }
     const listedOrganizationIds = new Set(orgs.map((org) => org.id))
     for (const id of listedOrganizationIds) optimisticOrganizations.current.delete(id)
     const mergedOrganizations = [
@@ -217,8 +234,9 @@ export function DatabasesProvider({
         .filter((database) => !listedDatabaseIds.has(database.id)),
     ]
     setOrganizations(uniqueOrganizations(mergedOrganizations))
+    const routeOrg = route.current.organizationUsername
     const routeOrganizationId = organizationIdForUsername(
-      routeOrganizationUsername.current,
+      appliedRouteOrganizationUsername.current === routeOrg ? null : routeOrg,
       mergedOrganizations.map((org) => ({ id: org.id, username: org.operatorName })),
       [...repos, ...[...optimisticDatabases.current.values()].map((database) => ({
         id: database.databaseId ?? database.id,
@@ -244,13 +262,29 @@ export function DatabasesProvider({
     setRepositoriesError(null)
     try {
       const [repos, orgs] = await Promise.all([
-        fetchLibraryRepositories(),
+        fetchLibraryRepositories((organization) => {
+          if (
+            requestGeneration !== repositoriesRequestGeneration.current ||
+            organization.operatorName !== route.current.organizationUsername ||
+            !organization.repos.length ||
+            !resolvesRoute(organization.repos)
+          ) return
+          const previous = lists.current
+          if (previous && (
+            previous.source !== 'cached' ||
+            previous.viewer !== currentViewer() ||
+            resolvesRoute(previous.repositories)
+          )) return
+          // Resolve the route now, but keep loading the sidebar. Only the
+          // complete result below may replace the persisted workspace.
+          const otherRepos = previous?.repositories.filter((repo) => repo.operatorId !== organization.id) ?? []
+          const otherOrgs = previous?.organizations.filter((org) => org.id !== organization.id) ?? []
+          showLists([...organization.repos, ...otherRepos], [organization, ...otherOrgs], 'route')
+        }),
         fetchLibraryOrganizations(),
       ])
       if (requestGeneration !== repositoriesRequestGeneration.current) return
-      listsSource.current = 'listed'
-      listsViewer.current = currentViewer()
-      showLists(repos, orgs)
+      showLists(repos, orgs, 'listed')
       rememberWorkspace({ repositories: repos, organizations: orgs })
     } catch (error: unknown) {
       if (requestGeneration !== repositoriesRequestGeneration.current) return
@@ -259,7 +293,11 @@ export function DatabasesProvider({
       // remembered or listed, a repository URL still resolves and the sidebar
       // still leads somewhere. Only the same account's, though: after an
       // account change they are someone else's, and go as before.
-      if (listsSource.current !== 'none' && listsViewer.current === currentViewer()) return
+      if (lists.current && lists.current.viewer === currentViewer()) {
+        if (!resolvesRoute(lists.current.repositories)) setRepositoriesError(repositoryLoadErrorMessage(error))
+        return
+      }
+      lists.current = null
       setRepositoriesError(repositoryLoadErrorMessage(error))
       setOrganizations([...optimisticOrganizations.current.values()])
       // Load failures are transient; keep the persisted choice for the retry.
@@ -270,22 +308,20 @@ export function DatabasesProvider({
         setRepositoriesLoading(false)
       }
     }
-  }, [showLists])
+  }, [resolvesRoute, showLists])
 
   /**
    * The lists this device remembers, drawn while the request for them is out.
    *
-   * Only over nothing: once any request has answered, what it said is newer
-   * than anything remembered. The loading flag drops with them, because it is
-   * what every repository-scoped screen waits on before it can resolve its URL.
+   * A remembered list can resolve a known URL. An absent repository might
+   * have been created since, so wait for the server to confirm it is missing.
    */
   useEffect(() => {
     let cancelled = false
     void readWorkspace().then((cached) => {
-      if (cancelled || !cached || listsSource.current !== 'none') return
-      listsSource.current = 'cached'
-      listsViewer.current = currentViewer()
-      showLists(cached.repositories, cached.organizations)
+      if (cancelled || !cached || lists.current) return
+      showLists(cached.repositories, cached.organizations, 'cached')
+      if (!resolvesRoute(cached.repositories)) return
       setRepositoriesLoading(false)
       // A request that failed before these arrived: the lists take the
       // error's place, as they would have had they arrived first.
@@ -294,11 +330,12 @@ export function DatabasesProvider({
     return () => {
       cancelled = true
     }
-  }, [showLists])
+  }, [resolvesRoute, showLists])
 
   // The user's pick outlives the page: it is written through to localStorage
   // so a reload (or a Tauri window relaunch) reopens the same organization.
   const setSelectedOrganizationId = useCallback((organizationId: string | null) => {
+    appliedRouteOrganizationUsername.current = route.current.organizationUsername
     selectionIntent.current = organizationId
       ? { kind: 'organization', organizationId }
       : { kind: 'all' }
@@ -521,7 +558,6 @@ export function DatabasesProvider({
   // navigates, so for a moment the selection is already the new organization
   // while the URL still names the old one; acting on that URL a second time
   // would pull the selection back to the page being navigated away from.
-  const appliedRouteOrganizationUsername = useRef<string | null>(null)
   useEffect(() => {
     if (!organizationUsername) {
       // A page that is about no organization in particular. Coming back to this

@@ -29,6 +29,7 @@ import {
   ingestClientEngineRecords,
   listClientEngineRecords,
   peekClientEngineRecord,
+  waitForCachedRecord,
 } from './photonEngine/client'
 import {
   LIBRARY_READ_DETAILS_COLLECTION as DETAILS_COLLECTION,
@@ -313,12 +314,16 @@ export async function readDataDetail(
  * for that round trip, looks like the edit was lost. The row keeps its own
  * body, because a row's body is a preview and this one is the whole thing.
  */
-export function rememberDataDetail(
+export async function rememberDataDetail(
   target: ReadCacheRepository,
   requestedId: string,
-  detail: { item: LibraryDataItem; properties: LibraryProperty[] }
+  detail: { item: LibraryDataItem; properties: LibraryProperty[] },
+  options?: { waitForStorage?: boolean },
 ): Promise<void> {
-  return queueDetailWrite(() => rememberDataDetailNow(target, requestedId, detail))
+  const key = detailKey(target, requestedId)
+  await queueDetailWrite(() => rememberDataDetailNow(target, requestedId, detail))
+  // Waiting outside the queue lets the next edit, or a deletion, proceed.
+  if (options?.waitForStorage) await waitForCachedRecord(DETAILS_COLLECTION, key)
 }
 
 async function rememberDataDetailNow(

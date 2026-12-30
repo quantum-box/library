@@ -6,6 +6,11 @@ import type { LibraryDataItem, LibraryProperty } from '../recordsApi'
 import type { LibraryRelationRecordLoader } from './relationRecords'
 import type { SavePropertyOption } from './propertyDrafts'
 
+// The date cases close the popover before its lazy calendar has loaded.
+// Load its locales during test collection so that work cannot run inside
+// the following relation picker's timeout.
+import '../../components/libraryTable/CellCalendar'
+
 const dateProperty: LibraryProperty = {
   id: 'prop-date',
   name: 'date',

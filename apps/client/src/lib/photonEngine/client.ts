@@ -15,7 +15,9 @@
 
 import {
   createPhotonClient,
+  createSharedLocalStore,
   newId,
+  sharedStoreSupported,
   type AckResult,
   type Conflict,
   type LocalStore,
@@ -25,10 +27,11 @@ import {
   type SyncTransport,
 } from '@quantum-box/photon'
 import type { PhotonKernelModule } from '@quantum-box/photon'
-import { createPGliteStore } from '@quantum-box/photon/store-pglite'
 import { loadPhotonKernel } from '@quantum-box/photon/wasm'
 
 import { appKitConfig } from '../../app/kitConfig'
+import { withTimeout } from '../withTimeout'
+import { openPGliteStore } from './openPGliteStore'
 import {
   LAZY_LIBRARY_COLLECTIONS,
   LIBRARY_REPOSITORIES_COLLECTION,
@@ -97,6 +100,10 @@ const engineActorId = `${appKitConfig.tenant.id}:${appKitConfig.workspace.id}:${
 const engineDataDir = `${LEGACY_ENGINE_DATA_DIR}-v2`
 
 let clientPromise: Promise<PhotonClient> | null = null
+// After a failed open, every cache miss on the page used to start Postgres
+// again. Share that result for the startup burst, then allow a fresh attempt.
+const OPEN_RETRY_MS = 10_000
+let retryAt = 0
 
 /**
  * The same client, once `clientPromise` has settled on one.
@@ -129,7 +136,8 @@ interface EngineOverrides {
 let overrides: EngineOverrides | null = null
 
 async function engine(): Promise<PhotonClient> {
-  if (!clientPromise) {
+  if (!clientPromise || (retryAt && Date.now() >= retryAt)) {
+    retryAt = 0
     const building = build().then(
       (client) => {
         // A reset while this was building has already moved on to another
@@ -138,9 +146,7 @@ async function engine(): Promise<PhotonClient> {
         return client
       },
       (error: unknown) => {
-        // Do not memoize a failure: a transient WASM fetch or a locked data
-        // directory should stay retryable.
-        if (clientPromise === building) clientPromise = null
+        if (clientPromise === building) retryAt = Date.now() + OPEN_RETRY_MS
         throw error
       }
     )
@@ -169,11 +175,35 @@ async function engineFor(collection: string): Promise<PhotonClient> {
   return client
 }
 
+async function prepareStore(store: LocalStore): Promise<LocalStore> {
+  try {
+    await store.migrate()
+    return store
+  } catch (error) {
+    await store.close().catch(() => undefined)
+    throw error
+  }
+}
+
+async function openEngineStore(): Promise<LocalStore> {
+  const open = () => openPGliteStore(engineDataDir)
+  if (!globalThis.navigator?.locks || !sharedStoreSupported()) return open()
+
+  // Only the tab holding the Web Lock opens PGlite. A follower can take
+  // over long after bootstrap, so replay the journal before serving it.
+  const shared = await createSharedLocalStore({
+    key: engineDataDir,
+    open: async () => prepareStore(await open()),
+  })
+  // A shared handle can be returned while its owner is still starting.
+  // Wait for that open to succeed before Photon registers a live client:
+  // an aborted start during bootstrap would block the next attempt.
+  return shared.isOwner ? shared : prepareStore(shared)
+}
+
 async function build(): Promise<PhotonClient> {
-  const [storage, kernel] = await Promise.all([
-    overrides?.storage ?? createPGliteStore({ dataDir: engineDataDir }),
-    overrides?.kernel ?? loadPhotonKernel(),
-  ])
+  const kernel = overrides?.kernel ?? await loadPhotonKernel()
+  const storage = overrides?.storage ?? await openEngineStore()
 
   const client = await createPhotonClient({
     scope: engineScope,
@@ -206,6 +236,10 @@ async function build(): Promise<PhotonClient> {
     // Sync runs when a caller asks for it, as it did before — except while
     // something is queued, which `followQueue` handles.
     sync: { autoStart: false },
+  }).catch(async (error: unknown) => {
+    // A failed bootstrap must not leave this tab holding the shared store.
+    await storage.close().catch(() => undefined)
+    throw error
   })
 
   // Stop as soon as the queue drains. Started in `followQueue`, and the pair
@@ -218,7 +252,10 @@ async function build(): Promise<PhotonClient> {
   // `resolveCollection` about a `data:` collection: the resolver is consulted
   // once per name and its answer is kept, so a repository learned later than
   // its own collection would be learned too late.
-  await restoreKnownRepositories(client)
+  await restoreKnownRepositories(client).catch(async (error: unknown) => {
+    await client.close().catch(() => undefined)
+    throw error
+  })
 
   legacyCarryOver = overrides?.skipLegacyMigration
     ? Promise.resolve()
@@ -450,6 +487,27 @@ export function peekClientEngineRecord<T>(
     const record = query.getSnapshot().data
     if (!record || record.deletedAt != null) return null
     return toEngineRecord<T>(record)
+  } finally {
+    query.destroy()
+  }
+}
+
+/**
+ * Photon projects an ingested value immediately and marks it durable after
+ * the commit. A reload in between can still see the previous value. Only
+ * acknowledged edits wait here, and a broken cache must not block them.
+ */
+export async function waitForCachedRecord(collection: string, recordId: string): Promise<void> {
+  const query = builtClient?.liveRecord(collection, recordId)
+  if (!query) return
+  try {
+    if (query.getSnapshot().data?.durable !== false) return
+    const committed = new Promise<void>((resolve) => {
+      query.subscribe(() => {
+        if (query.getSnapshot().data?.durable !== false) resolve()
+      })
+    })
+    await withTimeout(committed, 3_000)
   } finally {
     query.destroy()
   }
@@ -736,6 +794,7 @@ export const __testOnly = {
   async reset(): Promise<void> {
     const existing = clientPromise
     clientPromise = null
+    retryAt = 0
     builtClient = null
     legacyCarryOver = null
     overrides = null

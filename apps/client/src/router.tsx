@@ -733,10 +733,11 @@ function AuthenticatedWorkspaceRoot() {
         (state.location.search as { database?: string }).database,
       ),
   })
+  const dataRoute = useMatch({ from: repoDataRoute.id, shouldThrow: false })
 
   return (
     <DatabaseRecordsProvider>
-      <DatabasesProvider organizationUsername={organizationUsername}>
+      <DatabasesProvider organizationUsername={organizationUsername} repositoryUsername={dataRoute?.params.repository}>
         <DatabaseViewsProvider>
           <AttachmentsProvider>
             <CreateModalContext.Provider value={{ open: createModalOpenAtCurrentLocation, setOpen: setCreateModalOpen }}>
@@ -766,6 +767,11 @@ function AuthenticatedWorkspaceRoot() {
 function WorkspaceHydrationStatus() {
   const { t } = useI18n()
   const { records, hydrationLoading, hydrationError, refreshRecords } = useDatabaseRecords()
+  const { repositoriesError, refreshRepositories } = useWorkspaceDatabases()
+  // The editor has its own loading state. The rest of the workspace can
+  // still be loading when the page is already open for editing.
+  const detail = useMatch({ from: repoDataRecordRoute.id, shouldThrow: false })
+  if (detail && (!hydrationError || repositoriesError)) return null
   if (!hydrationError && (!hydrationLoading || records.length > 0)) return null
 
   return (
@@ -787,12 +793,16 @@ function WorkspaceHydrationStatus() {
         </p>
         {hydrationError ? (
           <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-            {hydrationError} {t('workspace.cachedDataAvailable')}
+            {hydrationError !== t('workspace.dataLoadFailed') && `${hydrationError} `}
+            {t('workspace.cachedDataAvailable')}
           </p>
         ) : null}
       </div>
       {hydrationError ? (
-        <Button size="sm" onClick={refreshRecords}>{t('common.tryAgain')}</Button>
+        <Button size="sm" onClick={() => {
+          void refreshRepositories()
+          refreshRecords()
+        }}>{t('common.tryAgain')}</Button>
       ) : null}
     </div>
   )
@@ -1225,6 +1235,7 @@ function DataWorkspace({
     handleCreateRecord,
     handleDeleteRecord,
     syncRecord,
+    refreshRecords,
   } = useDatabaseRecords()
   const {
     databases,
@@ -1232,6 +1243,7 @@ function DataWorkspace({
     selectedOrganizationId,
     repositoriesLoading,
     repositoriesError,
+    refreshRepositories,
   } = useWorkspaceDatabases()
   const selectedDatabase = getDatabaseProject(databases, database)
   const workflowRepoTarget = useMemo(() => selectedDatabase?.orgUsername && selectedDatabase.repoUsername ? {
@@ -1673,7 +1685,24 @@ function DataWorkspace({
       </main>
     )
   }
-  if (database && !selectedDatabase && !repositoriesLoading && !repositoriesError) {
+  if (database && !selectedDatabase && repositoriesError) {
+    return (
+      <RouteState
+        title={t('errors.loadRepositories')}
+        description={t('route.errorHint')}
+        action={(
+          <Button variant="secondary" onClick={() => {
+            void refreshRepositories()
+            refreshRecords()
+          }}>
+            <RefreshCw aria-hidden="true" />
+            {t('common.tryAgain')}
+          </Button>
+        )}
+      />
+    )
+  }
+  if (database && !selectedDatabase && !repositoriesLoading) {
     return (
       <RouteState
         title={t('repository.notFound')}
