@@ -1,4 +1,4 @@
-use sqlx::{MySql, Transaction};
+use sqlx::{Connection, MySql, Transaction};
 
 use super::{
     encoded_definition, map_schema_insert_error, FieldRow,
@@ -589,7 +589,8 @@ async fn delete_relation_schema(
     else {
         return Ok(None);
     };
-    let mut transaction = repository.db.pool().begin().await?;
+    let mut connection = repository.schema_write_connection().await?;
+    let mut transaction = connection.begin().await?;
     lock_endpoints(
         &mut transaction,
         tenant_id,
@@ -689,7 +690,8 @@ impl RelationSchemaMutationPort for PropertyRepositoryImpl {
         )
         .await?
         .ok_or_else(|| errors::Error::not_found("resource not found"))?;
-        let mut transaction = self.db.pool().begin().await?;
+        let mut connection = self.schema_write_connection().await?;
+        let mut transaction = connection.begin().await?;
         lock_endpoints(
             &mut transaction,
             command.tenant_id(),

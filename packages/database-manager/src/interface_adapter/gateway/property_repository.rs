@@ -1,6 +1,6 @@
 use super::relation_schema_repository::lock_endpoints;
 use super::*;
-use sqlx::{Connection, MySql, Transaction};
+use sqlx::{pool::PoolConnection, Connection, MySql, Transaction};
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
@@ -37,6 +37,25 @@ impl PropertyRepositoryImpl {
             value_mode,
             definition_mode,
         })
+    }
+
+    /// A connection whose next transaction runs at READ COMMITTED. Every
+    /// schema writer locks its database rows first and must then see what
+    /// the previous lock holder committed.
+    ///
+    /// At the default level TiDB fixes the snapshot when the transaction
+    /// begins, so a plain read after waiting for a lock misses that commit.
+    /// MySQL also locks the index gap of a database without properties,
+    /// which other new databases share, and adding their first properties
+    /// at once then deadlocks.
+    pub(super) async fn schema_write_connection(
+        &self,
+    ) -> errors::Result<PoolConnection<MySql>> {
+        let mut connection = self.db.pool().acquire().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .execute(&mut *connection)
+            .await?;
+        Ok(connection)
     }
 
     pub(super) fn records(&self) -> Arc<DataRepositoryImpl> {
@@ -138,6 +157,8 @@ impl PropertyRepositoryImpl {
 
     /// All writers of a dependent rollup lock its target database. Read the
     /// dependent schemas after that lock, without locking unrelated fields.
+    /// The transaction must come from `schema_write_connection`: at a level
+    /// with a fixed snapshot this read can miss a rollup just committed.
     async fn clear_removed_values(
         &self,
         transaction: &mut Transaction<'_, MySql>,
@@ -303,13 +324,7 @@ impl PropertyRepositoryImpl {
                 Some(command.property_type()),
             )
             .await?;
-        let mut connection = self.db.pool().acquire().await?;
-        // A new database has no properties to lock. At the default level
-        // MySQL locks the index gap instead, which other new databases
-        // share, and adding their first properties at once then deadlocks.
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .execute(&mut *connection)
-            .await?;
+        let mut connection = self.schema_write_connection().await?;
         let mut transaction = connection.begin().await?;
         let existing_properties = self
             .lock_schema(
@@ -472,7 +487,8 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
                 command.property_type(),
             )
             .await?;
-        let mut transaction = self.db.pool().begin().await?;
+        let mut connection = self.schema_write_connection().await?;
+        let mut transaction = connection.begin().await?;
         let definitions = self
             .lock_schema(
                 &mut transaction,
@@ -620,7 +636,8 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
             return Ok(property);
         }
 
-        let mut transaction = self.db.pool().begin().await?;
+        let mut connection = self.schema_write_connection().await?;
+        let mut transaction = connection.begin().await?;
         let database = sqlx::query_scalar::<_, String>(
             r#"
             SELECT id FROM objects
@@ -777,7 +794,8 @@ impl PropertyRepository for PropertyRepositoryImpl {
         tenant_id: &TenantId,
         database_id: &DatabaseId,
     ) -> errors::Result<()> {
-        let mut transaction = self.db.pool().begin().await?;
+        let mut connection = self.schema_write_connection().await?;
+        let mut transaction = connection.begin().await?;
         let removed = self
             .records()
             .lock_database_and_fields(
