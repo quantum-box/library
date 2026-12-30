@@ -214,6 +214,29 @@ describe('DataEditorPage', () => {
     expect(cache.rememberDataDetail).toHaveBeenCalledOnce()
   })
 
+  it('unlocks a remembered page after the server confirms it even if the cache stalls', async () => {
+    cache.peekDataDetail.mockReturnValue({
+      item: record('Cached', 'old body'), properties, complete: true,
+    })
+    cache.rememberDataDetail.mockReturnValueOnce(new Promise(() => {}))
+    const detail = deferredDetail()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      renderPage()
+      await act(async () => detail.resolve({ item: record('Current', 'new body'), properties }))
+      expect(screen.getByTestId('data-editor-share')).toBeDisabled()
+      await act(async () => vi.advanceTimersByTimeAsync(8_000))
+      expect(screen.getByRole('heading', { name: 'Current' })).toBeInTheDocument()
+      expect(screen.getByTestId('body-editor')).toHaveTextContent('new body')
+      expect(screen.getByTestId('data-editor-share')).toBeEnabled()
+      expect(warn).toHaveBeenCalledWith('Could not update the cached page', expect.any(Error))
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
+  })
+
   it('does not let an older startup request overwrite the confirmed page', async () => {
     const older = deferredDetail()
     const { rerender } = renderPage()
