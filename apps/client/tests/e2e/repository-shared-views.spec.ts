@@ -53,6 +53,34 @@ async function save(page: Page) {
   await expect(page.getByTestId('save-view')).toHaveCount(0)
 }
 
+test('shares only saved timeline columns and widths with another reader', async ({ page, browser }) => {
+  await page.goto(data)
+  await create(page, 'Project dates', 'timeline')
+  await togglePriority(page)
+  const name = (client: Page) => client.getByRole('separator', { name: 'Resize Name' })
+  const row = (client: Page) => client.getByTestId(`timeline-row-${id}`)
+  await name(page).press('Shift+ArrowLeft')
+  await expect(name(page)).toHaveAttribute('aria-valuenow', '220')
+  await expect(row(page)).toContainText('High')
+  const reader = await viewer(browser)
+  try {
+    await reader.goto(page.url())
+    await expect(name(reader)).toHaveAttribute('aria-valuenow', '252')
+    await expect(row(reader)).not.toContainText('High')
+    await save(page)
+    await reader.reload()
+    await expect(name(reader)).toHaveAttribute('aria-valuenow', '220')
+    await expect(row(reader)).toContainText('High')
+    await name(reader).press('ArrowRight')
+    await expect(name(reader)).toHaveAttribute('aria-valuenow', '228')
+    await expect(reader.getByTestId('save-view')).toHaveCount(0)
+    await page.reload()
+    await expect(name(page)).toHaveAttribute('aria-valuenow', '220')
+  } finally {
+    await reader.context().close()
+  }
+})
+
 test('shares a named list and its saved settings, never personal views or unsaved changes', async ({ page, browser }) => {
   await page.goto(data)
   await create(page, 'Personal inbox', 'list', false)

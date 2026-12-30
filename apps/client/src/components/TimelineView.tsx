@@ -15,9 +15,11 @@ import type {
 } from '../lib/databaseViews/types'
 import { formatDateTime, useI18n } from '../i18n'
 import { useIsMobileViewport } from '../lib/ui/useIsMobileViewport'
+import { useTimelineColumns, type TimelineColumnOptions } from '../lib/databaseViews/useTimelineColumns'
 import { useTimelinePointer } from '../lib/databaseViews/useTimelinePointer'
 import { useTimelineZoom, type TimelineAnchor } from '../lib/databaseViews/useTimelineZoom'
 import { TimelineBar } from './TimelineBar'
+import { TimelineColumnHeaders, TimelineFields } from './TimelineColumns'
 import { dateLabel, displayValue, isOwnerField, isStatusField, statusOption } from '../lib/databaseViews/presentation'
 import { AddSchedule, DateJump, EditSchedule, TimelineDates, type RepositorySchedule } from './TimelineDates'
 
@@ -55,6 +57,7 @@ interface TimelineViewProps {
   visibleProperties?: RecordPropertyKey[]
   preserveOrder?: boolean
   schedule?: RepositorySchedule
+  columns?: TimelineColumnOptions
   viewId?: string
   positions?: Map<string, TimelinePosition>
 }
@@ -70,11 +73,10 @@ function initialFocus(rows: TimelineRow[], today: number, days: number) {
 
 export function TimelineView({
   records, selectedRecordId, onSelectRecord, settings, onSettingsChange,
-  visibleProperties, preserveOrder, schedule, viewId, positions,
+  visibleProperties, preserveOrder, schedule, columns: columnOptions, viewId, positions,
 }: TimelineViewProps) {
   const { t, locale } = useI18n()
   const isMobile = useIsMobileViewport()
-  const labelWidth = isMobile ? 144 : 252
   const fields = useMemo(
     () => scheduleFields(schedule?.properties ?? [], settings),
     [schedule?.properties, settings],
@@ -93,7 +95,10 @@ export function TimelineView({
   const previewWidth = useRef<number | null>(null)
   const zoomAnchor = useRef<TimelineAnchor | null>(null)
   const revealId = useRef<string | null>(null)
-  const [width, setWidth] = useState(0)
+  const [viewport, setViewport] = useState(0)
+  const columns = useTimelineColumns(viewport, isMobile, columnOptions)
+  const { labelWidth } = columns
+  const width = Math.max(0, viewport - labelWidth)
   const source = JSON.stringify([viewId, settings.startField, settings.startPropertyId, settings.endPropertyId])
   const [position, setPosition] = useState<{ source: string; day: number } | null>(null)
   const [reading, setReading] = useState<number | null>(null)
@@ -117,6 +122,17 @@ export function TimelineView({
   const layout = useMemo(() => ({
     ...axis, pxPerDay: dayWidth, width: (axis.rangeEnd - axis.rangeStart) / DAY_MS * dayWidth,
   }), [axis, dayWidth])
+  const rows = useMemo(() => layout.rows.map((row) => {
+    const item = items.get(row.record.id)
+    const assignee = item && owner ? displayValue(item, owner) : undefined
+    return {
+      row, item,
+      record: assignee ? { ...row.record, assignee } : row.record,
+      option: item ? statusOption(item, status) : undefined,
+      label: row.start === row.end ? dateLabel(locale, row.start)
+        : [dateLabel(locale, row.start), dateLabel(locale, row.end)].join(' – '),
+    }
+  }), [items, layout.rows, locale, owner, status])
   const todayLeft = todayOffset(layout, today)
   const pointer = useTimelinePointer(track, labelWidth, layout, previewWidth)
   const hasAxis = layout.buckets.length > 0
@@ -129,13 +145,13 @@ export function TimelineView({
   useLayoutEffect(() => {
     const element = track.current
     if (!element) return
-    const measure = () => setWidth(Math.max(0, element.clientWidth - labelWidth))
+    const measure = () => setViewport(element.clientWidth)
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [labelWidth, hasAxis])
+  }, [hasAxis])
 
   // Reset only the axis when changing date fields. In particular, keep the
   // field picker mounted so start and end can be chosen in one interaction.
@@ -204,8 +220,24 @@ export function TimelineView({
     positions?.set(source, { day: currentDay, top: element.scrollTop, pxPerDay: dayWidth })
   })
   useLayoutEffect(() => {
-    if (position && width && hasAxis) alignTrack()
-  }, [zoom, days, layout.rangeStart, position, width, hasAxis, canZoom])
+    if (position && viewport && hasAxis) alignTrack()
+  }, [zoom, layout.rangeStart, position, viewport, columns.fields.length, hasAxis, canZoom])
+
+  function readTrack(element: HTMLDivElement) {
+    if (previewWidth.current !== null || !width || !hasAxis || !position) return
+    const day = clampDay(layout.rangeStart + (Math.round(element.scrollLeft / dayWidth) + focusOffset(days)) * DAY_MS)
+    positions?.set(source, { day, top: element.scrollTop, pxPerDay: dayWidth })
+    if (currentDay === day) return
+    setReading(day)
+    if (element.scrollLeft < dayWidth * 2 || element.scrollLeft + width > layout.width - dayWidth * 2) go(day)
+  }
+
+  // Moving the divider should expose or cover dates smoothly. Re-read
+  // the existing scroll position instead of snapping by a whole day.
+  const readVisibleDays = useEffectEvent(() => {
+    if (track.current) readTrack(track.current)
+  })
+  useLayoutEffect(() => { readVisibleDays() }, [days])
 
   const leftDay = currentDay - focusOffset(days) * DAY_MS
   const rightDay = leftDay + Math.ceil(width / dayWidth) * DAY_MS
@@ -286,15 +318,7 @@ export function TimelineView({
 
       <div ref={track} className="min-h-0 flex-1 overflow-auto overscroll-contain" data-testid="timeline-scroller"
         style={{ touchAction: canZoom ? 'pan-x pan-y' : undefined }}
-        onScroll={(event) => {
-          const element = event.currentTarget
-          if (previewWidth.current !== null || !width || !hasAxis || !position) return
-          const day = clampDay(layout.rangeStart + (Math.round(element.scrollLeft / dayWidth) + focusOffset(days)) * DAY_MS)
-          positions?.set(source, { day, top: element.scrollTop, pxPerDay: dayWidth })
-          if (currentDay === day) return
-          setReading(day)
-          if (element.scrollLeft < dayWidth * 2 || element.scrollLeft + width > layout.width - dayWidth * 2) go(day)
-        }}>
+        onScroll={(event) => readTrack(event.currentTarget)}>
         {missingField ? (
           <p className="px-5 py-6 text-sm text-muted-foreground" role="status">{t('timeline.missingField')}</p>
         ) : !hasAxis ? (
@@ -304,46 +328,51 @@ export function TimelineView({
         ) : (
           <div ref={canvas} style={{ width: labelWidth + layout.width }}>
             <div className="relative isolate">
-              <TimelineAxis buckets={layout.buckets} scale={scale} compact={dayWidth < 54}
-                today={today} labelWidth={labelWidth} />
+              <div className="sticky top-0 z-30 flex border-b border-border bg-background" style={{ height: HEADER_HEIGHT }}>
+                <TimelineColumnHeaders columns={columns} pointer={pointer} />
+                <TimelineTicks buckets={layout.buckets} scale={scale} compact={dayWidth < 54} today={today} />
+              </div>
+              <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 flex" style={{ left: labelWidth, top: HEADER_HEIGHT }}>
+                <TimelineGrid buckets={layout.buckets} scale={scale} />
+              </div>
               {todayLeft !== null && (
                 <div data-testid="timeline-today" aria-hidden className="pointer-events-none absolute bottom-0 w-px bg-primary"
                   style={{ left: `calc(${labelWidth}px + (100% - ${labelWidth}px) * ${(todayLeft + dayWidth / 2) / layout.width})`, top: HEADER_HEIGHT }} />
               )}
-              {layout.rows.map((row) => {
+              {rows.map(({ row, item, record: barRecord, label, option }) => {
                 const { record } = row
-                const item = items.get(record.id)
                 const selected = record.id === selectedRecordId
-                const label = row.start === row.end ? dateLabel(locale, row.start)
-                  : [dateLabel(locale, row.start), dateLabel(locale, row.end)].join(' – ')
                 const offscreen = width > 0 && position !== null &&
                   (row.end < leftDay || row.start >= rightDay)
                 const creating = schedule?.creating?.(record.id)
                 const saving = creating || schedule?.pending?.has(record.id)
-                const assignee = item && owner ? displayValue(item, owner) : undefined
                 return (
                   <div key={record.id} aria-busy={saving || undefined} data-testid={`timeline-row-${record.id}`}
                     className={`group/row relative flex border-b border-border/70 hover:bg-muted/25 ${selected ? 'bg-selected' : ''}`}
                     style={{ height: ROW_HEIGHT }}>
-                    <div className="sticky left-0 z-20 flex h-full shrink-0 items-center gap-1 border-r border-border bg-background pl-3 pr-1 group-hover/row:bg-surface-hover"
+                    <div className="sticky left-0 z-20 flex h-full shrink-0 bg-background group-hover/row:bg-surface-hover"
                       style={{ width: labelWidth }}>
-                      <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium hover:underline" title={record.title}
-                        onClick={() => onSelectRecord(record)}>
-                        {saving
-                          ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden />
-                          : <FileText className="size-4 shrink-0 text-subtle-foreground max-md:hidden" aria-hidden />}
-                        <span className="truncate">{isVisible('title') ? record.title : record.identifier}</span>
-                      </button>
-                      {offscreen && <button type="button" aria-label={t('timeline.jump')} title={label} className={arrowStyle} onClick={() => go(row.start)}>
-                        <LocateFixed className="size-3.5" aria-hidden />
-                      </button>}
-                      {editAction(record)}
+                      <div className="flex shrink-0 items-center gap-1 border-r border-border pl-3 pr-1"
+                        style={{ width: columns.nameWidth }}>
+                        <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium hover:underline" title={record.title}
+                          onClick={() => onSelectRecord(record)}>
+                          {saving
+                            ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden />
+                            : columns.nameWidth >= 160 && <FileText className="size-4 shrink-0 text-subtle-foreground max-md:hidden" aria-hidden />}
+                          <span className="truncate">{isVisible('title') ? record.title : record.identifier}</span>
+                        </button>
+                        {offscreen && <button type="button" aria-label={t('timeline.jump')} title={label} className={arrowStyle} onClick={() => go(row.start)}>
+                          <LocateFixed className="size-3.5" aria-hidden />
+                        </button>}
+                        {editAction(record)}
+                      </div>
+                      {item && <TimelineFields columns={columns} item={item} relationLoader={columnOptions?.relationLoader} />}
                     </div>
                     <div className="relative h-full flex-1 overflow-clip">
                       {row.end >= layout.rangeStart && row.start < layout.rangeEnd && (
-                        <TimelineBar record={assignee ? { ...record, assignee } : record} row={row} pointer={pointer}
+                        <TimelineBar record={barRecord} row={row} pointer={pointer}
                           leftDay={leftDay} viewportWidth={width}
-                          statusOption={item ? statusOption(item, status) : undefined} layout={layout} labelWidth={labelWidth} label={label} selected={selected}
+                          statusOption={option} layout={layout} labelWidth={labelWidth} label={label} selected={selected}
                           showAssignee={isVisible('assignee')} showTitle={isVisible('title')} showStatus={isVisible('status')}
                           onSelect={() => onSelectRecord(record)}
                           resizable={Boolean(fields?.end)}
@@ -374,13 +403,21 @@ export function TimelineView({
               <ChevronRight className={`size-4 ${expanded ? 'rotate-90' : ''}`} aria-hidden />
               {t('timeline.undated', { count: layout.undated.length })}
             </button>
-            {expanded && layout.undated.map((record) => (
-              <div key={record.id} className="flex items-center gap-3 border-t border-border/60 px-4 py-1.5">
-                <button type="button" className="min-w-0 flex-1 truncate text-left text-sm hover:underline"
-                  onClick={() => onSelectRecord(record)}>{record.title}</button>
-                {editAction(record, true)}
-              </div>
-            ))}
+            {expanded && layout.undated.map((record) => {
+              const item = items.get(record.id)
+              const showFields = item && columns.fields.length > 0
+              return (
+                <div key={record.id} className="group/row flex h-11 items-stretch border-t border-border/60">
+                  <div className={showFields ? 'flex shrink-0' : 'flex min-w-0 flex-1'} style={{ width: showFields ? labelWidth : undefined }}>
+                    <button type="button" title={record.title} onClick={() => onSelectRecord(record)}
+                      className={`shrink-0 truncate px-4 text-left text-sm hover:underline ${showFields ? 'border-r border-border' : ''}`}
+                      style={{ width: showFields ? columns.nameWidth : '100%' }}>{record.title}</button>
+                    {showFields && <TimelineFields columns={columns} item={item} relationLoader={columnOptions?.relationLoader} />}
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center px-2">{editAction(record, !showFields || width >= 160)}</div>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -390,46 +427,36 @@ export function TimelineView({
 
 // Flex the existing cells with the track. Formatting hundreds of dates on
 // every pinch frame is expensive, and rounded pixel widths drift apart.
-const TimelineAxis = memo(function TimelineAxis({ buckets, scale, compact, today, labelWidth }: {
+const TimelineGrid = memo(function TimelineGrid({ buckets, scale }: { buckets: TimelineBucket[]; scale: TimelineScale }) {
+  return buckets.map((bucket) => (
+    <div key={bucket.start} className={`border-r border-border/50 ${scale === 'day' && [0, 6].includes(new Date(bucket.start).getUTCDay()) ? 'bg-muted/40' : ''}`}
+      style={{ flex: bucket.days }} />
+  ))
+})
+
+const TimelineTicks = memo(function TimelineTicks({ buckets, scale, compact, today }: {
   buckets: TimelineBucket[]
   scale: TimelineScale
   compact: boolean
   today: number
-  labelWidth: number
 }) {
-  const { t, locale } = useI18n()
-  return (
-    <>
-      <div className="sticky top-0 z-30 flex border-b border-border bg-background" style={{ height: HEADER_HEIGHT }}>
-        <div className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-border bg-background px-4 text-xs font-medium text-muted-foreground"
-          style={{ width: labelWidth }}>
-          <FileText className="size-4" aria-hidden />{t('apiKeys.nameLabel')}
-        </div>
-        {buckets.map((bucket, index) => {
-          const date = new Date(bucket.start)
-          const daily = scale === 'day'
-          const containsToday = bucket.start <= today && today < bucket.start + bucket.days * DAY_MS
-          const first = index === 0 || date.getUTCDate() === 1
-          const label = formatDateTime(locale, date, {
-            timeZone: 'UTC', ...(scale === 'month' ? { year: 'numeric', month: 'short' } : {
-              day: 'numeric', ...(!daily || (first && !compact) ? { month: 'short' } : {}),
-            }),
-          })
-          return (
-            <div key={bucket.start} className={`flex min-w-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap border-r border-border/60 text-xs tabular-nums ${containsToday ? 'font-semibold text-primary' : 'text-muted-foreground'}`}
-              style={{ flex: bucket.days }} title={dateLabel(locale, bucket.start)}>
-              <span className={containsToday && daily ? 'inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1 text-primary-foreground' : ''}>{label}</span>
-              {daily && !first && !compact && <span className="text-2xs">{formatDateTime(locale, date, { weekday: 'narrow', timeZone: 'UTC' })}</span>}
-            </div>
-          )
-        })}
+  const { locale } = useI18n()
+  return buckets.map((bucket, index) => {
+    const date = new Date(bucket.start)
+    const daily = scale === 'day'
+    const containsToday = bucket.start <= today && today < bucket.start + bucket.days * DAY_MS
+    const first = index === 0 || date.getUTCDate() === 1
+    const label = formatDateTime(locale, date, {
+      timeZone: 'UTC', ...(scale === 'month' ? { year: 'numeric', month: 'short' } : {
+        day: 'numeric', ...(!daily || (first && !compact) ? { month: 'short' } : {}),
+      }),
+    })
+    return (
+      <div key={bucket.start} className={`flex min-w-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap border-r border-border/60 text-xs tabular-nums ${containsToday ? 'font-semibold text-primary' : 'text-muted-foreground'}`}
+        style={{ flex: bucket.days }} title={dateLabel(locale, bucket.start)}>
+        <span className={containsToday && daily ? 'inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1 text-primary-foreground' : ''}>{label}</span>
+        {daily && !first && !compact && <span className="text-2xs">{formatDateTime(locale, date, { weekday: 'narrow', timeZone: 'UTC' })}</span>}
       </div>
-      <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 flex" style={{ left: labelWidth, top: HEADER_HEIGHT }}>
-        {buckets.map((bucket) => (
-          <div key={bucket.start} className={`border-r border-border/50 ${scale === 'day' && [0, 6].includes(new Date(bucket.start).getUTCDay()) ? 'bg-muted/40' : ''}`}
-            style={{ flex: bucket.days }} />
-        ))}
-      </div>
-    </>
-  )
+    )
+  })
 })

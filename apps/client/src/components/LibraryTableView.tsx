@@ -1906,7 +1906,7 @@ function RepositoryTable({
           {view && onChangeView && mode === 'board' && (
             <BoardSettings properties={displayProperties} settings={view.board} onChange={(board) => onChangeView({ ...view, board })} />
           )}
-          {(tabular || mode === 'board') && (
+          {(tabular || mode === 'board' || mode === 'timeline') && (
             <ColumnVisibilityMenu properties={arrangedProperties} hidden={layout.hidden}
               list={mode !== 'table'} shared={Boolean(view?.shared)} previewId={isList ? bodyProperty?.id : undefined}
               pinnedColumns={pinnedColumns} onTogglePin={mode === 'table' && !isMobileViewport ? toggleColumnPin : undefined}
@@ -1914,8 +1914,8 @@ function RepositoryTable({
               onReorder={(id, overId) => updateLayout(reorderProperties(properties, layout, id, overId))}
               onToggle={(propertyId) => updateLayout({
                 ...togglePropertyHidden(layout, propertyId),
-                // A recorded order marks the cards' properties as chosen.
-                ...(mode === 'board' && { order: arrangedProperties.map((p) => p.id) }),
+                // Boards and timelines only show explicitly chosen properties.
+                ...((mode === 'board' || mode === 'timeline') && { order: arrangedProperties.map((p) => p.id) }),
               })}
               onReset={() => {
                 if (mode === 'table' && !isMobileViewport) resetColumnPins()
@@ -2083,6 +2083,14 @@ function RepositoryTable({
               if (item) onSelectData(item)
             }}
             schedule={schedule} visibleProperties={view.visibleProperties} positions={timelines} viewId={positionKey}
+            columns={{ properties: shownProperties, showUpdatedAt, layout, relationLoader,
+              onResize: (id, width) => {
+                if (width !== undefined) return updateLayout(setColumnWidth(layout, id, width))
+                const widths = { ...layout.widths }
+                delete widths[id]
+                updateLayout({ ...layout, widths })
+              },
+            }}
             preserveOrder={Boolean(view.timeline.startPropertyId || sorting.length || view.sorting)} />
         </div>
       )}

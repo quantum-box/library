@@ -53,6 +53,21 @@ describe('sort and columns of a personal view', () => {
     expect(result.current.view.layout).toBeUndefined()
   })
 
+  it('distinguishes a 300px timeline name from its automatic width and keeps it in the draft', () => {
+    const initial = normalizeDatabaseView({ id: 'acme/docs:timeline', databaseId: 'acme/docs', type: 'timeline' })
+    const { result } = renderHook(() => {
+      const [view, setView] = useState<DatabaseViewDefinition>(initial)
+      return { view, ...useRepositoryLayout('acme', 'docs', view, properties, false, setView) }
+    })
+    expect(result.current.layout.hidden).toEqual(['status', 'owner'])
+    expect(result.current.layout.showUpdatedAt).toBe(false)
+    act(() => result.current.updateLayout(setColumnWidth(result.current.layout, 'name', 300)))
+    expect(result.current.view.layout?.widths).toEqual({ name: 300 })
+    expect(loadTableLayout('acme', 'docs', initial.id)).toEqual(emptyTableLayout)
+    act(() => result.current.updateLayout(emptyTableLayout))
+    expect(result.current.view.layout).toBeUndefined()
+  })
+
   it('has nothing to save once a moved column is back in its place', () => {
     const { result } = mount()
     const move = (id: string, over: string) => act(() =>
