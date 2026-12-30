@@ -1,6 +1,6 @@
 use super::relation_schema_repository::lock_endpoints;
 use super::*;
-use sqlx::{MySql, Transaction};
+use sqlx::{Connection, MySql, Transaction};
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
@@ -49,17 +49,14 @@ impl PropertyRepositoryImpl {
 
     /// The preliminary relation lookup only chooses the lock order. The
     /// relation and target must both be checked again after acquiring locks.
-    async fn lock_schema(
+    async fn schema_target(
         &self,
         tenant_id: &TenantId,
         database_id: &DatabaseId,
         editing: Option<&PropertyId>,
         requested: Option<&PropertyType>,
-    ) -> errors::Result<(
-        Transaction<'static, MySql>,
-        Vec<PropertyDefinition>,
-    )> {
-        let target_id = match requested {
+    ) -> errors::Result<DatabaseId> {
+        Ok(match requested {
             Some(PropertyType::Relation(relation)) if editing.is_none() => {
                 relation.database_id.clone()
             }
@@ -75,22 +72,29 @@ impl PropertyRepositoryImpl {
                 config.target_database(&relation)?.clone()
             }
             _ => database_id.clone(),
-        };
+        })
+    }
 
-        let mut transaction = self.db.pool().begin().await?;
-        lock_endpoints(
-            &mut transaction,
-            tenant_id,
-            database_id,
-            &target_id,
-        )
-        .await?;
+    /// Lock both databases, then the properties of the first. Every writer
+    /// of properties locks the database row first, so that row alone keeps
+    /// others from adding one.
+    async fn lock_schema(
+        &self,
+        transaction: &mut Transaction<'_, MySql>,
+        tenant_id: &TenantId,
+        database_id: &DatabaseId,
+        target_id: &DatabaseId,
+        editing: Option<&PropertyId>,
+        requested: Option<&PropertyType>,
+    ) -> errors::Result<Vec<PropertyDefinition>> {
+        lock_endpoints(transaction, tenant_id, database_id, target_id)
+            .await?;
         let definitions = sqlx::query_as::<_, FieldRow>(
             super::LOCK_FIELDS_SQL,
         )
         .bind(tenant_id.as_str())
         .bind(database_id.as_str())
-        .fetch_all(&mut *transaction)
+        .fetch_all(&mut **transaction)
         .await?
         .into_iter()
         .map(|row| {
@@ -122,14 +126,14 @@ impl PropertyRepositoryImpl {
             .bind(tenant_id.as_str())
             .bind(target_id.as_str())
             .bind(&config.target_property_id)
-            .fetch_optional(&mut *transaction)
+            .fetch_optional(&mut **transaction)
             .await?
             .ok_or_else(|| errors::Error::invalid("unknown rollup target property"))?
             .definition_for_schema_write(self.definition_mode)?
             .to_property()?;
             config.validate_target(&relation, &target)?;
         }
-        Ok((transaction, definitions))
+        Ok(definitions)
     }
 
     /// All writers of a dependent rollup lock its target database. Read the
@@ -291,10 +295,28 @@ impl PropertyRepositoryImpl {
         &self,
         command: &AddPropertyCommand,
     ) -> errors::Result<Option<Property>> {
-        let (mut transaction, existing_properties) = self
-            .lock_schema(
+        let target_id = self
+            .schema_target(
                 command.tenant_id(),
                 command.database_id(),
+                None,
+                Some(command.property_type()),
+            )
+            .await?;
+        let mut connection = self.db.pool().acquire().await?;
+        // A new database has no properties to lock. At the default level
+        // MySQL locks the index gap instead, which other new databases
+        // share, and adding their first properties at once then deadlocks.
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .execute(&mut *connection)
+            .await?;
+        let mut transaction = connection.begin().await?;
+        let existing_properties = self
+            .lock_schema(
+                &mut transaction,
+                command.tenant_id(),
+                command.database_id(),
+                &target_id,
                 None,
                 Some(command.property_type()),
             )
@@ -442,10 +464,21 @@ impl PropertySchemaMutationPort for PropertyRepositoryImpl {
         &self,
         command: &UpdatePropertyCommand,
     ) -> errors::Result<Property> {
-        let (mut transaction, definitions) = self
-            .lock_schema(
+        let target_id = self
+            .schema_target(
                 command.tenant_id(),
                 command.database_id(),
+                Some(command.property_id()),
+                command.property_type(),
+            )
+            .await?;
+        let mut transaction = self.db.pool().begin().await?;
+        let definitions = self
+            .lock_schema(
+                &mut transaction,
+                command.tenant_id(),
+                command.database_id(),
+                &target_id,
                 Some(command.property_id()),
                 command.property_type(),
             )

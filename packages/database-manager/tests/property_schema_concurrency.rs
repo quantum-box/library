@@ -276,6 +276,75 @@ async fn simultaneous_first_fields_in_distinct_databases_all_survive(
     Ok(())
 }
 
+/// A new database has no fields to lock. Locking the index gap in their
+/// place would block every other new database, and two that do so deadlock.
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn an_unfinished_first_field_does_not_block_another_new_database(
+) -> anyhow::Result<()> {
+    let (db, app, tenant, first) = mysql_fixture("unfinished").await?;
+    let scope = auth::MultiTenancy::new_operator(tenant.clone());
+    let second = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor: &auth::Executor::SystemUser,
+            multi_tenancy: &scope,
+            database_id: None,
+            tenant_id: &tenant,
+            name: "neighbour",
+        })
+        .await?;
+    let add = |database: &DatabaseId, property_type| {
+        add_after_barrier(
+            app.clone(),
+            Arc::new(Barrier::new(1)),
+            tenant.clone(),
+            database.clone(),
+            "first",
+            property_type,
+        )
+    };
+
+    // Stop the first addition after it wrote its field.
+    let mut blocker = db.pool().begin().await?;
+    sqlx::query(
+        "SELECT id FROM relationships WHERE tenant_id = ? FOR UPDATE",
+    )
+    .bind(tenant.to_string())
+    .fetch_all(&mut *blocker)
+    .await?;
+    let unfinished = tokio::spawn(add(
+        first.id(),
+        PropertyType::Relation(TypeRelation::new(first.id().clone())),
+    ));
+    let waiting = async {
+        loop {
+            let count = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM information_schema.innodb_trx
+                 WHERE trx_state = 'LOCK WAIT'
+                   AND trx_query LIKE '%INSERT INTO relationships%'",
+            )
+            .fetch_one(db.pool().as_ref())
+            .await?;
+            if count > 0 {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), waiting).await??;
+
+    let neighbour = tokio::time::timeout(
+        Duration::from_secs(5),
+        add(second.id(), PropertyType::String),
+    )
+    .await;
+    blocker.rollback().await?;
+    unfinished.await??;
+    neighbour.expect("the other database had to wait")?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
 async fn concurrent_id_properties_have_one_winner_and_no_residue(
