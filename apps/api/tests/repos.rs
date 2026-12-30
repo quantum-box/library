@@ -3,13 +3,17 @@
 #[path = "util/ga_server.rs"]
 pub mod ga_server;
 
+use database_manager::domain::DatabaseId;
 use ga_server::{
     create_database_repo, create_organization, create_test_client,
-    get_json, request_text, setup_test_server,
+    get_json, library_dsn, post_json, request_text, setup_test_server,
+    ScopedGrants, LIBRARY_TENANT_ID, TOKEN,
 };
 use library_api::handler::types::RepoResponse;
 use reqwest::{Method, StatusCode};
 use serde_json::json;
+use sqlx::MySqlPool;
+use std::time::Duration;
 
 #[tokio::test]
 async fn test_repository_api_all() -> anyhow::Result<()> {
@@ -371,6 +375,123 @@ async fn private_git_transfer_binds_both_organizations_before_touching_git(
         assert!(checked(org["id"].as_str().unwrap()), "{checks:?}");
         assert_eq!(checked(LIBRARY_TENANT_ID), expect_legacy);
     }
+    let _ = shutdown.send(());
+    Ok(())
+}
+
+/// The databases of an organization, with or without a repository.
+async fn database_ids(
+    pool: &MySqlPool,
+    tenant: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM tachyon_apps_database_manager.objects WHERE tenant_id = ? ORDER BY id",
+    )
+    .bind(tenant)
+    .fetch_all(pool)
+    .await?)
+}
+
+async fn record_count(
+    pool: &MySqlPool,
+    tenant: &str,
+) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM tachyon_apps_database_manager.data WHERE tenant_id = ?",
+    )
+    .bind(tenant)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[tokio::test]
+async fn a_repository_that_is_not_created_leaves_no_database(
+) -> anyhow::Result<()> {
+    const AT_ONCE: usize = 8;
+    let (server, shutdown, auth) = setup_test_server().await?;
+    let client = create_test_client();
+    let pool = MySqlPool::connect(&library_dsn()?.to_string()).await?;
+    let org = create_organization(&client, &server).await?;
+    let tenant: String = sqlx::query_scalar(
+        "SELECT id FROM organizations WHERE username = ?",
+    )
+    .bind(&org)
+    .fetch_one(&pool)
+    .await?;
+    let base = format!("{server}/v1beta/repos/{org}");
+    let request =
+        json!({"name": "Notes", "username": "notes", "is_public": false});
+
+    // Holding the organization makes every request reach the save, instead
+    // of finding out early that the username is taken. The next one starts
+    // when the sample records are written, which is the step before.
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT id FROM organizations WHERE id = ? FOR UPDATE")
+        .bind(&tenant)
+        .fetch_one(&mut *holder)
+        .await?;
+    let mut requests = tokio::task::JoinSet::new();
+    for started in 1..=AT_ONCE {
+        requests.spawn(
+            client
+                .post(&base)
+                .bearer_auth(TOKEN)
+                .header("x-platform-id", LIBRARY_TENANT_ID)
+                .json(&request)
+                .send(),
+        );
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while record_count(&pool, &tenant).await? < 2 * started as i64 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            anyhow::Ok(())
+        })
+        .await??;
+    }
+    assert_eq!(database_ids(&pool, &tenant).await?.len(), AT_ONCE);
+    holder.rollback().await?;
+    let mut statuses = vec![];
+    while let Some(response) = requests.join_next().await {
+        statuses.push(response??.status());
+    }
+    statuses.sort();
+    let mut expected = vec![StatusCode::CONFLICT; AT_ONCE];
+    expected[0] = StatusCode::OK;
+    assert_eq!(statuses, expected);
+    let created: RepoResponse = serde_json::from_value(
+        get_json(&client, &format!("{base}/notes"), StatusCode::OK).await?,
+    )?;
+    assert_eq!(created.databases.len(), 1);
+    assert_eq!(database_ids(&pool, &tenant).await?, created.databases);
+    assert_eq!(record_count(&pool, &tenant).await?, 2);
+
+    // A failure before the save cleans up too, but never removes a database
+    // that the caller named.
+    *auth.grants.lock().unwrap() = ScopedGrants {
+        required: true,
+        limit: Some(0),
+        ..Default::default()
+    };
+    let mut refused = json!({
+        "name": "Other", "username": "other", "is_public": false,
+    });
+    post_json(&client, &base, refused.clone(), StatusCode::FORBIDDEN)
+        .await?;
+    assert_eq!(database_ids(&pool, &tenant).await?, created.databases);
+    let named = DatabaseId::default().to_string();
+    sqlx::query(
+        "INSERT INTO tachyon_apps_database_manager.objects (id, tenant_id, object_name) VALUES (?, ?, 'Mine')",
+    )
+    .bind(&named)
+    .bind(&tenant)
+    .execute(&pool)
+    .await?;
+    refused["database_id"] = json!(named);
+    post_json(&client, &base, refused, StatusCode::FORBIDDEN).await?;
+    let left = database_ids(&pool, &tenant).await?;
+    assert_eq!(left.len(), 2);
+    assert!(left.contains(&named));
+
     let _ = shutdown.send(());
     Ok(())
 }
