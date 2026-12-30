@@ -534,6 +534,114 @@ async fn rollup_creation_and_target_deletion_have_one_winner(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+enum RollupDependency {
+    Relation,
+    WholeTarget,
+}
+
+/// The other ways to remove a property a rollup reads. They wait for the
+/// same database locks, so the loser must see what the winner committed.
+async fn rollup_creation_races_removal_of(
+    dependency: RollupDependency,
+) -> anyhow::Result<()> {
+    let (db, app, tenant, source) = mysql_fixture("rollup-source").await?;
+    let tenancy = auth::MultiTenancy::new_operator(tenant.clone());
+    let target = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor: &auth::Executor::SystemUser,
+            multi_tenancy: &tenancy,
+            database_id: None,
+            tenant_id: &tenant,
+            name: "rollup-target",
+        })
+        .await?;
+    let repo = PropertyRepositoryImpl::new(db.clone());
+    let amount = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            target.id(),
+            "amount",
+            &PropertyType::Integer,
+        ))
+        .await?;
+    let relation = repo
+        .add_property_atomically(&AddPropertyCommand::new(
+            &tenant,
+            source.id(),
+            "lines",
+            &PropertyType::Relation(TypeRelation::new(target.id().clone())),
+        ))
+        .await?;
+    let add = AddPropertyCommand::new(
+        &tenant,
+        source.id(),
+        "total",
+        &PropertyType::Rollup(TypeRollup {
+            relation_property_id: relation.id().to_string(),
+            target_property_id: amount.id().to_string(),
+            function: RollupFunction::Sum,
+            decimal: Default::default(),
+        }),
+    );
+    let remove = async {
+        match dependency {
+            RollupDependency::Relation => repo
+                .delete_property_atomically(
+                    &tenant,
+                    source.id(),
+                    relation.id(),
+                )
+                .await
+                .map(|_| ()),
+            RollupDependency::WholeTarget => {
+                repo.delete_all(&tenant, target.id()).await
+            }
+        }
+    };
+    let (created, removed) =
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(repo.add_property_atomically(&add), remove)
+        })
+        .await?;
+    let source_counts = scoped_counts(&db, &tenant, source.id()).await?;
+    let target_counts = scoped_counts(&db, &tenant, target.id()).await?;
+    match (created, removed) {
+        (Ok(_), Err(errors::Error::Conflict { .. })) => {
+            assert_eq!(source_counts, (2, 2, 1));
+            assert_eq!(target_counts, (1, 1, 0));
+        }
+        (Err(errors::Error::BadRequest { .. }), Ok(())) => match dependency
+        {
+            RollupDependency::Relation => {
+                assert_eq!(source_counts, (0, 0, 0));
+                assert_eq!(target_counts, (1, 1, 0));
+            }
+            RollupDependency::WholeTarget => {
+                assert_eq!(source_counts, (1, 1, 1));
+                assert_eq!(target_counts, (0, 0, 0));
+            }
+        },
+        result => panic!("unexpected {dependency:?} result: {result:?}"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn rollup_creation_and_relation_deletion_have_one_winner(
+) -> anyhow::Result<()> {
+    rollup_creation_races_removal_of(RollupDependency::Relation).await
+}
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn rollup_creation_and_target_clearing_have_one_winner(
+) -> anyhow::Result<()> {
+    rollup_creation_races_removal_of(RollupDependency::WholeTarget).await
+}
+
 #[tokio::test]
 #[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
 async fn relation_metadata_failure_rolls_back_its_field(
