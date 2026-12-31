@@ -190,6 +190,36 @@ describe('Library authentication', () => {
     })
   })
 
+  it.each([
+    ['DATABASE_UNAVAILABLE', 200, 'The database is temporarily unavailable'],
+    ['SERVICE_UNAVAILABLE', 200, 'The server is temporarily unavailable'],
+    [undefined, 503, 'The server is temporarily unavailable'],
+  ])('names an outage during sign-in (%s, %s)', async (code, status, message) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          AuthenticationResult: {
+            AccessToken: 'cognito-access-token',
+            RefreshToken: 'cognito-refresh-token',
+            ExpiresIn: 900,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ Username: 'person' }))
+      .mockResolvedValueOnce(
+        new Response(
+          code
+            ? JSON.stringify({ errors: [{ message: 'upstream', extensions: { code } }] })
+            : 'no available server',
+          { status },
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(signInWithCredentials('person', 'secret')).rejects.toThrow(message)
+  })
+
   it('keeps the account username when signing in with an email alias', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

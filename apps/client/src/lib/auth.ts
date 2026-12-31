@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 export interface AuthTokens {
   accessToken: string
   refreshToken: string
@@ -497,9 +499,22 @@ async function signInToLibrary(accessToken: string): Promise<LibraryUser> {
 
   const payload = (await response.json().catch(() => null)) as {
     data?: { signIn?: LibraryUser | null }
-    errors?: Array<{ message?: string }>
+    errors?: Array<{ message?: string; extensions?: { code?: string } }>
   } | null
-  const graphqlError = payload?.errors?.find((error) => error.message)?.message
+  const failed = payload?.errors?.find((error) => error.message)
+  const graphqlError = failed?.message
+
+  // An outage is not something wrong with the sign-in itself, so say which
+  // part is down instead of passing on the server's wording.
+  if (failed?.extensions?.code === 'DATABASE_UNAVAILABLE') {
+    throw new Error(t('auth.databaseUnavailable'))
+  }
+  if (
+    failed?.extensions?.code === 'SERVICE_UNAVAILABLE' ||
+    [502, 503, 504].includes(response.status)
+  ) {
+    throw new Error(t('auth.serverUnavailable'))
+  }
 
   if (!response.ok || graphqlError) {
     throw new Error(

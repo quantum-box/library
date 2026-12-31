@@ -15,6 +15,10 @@ impl ErrorExtensions for Error {
         log_graphql_error(self);
         async_graphql::Error::new(self.public_message()).extend_with(
             |_, e| match self {
+                _ if self.is_database_unavailable() => {
+                    e.set("code", crate::DATABASE_UNAVAILABLE_CODE);
+                    e.set("message", self.public_message())
+                }
                 Error::BadRequest { message, .. } => {
                     e.set("code", "BAD_REQUEST");
                     e.set("message", message)

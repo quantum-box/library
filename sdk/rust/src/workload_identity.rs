@@ -40,6 +40,10 @@ pub fn looks_like_workload_token(token: &str) -> bool {
         .is_ok_and(|hint| hint.token_use == "workload_identity")
 }
 
+/// [`Error::Unavailable`] value for a Tachyon whose database cannot serve
+/// queries, so a host can tell its user why sign-in failed.
+pub const DATABASE_UNAVAILABLE: &str = "Tachyon database unavailable";
+
 /// No response bodies, URLs with query strings, headers or token values
 /// should appear in errors, even when an issuer echoes a request.
 #[derive(Debug, thiserror::Error)]
@@ -453,8 +457,22 @@ async fn send<T: serde::de::DeserializeOwned>(
 ) -> Result<T, Error> {
     let response =
         request.send().await.map_err(|_| Error::Unavailable(call))?;
+    let status = response.status().as_u16();
+    if status == 503 {
+        // Only the error code is read; the body never reaches the error.
+        let body = response.text().await.unwrap_or_default();
+        return Err(
+            if serde_json::from_str::<serde_json::Value>(&body)
+                .is_ok_and(|body| body["code"] == "DATABASE_UNAVAILABLE")
+            {
+                Error::Unavailable(DATABASE_UNAVAILABLE)
+            } else {
+                Error::Status(call, status)
+            },
+        );
+    }
     if !response.status().is_success() {
-        return Err(Error::Status(call, response.status().as_u16()));
+        return Err(Error::Status(call, status));
     }
     response
         .json()
