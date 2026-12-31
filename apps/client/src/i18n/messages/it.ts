@@ -1394,6 +1394,7 @@ export const it: LocaleMessages = {
   'libraryTable.sortAscending': 'Ordina crescente',
   'libraryTable.sortDescending': 'Ordina decrescente',
   'libraryTable.clearSort': 'Rimuovi ordinamento',
+  'libraryTable.clearFilter': 'Rimuovi il filtro di questa colonna',
   'libraryTable.columnMenu': 'Opzioni per {name}',
   'libraryTable.resizeColumn': 'Ridimensiona {name}',
   'libraryTable.reorderColumn': 'Trascina per spostare {name}',

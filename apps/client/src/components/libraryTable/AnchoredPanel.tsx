@@ -26,6 +26,9 @@ export function AnchoredPanel({
   testId?: string
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
+  // A select or popover opened from the panel is portalled outside its DOM,
+  // but React still bubbles its presses through here.
+  const pressedInside = useRef<Event>(null)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
 
   useLayoutEffect(() => {
@@ -53,12 +56,13 @@ export function AnchoredPanel({
     if (!open) return
     const closeOnOutside = (event: MouseEvent) => {
       const target = event.target as Node
-      if (panelRef.current?.contains(target)) return
+      if (event === pressedInside.current || panelRef.current?.contains(target)) return
       if (anchorRef.current?.contains(target)) return
       onClose()
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      // A select inside the panel takes its own Escape and marks it handled.
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     document.addEventListener('mousedown', closeOnOutside)
     document.addEventListener('keydown', closeOnEscape)
@@ -74,6 +78,7 @@ export function AnchoredPanel({
     <div
       ref={panelRef}
       data-testid={testId}
+      onMouseDown={(event) => { pressedInside.current = event.nativeEvent }}
       className="fixed z-50 rounded-md border border-border bg-popover p-1 text-left text-foreground normal-case tracking-normal shadow-modal"
       style={{ top: position.top, left: position.left, width }}
     >

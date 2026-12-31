@@ -60,13 +60,15 @@ function Choices({ field, values, change }: {
   )
 }
 
-function RuleEditor({ fields, initial, loader, onSave, onCancel, periodsAllowed }: {
+function RuleEditor({ fields, initial, loader, onSave, onCancel, periodsAllowed, fixedField }: {
   fields: LibraryProperty[]
   initial?: ViewCondition
   loader: LibraryRelationRecordLoader
   onSave: (condition: ViewCondition) => void
   onCancel: () => void
   periodsAllowed: boolean
+  /** The property is already chosen, by the column it was opened from. */
+  fixedField?: boolean
 }) {
   const { t } = useI18n()
   const [draft, setDraft] = useState<ViewCondition | undefined>(initial)
@@ -82,12 +84,12 @@ function RuleEditor({ fields, initial, loader, onSave, onCancel, periodsAllowed 
     : !takesValues(draft.op) || (values.length > 0 && values.length <= 64))
   return (
     <div className="grid gap-2 rounded-lg border border-border p-2">
-      <TableSelect label={t('repoSettings.property')} value={field?.id ?? ''}
+      {!fixedField && <TableSelect label={t('repoSettings.property')} value={field?.id ?? ''}
         options={[{ value: '', label: t('repoSettings.property') }, ...fields.map(choice)]}
         onChange={(id) => {
           const next = fields.find((p) => p.id === id)
           setDraft(next ? { propertyId: id, op: operatorsFor(next)[0] } : undefined)
-        }} />
+        }} />}
       {field && draft && <>
         <TableSelect label={t('viewRule.operator')} value={draft.op}
           options={operatorsFor(field).filter((op) => !isPeriod(op) || (periodsAllowed && db))
@@ -197,6 +199,52 @@ export function ViewConditions({ fields, filters, loader, onChange }: {
             type="button" onClick={() => setEditing(rules.length)}>
             <Plus className="size-3.5" aria-hidden />{t('viewRule.add')}
           </button>}
+    </div>
+  )
+}
+
+/** The rule of one column, edited from its header. It is the same rule the
+ * filter menu lists, so either place shows and changes what the other did. */
+export function ColumnFilter({ field, filters, loader, onChange, onDone }: {
+  field: LibraryProperty, filters: DatabaseViewFilters, loader: LibraryRelationRecordLoader
+  onChange: (next: DatabaseViewFilters) => void
+  onDone: () => void
+}) {
+  const { t } = useI18n()
+  const rules = filters.conditions ?? []
+  const index = rules.findIndex((rule) => rule.propertyId === field.id)
+  const option = filters.options?.[field.id]
+  const at = index < 0 ? rules.length : index
+  function save(conditions: ViewCondition[], options = filters.options) {
+    onChange({
+      ...filters, conditions, matchAny: conditions.length > 1 && filters.matchAny,
+      options: options && Object.keys(options).length ? options : undefined,
+    })
+    onDone()
+  }
+  function clear() {
+    const { [field.id]: _, ...options } = filters.options ?? {}
+    save(rules.filter((rule) => rule.propertyId !== field.id), options)
+  }
+  return (
+    <div className="grid gap-1.5 text-xs font-normal">
+      <RuleEditor fields={[field]} fixedField initial={rules[index] ?? { propertyId: field.id, op: operatorsFor(field)[0],
+              ...(option && option !== 'unassigned' ? { values: [option] } : {}) }}
+            loader={loader} onCancel={onDone}
+            periodsAllowed={rules.filter((rule, i) => i !== at && isPeriod(rule.op)).length < 4}
+            onSave={(rule) => {
+              const next = [...rules]
+              next.splice(at, 1, rule)
+              // The new rule replaces what the quick select had for this column.
+              const { [field.id]: _, ...options } = filters.options ?? {}
+              save(next, options)
+            }} />
+      {(index >= 0 || option) && (
+        <button type="button" className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={clear}>
+          {t('libraryTable.clearFilter')}
+        </button>
+      )}
     </div>
   )
 }
