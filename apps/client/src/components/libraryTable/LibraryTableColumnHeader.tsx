@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   EyeOff,
   GripVertical,
+  ListFilter,
   Pencil,
   Pin,
   PinOff,
@@ -38,6 +39,9 @@ interface ColumnHeaderProps {
   onRename?: (name: string) => void
   onDelete?: () => void
   readOnly?: boolean
+  filtered?: boolean
+  /** The editor for this column's filter, shown in place of the menu. */
+  renderFilter?: (close: () => void) => ReactNode
 }
 
 /**
@@ -63,12 +67,15 @@ export function LibraryTableColumnHeader({
   onRename,
   onDelete,
   readOnly,
+  filtered,
+  renderFilter,
 }: ColumnHeaderProps) {
   const { t } = useI18n()
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(label)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [filtering, setFiltering] = useState(false)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const renameRef = useRef<HTMLInputElement>(null)
 
@@ -86,6 +93,7 @@ export function LibraryTableColumnHeader({
     }
     setRenaming(false)
     setConfirmingDelete(false)
+    setFiltering(false)
   }
 
   useEffect(() => {
@@ -174,6 +182,9 @@ export function LibraryTableColumnHeader({
             ))}
         </button>
 
+        {filtered && (
+          <ListFilter className="size-3 shrink-0 text-primary" role="img" aria-label={t('databaseHeader.filter')} />
+        )}
         {onTogglePin && (!property || readOnly) && (
           <button
             type="button"
@@ -207,11 +218,13 @@ export function LibraryTableColumnHeader({
               anchorRef={menuTriggerRef}
               open={menuOpen}
               onClose={() => setMenu(false)}
-              width={208}
+              width={filtering ? 256 : 208}
               testId={`library-table-column-panel-${columnId}`}
             >
               <div className="flex flex-col gap-0.5">
-                {renaming ? (
+                {filtering && renderFilter ? (
+                  renderFilter(() => setMenu(false))
+                ) : renaming ? (
                   <div className="p-1">
                     <input
                       ref={renameRef}
@@ -267,6 +280,17 @@ export function LibraryTableColumnHeader({
 
                     <div className="my-1 border-t border-border" />
 
+                    {renderFilter && (
+                      <button
+                        type="button"
+                        className={menuItemClass}
+                        data-testid={`library-table-filter-${columnId}`}
+                        onClick={() => setFiltering(true)}
+                      >
+                        <ListFilter className="size-3.5" aria-hidden="true" />
+                        {t('databaseHeader.filter')}
+                      </button>
+                    )}
                     {onTogglePin && (
                       <button
                         type="button"

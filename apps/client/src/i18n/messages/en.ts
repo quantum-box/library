@@ -1478,6 +1478,7 @@ export const en = {
   'libraryTable.sortAscending': 'Sort ascending',
   'libraryTable.sortDescending': 'Sort descending',
   'libraryTable.clearSort': 'Clear sorting',
+  'libraryTable.clearFilter': 'Clear this column’s filter',
   'libraryTable.columnMenu': 'Options for {name}',
   'libraryTable.resizeColumn': 'Resize {name}',
   'libraryTable.reorderColumn': 'Drag to reorder {name}',

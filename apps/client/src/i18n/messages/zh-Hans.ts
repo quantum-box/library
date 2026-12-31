@@ -1394,6 +1394,7 @@ export const zhHans: LocaleMessages = {
   'libraryTable.sortAscending': '升序排序',
   'libraryTable.sortDescending': '降序排序',
   'libraryTable.clearSort': '清除排序',
+  'libraryTable.clearFilter': '清除此列的筛选',
   'libraryTable.columnMenu': '{name} 的操作',
   'libraryTable.resizeColumn': '调整 {name} 的宽度',
   'libraryTable.reorderColumn': '拖动以移动 {name}',

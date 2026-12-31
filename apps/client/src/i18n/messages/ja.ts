@@ -1401,6 +1401,7 @@ export const ja: LocaleMessages = {
   'libraryTable.sortAscending': '昇順で並べ替え',
   'libraryTable.sortDescending': '降順で並べ替え',
   'libraryTable.clearSort': '並べ替えを解除',
+  'libraryTable.clearFilter': 'この列の絞り込みを解除',
   'libraryTable.columnMenu': '{name} の操作',
   'libraryTable.resizeColumn': '{name} の幅を変更',
   'libraryTable.reorderColumn': 'ドラッグして {name} を移動',
