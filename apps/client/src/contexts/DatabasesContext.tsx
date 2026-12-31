@@ -17,6 +17,7 @@ import {
 import { deleteRepository as deleteLibraryRepository } from '../lib/repositorySettingsApi'
 import { readWorkspace, rememberWorkspace, type CachedWorkspace } from '../lib/libraryReadCache'
 import { loadStoredAuthIdentity } from '../lib/auth'
+import { subscribeWorkspaceReload } from '../lib/workspaceReload'
 import { t } from '../i18n'
 import {
   loadSelectedOrganization,
@@ -194,6 +195,7 @@ export function DatabasesProvider({
     )
   }, [])
   const repositoriesRequestGeneration = useRef(0)
+  const repositoriesLoadedAt = useRef<number | null>(null)
   const [repositoriesLoading, setRepositoriesLoading] = useState(true)
   const [repositoriesError, setRepositoriesError] = useState<string | null>(null)
   /**
@@ -258,6 +260,7 @@ export function DatabasesProvider({
 
   const refreshRepositories = useCallback(async () => {
     const requestGeneration = ++repositoriesRequestGeneration.current
+    repositoriesLoadedAt.current = null
     setRepositoriesLoading(true)
     setRepositoriesError(null)
     try {
@@ -285,6 +288,7 @@ export function DatabasesProvider({
       ])
       if (requestGeneration !== repositoriesRequestGeneration.current) return
       showLists(repos, orgs, 'listed')
+      repositoriesLoadedAt.current = Date.now()
       rememberWorkspace({ repositories: repos, organizations: orgs })
     } catch (error: unknown) {
       if (requestGeneration !== repositoriesRequestGeneration.current) return
@@ -601,13 +605,10 @@ export function DatabasesProvider({
     void refreshRepositories()
   }, [refreshRepositories])
 
-  useEffect(() => {
-    const reload = () => {
-      void refreshRepositories()
-    }
-    window.addEventListener('library-auth-change', reload)
-    return () => window.removeEventListener('library-auth-change', reload)
-  }, [refreshRepositories])
+  useEffect(() => subscribeWorkspaceReload(
+    () => { void refreshRepositories() },
+    () => repositoriesLoadedAt.current,
+  ), [refreshRepositories])
 
   const getDatabase = useCallback(
     (databaseId: string | undefined) =>
