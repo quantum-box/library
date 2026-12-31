@@ -1190,6 +1190,8 @@ export const ko: LocaleMessages = {
   'auth.signIn': '로그인',
   'auth.signingIn': '로그인 중…',
   'auth.signInFailed': '로그인에 실패했습니다',
+  'auth.databaseUnavailable': '데이터베이스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+  'auth.serverUnavailable': '서버를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.',
   'auth.otherAccounts': '로그인된 다른 계정',
   'auth.checkingSession': '세션 확인 중',
   'auth.usernameLabel': '이메일 또는 사용자 이름',

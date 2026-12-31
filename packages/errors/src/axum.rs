@@ -18,6 +18,13 @@ pub struct ErrorResponse {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        if self.is_database_unavailable() {
+            log_server_error(&self.to_string());
+            return create_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::DATABASE_UNAVAILABLE_MESSAGE.to_string(),
+            );
+        }
         match self {
             // 5xx errors - server side issues (ERROR level)
             Error::InternalServerError { message, backtrace } => {

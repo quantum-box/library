@@ -1190,6 +1190,8 @@ export const zhHant: LocaleMessages = {
   'auth.signIn': '登入',
   'auth.signingIn': '登入中…',
   'auth.signInFailed': '登入失敗',
+  'auth.databaseUnavailable': '資料庫暫時無法使用。請稍後再試。',
+  'auth.serverUnavailable': '伺服器暫時無法使用。請稍後再試。',
   'auth.otherAccounts': '其他已登入的帳戶',
   'auth.checkingSession': '檢查工作階段中',
   'auth.usernameLabel': '電子郵件或使用者名稱',

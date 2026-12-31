@@ -1268,6 +1268,8 @@ export const en = {
   'auth.signIn': 'Sign in',
   'auth.signingIn': 'Signing in…',
   'auth.signInFailed': 'Sign in failed',
+  'auth.databaseUnavailable': 'The database is temporarily unavailable. Please try again later.',
+  'auth.serverUnavailable': 'The server is temporarily unavailable. Please try again later.',
   'auth.otherAccounts': 'Other signed-in accounts',
   'auth.checkingSession': 'Checking session',
   'auth.usernameLabel': 'Email or username',

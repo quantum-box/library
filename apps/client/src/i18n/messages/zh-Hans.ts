@@ -1190,6 +1190,8 @@ export const zhHans: LocaleMessages = {
   'auth.signIn': '登录',
   'auth.signingIn': '正在登录…',
   'auth.signInFailed': '登录失败',
+  'auth.databaseUnavailable': '数据库暂时无法使用。请稍后再试。',
+  'auth.serverUnavailable': '服务器暂时无法使用。请稍后再试。',
   'auth.otherAccounts': '其他已登录的账户',
   'auth.checkingSession': '正在检查会话',
   'auth.usernameLabel': '邮箱或用户名',

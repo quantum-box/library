@@ -1190,6 +1190,8 @@ export const es: LocaleMessages = {
   'auth.signIn': 'Iniciar sesión',
   'auth.signingIn': 'Iniciando sesión…',
   'auth.signInFailed': 'No se pudo iniciar sesión',
+  'auth.databaseUnavailable': 'La base de datos no está disponible temporalmente. Inténtalo de nuevo más tarde.',
+  'auth.serverUnavailable': 'El servidor no está disponible temporalmente. Inténtalo de nuevo más tarde.',
   'auth.otherAccounts': 'Otras cuentas con sesión iniciada',
   'auth.checkingSession': 'Comprobando la sesión',
   'auth.usernameLabel': 'Correo o nombre de usuario',

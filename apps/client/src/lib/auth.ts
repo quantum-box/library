@@ -475,6 +475,20 @@ async function requestCognito<T>(
   return payload as T
 }
 
+/**
+ * Sign-in could not finish because part of the service is down. The wording is
+ * chosen where it is shown: this module loads before the message catalogs can.
+ */
+export class ServiceOutageError extends Error {
+  readonly part: 'database' | 'server'
+
+  constructor(part: 'database' | 'server') {
+    super(`Library sign-in unavailable: ${part}`)
+    this.name = 'ServiceOutageError'
+    this.part = part
+  }
+}
+
 async function signInToLibrary(accessToken: string): Promise<LibraryUser> {
   const platformId = configuredPlatformId()
   const response = await fetch(`${configuredLibraryApiBaseUrl()}/v1/graphql`, {
@@ -497,9 +511,22 @@ async function signInToLibrary(accessToken: string): Promise<LibraryUser> {
 
   const payload = (await response.json().catch(() => null)) as {
     data?: { signIn?: LibraryUser | null }
-    errors?: Array<{ message?: string }>
+    errors?: Array<{ message?: string; extensions?: { code?: string } }>
   } | null
-  const graphqlError = payload?.errors?.find((error) => error.message)?.message
+  const failed = payload?.errors?.find((error) => error.message)
+  const graphqlError = failed?.message
+
+  // An outage is not something wrong with the sign-in itself, so say which
+  // part is down instead of passing on the server's wording.
+  if (failed?.extensions?.code === 'DATABASE_UNAVAILABLE') {
+    throw new ServiceOutageError('database')
+  }
+  if (
+    failed?.extensions?.code === 'SERVICE_UNAVAILABLE' ||
+    [502, 503, 504].includes(response.status)
+  ) {
+    throw new ServiceOutageError('server')
+  }
 
   if (!response.ok || graphqlError) {
     throw new Error(

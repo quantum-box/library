@@ -11,6 +11,29 @@ pub mod async_graphql;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Message clients receive while the database cannot serve queries, here or
+/// in Tachyon. It names the kind of cause and the next step, and nothing
+/// about the database itself; the detail stays in the server log. Japanese
+/// first because clients show it as it is.
+pub const DATABASE_UNAVAILABLE_MESSAGE: &str =
+    "データベースが一時的に使えません。しばらくしてからもう一度お試しください。\
+     (Database temporarily unavailable)";
+
+/// Error code sent with [`DATABASE_UNAVAILABLE_MESSAGE`].
+pub const DATABASE_UNAVAILABLE_CODE: &str = "DATABASE_UNAVAILABLE";
+
+/// Texts SQLx and TiDB use when no query can run, as opposed to one query
+/// being wrong. Internal errors usually wrap these in their own context, so
+/// they are matched anywhere in the message.
+const DATABASE_UNAVAILABLE_MARKERS: [&str; 4] = [
+    // sqlx::Error::PoolTimedOut / PoolClosed / Io
+    "pool timed out while waiting for an open connection",
+    "attempted to acquire a connection on a closed pool",
+    "error communicating with database",
+    // TiDB Cloud, once the cluster's spending limit is reached (error 1105)
+    "Due to the usage quota being exhausted",
+];
+
 #[derive(thiserror::Error)]
 pub enum Error {
     #[error("{message}")]
@@ -145,6 +168,29 @@ impl Error {
         }
     }
 
+    /// The database cannot serve queries, as reported by another service.
+    pub fn database_unavailable() -> Error {
+        Error::ServiceUnavailable {
+            message: DATABASE_UNAVAILABLE_MESSAGE.to_string(),
+            backtrace: Self::capture_backtrace(),
+        }
+    }
+
+    /// True when the failure is the database being unreachable or refusing
+    /// every query. Response adapters then say so instead of answering with
+    /// a generic server error.
+    pub fn is_database_unavailable(&self) -> bool {
+        let (Error::InternalServerError { message, .. }
+        | Error::ServiceUnavailable { message, .. }) = self
+        else {
+            return false;
+        };
+        message == DATABASE_UNAVAILABLE_MESSAGE
+            || DATABASE_UNAVAILABLE_MARKERS
+                .iter()
+                .any(|marker| message.contains(marker))
+    }
+
     pub fn permission_denied(message: impl ToString) -> Error {
         Error::Forbidden {
             message: Self::format_message("PermissionDenied", message),
@@ -173,6 +219,9 @@ impl Error {
     /// response.
     #[cfg_attr(not(feature = "axum-extension"), allow(dead_code))]
     pub(crate) fn public_message(&self) -> &str {
+        if self.is_database_unavailable() {
+            return DATABASE_UNAVAILABLE_MESSAGE;
+        }
         match self {
             Error::InternalServerError { .. } => {
                 Self::PUBLIC_INTERNAL_SERVER_ERROR
@@ -273,6 +322,28 @@ mod tests {
         assert_eq!(error.public_message(), "Internal server error");
         assert!(!error.public_message().contains("Access denied"));
         assert!(error.to_string().contains("Access denied"));
+    }
+
+    #[test]
+    fn names_a_database_outage_without_its_details() {
+        let errors = [
+            Error::internal_server_error(
+                "error returned from database: 1105 (HY000): Due to the \
+                 usage quota being exhausted, access to the cluster '1234' \
+                 has been restricted.",
+            ),
+            Error::internal_server_error(
+                "pool timed out while waiting for an open connection",
+            ),
+            Error::database_unavailable(),
+        ];
+        for error in errors {
+            assert!(error.is_database_unavailable());
+            assert_eq!(
+                error.public_message(),
+                super::DATABASE_UNAVAILABLE_MESSAGE
+            );
+        }
     }
 
     #[test]
