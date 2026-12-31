@@ -172,6 +172,51 @@ export function subscribeToDataName(target: ReadCacheRepository, dataId: string,
   }
 }
 
+const propertyListeners = new Map<string, Set<(property: LibraryProperty) => void>>()
+
+/** Hear of a Property definition another screen of this repository saved. */
+export function subscribeToProperty(target: ReadCacheRepository, listener: (property: LibraryProperty) => void) {
+  const key = tableKey(target)
+  const listeners = propertyListeners.get(key) ?? new Set()
+  propertyListeners.set(key, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) propertyListeners.delete(key)
+  }
+}
+
+/**
+ * Replace a saved Property definition on every open screen and cached page.
+ *
+ * Each cached page carries its own copy of the definitions. One left behind
+ * would name a new option by its id until the page's request answers.
+ */
+export function rememberProperty(target: ReadCacheRepository, property: LibraryProperty): void {
+  const owner = tableKey(target)
+  for (const listener of propertyListeners.get(owner) ?? []) listener(property)
+  const update = <T extends { properties: LibraryProperty[] }>(value: T): T => ({
+    ...value,
+    properties: value.properties.map((entry) => entry.id === property.id ? property : entry),
+  })
+  void (async () => {
+    const table = await readRepoTable(target)
+    if (table) await remember(TABLES_COLLECTION, [{ recordId: owner, value: update(table) }])
+    const branches = await listClientEngineRecords<CachedRepoTreeBranch>(TREES_COLLECTION)
+    await remember(TREES_COLLECTION, branches
+      .filter(({ recordId }) => recordId.startsWith(`${owner}:tree:`))
+      .map(({ recordId, value }) => ({ recordId, value: update(value) })))
+    await queueDetailWrite(async () => {
+      const pages = await listClientEngineRecords<CachedDataDetail>(DETAILS_COLLECTION)
+      await remember(DETAILS_COLLECTION, pages
+        .filter(({ value }) => value.owner === owner)
+        .map(({ recordId, value }) => ({ recordId, value: update(value) })))
+    })
+  })().catch((error: unknown) => {
+    console.warn('Failed to cache a saved property', error)
+  })
+}
+
 /**
  * Store without waiting and without failing.
  *

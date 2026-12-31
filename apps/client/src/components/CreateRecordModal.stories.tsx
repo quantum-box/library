@@ -11,6 +11,10 @@ const meta = {
     open: true,
     onClose: fn(),
     onCreate: fn(),
+    repositories: [
+      { id: 'acme/handbook', label: 'acme / handbook', orgUsername: 'acme', repoUsername: 'handbook' },
+      { id: 'acme/roadmap', label: 'acme / roadmap', orgUsername: 'acme', repoUsername: 'roadmap' },
+    ],
   },
   parameters: {
     layout: 'fullscreen',
@@ -30,14 +34,14 @@ export const Open: Story = {
     await expect(submitButton).toBeDisabled()
 
     await userEvent.type(page.getByTestId('create-record-title'), 'Storybook validates record creation')
+    await userEvent.selectOptions(page.getByTestId('create-record-repository'), 'acme/handbook')
     await expect(submitButton).toBeEnabled()
-
-    await userEvent.selectOptions(page.getByLabelText(/status/i), 'in_progress')
     await userEvent.click(submitButton)
     await expect(args.onCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Storybook validates record creation',
-        status: 'in_progress',
+        orgUsername: 'acme',
+        repoUsername: 'handbook',
       })
     )
     await expect(args.onClose).toHaveBeenCalled()

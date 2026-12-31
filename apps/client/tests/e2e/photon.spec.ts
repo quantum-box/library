@@ -168,6 +168,32 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('library-table-view')).toHaveCount(0)
   })
 
+  test('opens an old record address in the repository that holds the record', async ({ page }) => {
+    await page.goto('/databases/seed-data-201')
+    await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data\/seed-data-201$/)
+    await expect(page.getByTestId('data-editor-title')).toBeVisible()
+
+    await page.goto('/databases/no-such-record')
+    const state = page.getByTestId('record-route-state')
+    await expect(state.getByRole('alert')).toContainText('no-such-record')
+    await expect(state.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  })
+
+  test('offers a retry when the repositories cannot be read', async ({ page }) => {
+    let down = true
+    // The listing also asks a fallback host, so the outage covers every API host.
+    await page.route(/\/v1(beta)?\/(graphql|repos)/, (route) => down
+      ? route.fulfill({ status: 503, json: { error: 'Unavailable' } })
+      : route.fallback())
+    await page.goto('/quantum-box/photon-core/data?view=board')
+    const retry = page.getByRole('main').getByRole('button', { name: 'Try again' })
+    await expect(retry).toBeVisible()
+    down = false
+    await retry.click()
+    await expect(page.getByTestId('database-view-tabs').or(page.getByTestId('add-view'))).toBeVisible()
+    await expect(retry).toHaveCount(0)
+  })
+
   test('opens the new-data form from Home and names it there', async ({ page }) => {
     const title = `E2E named data ${Date.now()}`
 

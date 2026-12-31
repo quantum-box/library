@@ -58,7 +58,6 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   canDeleteLibraryData,
   fetchLibraryDataDetail,
-  fetchLibraryRepoProperties,
   fetchLibraryRepoTableData,
   libraryPageSize,
   libraryDataToRecord,
@@ -82,6 +81,7 @@ import {
   forgetDataPages,
   peekRepoTable,
   readRepoTable,
+  subscribeToProperty,
   rememberRepoTable,
   warmDataDetails,
   type CachedRepoTable,
@@ -105,9 +105,7 @@ import {
 import {
   canRenameProperty,
   newPropertyDraft,
-  propertyOptionDraft,
   propertyRenameDraft,
-  type SavePropertyOption,
 } from '../lib/libraryTable/propertyDrafts'
 import {
   columnWidth,
@@ -151,6 +149,7 @@ import { useListingScope, type PageScope } from '../lib/libraryTable/useListingS
 import { inheritConditions, supportsListing } from '../lib/databaseViews/conditions'
 import { useLoadMoreOnScroll } from '../lib/libraryTable/useLoadMoreOnScroll'
 import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
+import { useSavePropertyOption } from '../lib/libraryTable/useSavePropertyOption'
 import { useI18n, t as translate, collator } from '../i18n'
 
 const ROW_HEIGHT = 42
@@ -563,7 +562,7 @@ function RepositoryTable({
   const pendingDeletedDataIdsRef = useRef(new Set<string>())
   const [mutationError, setMutationError] = useState<string | null>(null)
   /** A Property mutation in flight, and what it said when it failed. */
-  const [propertyBusy, setPropertyBusy] = useState(false)
+  const [propertyWriteBusy, setPropertyBusy] = useState(false)
   const [propertyError, setPropertyError] = useState<string | null>(null)
   /**
    * Set once the repository has refused a Property write.
@@ -606,6 +605,11 @@ function RepositoryTable({
     () => ({ orgUsername: org, repoUsername: repo, ...(operatorId ? { operatorId } : {}) }),
     [operatorId, org, repo]
   )
+
+  const optionWrites = useSavePropertyOption(repoTarget, cacheTarget)
+  useEffect(() => subscribeToProperty(cacheTarget, (property) => {
+    setProperties((current) => current.map((entry) => entry.id === property.id ? property : entry))
+  }), [cacheTarget])
 
   const bodyProperty = useMemo(() => getBodyProperty(properties), [properties])
 
@@ -1185,7 +1189,8 @@ function RepositoryTable({
     rowWritesLocked, stale, typing, viewRefreshing, viewKey])
 
   /** Property writes, which replace a whole definition that may be out of date. */
-  const propertyWritesOpen = !propertyWritesDenied && !stale && !pending.size && !bulk.busy
+  const propertyBusy = propertyWriteBusy || optionWrites.busy
+  const propertyWritesOpen = !propertyWritesDenied && !optionWrites.denied && !stale && !pending.size && !bulk.busy
 
   /** Every Property in the reader's order, hidden ones included. */
   const arrangedProperties = useMemo(
@@ -1264,36 +1269,6 @@ function RepositoryTable({
       }
     },
     [propertyTarget]
-  )
-
-  const handleSaveOption = useCallback<SavePropertyOption>(
-    async (property, label, original) => {
-      setPropertyBusy(true)
-      try {
-        // An update replaces the entire column. Re-read it so another editor's
-        // new choices and unrelated label changes travel back with this one.
-        const latest = (await fetchLibraryRepoProperties(repoTarget)).find((entry) => entry.id === property.id)
-        if (!latest || latest.typ !== property.typ) throw new Error(t('libraryTable.optionsChanged'))
-        const { draft, identifier } = propertyOptionDraft(latest, label, original)
-        const saved = await updateRepositoryProperty(propertyTarget, property.id, draft)
-        const options = saved.meta?.options?.flatMap(({ id, key, name }) => id ? [{ id, key, name }] : [])
-        const option = options?.find((entry) => entry.key === identifier)
-        if (!option || (original && option.id !== original.id)) throw new Error(t('libraryTable.optionsChanged'))
-        setProperties((current) => current.map((entry) => entry.id === property.id
-          ? { ...latest, meta: { ...latest.meta, options } }
-          : entry))
-        return option.id
-      } catch (error) {
-        if (isRepositoryPermissionError(error)) {
-          setPropertyWritesDenied(true)
-          throw new Error(t('repoSettings.permissionRequired'))
-        }
-        throw error
-      } finally {
-        setPropertyBusy(false)
-      }
-    },
-    [propertyTarget, repoTarget, t],
   )
 
   const handleRenameProperty = useCallback(
@@ -1460,10 +1435,10 @@ function RepositoryTable({
       activation="single"
       surface={isList ? 'list' : 'table'}
       relationLoader={relationLoader}
-      onSaveOption={propertyWritesOpen && !propertyBusy ? handleSaveOption : undefined}
+      onSaveOption={propertyWritesOpen && !propertyBusy ? optionWrites.saveOption : undefined}
       onCommit={(next, baseVersion) => handlePropertyCommit(item, next, baseVersion)}
     />
-  ), [handlePropertyCommit, handleSaveOption, isList, pending, propertyBusy, propertyWritesOpen, relationLoader, rowWritesLocked, sideId])
+  ), [handlePropertyCommit, optionWrites.saveOption, isList, pending, propertyBusy, propertyWritesOpen, relationLoader, rowWritesLocked, sideId])
 
   const summary = tabular ? layout.summary : undefined
   const totals = useRelationSummary(repoTarget, summary, treeEnabled ? treeRows : items, summaryRevision, isPendingLibraryDataId)

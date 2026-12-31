@@ -171,6 +171,15 @@ describe('public docs reader', () => {
     expect(mocks.fetchLibraryRepoTableData).not.toHaveBeenCalled()
     expect(mocks.fetchLibraryDataDetail).not.toHaveBeenCalled()
   })
+  it.each([
+    [403, 'public-repository-private'],
+    [404, 'public-repository-missing'],
+  ])('explains a %i from the repository read without reading its data', async (status, state) => {
+    mocks.fetchLibraryRepositoryProfile.mockRejectedValue(new RecordApiError('request failed', status))
+    await open()
+    expect(screen.getByTestId(state)).toBeInTheDocument()
+    expect(mocks.fetchLibraryRepoTableData).not.toHaveBeenCalled()
+  })
   it('removes the previous repo body immediately when navigating to a private repo', async () => {
     const view = await open('first')
     mocks.fetchLibraryRepositoryProfile.mockResolvedValue({

@@ -53,6 +53,8 @@ const cache = vi.hoisted(() => ({
   forgetData: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
   forgetDataPages: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
   warmDataDetails: vi.fn(),
+  subscribeToProperty: vi.fn<(target: unknown, listener: (property: import('../lib/recordsApi').LibraryProperty) => void) => () => void>(() => () => undefined),
+  rememberProperty: vi.fn(),
 }))
 
 vi.mock('../lib/libraryReadCache', () => cache)
@@ -63,6 +65,7 @@ vi.mock('../lib/recordsApi', async (importOriginal) => ({
   fetchLibraryRepositories: mocks.fetchLibraryRepositories,
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
   fetchLibraryRepoTreeData: mocks.fetchLibraryRepoTreeData,
+  fetchLibraryRepoProperties: vi.fn(),
   canDeleteLibraryData: mocks.canDeleteLibraryData,
   libraryPageSize: mocks.libraryPageSize,
   // The table reads Property types back from the create-Property response and
@@ -913,6 +916,14 @@ describe('LibraryTableView', () => {
       'prop-title',
       { name: 'Title', displayName: 'Heading', type: 'STRING' },
     )
+  })
+
+  it('shows an option another screen saved', async () => {
+    render(<LibraryTableView org="quantum-box" repo="docs" onSelectData={() => undefined} />)
+    await screen.findByText('Title')
+    const publish = cache.subscribeToProperty.mock.calls.at(-1)![1]
+    act(() => publish({ id: 'prop-title', name: 'Title', displayName: 'Renamed elsewhere', typ: 'STRING' }))
+    expect(screen.getByText('Renamed elsewhere')).toBeInTheDocument()
   })
 
   describe('with a table this device remembers', () => {

@@ -362,7 +362,6 @@ export function LibraryHome() {
       onClose={() => setCreateModalOpen(false)}
       onCreate={handleCreateAndOpenRecord}
       repositories={visibleDatabases}
-      requireRepository
     />
     </>
   )

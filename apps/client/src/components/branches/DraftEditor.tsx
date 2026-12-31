@@ -1,11 +1,15 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { Button, Input } from '@tachyon-sdk/native-ui'
-import { GitBranch, RotateCcw } from 'lucide-react'
+import { ChevronDown, GitBranch, RotateCcw } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import type { BranchDetail, BranchField, BranchRecord, RecordEdit } from '../../lib/recordBranches'
-import type { LibraryProperty } from '../../lib/recordsApi'
+import type { LibraryPropertyDataValue, LibraryProperty } from '../../lib/recordsApi'
 import type { LibraryRelationRecordLoader } from '../../lib/libraryTable/relationRecords'
 import { branchRelationLoader, branchValue, editValue, fieldLabel, includesTime } from '../../lib/libraryTable/branchValues'
+import { LibraryPropertyCell } from '../../lib/libraryTable/libraryPropertyCells'
+import type { CellPopoverProps } from '../libraryTable/CellPopover'
+import { DateCellEditor } from '../libraryTable/DateCellEditor'
+import { OptionCellEditor } from '../libraryTable/OptionCellEditor'
 import { LibraryRelationEditor } from '../libraryTable/LibraryRelationEditor'
 import { StoredValue } from '../RecordContextDialog'
 import { RecordBodyEditor } from '../RecordBodyEditor'
@@ -23,11 +27,40 @@ interface FieldProps {
 
 const fieldClass = 'w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
+/** The record page's value and editor, committing to the draft instead of the record. */
+function PickerField({ label, property, value, disabled, editor }: {
+  label: string
+  property: LibraryProperty
+  value: LibraryPropertyDataValue | null
+  disabled: boolean
+  editor: (popover: CellPopoverProps, close: () => void) => ReactNode
+}) {
+  const { t } = useI18n()
+  const valueId = useId()
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const close = () => setAnchor(null)
+  return (
+    <>
+      <button type="button" className={`${fieldClass} flex min-h-9 items-center gap-2 text-left disabled:opacity-50`}
+        aria-label={label} aria-describedby={valueId} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} disabled={disabled}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+        <span id={valueId} className="min-w-0 flex-1">
+          {value ? (
+            <LibraryPropertyCell property={property} compact
+              item={{ id: '', name: '', propertyData: [{ propertyId: property.id, value }] }} />
+          ) : <span className="text-subtle-foreground">{t('libraryTable.emptyValue')}</span>}
+        </span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
+      {anchor && !disabled && editor({ anchor, label, onCancel: close }, close)}
+    </>
+  )
+}
+
 function DraftField({ field, property, value, onChange, loader, record, detail, busy }: FieldProps) {
   const { t } = useI18n()
   const label = fieldLabel(field, t('detail.body'))
   const text = typeof value === 'string' || typeof value === 'number' ? String(value) : ''
-  const options = property?.meta?.options ?? []
   const fallback = <StoredValue type={field.typeKey} value={field.proposed} property={property} names={detail.relationNames} />
   if (!field.editable) return fallback
   switch (field.typeKey) {
@@ -66,31 +99,36 @@ function DraftField({ field, property, value, onChange, loader, record, detail, 
         </select>
       )
     case 'select':
-      return !options.length ? fallback : (
-        <select className={fieldClass} aria-label={label} value={text} disabled={busy} onChange={(e) => onChange(e.target.value || null)}>
-          <option value="">{t('libraryTable.emptyValue')}</option>
-          {options.map((o) => <option key={o.id} value={o.id}>{o.name || o.key || o.id}</option>)}
-        </select>
-      )
     case 'multi_select': {
-      const selected = Array.isArray(value) ? value.map(String) : []
-      return !options.length ? fallback : (
-        <div className="flex flex-wrap gap-2" role="group" aria-label={label}>
-          {options.map((o) => (
-            <label key={o.id} className="inline-flex items-center gap-1.5 rounded-md border border-border p-2">
-              <input type="checkbox" checked={selected.includes(o.id)} disabled={busy} onChange={(e) => {
-                const next = e.target.checked ? [...selected, o.id] : selected.filter((id) => id !== o.id)
-                onChange(next.length ? next : null)
-              }} />
-              {o.name || o.key || o.id}
-            </label>
-          ))}
-        </div>
+      if (!property?.meta?.options?.length) return fallback
+      const multiple = field.typeKey === 'multi_select'
+      const ids = multiple ? (Array.isArray(value) ? value.map(String) : []) : text ? [text] : []
+      return (
+        <PickerField label={label} property={property} disabled={busy}
+          value={!ids.length ? null : multiple ? { optionIds: ids } : { optionId: ids[0] }}
+          editor={(popover, close) => (
+            <OptionCellEditor {...popover} property={property} value={ids} onCommit={(next) => {
+              close()
+              onChange(!next.length ? null : multiple ? next : next[0])
+            }} />
+          )} />
       )
     }
-    case 'date':
-      return <Input type={includesTime(field, property) ? 'datetime-local' : 'date'} aria-label={label}
-        disabled={busy} value={text} onChange={(e) => onChange(e.target.value)} />
+    case 'date': {
+      const stored = branchValue(field, value, property)
+      return (
+        <PickerField label={label} disabled={busy}
+          property={property ?? { id: field.propertyId, name: label, typ: 'Date', meta: null }}
+          value={typeof stored === 'string' ? { date: stored } : null}
+          editor={(popover, close) => (
+            <DateCellEditor {...popover} value={text} testId={`branch-date-${field.propertyId}`}
+              includeTime={Boolean(includesTime(field, property))} onCommit={(raw) => {
+                close()
+                onChange(raw || null)
+              }} />
+          )} />
+      )
+    }
     case 'integer':
     case 'decimal':
     case 'quantity':

@@ -215,7 +215,7 @@ export function HtmlArtifactEditor({
       // The overlay takes the whole viewport rather than just the preview, so
       // the toolbar -- and with it the way back out -- stays reachable. Fixed
       // positioning escapes the safe-area padding on `#root`, so it re-applies
-      // the insets itself, the way `.detail-panel` does.
+      // the insets itself.
       className={
         overlay
           ? 'fixed inset-0 z-[100] flex flex-col overflow-hidden bg-surface pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]'

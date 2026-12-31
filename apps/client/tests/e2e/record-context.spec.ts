@@ -1,11 +1,16 @@
 import { expect, test } from './test-fixtures'
-import type { APIRequestContext } from '@playwright/test'
+import type { APIRequestContext, Page } from '@playwright/test'
 
 const api = 'http://127.0.0.1:50063'
 const orgUsername = 'quantum-box'
 const repoUsername = 'photon-core'
 const dataId = 'seed-data-201'
 const route = `/${orgUsername}/${repoUsername}/data/${dataId}`
+
+async function openFromMenu(page: Page, name: string) {
+  await page.getByTestId('data-editor-menu').click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
 
 async function mutate(request: APIRequestContext, operation: string, fields: Record<string, unknown>) {
   const response = await request.post(`${api}/v1/graphql`, { data: {
@@ -51,18 +56,17 @@ test('creates a Relation from the table, follows it, and returns through the bac
   await expect(page).toHaveURL('/quantum-box/people/data/person-aoi')
   await expect(page.getByRole('heading', { name: 'Aoi Tanaka' })).toBeVisible()
   await page.goto(route)
-  const related = page.getByRole('button', { name: 'Related records', exact: true })
-  await related.click()
+  await openFromMenu(page, 'Related records')
   const dialog = page.getByRole('dialog', { name: 'Related records' })
   await expect(dialog.getByRole('heading', { name: 'References', exact: true })).toBeVisible()
   await dialog.getByRole('link', { name: /Aoi Tanaka.*Reviewer/ }).click()
   await expect(page.getByRole('heading', { name: 'Aoi Tanaka' })).toBeVisible()
-  await related.click()
+  await openFromMenu(page, 'Related records')
   await expect(dialog.getByRole('heading', { name: 'Referenced by' })).toBeVisible()
   await dialog.getByRole('link', { name: /Prepare release notes.*Reviewer/ }).click()
   await expect(page).toHaveURL(new RegExp(`${route}$`))
   await expect(page.getByRole('heading', { name: 'Prepare release notes' })).toBeVisible()
-  await page.getByRole('button', { name: 'Version history', exact: true }).click()
+  await openFromMenu(page, 'Version history')
   const history = page.getByRole('dialog', { name: 'Version history' })
   await history.getByRole('button', { name: /v1.*Prepare release notes/ }).click()
   await expect(history.getByRole('heading', { name: 'Reviewer' })).toBeVisible()
@@ -91,12 +95,11 @@ test('clears a relation and restores both directions from the same saved link', 
   await editor.getByRole('button', { name: 'Save 0 links' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await expect(cell).toHaveText('No related records')
-  const related = page.getByRole('button', { name: 'Related records', exact: true })
-  await related.click()
+  await openFromMenu(page, 'Related records')
   await expect(page.getByText('No related records are visible.')).toBeVisible()
   await page.keyboard.press('Escape')
 
-  await page.getByRole('button', { name: 'Version history', exact: true }).click()
+  await openFromMenu(page, 'Version history')
   const history = page.getByRole('dialog', { name: 'Version history' })
   await history.getByRole('button', { name: /v2.*Prepare release notes/ }).click()
   await expect(history.getByText('Aoi Tanaka')).toBeVisible()
@@ -105,7 +108,7 @@ test('clears a relation and restores both directions from the same saved link', 
   await reviewer.click()
   await expect(page).toHaveURL('/quantum-box/people/data/person-aoi')
   await expect(page.getByRole('heading', { name: 'Aoi Tanaka' })).toBeVisible()
-  await related.click()
+  await openFromMenu(page, 'Related records')
   const backlink = page.getByRole('link', { name: /Prepare release notes.*Reviewer/ })
   await expect(backlink).toContainText('v4')
 })
@@ -118,8 +121,7 @@ test('a concurrent change requires a fresh comparison before restoring a prior t
   await page.goto(route)
   const editor = page.locator('.record-body-blocknote')
   await expect(editor).toContainText('A revised body')
-  const history = page.getByRole('button', { name: 'Version history', exact: true })
-  await history.click()
+  await openFromMenu(page, 'Version history')
   const dialog = page.getByRole('dialog', { name: 'Version history' })
   await dialog.getByRole('button', { name: /v1.*Prepare release notes/ }).click()
   await expect(dialog.getByText('Seed data for deterministic E2E coverage.')).toBeVisible()
@@ -139,7 +141,7 @@ test('a concurrent change requires a fresh comparison before restoring a prior t
   await expect(editor).toContainText('Seed data for deterministic E2E coverage.')
   await page.reload()
   await expect(editor).toContainText('Seed data for deterministic E2E coverage.')
-  await history.click()
+  await openFromMenu(page, 'Version history')
   await expect(dialog.getByText('v4', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: /v3.*Concurrent edit/ })).toBeVisible()
 })

@@ -87,7 +87,8 @@ test('a draft keeps main untouched and preserves proposal text while adding a se
     ...open, branch: { ...open.branch, revision: '4', recordCount: 2, isAuthor: true }, records: pair.records,
   })
   await page.goto(`${data}/${dataId}`)
-  await page.getByRole('button', { name: 'Branches', exact: true }).click()
+  await page.getByTestId('data-editor-menu').click()
+  await page.getByRole('menuitem', { name: 'Branches', exact: true }).click()
   await dialog.getByLabel('Branch name').fill(branch.name)
   await button('Create branch').click()
   await dialog.getByLabel('Title', { exact: true }).fill(proposed)
@@ -123,6 +124,63 @@ test('a draft keeps main untouched and preserves proposal text while adding a se
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
   const state = await (await request.get('http://127.0.0.1:50063/__e2e/state')).json()
   expect(state.dataWrites).toEqual([])
+})
+
+test('a draft picks options and dates with the record page editors', async ({ page }) => {
+  const picked = (propertyId: string, key: string, label: string, typeKey: string, proposed: unknown) => ({
+    propertyId, key, label, typeKey, relationDatabaseId: null, base: proposed, main: proposed, proposed,
+    changed: false, conflict: false, editable: true,
+  })
+  const fields = [
+    ...record.fields,
+    picked('prop-status', 'status', 'Status', 'select', 'status-todo'),
+    picked('prop-priority', 'priority', 'Priority', 'select', 'priority-high'),
+    picked('prop-due', 'due', 'Due', 'date', '2026-12-10'),
+  ]
+  const detail = { ...initial, records: [{ ...record, fields }] }
+  const { dialog, button, posts } = await routeBranch(page, detail, {
+    ...changed, records: [{ ...record, fields: fields.map((field) => ({ ...field, changed: field.key !== 'priority' })) }],
+  })
+  await page.goto(link)
+  await dialog.getByRole('button', { name: /^Edit/ }).first().click()
+
+  const status = button('Status')
+  await expect(status).toContainText('Todo')
+  await status.click()
+  await expect(page.getByRole('option', { name: /Add/ })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Done', exact: true }).click()
+  await expect(status).toContainText('Done')
+
+  // Opening an editor and leaving it is not a change.
+  await button('Priority').click()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await expect(button('Priority')).toBeFocused()
+
+  // The editor opens outside the dialog's own element, which must not stop it scrolling.
+  await button('Priority').click()
+  expect(await page.getByRole('listbox').evaluate((list) =>
+    list.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 })))).toBe(true)
+  await page.keyboard.press('Escape')
+
+  await button('Due').click()
+  const day = page.getByTestId('branch-date-prop-due')
+  await day.fill('2026-12-24')
+  await day.press('Enter')
+  await expect(day).toHaveCount(0)
+  await expect(button('Reset')).toHaveCount(2)
+  await button('Reset').first().click()
+  await expect(status).toContainText('Todo')
+  await status.click()
+  await page.getByRole('option', { name: 'Backlog', exact: true }).click()
+
+  await button('Save to branch').click()
+  await expect.poll(() => posts).toEqual([
+    { path: `/${id}/records`, operation: 'edit', expectedRevision: '1', repo, dataId, values: [
+      { propertyId: 'prop-status', value: 'status-backlog' },
+      { propertyId: 'prop-due', value: '2026-12-24' },
+    ] },
+  ])
 })
 
 test('a shared proposal requires independent approval and a separate confirmed merge', async ({ page }) => {
@@ -205,7 +263,8 @@ test('the current version links back to its cross-repository review', async ({ p
     items: [], nextBefore: null,
   } }))
   await page.goto(`/${org}/people/data/${person}`)
-  await page.getByRole('button', { name: 'Version history', exact: true }).click()
+  await page.getByTestId('data-editor-menu').click()
+  await page.getByRole('menuitem', { name: 'Version history', exact: true }).click()
   const origin = dialog.getByRole('link', { name: /Release checklist/ })
   await expect(origin).toHaveAttribute('href', link)
   await origin.click()
@@ -246,7 +305,8 @@ test('branching from history pins the selected version and does not restore it o
     })
   })
   await page.goto(`${data}/${dataId}`)
-  await page.getByRole('button', { name: 'Version history', exact: true }).click()
+  await page.getByTestId('data-editor-menu').click()
+  await page.getByRole('menuitem', { name: 'Version history', exact: true }).click()
   await button(/v1.*First draft/).click()
   await button('Branch from this version').click()
   await expect(dialog.getByText(/Start from “First draft”/)).toBeVisible()

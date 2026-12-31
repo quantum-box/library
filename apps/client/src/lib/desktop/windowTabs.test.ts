@@ -22,6 +22,7 @@ describe('tabTitleForPath', () => {
     expect(tabTitleForPath('/acme/handbook')).toBe('acme/handbook')
     expect(tabTitleForPath('/acme/handbook/data')).toBe('acme/handbook · Data')
     expect(tabTitleForPath('/acme/handbook/settings')).toBe('acme/handbook · Settings')
+    expect(tabTitleForPath('/acme/handbook/properties')).toBe('acme/handbook · Properties')
     expect(tabTitleForPath('/acme/handbook/api')).toBe('acme/handbook · API keys')
   })
 

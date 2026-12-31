@@ -90,9 +90,6 @@ export interface AppKitConfig {
     scope: string
     name: string
     initial: string
-    primaryNav: Array<{ id: string; label: string; icon: string }>
-    projects: Array<{ id: string; label: string }>
-    users: string[]
   }
   records: RecordDefaultsConfig
   dataLive: DataLiveConfig
@@ -542,17 +539,6 @@ export const appKitConfig: AppKitConfig = {
     scope: workspaceScope,
     name: workspaceName,
     initial: selectedTenantWorkspace.workspaceInitial,
-    primaryNav: [
-      { id: 'data', label: 'Data', icon: '▦' },
-      { id: 'sync', label: 'Sync', icon: '↻' },
-    ],
-    projects: [
-      { id: 'documents', label: 'Documents' },
-      { id: 'knowledge-base', label: 'Knowledge Base' },
-      { id: 'cms-content', label: 'CMS Content' },
-      { id: 'structured-data', label: 'Structured Data' },
-    ],
-    users: ['田中太郎', '鈴木花子', '佐藤健', '山田美咲', '高橋翔'],
   },
   records: {
     identifierPrefix: 'DATA',

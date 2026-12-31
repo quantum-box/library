@@ -11,30 +11,24 @@ import {
   useMatch,
   useRouterState,
 } from '@tanstack/react-router'
-import { Badge, Button } from '@tachyon-sdk/native-ui'
-import { AlertTriangle, Database, Filter, FolderGit2, Home, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { Badge, Button, Dialog, DialogHeader, DialogTitle } from '@tachyon-sdk/native-ui'
+import { AlertTriangle, FolderGit2, Home, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { createContext, useContext, useMemo, useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { AuthGate } from './components/AuthGate'
-import { StartFromTemplateLink } from './components/StartFromTemplateLink'
 import { PublicShell } from './components/public/PublicShell'
 import { PublicDocsView } from './components/public/PublicDocsView'
 import { SharedDataView } from './components/public/SharedDataView'
-import { TableView } from './components/TableView'
 import { RepositorySessions, recordRevision } from './lib/libraryTable/repositorySession'
 import { LibraryTableView } from './components/LibraryTableView'
 import { BranchDialog } from './components/branches/BranchDialog'
-import { KanbanView } from './components/KanbanView'
-import { WorkflowView } from './components/WorkflowView'
-import { TimelineView } from './components/TimelineView'
 import { DatabaseViewTabs } from './components/DatabaseViewTabs'
 import { RepositoryHeader } from './components/RepositoryHeader'
 import {
   DeleteDatabaseViewDialog,
   RenameDatabaseViewDialog,
 } from './components/DatabaseViewDialogs'
-import { DatabaseViewSettingsPanel } from './components/DatabaseViewSettingsPanel'
-import { DetailPanel } from './components/DetailPanel'
+import { RecordRouteState } from './components/RecordRouteState'
 import { DataEditorPage } from './components/DataEditorPage'
 import { ExternalRepositoryView } from './components/ExternalRepositoryView'
 import { CreateRecordModal } from './components/CreateRecordModal'
@@ -55,7 +49,7 @@ import { isPublicRoutePathname } from './lib/publicRoutePath'
 import { startWorkspaceSync } from './lib/yjs/yjsProvider'
 import { useDesktopShell } from './lib/desktop/useDesktopShell'
 import { useCopyPageUrlShortcut, type CopyLinkStatus } from './lib/desktop/useCopyPageUrl'
-import { useDialogFocus } from './components/useDialogFocus'
+import { ModalContent } from './components/ModalContent'
 import { DatabaseRecordsProvider, useDatabaseRecords } from './contexts/RecordsContext'
 import { CreateModalContext, useCreateModal } from './contexts/CreateModalContext'
 import {
@@ -67,20 +61,16 @@ import { DatabaseViewsProvider, useDatabaseViews } from './contexts/DatabaseView
 import { AttachmentsProvider } from './lib/attachments/useWorkspaceAttachments'
 import { fetchServerRecords } from './lib/recordsApi'
 import { statusConfig, type Status, type DatabaseRecord } from './data/mock'
-import type { SortingState } from '@tanstack/react-table'
 import {
   createNewDatabaseView,
   createViewFromLegacySearch,
   databaseViewUrlParam,
-  filterRecordsForDatabaseView,
   getDatabaseViewScopeId,
   getDefaultDatabaseViews,
   getDefaultDatabaseViewId,
   isDatabaseViewType,
   normalizeDatabaseView,
-  isRecordPropertyKey,
   resolveDatabaseViewFromParam,
-  sortRecordsForDatabaseView,
 } from './lib/databaseViews/databaseViews'
 import { clearTableLayout, copyTableLayout, emptyTableLayout, loadTableLayout, saveTableLayout } from './lib/libraryTable/tableLayout'
 import { getSyncedWorkflowCanvas } from './lib/workflows/workflowSync'
@@ -106,7 +96,6 @@ import type { DatabaseViewDefinition, DatabaseViewType, SharedViewCanvas } from 
 import {
   OPEN_COMMAND_PALETTE_EVENT,
   OPEN_CREATE_DATA_EVENT,
-  openCreateRepository,
 } from './lib/ui/workspaceEvents'
 import {
   focusRecordSearchInput,
@@ -238,47 +227,27 @@ function recordMatchesDatabase(record: DatabaseRecord, database: WorkspaceDataba
   return record.project === database.label
 }
 
-function filterRecordsByDatabase(
-  records: DatabaseRecord[],
-  databases: WorkspaceDatabase[],
-  databaseId: string | undefined
-) {
-  if (!databaseId) return records
-  const database = getDatabaseProject(databases, databaseId)
-  return database
-    ? records.filter((record) => recordMatchesDatabase(record, database))
-    : []
-}
-
 function DatabaseHeader({
-  title,
-  databaseLabel,
   organization,
   repository,
   status,
   onClearStatus,
-  onCreate,
-  onToggleFilters,
-  filtersOpen,
 }: {
-  title: string
-  databaseLabel: string
-  organization?: string
-  repository?: string
+  organization: string
+  repository: string
   status?: Status
-  onClearStatus?: () => void
-  onCreate?: () => void
-  onToggleFilters?: () => void
-  filtersOpen?: boolean
+  onClearStatus: () => void
 }) {
   const { t } = useI18n()
 
-  const actions = (
+  return (
     <>
-      {status && (
-        <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
-          {t(statusConfig[status].labelKey)}
-          {onClearStatus && (
+      <h1 className="sr-only">{t('repository.tab.data')}</h1>
+      <span data-testid="selected-database-pill" className="sr-only">{t('databaseHeader.repositoryData')}</span>
+      <RepositoryHeader organization={organization} repository={repository} active="data">
+        {status && (
+          <Badge data-testid="status-filter-pill" variant="neutral" className="hidden gap-1 md:inline-flex">
+            {t(statusConfig[status].labelKey)}
             <button
               type="button"
               onClick={onClearStatus}
@@ -287,100 +256,13 @@ function DatabaseHeader({
             >
               <X className="size-3" aria-hidden="true" />
             </button>
-          )}
-        </Badge>
-      )}
-      {onToggleFilters && (
-        <Button
-          data-testid="toggle-database-filters"
-          variant="ghost"
-          size="sm"
-          className="inline-flex"
-          onClick={onToggleFilters}
-        >
-          <Filter aria-hidden="true" />
-          <span className="hidden sm:inline">
-            {filtersOpen ? t('databaseHeader.hideFilters') : t('databaseHeader.filter')}
-          </span>
-        </Button>
-      )}
-      {onCreate && (
-        <Button
-          data-testid="open-create-record"
-          variant="primary"
-          size="sm"
-          onClick={onCreate}
-        >
-          <Plus aria-hidden="true" />
-          <span>{t('data.new')}</span>
-          <span className="hidden md:inline-flex">
-            <Kbd className="border-white/25 bg-white/15 text-white shadow-none">C</Kbd>
-          </span>
-        </Button>
-      )}
+          </Badge>
+        )}
+      </RepositoryHeader>
     </>
   )
-
-  if (organization && repository) {
-    return (
-      <>
-        <h1 className="sr-only">{t('repository.tab.data')}</h1>
-        <span data-testid="selected-database-pill" className="sr-only">{t('databaseHeader.repositoryData')}</span>
-        <RepositoryHeader organization={organization} repository={repository} active="data">
-          {actions}
-        </RepositoryHeader>
-      </>
-    )
-  }
-
-  return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3 md:px-4">
-      <Database className="size-4 shrink-0 text-primary" aria-hidden="true" />
-      <h1 className="truncate text-sm font-semibold">{title}</h1>
-      <Badge data-testid="selected-database-pill" variant="outline" className="hidden sm:inline-flex">{databaseLabel}</Badge>
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>
-    </header>
-  )
 }
 
-function SignedInLibraryDashboard({
-  organizationCount,
-  repositoryCount,
-}: {
-  organizationCount: number
-  repositoryCount: number
-}) {
-  const { t, tPlural } = useI18n()
-
-  return (
-    <div className="flex h-full min-h-0 items-center justify-center bg-background px-6 py-10">
-      <div className="w-full max-w-xl text-center">
-        <span className="mx-auto flex size-11 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground">
-          <FolderGit2 className="size-5" aria-hidden="true" />
-        </span>
-        <Badge variant="success" className="mt-5">{t('dashboard.authenticated')}</Badge>
-        <h2 className="mt-3 text-xl font-semibold tracking-tight">{t('dashboard.noRepositoryData')}</h2>
-        <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-          {t('dashboard.noRepositoryDataHint')}
-        </p>
-        <div className="mt-5 flex flex-wrap justify-center gap-2">
-          <Button variant="primary" onClick={() => openCreateRepository()}>
-            <Plus aria-hidden="true" />
-            {t('sidebar.repositories.create')}
-          </Button>
-          <StartFromTemplateLink />
-        </div>
-        <div className="mt-5 flex items-center justify-center gap-3 font-mono text-2xs text-subtle-foreground">
-          <span>{tPlural('home.organizationCount', organizationCount)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{tPlural('organization.repositoryCount', repositoryCount)}</span>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/** Confirms the ⌘L copy, which has no other visible effect. */
 function CopyLinkToast({ status }: { status: CopyLinkStatus }) {
   const { t } = useI18n()
   if (!status) return null
@@ -410,11 +292,6 @@ function KeyboardShortcutsPanel({
 }) {
   const { t } = useI18n()
   const desktop = useDesktopShell()
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
-  useDialogFocus({ open, dialogRef, initialFocusRef: closeButtonRef, onClose })
-
-  if (!open) return null
 
   const modifier = modifierKeyLabel()
   const dataViewShortcuts = hasDatabase
@@ -451,45 +328,22 @@ function KeyboardShortcutsPanel({
   ]
 
   return (
-    <div
-      data-testid="keyboard-shortcuts-panel"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 px-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="keyboard-shortcuts-title"
-        tabIndex={-1}
-        className="w-full max-w-sm rounded-xl border border-border bg-surface p-4 text-foreground shadow-soft"
-      >
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 id="keyboard-shortcuts-title" className="text-sm font-semibold">
-            {t('shortcuts.title')}
-          </h2>
-          <button
-            ref={closeButtonRef}
-            type="button"
-            aria-label={t('shortcuts.close')}
-            className="flex h-7 w-7 items-center justify-center rounded bg-surface-hover text-xs text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            onClick={onClose}
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
-        </div>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
+      <ModalContent className="max-w-sm" data-testid="keyboard-shortcuts-panel" closeLabel={t('shortcuts.close')}
+        aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{t('shortcuts.title')}</DialogTitle>
+        </DialogHeader>
         <div className="space-y-1">
           {shortcuts.map((shortcut, index) => (
-            <div key={`${shortcut.label}-${index}`} className="flex items-center justify-between gap-4 rounded px-1 py-1.5">
-              <span className="text-xs text-muted">{shortcut.label}</span>
+            <div key={`${shortcut.label}-${index}`} className="flex items-center justify-between gap-4 rounded py-1.5">
+              <span className="text-xs text-muted-foreground">{shortcut.label}</span>
               {shortcut.keys}
             </div>
           ))}
         </div>
-      </div>
-    </div>
+      </ModalContent>
+    </Dialog>
   )
 }
 
@@ -1198,15 +1052,83 @@ function DatabasesLayout() {
   }, [legacyRepo, navigate, recordId, search.database, search.desc, search.sort, search.status, search.view])
 
   if (legacyRepo) return null
+  // Data always belongs to a repository. A bare record id can still be traced
+  // to one; any other `database` value names nothing.
+  return recordId && !search.database
+    ? <RecordLookup key={recordId} recordId={recordId} view={search.view} />
+    : <RepositoryNotFound />
+}
+
+function RepositoryNotFound() {
+  const { t } = useI18n()
+  return (
+    <RouteState
+      title={t('repository.notFound')}
+      description={t('route.repositoryNotFoundHint')}
+      action={(
+        <Button variant="secondary" asChild>
+          <Link to="/repositories">
+            <FolderGit2 aria-hidden="true" />
+            {t('sidebar.repositories.viewAll')}
+          </Link>
+        </Button>
+      )}
+    />
+  )
+}
+
+/** Opens `/databases/$recordId`, which names no repository, in the one holding the record. */
+function RecordLookup({ recordId, view }: { recordId: string; view?: string }) {
+  const navigate = useNavigate()
+  const { records, beginRecordsSnapshot, syncRecords } = useDatabaseRecords()
+  const [failure, setFailure] = useState<{ message: string; retry: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const record = records.find((candidate) =>
+    (candidate.identifier === recordId || candidate.id === recordId) &&
+    candidate.orgUsername && candidate.repoUsername)
+  const repositoryId = record && `${record.orgUsername}/${record.repoUsername}`
+  const dataId = record?.id
+
+  useEffect(() => {
+    if (!repositoryId || !dataId) return
+    void navigateToData(navigate, repositoryId, { view }, { replace: true, recordId: dataId })
+  }, [dataId, navigate, repositoryId, view])
+
+  useEffect(() => {
+    if (dataId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        for (let round = 0; round < 3; round++) {
+          const snapshot = beginRecordsSnapshot()
+          const serverRecords = await fetchServerRecords()
+          if (cancelled) return
+          if (!syncRecords(serverRecords, snapshot)) continue
+          if (!serverRecords.some((candidate) =>
+            (candidate.identifier === recordId || candidate.id === recordId) &&
+            candidate.orgUsername && candidate.repoUsername)) {
+            setFailure({ message: translate('detail.notFoundHint', { identifier: recordId }), retry: false })
+          }
+          return
+        }
+        setFailure({ message: translate('route.recordChangedWhileLoading'), retry: true })
+      } catch (error: unknown) {
+        console.warn('Failed to find the repository of a data record', error)
+        if (!cancelled) setFailure({ message: translate('route.recordLoadFailed'), retry: true })
+      }
+    })()
+    return () => { cancelled = true }
+  }, [attempt, beginRecordsSnapshot, dataId, recordId, syncRecords])
 
   return (
-    <DataWorkspace
-      database={search.database}
-      viewParam={search.view}
-      status={search.status}
-      sort={search.sort}
-      desc={search.desc}
-      recordId={recordId}
+    <RecordRouteState
+      recordIdentifier={recordId}
+      error={record ? null : failure?.message}
+      onRetry={failure?.retry ? () => {
+        setFailure(null)
+        setAttempt((value) => value + 1)
+      } : undefined}
+      onClose={() => void navigate({ to: '/home' })}
     />
   )
 }
@@ -1219,27 +1141,23 @@ function DataWorkspace({
   desc,
   recordId,
 }: {
-  database?: string
+  database: string
   viewParam?: string
   status?: Status
   sort?: string
   desc?: boolean
   recordId?: string
 }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const viewId = viewParam
   const {
     records,
-    handleMoveRecord,
-    handleUpdateRecord,
     handleCreateRecord,
-    handleDeleteRecord,
     syncRecord,
     refreshRecords,
   } = useDatabaseRecords()
   const {
     databases,
-    organizations,
     selectedOrganizationId,
     repositoriesLoading,
     repositoriesError,
@@ -1284,7 +1202,6 @@ function DataWorkspace({
   } = useDatabaseViews()
   const navigate = useNavigate()
   const { open: createModalOpen, setOpen: setCreateModalOpen } = useCreateModal()
-  const [filtersOpen, setFiltersOpen] = useState(false)
   const [draftView, setDraftView] = useState<DatabaseViewDefinition | null>(null)
   const [renameViewTarget, setRenameViewTarget] = useState<DatabaseViewDefinition | null>(null)
   const [deleteViewTarget, setDeleteViewTarget] = useState<DatabaseViewDefinition | null>(null)
@@ -1351,18 +1268,9 @@ function DataWorkspace({
     }
   }, [savedSelectedView])
 
-  const organizationRecords = useMemo(
-    () =>
-      selectedOrganizationId && !database
-        ? records.filter((record) =>
-            visibleDatabases.some((candidate) => recordMatchesDatabase(record, candidate)),
-          )
-        : records,
-    [database, records, selectedOrganizationId, visibleDatabases],
-  )
   const databaseRecords = useMemo(
-    () => filterRecordsByDatabase(organizationRecords, databases, database),
-    [organizationRecords, databases, database]
+    () => selectedDatabase ? records.filter((record) => recordMatchesDatabase(record, selectedDatabase)) : [],
+    [records, selectedDatabase]
   )
 
   const selectedDraftView =
@@ -1383,18 +1291,6 @@ function DataWorkspace({
     latestView.current = effectiveView
   }, [effectiveView])
 
-  const filteredRecords = useMemo(
-    () =>
-      effectiveView.type === 'workflow'
-        ? databaseRecords
-        : filterRecordsForDatabaseView(databaseRecords, effectiveView),
-    [databaseRecords, effectiveView]
-  )
-  const sortedRecords = useMemo(
-    () => sortRecordsForDatabaseView(filteredRecords, effectiveView, locale),
-    [effectiveView, filteredRecords, locale]
-  )
-
   const selectedRecord = useMemo(
     () =>
       selectedIdentifier
@@ -1403,14 +1299,6 @@ function DataWorkspace({
           ) ?? null
         : null,
     [databaseRecords, selectedIdentifier]
-  )
-
-  const sorting: SortingState = useMemo(
-    () =>
-      effectiveView.sorting
-        ? [{ id: effectiveView.sorting.id, desc: effectiveView.sorting.desc }]
-        : [],
-    [effectiveView.sorting]
   )
 
   const updateDraftView = useCallback(
@@ -1434,21 +1322,6 @@ function DataWorkspace({
       })
     },
     [desc, savedSelectedView, sort, status]
-  )
-
-  const handleSortingChange = useCallback(
-    (updater: SortingState | ((prev: SortingState) => SortingState)) => {
-      const newSorting =
-        typeof updater === 'function' ? updater(sorting) : updater
-      const first = newSorting[0]
-      updateDraftView((current) => ({
-        ...current,
-        sorting: first && isRecordPropertyKey(first.id)
-          ? { id: first.id, desc: first.desc ?? false }
-          : null,
-      }))
-    },
-    [sorting, updateDraftView]
   )
 
   const handleSelectRecord = useCallback(
@@ -1657,22 +1530,11 @@ function DataWorkspace({
     },
     [database, deleteDatabaseView, deleteViewTarget, navigate, scopedViews, writeSharedView]
   )
-  const showSignedInDashboard = records.length === 0 && visibleDatabases.length === 0
-  const useLibraryRepoTable = Boolean(
-    selectedDatabase?.orgUsername && selectedDatabase?.repoUsername
-  )
-  const showDataEditorPage = Boolean(
-    selectedIdentifier && (effectiveView.type !== 'workflow' || useLibraryRepoTable) && (!database || selectedDatabase)
-  )
-  const showLibraryRepoTable =
-    !showSignedInDashboard && effectiveView.type !== 'workflow' && useLibraryRepoTable
-
   // While repositories are still loading, a repo-scoped URL cannot resolve
-  // its repository yet. Without this branch the render falls through to the
-  // signed-in dashboard ("No repository data yet"), which flashes on every
-  // reload of a data editor URL before the fetch returns.
+  // its repository yet. Reporting it missing before the fetch returns would
+  // flash on every reload of a data editor URL.
   const waitingForView = viewId && !requestedView && !databaseViewsReady && !selectedIdentifier
-  if (database && ((!selectedDatabase && repositoriesLoading) || waitingForView)) {
+  if ((!selectedDatabase && repositoriesLoading) || waitingForView) {
     return (
       <main
         className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-background"
@@ -1685,7 +1547,7 @@ function DataWorkspace({
       </main>
     )
   }
-  if (database && !selectedDatabase && repositoriesError) {
+  if (!selectedDatabase && repositoriesError) {
     return (
       <RouteState
         title={t('errors.loadRepositories')}
@@ -1702,24 +1564,9 @@ function DataWorkspace({
       />
     )
   }
-  if (database && !selectedDatabase && !repositoriesLoading) {
-    return (
-      <RouteState
-        title={t('repository.notFound')}
-        description={t('route.repositoryNotFoundHint')}
-        action={(
-          <Button variant="secondary" asChild>
-            <Link to="/repositories">
-              <FolderGit2 aria-hidden="true" />
-              {t('sidebar.repositories.viewAll')}
-            </Link>
-          </Button>
-        )}
-      />
-    )
-  }
+  if (!selectedDatabase?.orgUsername || !selectedDatabase.repoUsername) return <RepositoryNotFound />
 
-  if (showDataEditorPage) {
+  if (selectedIdentifier) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 bg-background">
         <Outlet />
@@ -1755,9 +1602,10 @@ function DataWorkspace({
     )
   }
 
+  const workflow = effectiveView.type === 'workflow'
   const viewTabs = (
     <DatabaseViewTabs
-      nested={useLibraryRepoTable}
+      nested={!workflow}
       sharing={sharing}
       stale={Boolean(effectiveView.shared && effectiveView.shared.revision !== savedSelectedView.shared?.revision)}
       views={scopedViews}
@@ -1779,10 +1627,8 @@ function DataWorkspace({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Header */}
         <DatabaseHeader
-          title={selectedDatabase?.repoUsername ?? t('repository.tab.data')}
-          databaseLabel={selectedDatabase?.label ?? t('repository.tab.data')}
-          organization={selectedDatabase?.orgUsername}
-          repository={selectedDatabase?.repoUsername}
+          organization={selectedDatabase.orgUsername}
+          repository={selectedDatabase.repoUsername}
           status={effectiveView.filters.status}
           onClearStatus={() =>
             updateDraftView((current) => ({
@@ -1790,31 +1636,29 @@ function DataWorkspace({
               filters: { ...current.filters, status: undefined },
             }))
           }
-          onCreate={useLibraryRepoTable ? undefined : () => setCreateModalOpen(true)}
-          onToggleFilters={
-            effectiveView.type === 'workflow' || useLibraryRepoTable
-              ? undefined
-              : () => setFiltersOpen((current) => !current)
-          }
-          filtersOpen={filtersOpen}
         />
 
-        {!showLibraryRepoTable && <div className="shrink-0 border-b border-border px-3">{viewTabs}</div>}
+        {workflow && <div className="shrink-0 border-b border-border px-3">{viewTabs}</div>}
         <div className="flex-1 min-h-0">
-          {showSignedInDashboard ? (
-            <SignedInLibraryDashboard
-              organizationCount={organizations.length}
-              repositoryCount={visibleDatabases.length}
+          {workflow ? (
+            <RepositoryWorkflowView
+              key={`${selectedDatabase.id}:${effectiveView.workflowCanvasKey}:${effectiveView.shared?.revision ?? ''}`}
+              databaseId={effectiveView.workflowCanvasKey}
+              target={workflowRepoTarget!}
+              sharedCanvas={effectiveView.shared ? effectiveView.shared.canvas ?? null : undefined}
+              onSharedCanvasChange={handleCanvasChange}
+              onOpenRecord={handleSelectRecord}
+              onRecordSaved={syncRecord}
             />
-          ) : showLibraryRepoTable ? (
+          ) : (
             // A repository table creates a blank record and opens it, so the
             // "new data" shortcut asks it to rather than opening the form.
             <LibraryTableView
-              key={JSON.stringify([selectedDatabase?.operatorId, databaseScopeId])}
-              org={selectedDatabase!.orgUsername!}
-              repo={selectedDatabase!.repoUsername!}
-              operatorId={selectedDatabase?.operatorId}
-              databaseId={selectedDatabase?.databaseId}
+              key={JSON.stringify([selectedDatabase.operatorId, databaseScopeId])}
+              org={selectedDatabase.orgUsername!}
+              repo={selectedDatabase.repoUsername!}
+              operatorId={selectedDatabase.operatorId}
+              databaseId={selectedDatabase.databaseId}
               recordsRevision={repositoryRecordsRevision}
               view={effectiveView}
               session={repoSession}
@@ -1822,11 +1666,11 @@ function DataWorkspace({
                 <DataEditorPage
                   {...controls}
                   edits={repoSession?.edits}
-                  org={selectedDatabase!.orgUsername!}
-                  repo={selectedDatabase!.repoUsername!}
-                  operatorId={selectedDatabase?.operatorId}
-                  databaseId={selectedDatabase?.databaseId}
-                  repoLabel={selectedDatabase?.label}
+                  org={selectedDatabase.orgUsername!}
+                  repo={selectedDatabase.repoUsername!}
+                  operatorId={selectedDatabase.operatorId}
+                  databaseId={selectedDatabase.databaseId}
+                  repoLabel={selectedDatabase.label}
                   onOpenData={(dataId) => navigateToData(navigate, database, { view: canonicalViewParam }, { recordId: dataId })}
                   onOpenLibraryPage={(page) => navigateToData(navigate, `${page.org}/${page.repo}`, {}, { recordId: page.dataId })}
                   onRecordSaved={syncRecord}
@@ -1835,7 +1679,7 @@ function DataWorkspace({
               viewTabs={viewTabs}
               onChangeView={updateDraftView}
               onRecordSaved={syncRecord}
-              repoLabel={selectedDatabase?.label}
+              repoLabel={selectedDatabase.label}
               selectedDataId={selectedRecord?.id ?? null}
               onSelectData={(item) => {
                 if (selectedRecord?.id === item.id) {
@@ -1867,81 +1711,10 @@ function DataWorkspace({
                 }
               }}
             />
-          ) : effectiveView.type === 'table' || effectiveView.type === 'list' ? (
-            <TableView
-              records={filteredRecords}
-              selectedRecordId={selectedRecord?.id ?? null}
-              onSelectRecord={handleSelectRecord}
-              onUpdateRecord={handleUpdateRecord}
-              onRequestCreate={() => setCreateModalOpen(true)}
-              sorting={sorting}
-              onSortingChange={handleSortingChange}
-              globalFilter={effectiveView.filters.search}
-              onGlobalFilterChange={(searchValue) =>
-                updateDraftView((current) => ({
-                  ...current,
-                  filters: { ...current.filters, search: searchValue },
-                }))
-              }
-              visibleProperties={effectiveView.visibleProperties}
-            />
-          ) : null}
-          {!showSignedInDashboard && !showLibraryRepoTable && effectiveView.type === 'board' && (
-            <KanbanView
-              records={sortedRecords}
-              selectedRecordId={selectedRecord?.id ?? null}
-              onSelectRecord={handleSelectRecord}
-              onMoveRecord={handleMoveRecord}
-              compact={effectiveView.board.compact}
-              onCompactChange={(compact) =>
-                updateDraftView((current) => ({
-                  ...current,
-                  board: { ...current.board, compact },
-                }))
-              }
-              visibleProperties={effectiveView.visibleProperties}
-            />
-          )}
-          {!showSignedInDashboard && !showLibraryRepoTable && effectiveView.type === 'timeline' && (
-            <TimelineView
-              records={sortedRecords}
-              selectedRecordId={selectedRecord?.id ?? null}
-              onSelectRecord={handleSelectRecord}
-              settings={effectiveView.timeline}
-              onSettingsChange={(timeline) =>
-                updateDraftView((current) => ({ ...current, timeline }))
-              }
-              visibleProperties={effectiveView.visibleProperties}
-              preserveOrder={Boolean(effectiveView.sorting)}
-            />
-          )}
-          {!showSignedInDashboard && effectiveView.type === 'workflow' && (
-            selectedDatabase?.orgUsername && selectedDatabase.repoUsername ? <RepositoryWorkflowView
-              key={`${selectedDatabase.id}:${effectiveView.workflowCanvasKey}:${effectiveView.shared?.revision ?? ''}`}
-              databaseId={effectiveView.workflowCanvasKey}
-              target={workflowRepoTarget!}
-              sharedCanvas={effectiveView.shared ? effectiveView.shared.canvas ?? null : undefined}
-              onSharedCanvasChange={handleCanvasChange}
-              onOpenRecord={handleSelectRecord}
-              onRecordSaved={syncRecord}
-            /> : <WorkflowView
-              databaseId={effectiveView.workflowCanvasKey}
-              records={databaseRecords}
-              onUpdateRecord={handleUpdateRecord}
-              onDeleteRecord={handleDeleteRecord}
-            />
           )}
         </div>
       </div>
-      <DatabaseViewSettingsPanel
-        open={filtersOpen}
-        records={databaseRecords}
-        view={effectiveView}
-        onChangeView={updateDraftView}
-        onClose={() => setFiltersOpen(false)}
-      />
       </div>
-      <Outlet />
       {renameViewTarget ? (
         <RenameDatabaseViewDialog
           key={renameViewTarget.id}
@@ -1959,12 +1732,11 @@ function DataWorkspace({
         />
       ) : null}
       <CreateRecordModal
-        open={createModalOpen && !showLibraryRepoTable}
+        open={createModalOpen && workflow}
         onClose={() => setCreateModalOpen(false)}
         onCreate={handleCreateAndOpenRecord}
         repositories={visibleDatabases}
-        initialRepositoryId={selectedDatabase?.id}
-        requireRepository
+        initialRepositoryId={selectedDatabase.id}
       />
     </>
   )
@@ -1983,169 +1755,8 @@ const recordsIndexRoute = createRoute({
 const recordDetailRoute = createRoute({
   getParentRoute: () => databasesRoute,
   path: '$recordId',
-  component: RecordDetailFromSearch,
+  component: () => null,
 })
-
-function RecordDetailFromSearch() {
-  const { recordId } = recordDetailRoute.useParams()
-  const { database, view } = databasesRoute.useSearch()
-  return <RecordDetailPanel database={database} recordId={recordId} viewParam={view} />
-}
-
-function RecordDetailPanel({
-  database,
-  recordId,
-  viewParam,
-}: {
-  database?: string
-  recordId: string
-  viewParam?: string
-}) {
-  const view = viewParam
-  const sessions = useContext(Sessions)
-  const {
-    records,
-    handleUpdateRecord,
-    handleDeleteRecord,
-    beginRecordsSnapshot,
-    syncRecord,
-    syncRecords,
-  } = useDatabaseRecords()
-  const { databases } = useWorkspaceDatabases()
-  const navigate = useNavigate()
-  const selectedDatabase = getDatabaseProject(databases, database)
-  const useLibraryEditor = Boolean(
-    selectedDatabase?.orgUsername && selectedDatabase.repoUsername,
-  )
-  const [detailFailure, setDetailFailure] = useState<{
-    recordId: string
-    message: string
-  } | null>(null)
-  const detailError = detailFailure?.recordId === recordId
-    ? detailFailure.message
-    : null
-  const databaseRecords = useMemo(
-    () => filterRecordsByDatabase(records, databases, database),
-    [records, databases, database]
-  )
-
-  const record = useMemo(
-    () => databaseRecords.find(
-      (candidate) => candidate.identifier === recordId || candidate.id === recordId,
-    ) ?? null,
-    [databaseRecords, recordId]
-  )
-
-  useEffect(() => {
-    if (useLibraryEditor || record) return
-    let cancelled = false
-    void (async () => {
-      try {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const snapshot = beginRecordsSnapshot()
-          const serverRecords = await fetchServerRecords()
-          if (cancelled) return
-          if (!syncRecords(serverRecords, snapshot)) continue
-
-          const found = serverRecords.some(
-            (candidate) => candidate.identifier === recordId || candidate.id === recordId,
-          )
-          if (!found) {
-            setDetailFailure({
-              recordId,
-              message: translate('route.recordNotInView', { recordId }),
-            })
-          }
-          return
-        }
-        setDetailFailure({
-          recordId,
-          message: translate('route.recordChangedWhileLoading'),
-        })
-      } catch (error: unknown) {
-        console.warn('Failed to hydrate data detail from Library API', error)
-        if (!cancelled) {
-          setDetailFailure({
-            recordId,
-            message: error instanceof Error ? error.message : translate('route.recordLoadFailed'),
-          })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [beginRecordsSnapshot, record, recordId, syncRecords, useLibraryEditor])
-
-  const closeEditor = () =>
-    void navigateToData(navigate, database, { view })
-  const titleFocusLocation = useRouterState({
-    select: ({ location }) => location.state.focusDataTitle === true &&
-      location.pathname.replace(/\/$/, '').endsWith(`/${encodeURIComponent(recordId)}`)
-      ? location.href
-      : undefined,
-  })
-  // One-shot: once the editor has read it, drop it from this history entry
-  // so a reload or back/forward does not select the title again.
-  useEffect(() => {
-    if (!titleFocusLocation) return
-    void navigate({
-      href: titleFocusLocation,
-      replace: true,
-      state: (prev) => ({ ...prev, focusDataTitle: undefined }),
-    })
-  }, [titleFocusLocation, navigate])
-
-  if (
-    useLibraryEditor &&
-    selectedDatabase?.orgUsername &&
-    selectedDatabase.repoUsername
-  ) {
-    return (
-      <DataEditorPage
-        key={recordId}
-        dataId={record?.id ?? recordId}
-        edits={sessions?.get(getDatabaseViewScopeId(database), selectedDatabase.operatorId).edits}
-        org={selectedDatabase.orgUsername}
-        repo={selectedDatabase.repoUsername}
-        operatorId={selectedDatabase.operatorId}
-        databaseId={selectedDatabase.databaseId}
-        repoLabel={selectedDatabase.label}
-        autoFocusTitle={Boolean(titleFocusLocation)}
-        onBack={closeEditor}
-        onOpenData={(dataId) => navigateToData(navigate, database, { view }, { recordId: dataId })}
-        onOpenLibraryPage={(page) => navigateToData(navigate, `${page.org}/${page.repo}`, {}, { recordId: page.dataId })}
-        onRecordSaved={syncRecord}
-      />
-    )
-  }
-
-  return (
-    <DetailPanel
-      record={record}
-      recordIdentifier={recordId}
-      repositoryPath={
-        selectedDatabase?.orgUsername && selectedDatabase.repoUsername
-          ? `${selectedDatabase.orgUsername}/${selectedDatabase.repoUsername}`
-          : selectedDatabase?.label
-      }
-      imageTarget={
-        selectedDatabase?.orgUsername && selectedDatabase.repoUsername
-          ? {
-            org: selectedDatabase.orgUsername,
-            repo: selectedDatabase.repoUsername,
-            operatorId: selectedDatabase.operatorId,
-          }
-          : undefined
-      }
-      loading={!record && !detailError}
-      error={detailError}
-      onClose={closeEditor}
-      onUpdateRecord={handleUpdateRecord}
-      onDeleteRecord={handleDeleteRecord}
-    />
-  )
-}
 
 // ── Repository Data Routes (/$org/$repo/data) ─────────────────
 
@@ -2207,11 +1818,54 @@ const repoDataRecordRoute = createRoute({
 function RepoDataRecordDetail() {
   const { organization, repository, recordId } = repoDataRecordRoute.useParams()
   const { view } = repoDataRoute.useSearch()
+  const database = `${organization}/${repository}`
+  const sessions = useContext(Sessions)
+  const { records, syncRecord } = useDatabaseRecords()
+  const { databases } = useWorkspaceDatabases()
+  const navigate = useNavigate()
+  const selectedDatabase = getDatabaseProject(databases, database)
+  const record = useMemo(
+    () => selectedDatabase && records.find((candidate) =>
+      (candidate.identifier === recordId || candidate.id === recordId) &&
+      recordMatchesDatabase(candidate, selectedDatabase)),
+    [records, recordId, selectedDatabase]
+  )
+
+  const titleFocusLocation = useRouterState({
+    select: ({ location }) => location.state.focusDataTitle === true &&
+      location.pathname.replace(/\/$/, '').endsWith(`/${encodeURIComponent(recordId)}`)
+      ? location.href
+      : undefined,
+  })
+  // One-shot: once the editor has read it, drop it from this history entry
+  // so a reload or back/forward does not select the title again.
+  useEffect(() => {
+    if (!titleFocusLocation) return
+    void navigate({
+      href: titleFocusLocation,
+      replace: true,
+      state: (prev) => ({ ...prev, focusDataTitle: undefined }),
+    })
+  }, [titleFocusLocation, navigate])
+
+  // The layout reports a missing repository, and draws this only with one.
+  if (!selectedDatabase) return null
+
   return (
-    <RecordDetailPanel
-      database={`${organization}/${repository}`}
-      recordId={recordId}
-      viewParam={view}
+    <DataEditorPage
+      key={recordId}
+      dataId={record?.id ?? recordId}
+      edits={sessions?.get(getDatabaseViewScopeId(database), selectedDatabase.operatorId).edits}
+      org={organization}
+      repo={repository}
+      operatorId={selectedDatabase.operatorId}
+      databaseId={selectedDatabase.databaseId}
+      repoLabel={selectedDatabase.label}
+      autoFocusTitle={Boolean(titleFocusLocation)}
+      onBack={() => void navigateToData(navigate, database, { view })}
+      onOpenData={(dataId) => navigateToData(navigate, database, { view }, { recordId: dataId })}
+      onOpenLibraryPage={(page) => navigateToData(navigate, `${page.org}/${page.repo}`, {}, { recordId: page.dataId })}
+      onRecordSaved={syncRecord}
     />
   )
 }
@@ -2252,62 +1906,43 @@ function RepoTemplatePage() {
   return <TemplateDetailPage key={templateId} templateId={templateId} />
 }
 
-// ── Board Route (/databases/board) ────────────────────────────
+// ── Legacy View Routes ────────────────────────────────────────
+
+function validateLegacyViewSearch(search: Record<string, unknown>): { database?: string; status?: Status } {
+  return {
+    database: typeof search.database === 'string' ? search.database : undefined,
+    status: parseRecordStatus(search.status),
+  }
+}
+
+/** Forwards a URL that named a view in its path to the repository's data page. */
+function redirectToView(view: DatabaseViewType, { database, status }: { database?: string; status?: Status }): never {
+  const repository = splitRepoDatabaseId(database)
+  if (!database) throw redirect({ to: '/repositories' })
+  const search = { view, ...(status ? { status } : {}) }
+  if (repository) throw redirect({ to: '/$organization/$repository/data', params: repository, search })
+  throw redirect({ to: '/databases', search: { database, ...search } })
+}
 
 const kanbanRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'databases/board',
-  validateSearch: (search: Record<string, unknown>): { database?: string; status?: Status } => ({
-    database: typeof search.database === 'string' ? search.database : undefined,
-    status: parseRecordStatus(search.status),
-  }),
-  beforeLoad: ({ search }) => {
-    const repository = splitRepoDatabaseId(search.database)
-    if (!search.database) throw redirect({ to: '/repositories' })
-    if (repository) {
-      throw redirect({
-        to: '/$organization/$repository/data',
-        params: repository,
-        search: { view: 'board', ...(search.status ? { status: search.status } : {}) },
-      })
-    }
-    throw redirect({
-      to: '/databases',
-      search: {
-        database: search.database,
-        view: 'board',
-        ...(search.status ? { status: search.status } : {}),
-      },
-    })
-  },
+  validateSearch: validateLegacyViewSearch,
+  beforeLoad: ({ search }) => redirectToView('board', search),
 })
 
-// ── Workflow Route (/databases/workflow) ───────────────────────
+const legacyKanbanRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'kanban',
+  validateSearch: validateLegacyViewSearch,
+  beforeLoad: ({ search }) => redirectToView('board', search),
+})
 
 const workflowRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'databases/workflow',
-  validateSearch: (search: Record<string, unknown>): { database?: string } => ({
-    database: typeof search.database === 'string' ? search.database : undefined,
-  }),
-  beforeLoad: ({ search }) => {
-    const repository = splitRepoDatabaseId(search.database)
-    if (!search.database) throw redirect({ to: '/repositories' })
-    if (repository) {
-      throw redirect({
-        to: '/$organization/$repository/data',
-        params: repository,
-        search: { view: 'workflow' },
-      })
-    }
-    throw redirect({
-      to: '/databases',
-      search: {
-        database: search.database,
-        view: 'workflow',
-      },
-    })
-  },
+  validateSearch: validateLegacyViewSearch,
+  beforeLoad: ({ search }) => redirectToView('workflow', { database: search.database }),
 })
 
 // ── Chat Route (/chat) ────────────────────────────────────────
@@ -2346,36 +1981,6 @@ const syncRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'sync',
   component: EngineSyncDashboard,
-})
-
-// ── Legacy Route Redirects ────────────────────────────────────
-
-const legacyKanbanRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: 'kanban',
-  validateSearch: (search: Record<string, unknown>): { database?: string; status?: Status } => ({
-    database: typeof search.database === 'string' ? search.database : undefined,
-    status: parseRecordStatus(search.status),
-  }),
-  beforeLoad: ({ search }) => {
-    const repository = splitRepoDatabaseId(search.database)
-    if (!search.database) throw redirect({ to: '/repositories' })
-    if (repository) {
-      throw redirect({
-        to: '/$organization/$repository/data',
-        params: repository,
-        search: { view: 'board', ...(search.status ? { status: search.status } : {}) },
-      })
-    }
-    throw redirect({
-      to: '/databases',
-      search: {
-        database: search.database,
-        view: 'board',
-        ...(search.status ? { status: search.status } : {}),
-      },
-    })
-  },
 })
 
 // ── Public Read-only Routes (/public/$org/$repo) ──────────────
