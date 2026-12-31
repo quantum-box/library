@@ -7,6 +7,7 @@
 import { signInWithHostedTokens, addAuthAccount } from './auth'
 import { openExternalUrl } from './desktop/openExternalUrl'
 import { isTauriRuntime } from './desktop/windowTabs'
+import { signInErrorMessage } from './signInErrorMessage'
 
 export type HostedSignInKind = 'google' | 'passkey'
 
@@ -172,7 +173,7 @@ async function handleCallback(url: string) {
     // account needs a fresh page.
     if (await completeHostedSignIn(url)) window.location.replace('/')
   } catch (error) {
-    hostedSignInFailure.set(error instanceof Error ? error.message : String(error))
+    hostedSignInFailure.set(signInErrorMessage(error, String(error)))
   }
 }
 

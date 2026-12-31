@@ -1,5 +1,3 @@
-import { t } from '../i18n'
-
 export interface AuthTokens {
   accessToken: string
   refreshToken: string
@@ -477,6 +475,20 @@ async function requestCognito<T>(
   return payload as T
 }
 
+/**
+ * Sign-in could not finish because part of the service is down. The wording is
+ * chosen where it is shown: this module loads before the message catalogs can.
+ */
+export class ServiceOutageError extends Error {
+  readonly part: 'database' | 'server'
+
+  constructor(part: 'database' | 'server') {
+    super(`Library sign-in unavailable: ${part}`)
+    this.name = 'ServiceOutageError'
+    this.part = part
+  }
+}
+
 async function signInToLibrary(accessToken: string): Promise<LibraryUser> {
   const platformId = configuredPlatformId()
   const response = await fetch(`${configuredLibraryApiBaseUrl()}/v1/graphql`, {
@@ -507,13 +519,13 @@ async function signInToLibrary(accessToken: string): Promise<LibraryUser> {
   // An outage is not something wrong with the sign-in itself, so say which
   // part is down instead of passing on the server's wording.
   if (failed?.extensions?.code === 'DATABASE_UNAVAILABLE') {
-    throw new Error(t('auth.databaseUnavailable'))
+    throw new ServiceOutageError('database')
   }
   if (
     failed?.extensions?.code === 'SERVICE_UNAVAILABLE' ||
     [502, 503, 504].includes(response.status)
   ) {
-    throw new Error(t('auth.serverUnavailable'))
+    throw new ServiceOutageError('server')
   }
 
   if (!response.ok || graphqlError) {

@@ -191,10 +191,10 @@ describe('Library authentication', () => {
   })
 
   it.each([
-    ['DATABASE_UNAVAILABLE', 200, 'The database is temporarily unavailable'],
-    ['SERVICE_UNAVAILABLE', 200, 'The server is temporarily unavailable'],
-    [undefined, 503, 'The server is temporarily unavailable'],
-  ])('names an outage during sign-in (%s, %s)', async (code, status, message) => {
+    ['DATABASE_UNAVAILABLE', 200, 'database'],
+    ['SERVICE_UNAVAILABLE', 200, 'server'],
+    [undefined, 503, 'server'],
+  ])('names an outage during sign-in (%s, %s)', async (code, status, part) => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -217,7 +217,10 @@ describe('Library authentication', () => {
       )
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(signInWithCredentials('person', 'secret')).rejects.toThrow(message)
+    await expect(signInWithCredentials('person', 'secret')).rejects.toMatchObject({
+      name: 'ServiceOutageError',
+      part,
+    })
   })
 
   it('keeps the account username when signing in with an email alias', async () => {
