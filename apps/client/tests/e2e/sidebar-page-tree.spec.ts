@@ -59,6 +59,22 @@ test('uses the pointer within a row for nesting or reordering, even when grabbed
   expect(JSON.parse(state.repository.sidebarPageOrder)).toEqual({ null: ['seed-data-201', 'seed-data-202'] })
 })
 
+test('keeps the keys pressed right after picking a page up with the keyboard', async ({ page }) => {
+  await page.goto('/home')
+  const sidebar = page.getByTestId('side-nav')
+  await sidebar.getByRole('button', { name: 'Pages in quantum-box/photon-core' }).click()
+  const rows = sidebar.getByRole('list').getByRole('link')
+  const source = sidebar.getByRole('link', { name: 'Review content schema' })
+  await expect(rows).toHaveText(['Prepare release notes', 'Review content schema'])
+
+  // Queue every key at once so they arrive before the sensor starts listening.
+  await source.focus()
+  await Promise.all(['Space', 'ArrowUp', 'Space'].map((key) => page.keyboard.press(key)))
+  await expect(sidebar.getByText('Reordered Review content schema.')).toBeAttached()
+  await expect(rows).toHaveText(['Review content schema', 'Prepare release notes'])
+  await expect(sidebar.locator('[data-drop-position]')).toHaveCount(0)
+})
+
 test('previews closed branches, restores them on Escape and keeps the destination open on drop', async ({ page, request }) => {
   const api = 'http://127.0.0.1:50063'
   await request.post(`${api}/v1/graphql`, { data: {
