@@ -682,3 +682,138 @@ async fn dual_write_is_atomic_patch_safe_and_mode_aware(
 
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a MySQL database configured by DEV_DATABASE_URL"]
+async fn deleting_a_property_removes_its_value_from_every_record(
+) -> anyhow::Result<()> {
+    // One more than the batch in which records are archived before the
+    // deletion, so that the last record falls into a second batch.
+    const RECORDS: usize = 33;
+
+    let dsn = std::env::var("DEV_DATABASE_URL")?
+        .parse::<DatabaseUrl>()?
+        .use_database("tachyon_apps_database_manager");
+    let db = persistence::Db::new(dsn.to_string()).await;
+    sqlx::migrate!("./migrations")
+        .run(db.pool().as_ref())
+        .await?;
+    let pool = db.pool();
+    let app = database_manager::factory_client_with_property_value_mode(
+        dsn,
+        PropertyValueStorageMode::DualWriteCanonicalRead,
+    )
+    .await?;
+    let tenant_id = &TenantId::default();
+    let executor = &auth::Executor::SystemUser;
+    let multi_tenancy =
+        &auth::MultiTenancy::new_operator(tenant_id.clone());
+    let database = app
+        .create_database()
+        .execute(CreateDatabaseInputData {
+            executor,
+            multi_tenancy,
+            tenant_id,
+            database_id: None,
+            name: "Property deletion",
+        })
+        .await?;
+    let database_id = database.id();
+    let field = |name| AddPropertyInputData {
+        executor,
+        multi_tenancy,
+        tenant_id,
+        database_id,
+        name,
+        display_name: None,
+        property_type: PropertyType::String,
+    };
+    let removed = app.add_property().execute(field("removed")).await?;
+    let kept = app.add_property().execute(field("kept")).await?;
+    let mut records = Vec::with_capacity(RECORDS);
+    for index in 0..RECORDS {
+        let input = |property: &database_manager::domain::Property| {
+            PropertyDataInputData::new(
+                property.id(),
+                PropertyValueCommand::String(format!(
+                    "{}-{index}",
+                    property.name()
+                )),
+            )
+        };
+        records.push(
+            app.add_data_usecase()
+                .execute(AddDataInputData {
+                    executor,
+                    multi_tenancy,
+                    tenant_id,
+                    database_id,
+                    name: "record",
+                    property_data: vec![input(&removed), input(&kept)],
+                })
+                .await?,
+        );
+    }
+
+    // Values in (the column of `data`, `property_values`).
+    let stored = |property: &database_manager::domain::Property| {
+        let legacy = format!(
+            "SELECT CAST(COUNT(value{}) AS SIGNED) FROM data \
+             WHERE tenant_id = ? AND object_id = ?",
+            property.property_num()
+        );
+        let property_id = property.id().to_string();
+        let pool = pool.clone();
+        async move {
+            let legacy = sqlx::query_scalar::<_, i64>(&legacy)
+                .bind(tenant_id.to_string())
+                .bind(database_id.to_string())
+                .fetch_one(pool.as_ref())
+                .await?;
+            let canonical = sqlx::query_scalar::<_, i64>(
+                "SELECT CAST(COUNT(*) AS SIGNED) FROM property_values \
+                 WHERE tenant_id = ? AND database_id = ? AND property_id = ?",
+            )
+            .bind(tenant_id.to_string())
+            .bind(database_id.to_string())
+            .bind(property_id)
+            .fetch_one(pool.as_ref())
+            .await?;
+            anyhow::Ok((legacy, canonical))
+        }
+    };
+    let all = (RECORDS as i64, RECORDS as i64);
+    assert_eq!(stored(&removed).await?, all);
+    assert_eq!(stored(&kept).await?, all);
+
+    app.delete_property_usecase()
+        .execute(&DeletePropertyInputData {
+            executor,
+            multi_tenancy,
+            tenant_id: tenant_id.as_str(),
+            database_id: database_id.as_str(),
+            property_id: removed.id().as_str(),
+        })
+        .await?;
+
+    assert_eq!(stored(&removed).await?, (0, 0));
+    assert_eq!(stored(&kept).await?, all);
+    for (index, record) in records.iter().enumerate() {
+        let read = app
+            .get_data_usecase()
+            .execute(&GetDataInputData {
+                executor,
+                multi_tenancy,
+                tenant_id,
+                database_id,
+                data_id: record.id(),
+            })
+            .await?;
+        assert!(read.get_property_data(removed.id()).is_none());
+        assert_eq!(
+            value_for(&read, &kept).string_value(),
+            format!("kept-{index}")
+        );
+    }
+    Ok(())
+}
