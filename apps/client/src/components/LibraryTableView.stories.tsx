@@ -67,7 +67,7 @@ const items = [
   },
   ...Array.from({ length: 8 }, (_, index) => ({
     id: `data_sample_${index}`,
-    name: `サンプルレコード ${index + 1}`,
+    name: `サンプルデータ ${index + 1}`,
     updatedAt: '2026-07-14T10:00:00.000Z',
     propertyData: [
       { propertyId: 'prop-id', value: { id: `data_01m1xy86stfq7bw3zfyyck3p0${index}` } },

@@ -143,6 +143,10 @@ function sidebarRepositoryKey(database: WorkspaceDatabase, viewerId: string | un
   return JSON.stringify([viewerId, database.operatorId, database.databaseId, database.id])
 }
 
+function isDatabaseRepository({ backendKind }: WorkspaceDatabase) {
+  return !backendKind || backendKind === 'DATABASE'
+}
+
 function sidebarRepositoryLabel({ orgUsername, repoUsername, label }: WorkspaceDatabase) {
   const name = repoUsername || label
   const path = orgUsername && repoUsername ? `${orgUsername}/${repoUsername}` : name
@@ -405,25 +409,18 @@ export function Sidebar() {
     return () => window.removeEventListener(OPEN_CREATE_REPOSITORY_EVENT, openCreateRepository)
   }, [selectedOrganizationId])
 
-  const handleDatabaseSelect = (databaseId: string | null) => {
-    void navigateToData(navigate, databaseId ?? undefined, {
-      view: currentDatabaseViewType === 'table' ? undefined : currentDatabaseViewType,
-    })
-  }
-
   const handleRepositorySelect = (database: WorkspaceDatabase) => {
-    if (database.orgUsername && database.repoUsername) {
+    const { orgUsername, repoUsername } = database
+    // An external repository has no data screen, so its overview is the way in.
+    if (!isDatabaseRepository(database) && orgUsername && repoUsername) {
       void navigate({
         to: '/$organization/$repository',
-        params: {
-          organization: database.orgUsername,
-          repository: database.repoUsername,
-        },
+        params: { organization: orgUsername, repository: repoUsername },
       })
       return
     }
 
-    handleDatabaseSelect(database.id)
+    void navigateToData(navigate, database.id)
   }
 
   const handleOrganizationSelect = (organizationId: string | null) => {
@@ -726,7 +723,7 @@ export function Sidebar() {
                       const { name, path } = sidebarRepositoryLabel(database)
                       const { orgUsername, repoUsername } = database
                       const current = selectedDatabaseId === database.id && !currentPageId
-                      const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
+                      const isDatabaseRepo = isDatabaseRepository(database)
                       const repositoryId = sidebarRepositoryId(database)
                       const renderRow = (listeners: DraggableSyntheticListeners) => (
                         <button
@@ -973,7 +970,7 @@ export function Sidebar() {
                 {visibleDatabases.map((database, index) => {
                   const { name, path } = sidebarRepositoryLabel(database)
                   const { orgUsername, repoUsername } = database
-                  const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
+                  const isDatabaseRepo = isDatabaseRepository(database)
                   const count = recordCountByRepository.get(database.id) ?? 0
                   const repositoryId = sidebarRepositoryId(database)
                   const renderRow = (listeners: DraggableSyntheticListeners) => (

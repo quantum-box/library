@@ -594,6 +594,11 @@ test.describe('Library shell', () => {
 
     await page.getByTestId('database-quantum-box/photon-core').click()
 
+    await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data$/)
+    await expect(page.getByTestId('selected-database-pill')).toHaveText('Repository data')
+
+    await page.getByTestId('repository-tabs').getByRole('link', { name: 'Overview', exact: true }).click()
+
     await expect(page).toHaveURL(/\/quantum-box\/photon-core$/)
     await expect(page.getByTestId('repository-page')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'photon-core', exact: true })).toBeVisible()
@@ -1085,8 +1090,8 @@ test.describe('Library shell', () => {
     await expect(page.getByTestId('database-context-menu').getByText('quantum-box/photon-core')).toBeVisible()
 
     await page.getByTestId('database-context-open').click()
-    await expect(page).toHaveURL(/\/quantum-box\/photon-core$/)
-    await expect(page.getByTestId('repository-page')).toBeVisible()
+    await expect(page).toHaveURL(/\/quantum-box\/photon-core\/data$/)
+    await expect(page.getByTestId('selected-database-pill')).toHaveText('Repository data')
     await expect(page.getByTestId('database-context-menu')).toHaveCount(0)
   })
 
