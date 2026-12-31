@@ -222,9 +222,10 @@ export function ColumnFilter({ field, filters, loader, onChange, onDone }: {
     })
     onDone()
   }
-  function clear() {
-    const { [field.id]: _, ...options } = filters.options ?? {}
-    save(rules.filter((rule) => rule.propertyId !== field.id), options)
+  const otherOptions = () => {
+    const options = { ...filters.options }
+    delete options[field.id]
+    return options
   }
   return (
     <div className="grid gap-1.5 text-xs font-normal">
@@ -236,12 +237,11 @@ export function ColumnFilter({ field, filters, loader, onChange, onDone }: {
               const next = [...rules]
               next.splice(at, 1, rule)
               // The new rule replaces what the quick select had for this column.
-              const { [field.id]: _, ...options } = filters.options ?? {}
-              save(next, options)
+              save(next, otherOptions())
             }} />
       {(index >= 0 || option) && (
         <button type="button" className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={clear}>
+          onClick={() => save(rules.filter((rule) => rule.propertyId !== field.id), otherOptions())}>
           {t('libraryTable.clearFilter')}
         </button>
       )}
