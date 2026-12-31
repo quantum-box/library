@@ -1128,6 +1128,8 @@ export const fr: LocaleMessages = {
   'auth.signIn': 'Se connecter',
   'auth.signingIn': 'Connexion…',
   'auth.signInFailed': 'Échec de la connexion',
+  'auth.databaseUnavailable': 'La base de données est temporairement indisponible. Réessayez plus tard.',
+  'auth.serverUnavailable': 'Le serveur est temporairement indisponible. Réessayez plus tard.',
   'auth.otherAccounts': 'Autres comptes connectés',
   'auth.checkingSession': 'Vérification de la session',
   'auth.usernameLabel': 'E-mail ou nom d’utilisateur',

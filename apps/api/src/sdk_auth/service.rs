@@ -7,6 +7,7 @@ use std::time::Duration;
 use tachyon_sdk::workload_identity::{
     Error, SubjectTokenProvider, WorkloadIdentityConfig,
     WorkloadIdentityCredentials,
+    DATABASE_UNAVAILABLE as TACHYON_DATABASE_UNAVAILABLE,
 };
 use tokio::sync::OnceCell;
 
@@ -112,6 +113,12 @@ impl ServiceEndpoint {
                 credentials.access_token().await.map_err(|error| {
                     let message = "Tachyon service credential unavailable";
                     tracing::warn!(%error, "{message}");
+                    if matches!(
+                        error,
+                        Error::Unavailable(TACHYON_DATABASE_UNAVAILABLE)
+                    ) {
+                        return errors::Error::database_unavailable();
+                    }
                     errors::Error::service_unavailable(message)
                 })
             }

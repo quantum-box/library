@@ -1135,6 +1135,8 @@ export const ja: LocaleMessages = {
   'auth.signIn': 'サインイン',
   'auth.signingIn': 'サインイン中…',
   'auth.signInFailed': 'サインインに失敗しました',
+  'auth.databaseUnavailable': 'データベースが一時的に使えません。しばらくしてからもう一度お試しください。',
+  'auth.serverUnavailable': 'サーバーが一時的に使えません。しばらくしてからもう一度お試しください。',
   'auth.otherAccounts': 'サインイン済みのほかのアカウント',
   'auth.checkingSession': 'セッションを確認中',
   'auth.usernameLabel': 'メールアドレスまたはユーザー名',

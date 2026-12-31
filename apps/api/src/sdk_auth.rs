@@ -250,6 +250,10 @@ enum SdkRequestError {
     Decode {
         attempts: usize,
     },
+    /// Tachyon answered that its database cannot serve queries.
+    DatabaseUnavailable {
+        attempts: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -298,6 +302,9 @@ impl SdkRequestError {
                 Self::HttpStatus { status, attempts }
             }
             Self::Decode { .. } => Self::Decode { attempts },
+            Self::DatabaseUnavailable { .. } => {
+                Self::DatabaseUnavailable { attempts }
+            }
         }
     }
 
@@ -306,6 +313,7 @@ impl SdkRequestError {
             Self::Transport { .. } => "transport",
             Self::HttpStatus { .. } => "http_status",
             Self::Decode { .. } => "decode",
+            Self::DatabaseUnavailable { .. } => "database_unavailable",
         }
     }
 
@@ -331,19 +339,26 @@ impl SdkRequestError {
         match self {
             Self::Transport { attempts, .. } => attempts,
             Self::HttpStatus { attempts, .. }
-            | Self::Decode { attempts } => attempts,
+            | Self::Decode { attempts }
+            | Self::DatabaseUnavailable { attempts } => attempts,
         }
     }
 
     fn status(self) -> Option<reqwest::StatusCode> {
         match self {
             Self::HttpStatus { status, .. } => Some(status),
+            Self::DatabaseUnavailable { .. } => {
+                Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)
+            }
             Self::Transport { .. } | Self::Decode { .. } => None,
         }
     }
 
     fn into_public_error(self) -> errors::Error {
         match self {
+            Self::DatabaseUnavailable { .. } => {
+                errors::Error::database_unavailable()
+            }
             Self::Transport { .. } => errors::Error::service_unavailable(
                 "Upstream dependency unavailable",
             ),
@@ -424,6 +439,9 @@ impl GraphqlRespError {
             }
             Some("BAD_REQUEST") => {
                 errors::Error::bad_request("Upstream request rejected")
+            }
+            Some(errors::DATABASE_UNAVAILABLE_CODE) => {
+                errors::Error::database_unavailable()
             }
             Some("SERVICE_UNAVAILABLE") => {
                 errors::Error::service_unavailable(
@@ -1119,7 +1137,7 @@ impl SdkAuthApp {
             .await
             .map_err(|error| SdkRequestError::transport(&error))?;
         if !resp.status().is_success() {
-            return Err(SdkRequestError::http_status(resp.status()).into());
+            return Err(rejected(resp).await.into());
         }
         Ok(())
     }
@@ -1144,10 +1162,9 @@ impl SdkAuthApp {
                 correlation_id: None,
             })?;
         let correlation_id = downstream_correlation_id(resp.headers());
-        let status = resp.status();
-        if !status.is_success() {
+        if !resp.status().is_success() {
             return Err(SdkRequestFailure {
-                error: SdkRequestError::http_status(status),
+                error: rejected(resp).await,
                 correlation_id,
             });
         }
@@ -1169,7 +1186,7 @@ impl SdkAuthApp {
             .await
             .map_err(|error| SdkRequestError::transport(&error))?;
         if !resp.status().is_success() {
-            return Err(SdkRequestError::http_status(resp.status()).into());
+            return Err(rejected(resp).await.into());
         }
         Ok(())
     }
@@ -1760,10 +1777,11 @@ impl SdkAuthApp {
         // Success is `204` with no body to decode.
         let (error, correlation_id) = match response {
             Ok(response) if response.status().is_success() => return Ok(()),
-            Ok(response) => (
-                SdkRequestError::http_status(response.status()),
-                downstream_correlation_id(response.headers()),
-            ),
+            Ok(response) => {
+                let correlation_id =
+                    downstream_correlation_id(response.headers());
+                (rejected(response).await, correlation_id)
+            }
             Err(error) => (SdkRequestError::transport(&error), None),
         };
         observe_scope_rejection(OPERATION, error, scope);
@@ -2111,7 +2129,7 @@ fn sdk_api_err<T: std::fmt::Debug>(
 ) -> errors::Error {
     match err {
         tachyon_sdk::apis::Error::ResponseError(resp) => {
-            SdkRequestError::http_status(resp.status).into_public_error()
+            rejection(resp.status, &resp.content).into_public_error()
         }
         tachyon_sdk::apis::Error::Reqwest(e) => {
             SdkRequestError::transport(&e).into_public_error()
@@ -2127,13 +2145,34 @@ fn sdk_api_err<T: std::fmt::Debug>(
     }
 }
 
+/// The failure behind a non-success response. The body is read only for the
+/// one cause a caller can tell their user about: Tachyon's database is down.
+async fn rejected(resp: reqwest::Response) -> SdkRequestError {
+    let status = resp.status();
+    if status != reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        return SdkRequestError::http_status(status);
+    }
+    rejection(status, &resp.text().await.unwrap_or_default())
+}
+
+fn rejection(status: reqwest::StatusCode, body: &str) -> SdkRequestError {
+    let database = status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+        && serde_json::from_str::<serde_json::Value>(body).is_ok_and(
+            |body| body["code"] == errors::DATABASE_UNAVAILABLE_CODE,
+        );
+    if database {
+        SdkRequestError::DatabaseUnavailable { attempts: 1 }
+    } else {
+        SdkRequestError::http_status(status)
+    }
+}
+
 /// Handle a REST response: check status and deserialize.
 async fn handle_rest_response<T: serde::de::DeserializeOwned>(
     resp: reqwest::Response,
 ) -> Result<T, SdkRequestError> {
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(SdkRequestError::http_status(status));
+    if !resp.status().is_success() {
+        return Err(rejected(resp).await);
     }
     resp.json::<T>()
         .await

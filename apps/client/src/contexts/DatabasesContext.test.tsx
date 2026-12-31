@@ -573,6 +573,21 @@ describe('DatabasesProvider', () => {
     })
   })
 
+  it('keeps the loaded repositories when the token is only renewed', async () => {
+    render(
+      <DatabasesProvider>
+        <Probe />
+      </DatabasesProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('library-auth-change', { detail: { reason: 'refreshed' } }))
+    })
+
+    expect(mocks.fetchLibraryRepositories).toHaveBeenCalledTimes(1)
+  })
+
   it('creates a repository and exposes it immediately after refresh', async () => {
     render(
       <DatabasesProvider>

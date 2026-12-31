@@ -30,6 +30,7 @@ import {
 } from '../data/mock'
 import { appKitConfig } from '../app/kitConfig'
 import { t } from '../i18n'
+import { subscribeWorkspaceReload } from '../lib/workspaceReload'
 import { createPendingRecordId } from '../lib/pendingRecordId'
 import { setIfChanged } from '../lib/yjs/setIfChanged'
 
@@ -315,6 +316,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
    */
   const unsentRecordIdsRef = useRef(new Set<string>())
   const recordsSnapshotRequestGenerationRef = useRef(0)
+  const recordsLoadedAt = useRef<number | null>(null)
 
   /** Every record a server listing is not entitled to delete. */
   const protectedRecordIds = useCallback((): Set<string> => new Set([
@@ -402,6 +404,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
       hydrationGenerationRef.current = hydrationGeneration
       const projectionGeneration = projectionGenerationRef.current
       let serverSettled = false
+      recordsLoadedAt.current = null
       setHydrationLoading(true)
       setHydrationError(null)
 
@@ -452,6 +455,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
           transactProjection(() => {
             reconcileYRecords(serverRecords, protectedRecordIds())
           })
+          recordsLoadedAt.current = Date.now()
           setHydrationLoading(false)
         })
         .catch((error: unknown) => {
@@ -465,12 +469,12 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
     }
 
     reload()
-    window.addEventListener('library-auth-change', reload)
+    const unsubscribe = subscribeWorkspaceReload(reload, () => recordsLoadedAt.current)
 
     return () => {
       cancelled = true
       hydrationGenerationRef.current += 1
-      window.removeEventListener('library-auth-change', reload)
+      unsubscribe()
     }
   }, [hydrationRevision, protectedRecordIds, ready, refreshUnsentRecordIds, transactProjection])
 

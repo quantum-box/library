@@ -1128,6 +1128,8 @@ export const de: LocaleMessages = {
   'auth.signIn': 'Anmelden',
   'auth.signingIn': 'Anmeldung läuft…',
   'auth.signInFailed': 'Anmeldung fehlgeschlagen',
+  'auth.databaseUnavailable': 'Die Datenbank ist vorübergehend nicht verfügbar. Bitte versuche es später erneut.',
+  'auth.serverUnavailable': 'Der Server ist vorübergehend nicht verfügbar. Bitte versuche es später erneut.',
   'auth.otherAccounts': 'Weitere angemeldete Konten',
   'auth.checkingSession': 'Sitzung wird geprüft',
   'auth.usernameLabel': 'E-Mail oder Benutzername',

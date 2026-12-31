@@ -1128,6 +1128,8 @@ export const ptBR: LocaleMessages = {
   'auth.signIn': 'Entrar',
   'auth.signingIn': 'Entrando…',
   'auth.signInFailed': 'Não foi possível entrar',
+  'auth.databaseUnavailable': 'O banco de dados está temporariamente indisponível. Tente novamente mais tarde.',
+  'auth.serverUnavailable': 'O servidor está temporariamente indisponível. Tente novamente mais tarde.',
   'auth.otherAccounts': 'Outras contas conectadas',
   'auth.checkingSession': 'Verificando a sessão',
   'auth.usernameLabel': 'E-mail ou nome de usuário',

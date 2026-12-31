@@ -1145,6 +1145,8 @@ export const ru: LocaleMessages = {
   'auth.signIn': 'Войти',
   'auth.signingIn': 'Вход…',
   'auth.signInFailed': 'Не удалось войти',
+  'auth.databaseUnavailable': 'База данных временно недоступна. Повторите попытку позже.',
+  'auth.serverUnavailable': 'Сервер временно недоступен. Повторите попытку позже.',
   'auth.otherAccounts': 'Другие аккаунты, в которые выполнен вход',
   'auth.checkingSession': 'Проверка сессии',
   'auth.usernameLabel': 'Эл. почта или имя пользователя',

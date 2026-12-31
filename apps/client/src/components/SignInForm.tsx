@@ -11,6 +11,7 @@ import {
   type MfaChallenge,
 } from '../lib/auth'
 import { useI18n } from '../i18n'
+import { signInErrorMessage } from '../lib/signInErrorMessage'
 import {
   inAppPasskeyEnabled,
   isPasskeyPromptDismissed,
@@ -83,7 +84,7 @@ export function SignInForm({
       } else if (isPasskeyPromptDismissed(passkeyError)) {
         setError(t('auth.passkeyCancelled'))
       } else {
-        setError(passkeyError instanceof Error ? passkeyError.message : t('auth.signInFailed'))
+        setError(signInErrorMessage(passkeyError, t('auth.signInFailed')))
       }
       setBusy(false)
     }
@@ -107,7 +108,7 @@ export function SignInForm({
         setChallenge(signInError.challenge)
         setPassword('')
       } else {
-        setError(signInError instanceof Error ? signInError.message : t('auth.signInFailed'))
+        setError(signInErrorMessage(signInError, t('auth.signInFailed')))
         // Cognito ends the session after a few minutes; only the password
         // step can start another.
         if (challenge && signInError instanceof Error && signInError.name === 'NotAuthorizedException') {
