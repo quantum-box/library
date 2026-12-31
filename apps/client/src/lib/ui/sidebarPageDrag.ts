@@ -1,7 +1,7 @@
 import {
   KeyboardCode, KeyboardSensor, MouseSensor, TouchSensor, rectIntersection, useSensor, useSensors,
-  type CollisionDetection, type DragEndEvent, type KeyboardCoordinateGetter, type MouseSensorOptions, type SensorProps,
-  type UniqueIdentifier,
+  type CollisionDetection, type DragEndEvent, type KeyboardCoordinateGetter, type KeyboardSensorOptions,
+  type MouseSensorOptions, type SensorProps, type UniqueIdentifier,
 } from '@dnd-kit/core'
 import type { LibraryDataTreeEntry } from '../recordsApi'
 
@@ -38,6 +38,43 @@ class PageMouseSensor extends MouseSensor {
       },
     })
     owner.addEventListener('mousemove', capture, true)
+  }
+}
+
+const pageKeyboardCodes = {
+  start: [KeyboardCode.Space],
+  cancel: [KeyboardCode.Esc],
+  end: [KeyboardCode.Space, KeyboardCode.Enter, KeyboardCode.Tab],
+}
+const pageDragKeys = new Set<string>([
+  KeyboardCode.Up, KeyboardCode.Down, ...pageKeyboardCodes.cancel, ...pageKeyboardCodes.end,
+])
+
+// KeyboardSensor starts the drag at once but listens for keys only from a later
+// timer. Hold the drag keys pressed in between, then replay them in order, one
+// per task so each sees the position left by the previous one.
+class PageKeyboardSensor extends KeyboardSensor {
+  constructor(props: SensorProps<KeyboardSensorOptions>) {
+    super(props)
+    const owner = props.activeNode.node.current?.ownerDocument ?? document
+    const held: KeyboardEvent[] = []
+    const hold = (event: KeyboardEvent) => {
+      if (!pageDragKeys.has(event.code)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      held.push(event)
+    }
+    const replay = () => {
+      owner.removeEventListener('keydown', hold, true)
+      const event = held.shift()
+      if (!event) return
+      event.target?.dispatchEvent(new KeyboardEvent('keydown', event))
+      owner.addEventListener('keydown', hold, true)
+      setTimeout(replay)
+    }
+    owner.addEventListener('keydown', hold, true)
+    // Queued after the timer in super(), so its listener is ready by then.
+    setTimeout(replay)
   }
 }
 
@@ -96,13 +133,9 @@ export function useSidebarPageSensors() {
   return useSensors(
     useSensor(PageMouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
-    useSensor(KeyboardSensor, {
+    useSensor(PageKeyboardSensor, {
       coordinateGetter: getPageDragCoordinates,
-      keyboardCodes: {
-        start: [KeyboardCode.Space],
-        cancel: [KeyboardCode.Esc],
-        end: [KeyboardCode.Space, KeyboardCode.Enter, KeyboardCode.Tab],
-      },
+      keyboardCodes: pageKeyboardCodes,
     }),
   )
 }

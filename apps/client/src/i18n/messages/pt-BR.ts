@@ -1333,6 +1333,7 @@ export const ptBR: LocaleMessages = {
   'libraryTable.sortAscending': 'Ordenar crescente',
   'libraryTable.sortDescending': 'Ordenar decrescente',
   'libraryTable.clearSort': 'Limpar ordenação',
+  'libraryTable.clearFilter': 'Limpar o filtro desta coluna',
   'libraryTable.columnMenu': 'Opções de {name}',
   'libraryTable.resizeColumn': 'Redimensionar {name}',
   'libraryTable.reorderColumn': 'Arraste para mover {name}',

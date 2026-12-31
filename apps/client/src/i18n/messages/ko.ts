@@ -1333,6 +1333,7 @@ export const ko: LocaleMessages = {
   'libraryTable.sortAscending': '오름차순 정렬',
   'libraryTable.sortDescending': '내림차순 정렬',
   'libraryTable.clearSort': '정렬 해제',
+  'libraryTable.clearFilter': '이 열의 필터 해제',
   'libraryTable.columnMenu': '{name} 옵션',
   'libraryTable.resizeColumn': '{name} 너비 조정',
   'libraryTable.reorderColumn': '드래그하여 {name} 이동',

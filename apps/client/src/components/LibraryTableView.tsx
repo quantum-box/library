@@ -134,6 +134,7 @@ import { canBulkEdit } from '../lib/libraryTable/bulkEdit'
 import { SummaryCell, SummarySettings } from './libraryTable/RelationSummary'
 import { useRelationSummary } from './libraryTable/useRelationSummary'
 import { RepositoryFilters } from './libraryTable/RepositoryFilters'
+import { ColumnFilter } from './libraryTable/ViewConditions'
 import { QuickRow } from './libraryTable/QuickRow'
 import { BoardSettings, RepositoryBoard } from './libraryTable/RepositoryBoard'
 import { TimelineView } from './TimelineView'
@@ -2218,6 +2219,14 @@ function RepositoryTable({
                               width
                             )}
                             property={property}
+                            filtered={Boolean(property && (view?.filters.options?.[property.id] ||
+                              view?.filters.conditions?.some((rule) => rule.propertyId === property.id)))}
+                            renderFilter={view && onChangeView && property && supportsListing(property) &&
+                              ((view.filters.conditions?.length ?? 0) < 32 ||
+                                view.filters.conditions?.some((rule) => rule.propertyId === property.id))
+                              ? (close) => <ColumnFilter field={property} filters={view.filters} loader={relationLoader}
+                                  onChange={(filters) => onChangeView({ ...view, filters })} onDone={close} />
+                              : undefined}
                             onHide={
                               property
                                 ? () => updateLayout(togglePropertyHidden(layout, property.id))

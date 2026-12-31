@@ -1333,6 +1333,7 @@ export const zhHant: LocaleMessages = {
   'libraryTable.sortAscending': '遞增排序',
   'libraryTable.sortDescending': '遞減排序',
   'libraryTable.clearSort': '清除排序',
+  'libraryTable.clearFilter': '清除此欄的篩選',
   'libraryTable.columnMenu': '{name} 的操作',
   'libraryTable.resizeColumn': '調整 {name} 的寬度',
   'libraryTable.reorderColumn': '拖曳以移動 {name}',

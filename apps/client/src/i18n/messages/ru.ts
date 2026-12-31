@@ -1352,6 +1352,7 @@ export const ru: LocaleMessages = {
   'libraryTable.sortAscending': 'Сортировать по возрастанию',
   'libraryTable.sortDescending': 'Сортировать по убыванию',
   'libraryTable.clearSort': 'Сбросить сортировку',
+  'libraryTable.clearFilter': 'Сбросить фильтр этого столбца',
   'libraryTable.columnMenu': 'Действия для {name}',
   'libraryTable.resizeColumn': 'Изменить ширину «{name}»',
   'libraryTable.reorderColumn': 'Перетащите, чтобы переместить «{name}»',
