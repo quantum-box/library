@@ -9,6 +9,7 @@ import { LibraryPropertyEditableCell } from '../lib/libraryTable/libraryProperty
 import { createLibraryRelationRecordLoader } from '../lib/libraryTable/relationRecords'
 import { FileChip } from './files/FileChip'
 import type { FileAttachment } from './files/types'
+import type { SavePropertyOption } from '../lib/libraryTable/propertyDrafts'
 import type { LibraryRepoTarget } from '../lib/libraryTable/libraryDataCrud'
 import { getLibraryDataPropertyValue } from '../lib/libraryTable/libraryPropertyFormat'
 import { incomingGroups, linkedGroupLabel } from '../lib/linkedRecords/linkedRows'
@@ -64,7 +65,7 @@ function SummarySettings({ properties, selected, onChange }: {
 }
 
 export function PageProperties({
-  repository, target, item, properties, attachments, confirmed, compact, onSave, onAttach, onPreview,
+  repository, target, item, properties, attachments, confirmed, compact, onSave, onSaveOption, onAttach, onPreview,
 }: {
   repository: string
   target?: LibraryRepoTarget
@@ -74,10 +75,12 @@ export function PageProperties({
   confirmed: boolean
   compact: boolean
   onSave: (item: LibraryDataItem, property: LibraryProperty, baseVersion?: string) => void
+  /** Absent while options cannot be added or renamed. */
+  onSaveOption?: SavePropertyOption
   onAttach: (files: FileList) => void
   onPreview: (file: FileAttachment) => void
 }) {
-  const { t, formatCount, formatDate } = useI18n()
+  const { t, tPlural, formatCount, formatDate } = useI18n()
   const relationLoader = useMemo(() => createLibraryRelationRecordLoader(), [])
   const input = useRef<HTMLInputElement>(null)
   const key = namespacedKey(appKitConfig.storage.pagePropertiesKeyPrefix, repository)
@@ -139,7 +142,8 @@ export function PageProperties({
     return (
       <LibraryPropertyEditableCell item={item} property={property} disabled={!confirmed}
         surface={summary ? 'summary' : undefined}
-        activation="single" relationLoader={relationLoader} onCommit={(next, baseVersion) => onSave(next, property, baseVersion)}
+        activation="single" relationLoader={relationLoader} onSaveOption={onSaveOption}
+        onCommit={(next, baseVersion) => onSave(next, property, baseVersion)}
         relationPreview={target && links && <LinkedRecordChips org={target.org} links={links} compact={summary}
           onOpen={() => setListed({ record: item.id, property: property.id })} />} />
     )
@@ -184,6 +188,14 @@ export function PageProperties({
               aria-expanded={expanded} aria-controls="data-page-details" onClick={toggle}>
               <ChevronRight className={`size-3.5 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`} aria-hidden />
               {t('viewSettings.properties')}
+              {!expanded && details.length > 0 && ' '}
+              {!expanded && details.length > 0 && (
+                <span className="text-xs tabular-nums" data-testid="data-page-hidden-properties"
+                  title={tPlural('dataEditor.hiddenProperties', details.length)}>
+                  <span aria-hidden>+{formatCount(details.length)}</span>
+                  <span className="sr-only">{tPlural('dataEditor.hiddenProperties', details.length)}</span>
+                </span>
+              )}
             </button>
             <SummarySettings properties={properties} selected={selected} onChange={changeSummary} />
             {attach}

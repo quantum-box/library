@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 /**
  * Phone breakpoint, kept in step with the `md` variant the shell uses for its
- * responsive utilities and with the `.detail-panel` rule in `src/index.css`.
+ * responsive utilities and with the phone rules in `src/index.css`.
  * Views that cannot simply reflow -- a wide data table, say -- read this to
  * swap in a layout built for one narrow column.
  *

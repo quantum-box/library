@@ -27,6 +27,10 @@ export function CellPopover({
         aria-label={label}
         className={`max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-1rem)] overflow-y-auto p-0 shadow-lg ${className ?? ''}`}
         onClick={(event) => event.stopPropagation()}
+        // This portal is outside a dialog it opens from, and the dialog cancels
+        // every scroll outside itself that reaches the document.
+        onWheel={(event) => event.stopPropagation()}
+        onTouchMove={(event) => event.stopPropagation()}
         onEscapeKeyDown={(event) => {
           event.preventDefault()
           if (!event.isComposing && event.keyCode !== 229) onCancel()

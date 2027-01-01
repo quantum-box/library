@@ -6,6 +6,8 @@ const apiMocks = vi.hoisted(() => ({
   createLibraryShareLink: vi.fn(),
   fetchLibraryShareLinks: vi.fn(),
   revokeLibraryShareLink: vi.fn(),
+  fetchLibraryRepositoryProfile: vi.fn(),
+  fetchOrganizationMembers: vi.fn(),
 }))
 
 vi.mock('../lib/recordsApi', async (importOriginal) => ({
@@ -47,6 +49,8 @@ function dialog() {
 describe('ShareLinkDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    apiMocks.fetchLibraryRepositoryProfile.mockResolvedValue({ isPublic: false })
+    apiMocks.fetchOrganizationMembers.mockResolvedValue([{ id: 'us_01k', name: 'Aoi Tanaka' }])
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     })
@@ -58,7 +62,48 @@ describe('ShareLinkDialog', () => {
     await renderSettled(dialog())
 
     expect(apiMocks.fetchLibraryShareLinks).toHaveBeenCalledWith('data_01k', target)
-    expect(screen.getByTestId('share-link-list')).toHaveTextContent('sl_01k')
+    const list = screen.getByTestId('share-link-list')
+    expect(list).toHaveTextContent(/Created Sep \d+, 2026.* by Aoi Tanaka/)
+    expect(list).not.toHaveTextContent('sl_01k')
+  })
+
+  it('tells links apart by date when the creator cannot be named', async () => {
+    apiMocks.fetchOrganizationMembers.mockRejectedValue(new Error('forbidden'))
+    apiMocks.fetchLibraryShareLinks.mockResolvedValue([{ ...activeLink, name: 'For the client' }])
+
+    await renderSettled(dialog())
+
+    const list = screen.getByTestId('share-link-list')
+    expect(list).toHaveTextContent('For the client')
+    expect(list).toHaveTextContent(/Created Sep \d+, 2026/)
+    expect(list).not.toHaveTextContent('us_01k')
+  })
+
+  it('folds revoked links under a count, after the active ones', async () => {
+    apiMocks.fetchLibraryShareLinks.mockResolvedValue([
+      { ...activeLink, id: 'sl_old', name: 'Old', active: false, revokedAt: '2026-09-09T00:00:00Z' },
+      { ...activeLink, name: 'Current' },
+    ])
+
+    await renderSettled(dialog())
+
+    expect(screen.getByText('Current')).toBeVisible()
+    expect(screen.getByText('Old')).not.toBeVisible()
+    expect(screen.getByText('1 revoked link').closest('details')).not.toHaveAttribute('open')
+  })
+
+  it('offers the public address instead of a link, and still revokes old links', async () => {
+    apiMocks.fetchLibraryRepositoryProfile.mockResolvedValue({ isPublic: true })
+    apiMocks.fetchLibraryShareLinks.mockResolvedValue([activeLink])
+
+    await renderSettled(dialog())
+
+    const url = screen.getByTestId('share-public-url')
+    expect((url as HTMLInputElement).value).toMatch(/\/public\/quantum-box\/artifacts\/data_01k$/)
+    expect(screen.queryByRole('button', { name: 'Create link' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeEnabled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith((url as HTMLInputElement).value)
   })
 
   /**
@@ -105,7 +150,7 @@ describe('ShareLinkDialog', () => {
     })
 
     expect(apiMocks.revokeLibraryShareLink).toHaveBeenCalledWith('sl_01k', target)
-    expect(screen.getByTestId('share-link-list')).toHaveTextContent('Revoked')
+    expect(screen.getByTestId('share-link-list')).toHaveTextContent('1 revoked link')
     expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull()
   })
 

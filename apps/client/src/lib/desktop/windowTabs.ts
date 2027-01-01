@@ -92,6 +92,7 @@ const STATIC_TITLE_KEYS: Record<string, MessageKey> = {
 
 const REPOSITORY_SECTION_TITLE_KEYS: Record<string, MessageKey> = {
   data: 'repository.tab.data',
+  properties: 'viewSettings.properties',
   settings: 'common.settings',
   api: 'apiKeys.cardTitle',
 }

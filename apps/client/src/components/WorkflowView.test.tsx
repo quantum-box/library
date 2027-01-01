@@ -113,12 +113,6 @@ vi.mock('../lib/yjs/yjsProvider', () => ({
   initialSyncReady: Promise.resolve(),
 }))
 
-vi.mock('./DetailPanel', () => ({
-  DetailPanel: ({ record }: { record: DatabaseRecord }) => (
-    <div data-testid="workflow-detail-panel">{record.title}</div>
-  ),
-}))
-
 function record(id: string, title: string, status: Status = 'todo'): DatabaseRecord {
   return {
     id,
@@ -191,68 +185,22 @@ describe('WorkflowView', () => {
     expect(screen.queryByRole('button', { name: 'Next Library data page' })).not.toBeInTheDocument()
   })
 
-  it('opens details from single click and keyboard selection without an empty panel', async () => {
+  it('selects a node on click and opens its page only when asked', async () => {
     const first = record('one', 'First node')
     workflowMocks.canvas = {
-      databaseId: 'database-one',
-      selectedTemplateId: 'business-flow',
-      nodes: [
-        {
-          id: 'node-one',
-          recordId: first.id,
-          templateId: 'business-flow',
-          position: { x: 0, y: 0 },
-        },
-      ],
-      edges: [],
-      updatedAt: '2026-05-15T00:00:00.000Z',
+      databaseId: 'database-one', selectedTemplateId: 'business-flow',
+      nodes: [{ id: 'node-one', recordId: first.id, templateId: 'business-flow', position: { x: 0, y: 0 } }],
+      edges: [], updatedAt: '2026-05-15T00:00:00.000Z',
     }
+    const open = vi.fn()
+    render(<WorkflowView databaseId="database-one" records={[first]} onOpenRecord={open} />)
 
-    render(<WorkflowView databaseId="database-one" records={[first]} />)
-
-    expect(screen.queryByTestId('workflow-detail-panel')).not.toBeInTheDocument()
     const node = await screen.findByTestId('mock-workflow-node-node-one')
+    expect(screen.queryByRole('button', { name: 'Open data' })).not.toBeInTheDocument()
     fireEvent.click(node)
-    expect(screen.getByTestId('workflow-detail-panel')).toHaveTextContent('First node')
-
-    fireEvent.keyDown(node, { key: 'Enter' })
-    expect(screen.getByTestId('workflow-detail-panel')).toHaveTextContent('First node')
-  })
-
-  it('keeps selected details open when records hydrate for the same database', async () => {
-    const first = record('one', 'Snapshot title')
-    workflowMocks.canvas = {
-      databaseId: 'database-one',
-      selectedTemplateId: 'business-flow',
-      nodes: [
-        {
-          id: 'node-one',
-          recordId: first.id,
-          templateId: 'business-flow',
-          position: { x: 0, y: 0 },
-        },
-      ],
-      edges: [],
-      updatedAt: '2026-05-15T00:00:00.000Z',
-    }
-
-    const { rerender } = render(
-      <WorkflowView databaseId="database-one" records={[first]} />
-    )
-
-    fireEvent.click(await screen.findByTestId('mock-workflow-node-node-one'))
-    expect(screen.getByTestId('workflow-detail-panel')).toHaveTextContent('Snapshot title')
-
-    rerender(
-      <WorkflowView
-        databaseId="database-one"
-        records={[{ ...first, title: 'Hydrated title' }]}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByTestId('workflow-detail-panel')).toHaveTextContent('Hydrated title')
-    })
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open data' }))
+    expect(open).toHaveBeenCalledWith(first)
   })
 
   it('provides a visible delete affordance for a selected connection', async () => {
@@ -355,8 +303,7 @@ describe('WorkflowView', () => {
       nodes: [{ id: 'node-one', recordId: 'one', templateId: 'business-flow', position: { x: 0, y: 0 } }],
       edges: [], updatedAt: '',
     }
-    const remove = vi.fn()
-    render(<WorkflowView databaseId="graph" records={[first]} onDeleteRecord={remove} />)
+    render(<WorkflowView databaseId="graph" records={[first]} />)
     const node = await screen.findByTestId('mock-workflow-node-node-one')
     expect(screen.queryByText('Remove from view')).not.toBeInTheDocument()
     fireEvent.click(node)
@@ -364,7 +311,6 @@ describe('WorkflowView', () => {
     expect(screen.queryByText('Remove from view')).not.toBeInTheDocument()
     expect(screen.queryByTestId('mock-workflow-node-node-one')).not.toBeInTheDocument()
     expect(screen.getAllByTestId('workflow-database-item')).toHaveLength(1)
-    expect(remove).not.toHaveBeenCalled()
   })
 
   it('adds every matching record that is not on the canvas yet, with its relation edges', async () => {

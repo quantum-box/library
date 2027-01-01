@@ -21,6 +21,11 @@ test('creates a Library Git Server repo, saves a Markdown file, and edits it aft
   await page.getByTestId('repository-tabs').getByRole('link', { name: 'API' }).click()
   await expect(page.getByTestId('repository-api-keys-page')).toBeVisible()
   await expect(tabs).toHaveText(['Overview', 'API', 'Settings'])
+  // It has no data screen, so the sidebar opens its overview instead.
+  await page.getByTestId('database-quantum-box/git-handbook').click()
+  await expect(page).toHaveURL(/\/quantum-box\/git-handbook$/)
+  await expect(repositoryHeader.getByText('Library Git Server (Beta)', { exact: true })).toBeVisible()
+  await page.getByTestId('repository-tabs').getByRole('link', { name: 'API' }).click()
   await page.getByTestId('repository-tabs').getByRole('link', { name: 'Overview' }).click()
   await page.getByRole('button', { name: 'New Markdown file' }).click()
   await page.getByLabel('File path').fill('docs/guide.md')

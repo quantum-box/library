@@ -18,7 +18,7 @@
   500px is clear of every phone in landscape (up to ~440) and below every
   tablet (744+) and the desktop window's own 640px minimum. Anything reading
   the same line in JavaScript or in a plain media query -- `useIsMobileViewport`
-  and the `.detail-panel` rules below -- has to move with it.
+  and the phone rules below -- has to move with it.
 */
 @custom-variant md (@media (min-width: 768px) and (min-height: 500px));
 
@@ -70,10 +70,6 @@
   /* Native controls -- checkboxes, selects, date pickers, scrollbars -- draw
      themselves from this. Without it a dark screen renders them on white. */
   color-scheme: light;
-
-  /* Layout */
-  --sidebar-width: 188px;
-  --detail-width: 380px;
 
   --bg-primary: hsl(var(--nui-background));
   --bg-sidebar: hsl(var(--nui-surface));
@@ -368,10 +364,6 @@
 }
 
 @media (max-width: 767px), (max-height: 499px) {
-  :root {
-    --detail-width: 100vw;
-  }
-
   /* Radix centres its dialog content with `position: fixed`, which escapes the
      safe-area padding on `#root`. Cap the height at the usable area so a long
      dialog scrolls inside the notch and home indicator instead of under them.
@@ -380,19 +372,6 @@
     max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
 
-  /* Fixed positioning resolves against the viewport, so this panel escapes the
-     safe-area padding on `#root` and has to re-apply the insets itself. */
-  .detail-panel {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    width: 100vw !important;
-    width: 100dvw !important;
-    min-width: 0 !important;
-    border-left: 0;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
 }
 
 /* ─── Scrollbar ────────────────────────────────────────────────── */

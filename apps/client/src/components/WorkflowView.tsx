@@ -47,7 +47,6 @@ import {
 } from '../lib/workflows/workflowSync'
 import { idbSynced } from '../lib/yjs/yjsProvider'
 import { getIsMobileViewport } from '../lib/ui/useIsMobileViewport'
-import { DetailPanel } from './DetailPanel'
 import { WorkflowMaintenancePanel } from './WorkflowMaintenancePanel'
 import {
   findMaintenanceIssues,
@@ -221,8 +220,6 @@ export function WorkflowView({
   databaseId,
   sharedCanvas, onSharedCanvasChange,
   records,
-  onUpdateRecord,
-  onDeleteRecord,
   properties = [], items = [], repositoryId, onChangeRelation, onCreateRecord, onOpenRecord,
   itemsComplete = false, onChangeOption, onRefresh, refreshing = false,
 }: {
@@ -243,8 +240,6 @@ export function WorkflowView({
   onCreateRecord?: (name: string, parentId?: string, relationPropertyId?: string) => Promise<DatabaseRecord>
   onOpenRecord?: (record: DatabaseRecord) => void
   records: DatabaseRecord[]
-  onUpdateRecord?: (recordId: string, field: keyof DatabaseRecord, value: string) => void
-  onDeleteRecord?: (recordId: string) => void
 }) {
   const { t, locale } = useI18n()
   const [settings, setSettings] = useState<WorkflowSettings>(() => normalizeWorkflowSettings())
@@ -269,7 +264,6 @@ export function WorkflowView({
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [savedSignature, setSavedSignature] = useState('')
   const [savedCountSignature, setSavedCountSignature] = useState('')
-  const [previewRecordId, setPreviewRecordId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [recordQuery, setRecordQuery] = useState('')
   const [recordPage, setRecordPage] = useState(0)
@@ -316,29 +310,6 @@ export function WorkflowView({
   const visibleRecordEnd = matchingRecords.length === 0
     ? 0
     : visibleRecordStart + visibleRecords.length - 1
-  const previewRecord = useMemo<DatabaseRecord | null>(() => {
-    if (!previewRecordId) return null
-
-    const liveRecord = records.find((record) => record.id === previewRecordId)
-    if (liveRecord) return liveRecord
-
-    const node = nodes.find((candidate) => candidate.data.recordId === previewRecordId)
-    if (!node) return null
-
-    return {
-      id: node.data.recordId,
-      identifier: node.data.identifier,
-      title: node.data.title,
-      description: node.data.description,
-      status: node.data.status,
-      priority: node.data.priority,
-      assignee: null,
-      labels: [],
-      project: '',
-      updatedAt: new Date().toISOString(),
-      createdAt: new Date().toISOString(),
-    }
-  }, [nodes, previewRecordId, records])
   const canvasCountSignature = useMemo(
     () => `${selectedTemplateId}:${nodes.length}:${edges.length}`,
     [edges.length, nodes.length, selectedTemplateId]
@@ -567,7 +538,6 @@ export function WorkflowView({
     hasLocalCanvasChanges.current = false
     lastCanvasRecords.current = null
     setLoadedDatabaseId(null)
-    setPreviewRecordId(null)
     setSelectedEdgeId(null)
     setRecordQuery('')
     setRecordPage(0)
@@ -939,9 +909,8 @@ export function WorkflowView({
   const handleNodeClick = useCallback(
     (_event: MouseEvent, node: WorkflowRecordNode) => {
       setSelectedNodeId(node.id)
-      if (!onOpenRecord) setPreviewRecordId(node.data.recordId)
     },
-    [onOpenRecord]
+    []
   )
 
   const handleSelectionChange = useCallback(
@@ -950,12 +919,9 @@ export function WorkflowView({
       edges: Edge[]
     }) => {
       setSelectedNodeId(selectedNodes.length === 1 ? selectedNodes[0].id : null)
-      if (selectedNodes.length === 1 && !onOpenRecord) {
-        setPreviewRecordId(selectedNodes[0].data.recordId)
-      }
       setSelectedEdgeId(selectedEdges.length === 1 ? selectedEdges[0].id : null)
     },
-    [onOpenRecord]
+    []
   )
 
   const nameOf = (recordId: string) =>
@@ -1439,21 +1405,6 @@ export function WorkflowView({
         canFix={Boolean(onChangeOption && maintenance.replacedOptionIds.length)}
         onFocus={focusRecord} onFix={(issue) => markReplaced(issue.recordId)} onClose={() => setMaintenanceOpen(false)}
       />}
-      {previewRecord && (
-        <DetailPanel
-          record={previewRecord}
-          onClose={() => setPreviewRecordId(null)}
-          onUpdateRecord={onUpdateRecord}
-          onDeleteRecord={
-            onDeleteRecord
-              ? (recordId: string) => {
-                  onDeleteRecord(recordId)
-                  setPreviewRecordId(null)
-                }
-              : undefined
-          }
-        />
-      )}
     </div>
   )
 }

@@ -22,8 +22,10 @@ import {
   readRepoTable,
   readWorkspace,
   rememberDataDetail,
+  rememberProperty,
   rememberRepoTable,
   rememberWorkspace,
+  subscribeToProperty,
   warmDataDetails,
 } from './libraryReadCache'
 
@@ -102,6 +104,39 @@ describe('repository tables', () => {
     auth.userId = 'user-b'
     expect(peekRepoTable(target)).toBeNull()
     expect(await readRepoTable(target)).toBeNull()
+  })
+})
+
+describe('a saved Property definition', () => {
+  const saved: LibraryProperty = {
+    id: 'prop-status', name: 'Status', typ: 'Select', meta: { options: [{ id: 'op-1', key: 'done', name: 'Done' }] },
+  }
+
+  it('reaches open screens, the cached table and cached pages of that repository only', async () => {
+    const other = { org: 'acme', repo: 'other' }
+    for (const place of [target, other]) {
+      rememberRepoTable(place, { items: [row('d1', 'todo', '')], properties, nextPage: null, totalItems: 1 })
+      await rememberDataDetail(place, `${place.repo}-1`, { item: row(`${place.repo}-1`, 'todo', 'body'), properties })
+    }
+    const heard = vi.fn()
+    const elsewhere = vi.fn()
+    const stop = subscribeToProperty(target, heard)
+    subscribeToProperty(other, elsewhere)()
+
+    rememberProperty(target, saved)
+
+    expect(heard).toHaveBeenCalledExactlyOnceWith(saved)
+    expect(elsewhere).not.toHaveBeenCalled()
+    await vi.waitFor(async () => {
+      expect((await readRepoTable(target))?.properties).toEqual([saved, properties[1]])
+      expect((await readDataDetail(target, 'docs-1'))?.properties).toEqual([saved, properties[1]])
+    })
+    expect((await readRepoTable(other))?.properties).toEqual(properties)
+    expect((await readDataDetail(other, 'other-1'))?.properties).toEqual(properties)
+
+    stop()
+    rememberProperty(target, saved)
+    expect(heard).toHaveBeenCalledTimes(1)
   })
 })
 

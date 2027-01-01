@@ -154,7 +154,7 @@ The phone/desktop line is width **and** height. A phone in landscape is 874x402:
 wider than the desktop breakpoint and far too short for a sidebar, a header and
 a pane, so `md` is redefined in `src/index.css` as
 `(min-width: 768px) and (min-height: 500px)` and every `md:` in the app follows
-it. `MOBILE_VIEWPORT_QUERY` and the `.detail-panel` rules state the same line
+it. `MOBILE_VIEWPORT_QUERY` and the phone rules in that file state the same line
 and have to move with it. 500px clears every phone in landscape (up to ~440)
 and sits below every tablet (744+) and the desktop window's own 640px minimum.
 

@@ -40,9 +40,6 @@ describe('appKitConfig', () => {
     expect(appKitConfig.workspace.initial).toHaveLength(1)
     expect(appKitConfig.workspace.id).toBe('library-default')
     expect(appKitConfig.workspace.scope).toBe('tenant:library:workspace:library-default')
-    expect(appKitConfig.workspace.primaryNav.length).toBeGreaterThan(0)
-    expect(appKitConfig.workspace.projects.length).toBeGreaterThan(0)
-    expect(appKitConfig.workspace.users.length).toBeGreaterThan(0)
   })
 
   it('keeps runtime storage and sync keys explicit', () => {

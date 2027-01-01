@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   canDeleteLibraryData: vi.fn(() => Promise.resolve(true)),
   updateLibraryData: vi.fn(),
   deleteLibraryData: vi.fn(),
+  fetchLibraryRepoProperties: vi.fn(),
 }))
 
 vi.mock('../lib/recordsApi', () => ({
@@ -25,6 +26,7 @@ vi.mock('../lib/recordsApi', () => ({
   },
   fetchLibraryDataDetail: mocks.fetchLibraryDataDetail,
   fetchLibraryDataRelations: vi.fn(async () => null),
+  fetchLibraryRepoProperties: mocks.fetchLibraryRepoProperties,
   fetchLibraryRepoTableData: mocks.fetchLibraryRepoTableData,
   canDeleteLibraryData: mocks.canDeleteLibraryData,
   libraryDataToRecord: () => ({ identifier: '' }),
@@ -44,6 +46,9 @@ const cache = vi.hoisted(() => ({
   rememberDataDetail: vi.fn<typeof rememberDataDetail>(async () => undefined),
   forgetData: vi.fn<(target: unknown, dataId: string) => Promise<void>>(async () => undefined),
   forgetDataPages: vi.fn(async () => undefined),
+  subscribeToDataName: vi.fn(() => () => undefined),
+  subscribeToProperty: vi.fn<(target: unknown, listener: (property: LibraryProperty) => void) => () => void>(() => () => undefined),
+  rememberProperty: vi.fn(),
 }))
 
 vi.mock('../lib/libraryReadCache', () => cache)
@@ -67,11 +72,13 @@ vi.mock('../lib/libraryTable/libraryPropertyEditableCell', () => ({
     property,
     disabled,
     onCommit,
+    onSaveOption,
   }: {
     item: LibraryDataItem
     property: LibraryProperty
     disabled?: boolean
     onCommit: (item: LibraryDataItem) => Promise<boolean>
+    onSaveOption?: unknown
   }) => property.typ === 'Parent' ? (
     <button type="button" disabled={disabled} onClick={() => void onCommit({
       ...item,
@@ -80,7 +87,9 @@ vi.mock('../lib/libraryTable/libraryPropertyEditableCell', () => ({
       Choose parent
     </button>
   ) : (
-    <span data-testid={`cell-${property.id}`} data-disabled={String(Boolean(disabled))} />
+    <span data-testid={`cell-${property.id}`} data-disabled={String(Boolean(disabled))}
+      data-options-editable={String(Boolean(onSaveOption))}
+      data-options={property.meta?.options?.map((option) => option.name).join()} />
   ),
 }))
 
@@ -176,6 +185,12 @@ function renderPage() {
   return render(
     <DataEditorPage dataId="data-1" org="acme" repo="docs" onBack={() => undefined} />
   )
+}
+
+/** Open the record's "more" menu and return one of its items. */
+async function menuItem(name: string) {
+  fireEvent.keyDown(await screen.findByTestId('data-editor-menu'), { key: 'Enter' })
+  return screen.findByRole('menuitem', { name })
 }
 
 describe('DataEditorPage', () => {
@@ -290,16 +305,76 @@ describe('DataEditorPage', () => {
     const detail = deferredDetail()
     renderPage()
 
-    expect(await screen.findByRole('button', { name: 'Delete data' })).toBeDisabled()
+    for (const name of ['Branches', 'Related records', 'Version history', 'Delete data']) {
+      const item = await menuItem(name)
+      expect(item).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.keyDown(item, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    }
     expect(screen.getByTestId('data-editor-share')).toBeDisabled()
     expect(screen.getByTestId('record-attach-file')).toBeDisabled()
 
     detail.resolve({ item: record('Fresh title', 'fresh body'), properties })
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Delete data' })).not.toBeDisabled()
+      expect(screen.getByTestId('data-editor-share')).not.toBeDisabled()
     })
-    expect(screen.getByTestId('data-editor-share')).not.toBeDisabled()
     expect(screen.getByTestId('record-attach-file')).not.toBeDisabled()
+    expect(await menuItem('Delete data')).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('keeps deletion last in the menu, and hides it from readers who may not delete', async () => {
+    mocks.fetchLibraryDataDetail.mockResolvedValue({ item: record('Title', 'body'), properties })
+    const page = renderPage()
+    await menuItem('Delete data')
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Branches', 'Related records', 'Version history', 'Delete data',
+    ])
+    page.unmount()
+
+    mocks.canDeleteLibraryData.mockResolvedValueOnce(false)
+    renderPage()
+    await screen.findByTestId('body-editor')
+    await menuItem('Version history')
+    expect(screen.queryByRole('menuitem', { name: 'Delete data' })).not.toBeInTheDocument()
+  })
+
+  it('gives focus back to the menu button when a dialog opened from it closes', async () => {
+    mocks.fetchLibraryDataDetail.mockResolvedValue({ item: record('Title', 'body'), properties })
+    renderPage()
+    await screen.findByTestId('body-editor')
+    fireEvent.click(await menuItem('Delete data'))
+    const dialog = await screen.findByTestId('library-delete-dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.getByTestId('data-editor-menu')).toHaveFocus())
+  })
+
+  it('counts the properties a compact page is not showing', async () => {
+    window.localStorage.clear()
+    const full = [...properties, { id: 'owner', name: 'Assignee', typ: 'String' }, { id: 'date', name: 'Due', typ: 'Date' }]
+    mocks.fetchLibraryDataDetail.mockResolvedValue({ item: record('A', 'body'), properties: full })
+    renderPage()
+    const toggle = await screen.findByTestId('data-page-toggle-properties')
+    expect(toggle).toHaveAccessibleName('Properties 1 hidden property')
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('data-page-hidden-properties')).not.toBeInTheDocument()
+    window.localStorage.clear()
+  })
+
+  it('offers option editing once the record is confirmed, and shows an option saved elsewhere', async () => {
+    const select = (options: Array<{ id: string; key: string; name: string }>): LibraryProperty =>
+      ({ id: 'prop-status', name: 'Status', typ: 'Select', meta: { options } })
+    cache.peekDataDetail.mockReturnValue({ item: record('Title', 'body'), properties: [select([])], complete: true })
+    const detail = deferredDetail()
+    renderPage()
+    expect(await screen.findByTestId('cell-prop-status')).toHaveAttribute('data-options-editable', 'false')
+
+    detail.resolve({ item: record('Title', 'body'), properties: [select([])] })
+    await waitFor(() => {
+      expect(screen.getByTestId('cell-prop-status')).toHaveAttribute('data-options-editable', 'true')
+    })
+    const publish = cache.subscribeToProperty.mock.calls.at(-1)![1]
+    act(() => publish(select([{ id: 'op-1', key: 'done', name: 'Done' }])))
+    expect(screen.getByTestId('cell-prop-status')).toHaveAttribute('data-options', 'Done')
   })
 
   it('draws a listing row without the body preview it carries', async () => {
@@ -391,8 +466,8 @@ describe('DataEditorPage', () => {
       expect(screen.getByRole('heading', { name: 'Title' })).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete data' }))
-    fireEvent.click(screen.getByTestId('library-delete-dialog-confirm'))
+    fireEvent.click(await menuItem('Delete data'))
+    fireEvent.click(await screen.findByTestId('library-delete-dialog-confirm'))
     await waitFor(() => {
       expect(cache.forgetData).toHaveBeenCalledWith({ org: 'acme', repo: 'docs' }, 'data-1')
     })
@@ -416,7 +491,7 @@ describe('DataEditorPage', () => {
       <DataEditorPage dataId="data-1" org="acme" repo="docs" onBack={onBack} />
     )
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Delete data' })).not.toBeDisabled()
+      expect(screen.getByTestId('data-editor-share')).not.toBeDisabled()
     })
     expect(cache.rememberDataDetail).toHaveBeenCalledTimes(1)
 
@@ -426,8 +501,8 @@ describe('DataEditorPage', () => {
     await waitFor(() => {
       expect(mocks.fetchLibraryDataDetail).toHaveBeenCalledTimes(2)
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Delete data' }))
-    fireEvent.click(screen.getByTestId('library-delete-dialog-confirm'))
+    fireEvent.click(await menuItem('Delete data'))
+    fireEvent.click(await screen.findByTestId('library-delete-dialog-confirm'))
     await waitFor(() => {
       expect(onBack).toHaveBeenCalled()
     })

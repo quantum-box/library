@@ -27,9 +27,6 @@ import {
   SidebarItemRow,
   SidebarSection,
   SidebarSectionLabel,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
 } from '@tachyon-sdk/native-ui'
 import {
   AlertCircle,
@@ -51,7 +48,6 @@ import {
   MoreHorizontal,
   Pin,
   PinOff,
-  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
@@ -145,6 +141,10 @@ function initials(value: string) {
 
 function sidebarRepositoryKey(database: WorkspaceDatabase, viewerId: string | undefined) {
   return JSON.stringify([viewerId, database.operatorId, database.databaseId, database.id])
+}
+
+function isDatabaseRepository({ backendKind }: WorkspaceDatabase) {
+  return !backendKind || backendKind === 'DATABASE'
 }
 
 function sidebarRepositoryLabel({ orgUsername, repoUsername, label }: WorkspaceDatabase) {
@@ -282,7 +282,7 @@ function TenantWorkspaceSwitcher() {
   })
 
   return (
-    <div className="px-1.5 group-data-[collapsed]/sidebar:hidden">
+    <div className="px-1.5">
       <Select
         value={currentValue}
         onValueChange={(value) => {
@@ -409,25 +409,18 @@ export function Sidebar() {
     return () => window.removeEventListener(OPEN_CREATE_REPOSITORY_EVENT, openCreateRepository)
   }, [selectedOrganizationId])
 
-  const handleDatabaseSelect = (databaseId: string | null) => {
-    void navigateToData(navigate, databaseId ?? undefined, {
-      view: currentDatabaseViewType === 'table' ? undefined : currentDatabaseViewType,
-    })
-  }
-
   const handleRepositorySelect = (database: WorkspaceDatabase) => {
-    if (database.orgUsername && database.repoUsername) {
+    const { orgUsername, repoUsername } = database
+    // An external repository has no data screen, so its overview is the way in.
+    if (!isDatabaseRepository(database) && orgUsername && repoUsername) {
       void navigate({
         to: '/$organization/$repository',
-        params: {
-          organization: database.orgUsername,
-          repository: database.repoUsername,
-        },
+        params: { organization: orgUsername, repository: repoUsername },
       })
       return
     }
 
-    handleDatabaseSelect(database.id)
+    void navigateToData(navigate, database.id)
   }
 
   const handleOrganizationSelect = (organizationId: string | null) => {
@@ -730,7 +723,7 @@ export function Sidebar() {
                       const { name, path } = sidebarRepositoryLabel(database)
                       const { orgUsername, repoUsername } = database
                       const current = selectedDatabaseId === database.id && !currentPageId
-                      const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
+                      const isDatabaseRepo = isDatabaseRepository(database)
                       const repositoryId = sidebarRepositoryId(database)
                       const renderRow = (listeners: DraggableSyntheticListeners) => (
                         <button
@@ -845,135 +838,90 @@ export function Sidebar() {
         )}
         <NativeSidebar
           data-testid="side-nav"
-          collapsed={!expanded}
           inert={!expanded}
           className={`absolute inset-y-0 left-0 z-50 gap-0 p-1.5 ${pinned ? '' : 'shadow-xl'} ${expanded ? '' : 'invisible pointer-events-none'} ${sidebarDragging ? 'cursor-grabbing' : ''}`}
           aria-label={t('sidebar.navigationLabel')}
         >
           <SidebarHeader className={`h-7 pr-1.5 text-xs ${pinned ? 'pl-1.5' : 'pl-9'}`}>
-            {expanded ? (
-              <Link
-                to="/home"
-                className="min-w-0 flex-1"
-                aria-label={t('sidebar.workspaceHome', { workspace: appKitConfig.workspace.name })}
-              >
-                <img
-                  src={libraryAppbarLogo}
-                  alt="Library"
-                  className="h-5 w-auto max-w-[7.5rem] object-contain dark:hidden"
-                />
-                <img
-                  src={libraryAppbarLogoDark}
-                  alt="Library"
-                  className="hidden h-5 w-auto max-w-[7.5rem] object-contain dark:block"
-                />
-              </Link>
-            ) : (
-              <LibraryMark alt="Library" className="size-4" />
-            )}
-            {expanded && <span data-testid="sync-presence-status">{connectionIndicator}</span>}
-            {expanded && (
-              <Button
-                data-testid="toggle-side-nav"
-                variant="ghost"
-                size="icon"
-                className="size-6"
-                onClick={() => {
-                  setPinned(!pinned)
-                  setSidebarHovered(false)
-                  setSidebarFocused(false)
-                }}
-                aria-label={t(pinned ? 'sidebar.unpin' : 'sidebar.pin')}
-                title={t(pinned ? 'sidebar.unpin' : 'sidebar.pin')}
-                aria-pressed={pinned}
-              >
-                {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
-              </Button>
-            )}
+            <Link
+              to="/home"
+              className="min-w-0 flex-1"
+              aria-label={t('sidebar.workspaceHome', { workspace: appKitConfig.workspace.name })}
+            >
+              <img
+                src={libraryAppbarLogo}
+                alt="Library"
+                className="h-5 w-auto max-w-[7.5rem] object-contain dark:hidden"
+              />
+              <img
+                src={libraryAppbarLogoDark}
+                alt="Library"
+                className="hidden h-5 w-auto max-w-[7.5rem] object-contain dark:block"
+              />
+            </Link>
+            <span data-testid="sync-presence-status">{connectionIndicator}</span>
+            <Button
+              data-testid="toggle-side-nav"
+              variant="ghost"
+              size="icon"
+              className="size-6"
+              onClick={() => {
+                setPinned(!pinned)
+                setSidebarHovered(false)
+                setSidebarFocused(false)
+              }}
+              aria-label={t(pinned ? 'sidebar.unpin' : 'sidebar.pin')}
+              title={t(pinned ? 'sidebar.unpin' : 'sidebar.pin')}
+              aria-pressed={pinned}
+            >
+              {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+            </Button>
           </SidebarHeader>
 
-          {!expanded && (
-            <>
-              <SidebarSection className="gap-0 [&:not(:first-child)]:mt-2">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <SidebarItem
-                      data-testid="toggle-side-nav"
-                      onClick={() => setPinned(true)}
-                      aria-label={t('sidebar.expand')}
-                    >
-                      <PanelLeftOpen aria-hidden="true" />
-                    </SidebarItem>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">{t('sidebar.expand')}</TooltipContent>
-                </Tooltip>
-              </SidebarSection>
-              <div className="flex justify-center px-2 py-1">
-                <span data-testid="sync-presence-status" className="flex size-8 items-center justify-center">
-                  {connectionIndicator}
-                </span>
-              </div>
-            </>
-          )}
+          <SidebarSection className="gap-0 [&:not(:first-child)]:mt-1.5">
+            <SidebarItem
+              data-testid="open-command-palette"
+              className={denseSidebarItemClass}
+              onClick={openCommandPalette}
+            >
+              <Search aria-hidden="true" />
+              <SidebarItemLabel>{t('palette.title')}</SidebarItemLabel>
+              {/* The palette deliberately has no Ctrl+K, so only a Mac has a key to show. */}
+              {isMacPlatform() && <Kbd>⌘ K</Kbd>}
+            </SidebarItem>
+          </SidebarSection>
 
-          {expanded && (
-            <SidebarSection className="gap-0 [&:not(:first-child)]:mt-1.5">
-              <SidebarItem
-                data-testid="open-command-palette"
-                className={denseSidebarItemClass}
-                onClick={openCommandPalette}
-              >
-                <Search aria-hidden="true" />
-                <SidebarItemLabel>{t('palette.title')}</SidebarItemLabel>
-                {/* The palette deliberately has no Ctrl+K, so only a Mac has a key to show. */}
-                {isMacPlatform() && <Kbd>⌘ K</Kbd>}
-              </SidebarItem>
-            </SidebarSection>
-          )}
-
-          {expanded && <WorkspaceModeSwitch current="cloud" className="mx-1.5 mt-1.5" />}
+          <WorkspaceModeSwitch current="cloud" className="mx-1.5 mt-1.5" />
 
           <TenantWorkspaceSwitcher />
 
-          {expanded && (
-            <div className="px-1.5 pt-1.5">
-              <OrganizationPicker
-                organizations={organizations}
-                selectedOrganizationId={selectedOrganizationId}
-                loading={repositoriesLoading}
-                creatingPersonalSpace={personalSpaceBusy}
-                personalSpaceError={personalSpaceError}
-                onSelect={handleOrganizationSelect}
-                onCreatePersonalSpace={() => void handleCreatePersonalSpace()}
-                onAddOrganization={() => setCreateOrganizationOpen(true)}
-              />
-            </div>
-          )}
+          <div className="px-1.5 pt-1.5">
+            <OrganizationPicker
+              organizations={organizations}
+              selectedOrganizationId={selectedOrganizationId}
+              loading={repositoriesLoading}
+              creatingPersonalSpace={personalSpaceBusy}
+              personalSpaceError={personalSpaceError}
+              onSelect={handleOrganizationSelect}
+              onCreatePersonalSpace={() => void handleCreatePersonalSpace()}
+              onAddOrganization={() => setCreateOrganizationOpen(true)}
+            />
+          </div>
 
           <SidebarSection className="gap-0 [&:not(:first-child)]:mt-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <SidebarItem asChild active={homeActive} className={denseSidebarItemClass}>
-                  <Link data-testid="view-home" aria-label={t('sidebar.nav.home')} to="/home">
-                    <Home aria-hidden="true" />
-                    <SidebarItemLabel>{t('sidebar.nav.home')}</SidebarItemLabel>
-                    <Kbd>G H</Kbd>
-                  </Link>
-                </SidebarItem>
-              </TooltipTrigger>
-              {!expanded && <TooltipContent side="right">{t('sidebar.nav.home')}</TooltipContent>}
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <SidebarItem asChild active={templatesActive} className={denseSidebarItemClass}>
-                  <Link data-testid="view-templates" aria-label={t('repoTemplates.title')} to="/t" search={{}}>
-                    <LayoutTemplate aria-hidden="true" />
-                    <SidebarItemLabel>{t('repoTemplates.title')}</SidebarItemLabel>
-                  </Link>
-                </SidebarItem>
-              </TooltipTrigger>
-              {!expanded && <TooltipContent side="right">{t('repoTemplates.title')}</TooltipContent>}
-            </Tooltip>
+            <SidebarItem asChild active={homeActive} className={denseSidebarItemClass}>
+              <Link data-testid="view-home" aria-label={t('sidebar.nav.home')} to="/home">
+                <Home aria-hidden="true" />
+                <SidebarItemLabel>{t('sidebar.nav.home')}</SidebarItemLabel>
+                <Kbd>G H</Kbd>
+              </Link>
+            </SidebarItem>
+            <SidebarItem asChild active={templatesActive} className={denseSidebarItemClass}>
+              <Link data-testid="view-templates" aria-label={t('repoTemplates.title')} to="/t" search={{}}>
+                <LayoutTemplate aria-hidden="true" />
+                <SidebarItemLabel>{t('repoTemplates.title')}</SidebarItemLabel>
+              </Link>
+            </SidebarItem>
           </SidebarSection>
 
           <SidebarSection className="relative min-h-0 flex-1 gap-0 overflow-y-auto [&:not(:first-child)]:mt-2">
@@ -993,22 +941,15 @@ export function Sidebar() {
               </button>
             </SidebarSectionLabel>
 
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <SidebarItem
-                  active={pathname === '/repositories'}
-                  aria-label={t('sidebar.repositories.viewAll')}
-                  className={denseSidebarItemClass}
-                  onClick={() => void navigate({ to: '/repositories' })}
-                >
-                  <FolderGit2 aria-hidden="true" />
-                  <SidebarItemLabel>{t('sidebar.repositories.viewAll')}</SidebarItemLabel>
-                </SidebarItem>
-              </TooltipTrigger>
-              {!expanded && (
-                <TooltipContent side="right">{t('sidebar.repositories.viewAll')}</TooltipContent>
-              )}
-            </Tooltip>
+            <SidebarItem
+              active={pathname === '/repositories'}
+              aria-label={t('sidebar.repositories.viewAll')}
+              className={denseSidebarItemClass}
+              onClick={() => void navigate({ to: '/repositories' })}
+            >
+              <FolderGit2 aria-hidden="true" />
+              <SidebarItemLabel>{t('sidebar.repositories.viewAll')}</SidebarItemLabel>
+            </SidebarItem>
 
             {repositoriesLoading && visibleDatabases.length === 0 && (
               <SidebarItem disabled className={denseSidebarItemClass}>
@@ -1029,31 +970,26 @@ export function Sidebar() {
                 {visibleDatabases.map((database, index) => {
                   const { name, path } = sidebarRepositoryLabel(database)
                   const { orgUsername, repoUsername } = database
-                  const isDatabaseRepo = !database.backendKind || database.backendKind === 'DATABASE'
+                  const isDatabaseRepo = isDatabaseRepository(database)
                   const count = recordCountByRepository.get(database.id) ?? 0
                   const repositoryId = sidebarRepositoryId(database)
                   const renderRow = (listeners: DraggableSyntheticListeners) => (
                     <SidebarItemRow>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <SidebarItem
-                            {...listeners}
-                            active={selectedDatabaseId === database.id && !currentPageId}
-                            aria-label={path}
-                            className={denseSidebarItemClass}
-                            onClick={() => handleRepositorySelect(database)}
-                            data-testid={`database-${database.id}`}
-                            title={path}
-                          >
-                            <FolderGit2 aria-hidden="true" />
-                            <SidebarItemLabel>{name}</SidebarItemLabel>
-                            <span className="min-w-5 shrink-0 text-center text-2xs tabular-nums text-subtle-foreground group-hover/row:invisible group-focus-within/row:invisible">
-                              {isDatabaseRepo ? count : null}
-                            </span>
-                          </SidebarItem>
-                        </TooltipTrigger>
-                        {!expanded && <TooltipContent side="right">{path}</TooltipContent>}
-                      </Tooltip>
+                      <SidebarItem
+                        {...listeners}
+                        active={selectedDatabaseId === database.id && !currentPageId}
+                        aria-label={path}
+                        className={denseSidebarItemClass}
+                        onClick={() => handleRepositorySelect(database)}
+                        data-testid={`database-${database.id}`}
+                        title={path}
+                      >
+                        <FolderGit2 aria-hidden="true" />
+                        <SidebarItemLabel>{name}</SidebarItemLabel>
+                        <span className="min-w-5 shrink-0 text-center text-2xs tabular-nums text-subtle-foreground group-hover/row:invisible group-focus-within/row:invisible">
+                          {isDatabaseRepo ? count : null}
+                        </span>
+                      </SidebarItem>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <SidebarItemAction

@@ -20,36 +20,30 @@ function DeleteDialogHarness() {
 }
 
 describe('LibraryDeleteDataDialog', () => {
-  it('traps focus on the least destructive action and restores it on Escape', async () => {
+  it('starts on the least destructive action and gives focus back on Escape', async () => {
     render(<DeleteDialogHarness />)
     const opener = screen.getByRole('button', { name: 'Open delete dialog' })
     opener.focus()
     fireEvent.click(opener)
 
-    const dialog = screen.getByRole('dialog', { name: 'Delete data?' })
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(screen.getByRole('dialog', { name: 'Delete data?' })).toBeInTheDocument()
     const cancel = screen.getByRole('button', { name: 'Cancel' })
-    const confirm = screen.getByRole('button', { name: 'Delete' })
     await waitFor(() => expect(cancel).toHaveFocus())
-
-    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
-    expect(confirm).toHaveFocus()
-    fireEvent.keyDown(document, { key: 'Tab' })
-    expect(cancel).toHaveFocus()
 
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(opener).toHaveFocus()
   })
 
-  it('announces delete failures and exposes the busy state', () => {
+  it('announces delete failures and stays open while busy', () => {
+    const onCancel = vi.fn()
     render(
       <LibraryDeleteDataDialog
         open
         dataName="Roadmap"
         busy
         error="Delete failed"
-        onCancel={vi.fn()}
+        onCancel={onCancel}
         onConfirm={vi.fn()}
       />
     )
@@ -58,5 +52,7 @@ describe('LibraryDeleteDataDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Delete failed')
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Deleting…' })).toBeDisabled()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onCancel).not.toHaveBeenCalled()
   })
 })

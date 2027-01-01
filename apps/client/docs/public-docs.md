@@ -19,7 +19,7 @@ PLT-4350 introduced the public reader UI without SSR, custom domains, article-le
 Validation:
 
 - `npm run type-check`
-- `npm test -- src/components/public/PublicDocsView.test.tsx src/components/public/PublicDataView.test.tsx src/components/public/PublicRepositoryView.test.tsx src/i18n/catalogs.test.ts`
+- `npm test -- src/components/public/PublicDocsView.test.tsx src/i18n/catalogs.test.ts`
 - `npx eslint src/components/public/PublicDocsView.tsx src/components/public/PublicDocsView.test.tsx src/components/public/PublicShell.tsx`
 - `npm run build`
 - Local fixture API: anonymous article rendering, generated outline, `contenteditable=false`, 390px navigation and article switching. This is fixture verification, not production content or deployment verification.
@@ -104,9 +104,8 @@ offered to a crawler are the public ones, which the worker describes in the
 document's own words.
 
 Titles name the thing on screen. A public article is `<data name> · <repository>`,
-a shared document is `<data name> · Library`, and both record screens --
-`DataEditorPage` for a Library repository and `DetailPanel` for All Data, a
-local database and the workflow preview -- set the same window title through
+a shared document is `<data name> · Library`, and the record screen,
+`DataEditorPage`, sets the same window title through
 `useDocumentTitle`, so a browser tab, a bookmark and the window switcher stop
 reading "Library" for every open document.
 

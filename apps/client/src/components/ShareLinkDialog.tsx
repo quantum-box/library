@@ -10,12 +10,42 @@ import {
 import { Check, Copy, Link2, RefreshCw, TriangleAlert } from 'lucide-react'
 import {
   createLibraryShareLink,
+  fetchLibraryRepositoryProfile,
   fetchLibraryShareLinks,
+  fetchOrganizationMembers,
   RecordApiError,
   revokeLibraryShareLink,
   type LibraryShareLink,
 } from '../lib/recordsApi'
+import { shareableUrl } from '../lib/shareUrl'
 import { useI18n } from '../i18n'
+
+/** An address the reader can select, with a button that copies it. */
+function LinkField({ url, label, copied, onCopy, testId }: {
+  url: string
+  label: string
+  copied: boolean
+  onCopy: () => void
+  testId: string
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        readOnly
+        value={url}
+        aria-label={label}
+        data-testid={testId}
+        className="min-w-0 flex-1 rounded border border-border bg-muted px-2 py-1 font-mono text-xs"
+        onFocus={(event) => event.currentTarget.select()}
+      />
+      <Button variant="secondary" size="sm" onClick={onCopy}>
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        {copied ? t('share.copied') : t('share.copyLink')}
+      </Button>
+    </div>
+  )
+}
 
 /**
  * Create, copy and revoke read-only links to one document.
@@ -28,6 +58,10 @@ import { useI18n } from '../i18n'
  * The secret is shown exactly once, in the response that mints it: the
  * API stores only its SHA-256. `justCreated` is what holds that one
  * chance open, and it is cleared as soon as the dialog closes.
+ *
+ * A public repository has no use for a link, and the API refuses to create
+ * one: its own address is offered instead. Links made before it was published
+ * stay listed, so they can still be revoked.
  */
 export function ShareLinkDialog({
   org,
@@ -42,7 +76,7 @@ export function ShareLinkDialog({
   operatorId?: string
   onClose: () => void
 }) {
-  const { t } = useI18n()
+  const { t, tPlural, formatDate } = useI18n()
   const [links, setLinks] = useState<LibraryShareLink[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -50,7 +84,23 @@ export function ShareLinkDialog({
   const [justCreated, setJustCreated] = useState<{ id: string; url: string } | null>(null)
   const [copied, setCopied] = useState(false)
 
+  /** Unknown until the repository answers. A failed answer leaves the API to decide. */
+  const [isPublic, setIsPublic] = useState<boolean>()
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map())
+
   const target = { org, repo, operatorId }
+
+  useEffect(() => {
+    let current = true
+    void fetchLibraryRepositoryProfile({ org, repo, operatorId })
+      .then((profile) => profile.isPublic, () => false)
+      .then((next) => { if (current) setIsPublic(next) })
+    // A name only helps to tell links apart; without one the date still does.
+    void fetchOrganizationMembers(org, operatorId).then((members) => {
+      if (current) setNames(new Map(members.map(({ id, name, email }) => [id, name?.trim() || email || ''])))
+    }, () => undefined)
+    return () => { current = false }
+  }, [operatorId, org, repo])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -119,6 +169,44 @@ export function ShareLinkDialog({
     }
   }
 
+  const publicUrl = shareableUrl(new URL(
+    `/public/${[org, repo, dataId].map(encodeURIComponent).join('/')}`, window.location.href,
+  ).href)
+  const newest = [...links].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  const active = newest.filter((link) => link.active)
+  const revoked = newest.filter((link) => !link.active)
+
+  const renderLink = (link: LibraryShareLink) => {
+    const date = formatDate(link.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) ?? link.createdAt
+    const name = link.createdBy && names.get(link.createdBy)
+    const created = name ? t('share.createdBy', { date, name }) : t('share.created', { date })
+    const labelId = `share-link-${link.id}`
+    return (
+      <li key={link.id} className="flex items-center gap-2 rounded px-1 py-1.5 text-sm">
+        <Link2
+          className={`size-3.5 shrink-0 ${link.active ? 'text-primary' : 'text-subtle-foreground'}`}
+          aria-hidden="true"
+        />
+        <div id={labelId} className="min-w-0 flex-1">
+          {link.name && <p className="truncate">{link.name}</p>}
+          <p className={link.name ? 'truncate text-xs text-muted-foreground' : 'truncate'} title={created}>{created}</p>
+        </div>
+        {link.active ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-muted-foreground hover:text-destructive"
+            aria-describedby={labelId}
+            disabled={busy}
+            onClick={() => void handleRevoke(link.id)}
+          >
+            {t('share.revoke')}
+          </Button>
+        ) : null}
+      </li>
+    )
+  }
+
   return (
     <Dialog
       open
@@ -128,31 +216,18 @@ export function ShareLinkDialog({
     >
       <DialogContent className="sm:max-w-lg" data-testid="share-link-dialog">
         <DialogHeader>
-          <DialogTitle>{t('share.title')}</DialogTitle>
-          <DialogDescription>{t('share.description')}</DialogDescription>
+          <DialogTitle>{t(isPublic ? 'share.publicTitle' : 'share.title')}</DialogTitle>
+          <DialogDescription>{t(isPublic ? 'share.publicDescription' : 'share.description')}</DialogDescription>
         </DialogHeader>
 
-        {justCreated ? (
+        {isPublic ? (
+          <LinkField url={publicUrl} label={t('share.publicTitle')} testId="share-public-url"
+            copied={copied} onCopy={() => void copy(publicUrl)} />
+        ) : justCreated ? (
           <div className="rounded-md border border-border p-3">
-            <p className="text-xs text-muted-foreground">{t('share.shownOnce')}</p>
-            <div className="mt-2 flex items-center gap-2">
-              <input
-                readOnly
-                value={justCreated.url}
-                data-testid="share-link-url"
-                className="min-w-0 flex-1 rounded border border-border bg-muted px-2 py-1 font-mono text-xs"
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void copy(justCreated.url)}
-                aria-label={t('share.copyLink')}
-              >
-                {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                {copied ? t('share.copied') : t('share.copyLink')}
-              </Button>
-            </div>
+            <p className="mb-2 text-xs text-muted-foreground">{t('share.shownOnce')}</p>
+            <LinkField url={justCreated.url} label={t('share.title')} testId="share-link-url"
+              copied={copied} onCopy={() => void copy(justCreated.url)} />
           </div>
         ) : null}
 
@@ -166,37 +241,19 @@ export function ShareLinkDialog({
         <div className="max-h-56 overflow-y-auto">
           {loading ? (
             <p className="py-3 text-sm text-muted-foreground">{t('common.loading')}</p>
-          ) : links.length === 0 ? (
-            <p className="py-3 text-sm text-muted-foreground">{t('share.noLinks')}</p>
           ) : (
-            <ul className="space-y-1" data-testid="share-link-list">
-              {links.map((link) => (
-                <li
-                  key={link.id}
-                  className="flex items-center gap-2 rounded px-1 py-1.5 text-sm"
-                >
-                  <Link2
-                    className={`size-3.5 shrink-0 ${link.active ? 'text-primary' : 'text-subtle-foreground'}`}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{link.id}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {link.active ? t('share.active') : t('share.revoked')}
-                  </span>
-                  {link.active ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="shrink-0 text-muted-foreground hover:text-destructive"
-                      disabled={busy}
-                      onClick={() => void handleRevoke(link.id)}
-                    >
-                      {t('share.revoke')}
-                    </Button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+            <div data-testid="share-link-list">
+              {active.length > 0 ? <ul className="space-y-1">{active.map(renderLink)}</ul>
+                : !isPublic && <p className="py-3 text-sm text-muted-foreground">{t('share.noLinks')}</p>}
+              {revoked.length > 0 && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer rounded px-1 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+                    {tPlural('share.revokedCount', revoked.length)}
+                  </summary>
+                  <ul className="space-y-1">{revoked.map(renderLink)}</ul>
+                </details>
+              )}
+            </div>
           )}
         </div>
 
@@ -204,10 +261,12 @@ export function ShareLinkDialog({
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {t('common.close')}
           </Button>
-          <Button onClick={() => void handleCreate()} disabled={busy}>
-            {busy ? <RefreshCw className="animate-spin" aria-hidden="true" /> : <Link2 aria-hidden="true" />}
-            {t('share.createLink')}
-          </Button>
+          {!isPublic && (
+            <Button onClick={() => void handleCreate()} disabled={busy || isPublic === undefined}>
+              {busy ? <RefreshCw className="animate-spin" aria-hidden="true" /> : <Link2 aria-hidden="true" />}
+              {t('share.createLink')}
+            </Button>
+          )}
         </div>
       </DialogContent>
     </Dialog>

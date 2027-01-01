@@ -6,12 +6,8 @@ import {
   ChevronRight,
   Database,
   FileText,
-  GitBranch,
-  History,
-  Network,
   Link2,
   RefreshCw,
-  Trash2,
   TriangleAlert,
 } from 'lucide-react'
 import { appKitConfig } from '../app/kitConfig'
@@ -34,6 +30,7 @@ import {
   readDataDetail,
   rememberDataDetail,
   subscribeToDataName,
+  subscribeToProperty,
   type CachedDataDetail,
 } from '../lib/libraryReadCache'
 import {
@@ -65,6 +62,7 @@ import { PageProperties } from './PageProperties'
 import { FilePreviewModal } from './files/FilePreviewModal'
 import { DataEditorSaveStatus } from './DataEditorSaveStatus'
 import { DataEditorHeader } from './DataEditorHeader'
+import { DataEditorMenu } from './DataEditorMenu'
 import { LibraryDeleteDataDialog } from './LibraryDeleteDataDialog'
 import { UnsavedChangesGuard } from './UnsavedChangesGuard'
 import { RecordBodyEditor } from './RecordBodyEditor'
@@ -74,6 +72,7 @@ import type { BranchSource } from '../lib/recordBranches'
 import { PageTitle } from './PageTitle'
 import { ShareLinkDialog } from './ShareLinkDialog'
 import { useMemberProperties } from '../lib/libraryTable/useMemberProperties'
+import { useSavePropertyOption } from '../lib/libraryTable/useSavePropertyOption'
 import { useI18n, t as translate } from '../i18n'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
@@ -228,6 +227,11 @@ function RecordPage({
     () => ({ org, repo, operatorId, repoName: repoLabel }),
     [operatorId, org, repo, repoLabel],
   )
+  const optionWrites = useSavePropertyOption(repoTarget, cacheTarget)
+  useEffect(() => subscribeToProperty(cacheTarget, (property) => {
+    propertiesRef.current = propertiesRef.current.map((entry) => entry.id === property.id ? property : entry)
+    setProperties(propertiesRef.current)
+  }), [cacheTarget])
   const dataPath = repositoryPagePath(repoTarget)
   const currentId = item?.id
   const parent = item ? selectLibraryDataParent(item, properties) : undefined
@@ -821,6 +825,8 @@ function RecordPage({
         confirmed={confirmed && !conflicted}
         compact={Boolean(bodyProperty && !artifact && pageProperties.length > 2)}
         onSave={(next, property, baseVersion) => persistItem(next, { editedPropertyId: property.id, baseVersion })}
+        onSaveOption={confirmed && !conflicted && saveState !== 'saving' && !optionWrites.busy && !optionWrites.denied
+          ? optionWrites.saveOption : undefined}
         onAttach={handleAttachFiles}
         onPreview={setPreviewFile}
       />
@@ -894,39 +900,6 @@ function RecordPage({
             clean={confirmed && !liveBodyConfigured}
             error={saveError}
           />
-          <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
-            disabled={!confirmed || liveOffline || livePending || bodyPending || bodyUnsaved || saveState === 'saving' || saveState === 'failed'}
-            onClick={() => setBranchSource({ dataId: item.id, name: item.name, baseVersion: item.recordVersion })}
-            aria-label={t('branch.branches')} title={t('branch.branches')}>
-            <GitBranch className="size-3.5" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 text-muted-foreground"
-            disabled={!confirmed}
-            onClick={() => setContextPanel('relations')}
-            aria-label={t('recordContext.relations')}
-            title={t('recordContext.relations')}
-          >
-            <Network className="size-3.5" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 px-1.5 text-muted-foreground"
-            disabled={!confirmed}
-            onClick={() => setContextPanel('history')}
-            aria-label={t('recordContext.history')}
-            title={t('recordContext.history')}
-          >
-            <History className="size-3.5" aria-hidden="true" />
-            {item.recordVersion && !liveBodyConfigured && (
-              <span className="hidden font-mono text-xs md:inline">
-                {t('recordContext.version', { version: item.recordVersion })}
-              </span>
-            )}
-          </Button>
           <Button
             data-testid="data-editor-share"
             variant="ghost"
@@ -941,19 +914,16 @@ function RecordPage({
           >
             <Link2 className="size-3.5" aria-hidden="true" />
           </Button>
-          {canDeleteData ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 text-muted-foreground hover:text-destructive"
-              disabled={!confirmed || saveState === 'saving'}
-              onClick={() => setDeleteOpen(true)}
-              aria-label={t('dataEditor.deleteData')}
-              title={t('dataEditor.deleteData')}
-            >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-            </Button>
-          ) : null}
+          <DataEditorMenu
+            version={liveBodyConfigured ? undefined : item.recordVersion}
+            disabled={!confirmed}
+            branchDisabled={!confirmed || liveOffline || livePending || bodyPending || bodyUnsaved || saveState === 'saving' || saveState === 'failed'}
+            deleteDisabled={!confirmed || saveState === 'saving'}
+            onBranches={() => setBranchSource({ dataId: item.id, name: item.name, baseVersion: item.recordVersion })}
+            onRelations={() => setContextPanel('relations')}
+            onHistory={() => setContextPanel('history')}
+            onDelete={canDeleteData ? () => setDeleteOpen(true) : undefined}
+          />
         </div>
       </DataEditorHeader>
 
